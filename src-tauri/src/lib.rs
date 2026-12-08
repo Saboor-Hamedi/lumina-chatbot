@@ -153,9 +153,90 @@ async fn probe_local_llm_sidecar(endpoint: String) -> Result<bool, String> {
     Ok(matches!(res, Ok(resp) if resp.status().is_success()))
 }
 
+/// Start the local API server (Node.js sidecar, see scripts/prepare-sidecar.mjs)
+/// bundled with the desktop app. Production only: in dev, scripts/dev.mjs
+/// already runs the same server via tsx on http://127.0.0.1:3000.
+#[cfg(not(debug_assertions))]
+fn spawn_api_sidecar(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    use tauri_plugin_shell::ShellExt;
+
+    let resource_dir = match app.path().resource_dir() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[lumina] cannot resolve resource dir: {e}");
+            return;
+        }
+    };
+    let data_dir = match app.path().app_data_dir() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[lumina] cannot resolve app data dir: {e}");
+            return;
+        }
+    };
+    let _ = std::fs::create_dir_all(&data_dir);
+
+    // Locate the bundled API server script. Installed apps keep it in the
+    // resource dir; running the bare release binary (target/release/*.exe)
+    // needs fallbacks to the generated src-tauri/resources/ copy.
+    let mut candidates = vec![
+        resource_dir.join("server.cjs"),
+        resource_dir.join("resources").join("server.cjs"),
+    ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            candidates.push(exe_dir.join("server.cjs"));
+            candidates.push(exe_dir.join("resources").join("server.cjs"));
+            // <src-tauri>/target/<profile>/<exe> -> <src-tauri>/resources/server.cjs
+            if let Some(src_tauri) = exe_dir.parent().and_then(|target_dir| target_dir.parent()) {
+                candidates.push(src_tauri.join("resources").join("server.cjs"));
+            }
+        }
+    }
+    let script = match candidates.iter().find(|p| p.exists()) {
+        Some(p) => p.clone(),
+        None => {
+            eprintln!("[lumina] API sidecar bundle missing (searched {candidates:?}); run `npm run build:sidecar`");
+            return;
+        }
+    };
+    let script_dir = script.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| resource_dir.clone());
+    let migration_dir = if script_dir.join("migration").exists() {
+        script_dir.join("migration")
+    } else {
+        resource_dir.join("migration")
+    };
+    let result = app
+        .shell()
+        .sidecar("lumina-server")
+        .and_then(|cmd| {
+            cmd.args([script.to_string_lossy().to_string()])
+                .env("LUMINA_DATA_DIR", &data_dir)
+                .env("LUMINA_MIGRATION_DIR", &migration_dir)
+                .current_dir(&data_dir)
+                .spawn()
+        });
+
+    match result {
+        Ok((_receiver, _child)) => eprintln!("[lumina] local API sidecar started on http://127.0.0.1:3000"),
+        Err(e) => eprintln!("[lumina] failed to start API sidecar: {e}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            #[cfg(not(debug_assertions))]
+            spawn_api_sidecar(app.handle());
+            #[cfg(debug_assertions)]
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             connect_and_migrate_postgres,
             probe_local_llm_sidecar

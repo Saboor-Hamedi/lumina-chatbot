@@ -1,0 +1,487 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bot,
+  Check,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  Sliders,
+  User,
+} from 'lucide-react';
+import { apiJson } from '../../lib/apiClient';
+import { LuminaSelect, type LuminaSelectOption } from '../LuminaSelect';
+import type {
+  AIProviderId,
+  JudgeMode,
+  ProviderStatusInfo,
+  SearchAlgorithm,
+} from '../../types/lumina';
+
+export interface SettingAiProps {
+  providers: ProviderStatusInfo[];
+  selectedProvider: AIProviderId;
+  selectedModel: string;
+  searchAlgorithm: SearchAlgorithm;
+  alpha: number;
+  useRag: boolean;
+  resultCount: number;
+  judgeMode: JudgeMode;
+  onChangeProvider: (provider: AIProviderId, defaultModel: string) => void;
+  onChangeModel: (model: string) => void;
+  onChangeAlgorithm: (alg: SearchAlgorithm) => void;
+  onChangeAlpha: (alpha: number) => void;
+  onToggleRag: (enabled: boolean) => void;
+  onChangeResultCount: (count: number) => void;
+  onChangeJudgeMode: (mode: JudgeMode) => void;
+  onRefreshProviders: () => Promise<void>;
+  onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+const ALGORITHM_OPTIONS: LuminaSelectOption<SearchAlgorithm>[] = [
+  { value: 'hybrid', label: 'Hybrid', meta: 'α' },
+  { value: 'rrf', label: 'RRF', meta: 'k=60' },
+  { value: 'semantic', label: 'Semantic', meta: '384-d' },
+  { value: 'bm25', label: 'BM25', meta: 'Lexical' },
+  { value: 'keyword', label: 'PostgreSQL FTS', meta: 'GIN' },
+];
+
+const RESULT_COUNT_OPTIONS: LuminaSelectOption<string>[] = Array.from({ length: 10 }, (_, i) => ({
+  value: String(i + 1),
+  label: `${i + 1} ${i === 0 ? 'result' : 'results'}`,
+}));
+
+const API_KEY_PLACEHOLDERS: Record<string, string> = {
+  gemini: 'Paste Gemini API key (AIza…)',
+  deepseek: 'Paste DeepSeek API key (sk-…)',
+  anthropic: 'Paste Anthropic Claude API key (sk-ant-…)',
+  openrouter: 'Or paste OpenRouter API key (sk-or-v1-…)',
+};
+
+/**
+ * Settings → AI & Retrieval:
+ * Clean, single-card provider & model selector with encrypted app-data API key
+ * persistence (auto-loads saved key whenever you switch back to a provider,
+ * masked with an eye toggle) + one-click OpenRouter system-browser OAuth.
+ */
+export function SettingAi({
+  providers,
+  selectedProvider,
+  selectedModel,
+  searchAlgorithm,
+  alpha,
+  useRag,
+  resultCount,
+  judgeMode,
+  onChangeProvider,
+  onChangeModel,
+  onChangeAlgorithm,
+  onChangeAlpha,
+  onToggleRag,
+  onChangeResultCount,
+  onChangeJudgeMode,
+  onRefreshProviders,
+  onNotify,
+}: SettingAiProps) {
+  const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
+  const [showKey, setShowKey] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
+  const [connectingOpenRouter, setConnectingOpenRouter] = useState(false);
+  const [loadingFreeModels, setLoadingFreeModels] = useState(false);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const loadSavedSettings = async () => {
+    try {
+      const res = await apiJson<{ settings: { apiKeys: Record<string, string> } }>('/api/settings');
+      const keys = res.settings?.apiKeys ?? {};
+      setSavedKeys(keys);
+      setKeyDrafts((prev) => ({ ...keys, ...prev }));
+    } catch {
+      // ignore if backend starting
+    }
+  };
+
+  useEffect(() => {
+    void loadSavedSettings();
+    return () => {
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+    };
+  }, []);
+
+  // Reset key visibility & sync saved key whenever user switches provider
+  useEffect(() => {
+    setShowKey(false);
+    if (selectedProvider !== 'local' && savedKeys[selectedProvider] !== undefined) {
+      setKeyDrafts((prev) =>
+        prev[selectedProvider] === undefined
+          ? { ...prev, [selectedProvider]: savedKeys[selectedProvider] }
+          : prev
+      );
+    }
+  }, [selectedProvider, savedKeys]);
+
+  const activeProviderObj = providers.find((p) => p.id === selectedProvider) ?? providers[0];
+  const currentDraft = keyDrafts[selectedProvider] ?? savedKeys[selectedProvider] ?? '';
+  const currentSaved = savedKeys[selectedProvider] ?? '';
+  const isDirty = currentDraft.trim() !== currentSaved.trim();
+
+  const providerOptions: LuminaSelectOption<AIProviderId>[] = useMemo(
+    () =>
+      providers.map((p) => ({
+        value: p.id,
+        label: p.name,
+        meta: p.configured ? (p.isOfflineCapable ? 'Offline' : 'Ready') : undefined,
+      })),
+    [providers]
+  );
+
+  const modelOptions: LuminaSelectOption<string>[] = useMemo(
+    () =>
+      (activeProviderObj?.models ?? []).map((m) => ({
+        value: m.id,
+        label: m.label,
+        meta: m.contextWindow,
+      })),
+    [activeProviderObj]
+  );
+
+  const handleSaveApiKey = async () => {
+    if (selectedProvider === 'local') return;
+    setSavingKey(true);
+    try {
+      const res = await apiJson<{ settings: { apiKeys: Record<string, string> } }>(
+        '/api/providers/keys',
+        {
+          method: 'POST',
+          body: JSON.stringify({ provider: selectedProvider, apiKey: currentDraft.trim() }),
+        }
+      );
+      const nextKeys = res.settings?.apiKeys ?? { ...savedKeys, [selectedProvider]: currentDraft.trim() };
+      setSavedKeys(nextKeys);
+      setKeyDrafts((prev) => ({ ...prev, [selectedProvider]: nextKeys[selectedProvider] ?? '' }));
+      await onRefreshProviders();
+      onNotify(
+        'API key saved',
+        `${activeProviderObj?.name ?? selectedProvider} key encrypted and saved in app data.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        'Could not save API key',
+        err instanceof Error ? err.message : 'Unable to save provider API key.',
+        'error'
+      );
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleLoadOpenRouterFreeModels = async () => {
+    setLoadingFreeModels(true);
+    try {
+      const res = await apiJson<{
+        models: { id: string; label: string; contextWindow: string }[];
+      }>('/api/providers/openrouter/free-models');
+      await onRefreshProviders();
+      if (selectedProvider === 'openrouter' && res.models.length > 0) {
+        onChangeModel(res.models[0].id);
+      }
+      onNotify('Free models loaded', `Loaded ${res.models.length} free OpenRouter models.`, 'success');
+    } catch (err) {
+      onNotify(
+        'Could not load free models',
+        err instanceof Error ? err.message : 'Unable to reach OpenRouter.',
+        'error'
+      );
+    } finally {
+      setLoadingFreeModels(false);
+    }
+  };
+
+  const handleConnectOpenRouter = async () => {
+    setConnectingOpenRouter(true);
+    try {
+      const { url } = await apiJson<{ url: string }>('/api/providers/openrouter/auth-url');
+      // Open in the user's real system browser (works reliably inside Tauri WebView2)
+      await apiJson('/api/system/open-url', {
+        method: 'POST',
+        body: JSON.stringify({ url }),
+      });
+
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+      const startedAt = Date.now();
+      pollTimerRef.current = window.setInterval(() => {
+        void (async () => {
+          if (Date.now() - startedAt > 120_000) {
+            if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+            setConnectingOpenRouter(false);
+            return;
+          }
+          try {
+            const data = await apiJson<{
+              settings: { apiKeys: Record<string, string> };
+              providers: ProviderStatusInfo[];
+            }>('/api/settings');
+            const orProv = data.providers.find((p) => p.id === 'openrouter');
+            if (orProv?.configured) {
+              if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              setConnectingOpenRouter(false);
+              setSavedKeys(data.settings.apiKeys);
+              setKeyDrafts((prev) => ({ ...prev, openrouter: data.settings.apiKeys.openrouter }));
+              await onRefreshProviders();
+              onChangeProvider('openrouter', orProv.models[0]?.id ?? 'openrouter/free');
+              onNotify('OpenRouter connected', `${orProv.models.length} free models ready.`, 'success');
+            }
+          } catch {
+            // keep polling
+          }
+        })();
+      }, 2000);
+    } catch (err) {
+      setConnectingOpenRouter(false);
+      onNotify(
+        'OpenRouter connect failed',
+        err instanceof Error ? err.message : 'Unable to start OpenRouter sign-in.',
+        'error'
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* 1. Single clean AI Provider, Model & Encrypted Key card */}
+      <section className="space-y-3">
+        <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4] flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
+          <span>AI Provider &amp; Model</span>
+        </h2>
+
+        <div className="p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06] space-y-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
+                Provider
+              </span>
+              <LuminaSelect
+                ariaLabel="Select AI Provider"
+                value={selectedProvider}
+                options={providerOptions}
+                onChange={(nextId) => {
+                  const nextProv = providers.find((p) => p.id === nextId);
+                  onChangeProvider(nextId, nextProv?.models[0]?.id ?? 'gemini-4-hydrogen');
+                }}
+                className="w-full"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
+                  Model
+                </span>
+                {selectedProvider === 'openrouter' && (
+                  <button
+                    type="button"
+                    disabled={loadingFreeModels}
+                    onClick={() => void handleLoadOpenRouterFreeModels()}
+                    className="text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingFreeModels ? 'animate-spin' : ''}`} />
+                    <span>Refresh Free</span>
+                  </button>
+                )}
+              </div>
+              <LuminaSelect
+                ariaLabel="Select AI Model"
+                value={selectedModel}
+                options={modelOptions}
+                searchable={modelOptions.length > 6}
+                onChange={onChangeModel}
+                className="w-full"
+              />
+            </div>
+          </div>
+
+          {selectedProvider === 'local' ? (
+            <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+              100% offline local engine — no API key required.
+            </p>
+          ) : (
+            <div className="pt-2.5 border-t border-black/[0.06] dark:border-white/[0.06] space-y-2.5">
+              {selectedProvider === 'openrouter' && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+                    {activeProviderObj?.configured
+                      ? 'OpenRouter connected (encrypted in app data).'
+                      : 'Sign in with OpenRouter in your browser — no manual key needed.'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={connectingOpenRouter}
+                    onClick={() => void handleConnectOpenRouter()}
+                    className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    {connectingOpenRouter ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {connectingOpenRouter
+                        ? 'Authorizing…'
+                        : activeProviderObj?.configured
+                          ? 'Reconnect'
+                          : 'Connect OpenRouter'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <KeyRound className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    value={currentDraft}
+                    onChange={(e) =>
+                      setKeyDrafts((prev) => ({ ...prev, [selectedProvider]: e.target.value }))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleSaveApiKey();
+                      }
+                    }}
+                    placeholder={API_KEY_PLACEHOLDERS[selectedProvider] ?? 'Paste API key'}
+                    aria-label={`${activeProviderObj?.name ?? selectedProvider} API key`}
+                    className="w-full h-8 pl-8 pr-8 text-xs font-mono rounded-lg bg-white dark:bg-[#16181F] border border-black/[0.09] dark:border-white/[0.09] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((v) => !v)}
+                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                    title={showKey ? 'Hide API key' : 'Show API key'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  >
+                    {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={savingKey || !isDirty}
+                  onClick={() => void handleSaveApiKey()}
+                  className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  {savingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  <span>Save</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 2. Compact Retrieval & Judge Settings */}
+      <section className="space-y-3">
+        <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
+          Retrieval &amp; Judge
+        </h2>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06]">
+          <div className="space-y-1">
+            <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
+              Default Search Algorithm
+            </span>
+            <LuminaSelect
+              ariaLabel="Default Search Algorithm"
+              value={searchAlgorithm}
+              options={ALGORITHM_OPTIONS}
+              onChange={onChangeAlgorithm}
+              className="w-full"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
+              Max Results (1–10)
+            </span>
+            <LuminaSelect
+              ariaLabel="Max Results"
+              value={String(resultCount)}
+              options={RESULT_COUNT_OPTIONS}
+              onChange={(val) => onChangeResultCount(Number(val))}
+              className="w-full"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
+              Judge Mode
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onChangeJudgeMode('ai')}
+                className={`h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  judgeMode === 'ai'
+                    ? 'bg-white dark:bg-[#23262F] border-[#2563EB]/60 text-[#1D4ED8] dark:text-[#93C5FD]'
+                    : 'border-black/[0.07] dark:border-white/[0.08] text-[#525A69] dark:text-[#9CA3B4]'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5" />
+                <span>AI Judge</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeJudgeMode('human')}
+                className={`h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  judgeMode === 'human'
+                    ? 'bg-white dark:bg-[#23262F] border-emerald-600/60 text-emerald-700 dark:text-emerald-400'
+                    : 'border-black/[0.07] dark:border-white/[0.08] text-[#525A69] dark:text-[#9CA3B4]'
+                }`}
+              >
+                <User className="w-3.5 h-3.5" />
+                <span>Human</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-[#525A69] dark:text-[#9CA3B4]">
+                Hybrid Weight (α)
+              </span>
+              <span className="font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+                α={alpha.toFixed(2)} · Sem={(1 - alpha).toFixed(2)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={alpha}
+              onChange={(e) => onChangeAlpha(Number(e.target.value))}
+              className="w-full accent-[#2563EB] dark:accent-[#60A5FA]"
+            />
+            <label className="inline-flex items-center gap-2 text-xs text-[#525A69] dark:text-[#9CA3B4] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useRag}
+                onChange={(e) => onToggleRag(e.target.checked)}
+                className="rounded-[3px] accent-[#2563EB]"
+              />
+              <span>Enable RAG evaluation</span>
+            </label>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
-import { ArxivLibraryIsland } from './components/ArxivLibraryIsland';
-import { ChatWorkspaceIsland } from './components/ChatWorkspaceIsland';
-import { HybridSearchLabIsland } from './components/HybridSearchLabIsland';
-import { SettingsIsland } from './components/SettingsIsland';
-import { SidebarIsland, type WorkspaceTab } from './components/SidebarIsland';
-import { ToastHost, type ToastItem, type ToastVariant } from './components/ToastHost';
+import { UpdaterProvider } from './contexts/UpdaterContext';
+import { ArxivLibrary } from './components/ArxivLibrary';
+import { ChatWorkspace } from './components/ChatWorkspace';
+import { DatabaseExplorer } from './components/DatabaseExplorer';
+import { HybridSearchLab } from './components/HybridSearchLab';
+import { SettingContainer } from './components/settings/SettingContainer';
+import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
+import { RightActivitybar } from './components/rightactivitybar/RightActivitybar';
+import { Sidebar } from './components/sidebar/Sidebar';
+import { Statusbar } from './components/statusbar/Statusbar';
+import { Titlebar } from './components/titlebar/Titlebar';
+import { GlobalErrorModal, type GlobalErrorEntry } from './components/GlobalErrorModal';
+import { useIslandResize } from './hooks/useIslandResize';
 import { apiJson, streamChatMessage } from './lib/apiClient';
 import type {
   AIProviderId,
@@ -43,11 +49,77 @@ const DEFAULT_LOCAL_CONFIG: LocalEngineConfig = {
   offlineRagStrict: true,
 };
 
+// Always-available fallback provider catalog so Settings → AI & Retrieval
+// is never empty even before PostgreSQL is migrated or the API responds.
+const DEFAULT_PROVIDERS: ProviderStatusInfo[] = [
+  {
+    id: 'gemini',
+    name: 'Google Gemini',
+    description: 'Gemini 4 Hydrogen & Flash Lite models via @google/genai.',
+    configured: false,
+    isOfflineCapable: false,
+    models: [
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', contextWindow: '1M tokens' },
+      { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', contextWindow: '1M tokens' },
+    ],
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    description: 'Cheapest cloud option: DeepSeek V4.1 Flash ($0.15/1M in, $0.003 cache hit) & V4 Pro.',
+    configured: false,
+    isOfflineCapable: false,
+    models: [
+      { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash (Cheapest)', contextWindow: '$0.15/1M' },
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', contextWindow: '$0.66/1M' },
+      { id: 'deepseek-chat', label: 'DeepSeek V3 Chat', contextWindow: '64K' },
+      { id: 'deepseek-reasoner', label: 'DeepSeek R1 Reasoner', contextWindow: '64K' },
+    ],
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic Claude',
+    description: 'Claude 3.7 Sonnet & 3.5 Haiku academic writing models.',
+    configured: false,
+    isOfflineCapable: false,
+    models: [
+      { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', contextWindow: '200K tokens' },
+      { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku', contextWindow: '200K tokens' },
+    ],
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    description: 'One-click OAuth connect with live Free Models (:free) — no manual API key needed.',
+    configured: false,
+    isOfflineCapable: false,
+    oauthConnectUrl: 'https://openrouter.ai/auth?callback_url=http%3A%2F%2F127.0.0.1%3A3000%2Fapi%2Fproviders%2Fopenrouter%2Fcallback',
+    models: [
+      { id: 'openrouter/free', label: 'OpenRouter Free Router (Auto)', contextWindow: 'FREE · Auto' },
+      { id: 'deepseek/deepseek-r1-0528:free', label: 'DeepSeek R1 (Free)', contextWindow: 'FREE · 128K' },
+      { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B Instruct (Free)', contextWindow: 'FREE · 128K' },
+      { id: 'google/gemma-3-27b-it:free', label: 'Gemma 3 27B (Free)', contextWindow: 'FREE · 128K' },
+      { id: 'qwen/qwen3-235b-a22b:free', label: 'Qwen 3 235B (Free)', contextWindow: 'FREE · 128K' },
+    ],
+  },
+  {
+    id: 'local',
+    name: 'Local Engine (llama.cpp)',
+    description: '100% offline GGUF inference via llama.cpp, Ollama, or built-in extractive RAG.',
+    configured: true,
+    isOfflineCapable: true,
+    models: [
+      { id: 'lumina-offline-rag', label: 'Lumina Extractive RAG (Native)', contextWindow: 'PostgreSQL Corpus' },
+    ],
+  },
+];
+
+type NotifyVariant = 'info' | 'success' | 'warning' | 'error';
+
 function LuminaWorkspace() {
-  const { user, loading: authLoading } = useAuth();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
 
-  const [providers, setProviders] = useState<ProviderStatusInfo[]>([]);
+  const [providers, setProviders] = useState<ProviderStatusInfo[]>(DEFAULT_PROVIDERS);
   const [localModels, setLocalModels] = useState<LocalModelSpec[]>([]);
   const [localConfig, setLocalConfig] = useState<LocalEngineConfig>(DEFAULT_LOCAL_CONFIG);
   const [downloads, setDownloads] = useState<LocalDownloadJob[]>([]);
@@ -63,9 +135,9 @@ function LuminaWorkspace() {
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
 
-  // Chat model, provider, result count (1..10), and AI/Human Judge settings (configured in Settings)
-  const [selectedProvider, setSelectedProvider] = useState<AIProviderId>('gemini');
-  const [selectedModel, setSelectedModel] = useState('gemini-4-hydrogen');
+  // Default to the cheapest cloud model (DeepSeek V4.1 Flash); hydrated from app-data settings.json on load
+  const [selectedProvider, setSelectedProvider] = useState<AIProviderId>('deepseek');
+  const [selectedModel, setSelectedModel] = useState('deepseek-flash');
   const [searchAlgorithm, setSearchAlgorithm] = useState<SearchAlgorithm>('hybrid');
   const [alpha, setAlpha] = useState(0.5);
   const [useRag, setUseRag] = useState(true);
@@ -80,52 +152,257 @@ function LuminaWorkspace() {
   const abortRef = useRef<AbortController | null>(null);
 
   const [pendingPdfArxivId, setPendingPdfArxivId] = useState<string | null>(null);
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  // Global error log (shown as a single small pill on the Statusbar; click to open modal & copy error code).
+  const [globalErrors, setGlobalErrors] = useState<GlobalErrorEntry[]>([]);
+  const [showErrorModal, setShowErrorModal] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const errorSeqRef = useRef(1000);
+  const noticeTimerRef = useRef<number | null>(null);
 
-  const notify = useCallback((title: string, description: string, variant: ToastVariant = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, title, description, variant }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 6500);
+  // Left history island visibility + smooth pointer-capture resize.
+  const [showLeftSidebar, setShowLeftSidebar] = useState(true);
+  const leftResize = useIslandResize({
+    storageKey: 'lumina:left-island-width',
+    defaultWidth: 248,
+    minWidth: 180,
+    maxWidth: 380,
+    side: 'left',
+    collapseThreshold: 130,
+    onCollapse: () => setShowLeftSidebar(false),
+  });
+  // Right sidebar (Retrieval Analytics), toggled from the right activity bar.
+  const [showRightSidebar, setShowRightSidebar] = useState(false);
+  // Settings modal (titlebar = main titlebar), opened from the activity bar / chat header.
+  const [showSettings, setShowSettings] = useState(false);
+
+  const openSettings = useCallback(() => setShowSettings(true), []);
+  const toggleErrorMenu = useCallback(() => setShowErrorModal((v) => !v), []);
+  const closeErrorModal = useCallback(() => setShowErrorModal(false), []);
+  const clearAllErrors = useCallback(() => {
+    setGlobalErrors([]);
+    setShowErrorModal(false);
+  }, []);
+  const dismissOneError = useCallback((id: string) => {
+    setGlobalErrors((prev) => prev.filter((e) => e.id !== id));
+  }, []);
+  const toggleLeftSidebar = useCallback(() => setShowLeftSidebar((v) => !v), []);
+  const toggleRightSidebar = useCallback(() => setShowRightSidebar((v) => !v), []);
+  const openLibraryTab = useCallback(() => setActiveTab('library'), []);
+
+  const notify = useCallback(
+    (
+      title: string,
+      description: string,
+      variant: NotifyVariant = 'info',
+      action?: { label: string; onClick: () => void; autoOpen?: boolean }
+    ) => {
+      if (variant === 'error' || variant === 'warning') {
+        errorSeqRef.current += 1;
+        const code = `ERR-${errorSeqRef.current}`;
+        const entry: GlobalErrorEntry = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          code,
+          title,
+          message: description || title,
+          variant,
+          timestamp: new Date().toLocaleTimeString(),
+          actionLabel: action?.label,
+          onAction: action?.onClick,
+        };
+        setGlobalErrors((prev) => [entry, ...prev].slice(0, 30));
+        if (action?.autoOpen) setShowErrorModal(true);
+        return;
+      }
+
+      setStatusNotice(description ? `${title} · ${description}` : title);
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = window.setTimeout(() => {
+        setStatusNotice(null);
+      }, 3800);
+    },
+    []
+  );
+
+  // Capture uncaught runtime errors / promise rejections into the single Statusbar error indicator,
+  // disable default WebView2 browser context menu & Ctrl+P/Ctrl+S, and handle Ctrl+B / Ctrl+L.
+  useEffect(() => {
+    const onWindowError = (event: ErrorEvent) => {
+      notify('Runtime error', event.message || 'An unexpected error occurred.', 'error');
+    };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason instanceof Error ? event.reason.message : String(event.reason ?? 'Unhandled rejection');
+      notify('Async error', reason, 'error');
+    };
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'p' || key === 's') {
+        event.preventDefault();
+      } else if (key === 'b') {
+        event.preventDefault();
+        setShowRightSidebar((v) => !v);
+      } else if (key === 'l') {
+        event.preventDefault();
+        setActiveTab('chat');
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
+      }
+    };
+    window.addEventListener('error', onWindowError);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    document.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('error', onWindowError);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+      document.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notify]);
+
+  const persistSettingsPatch = useCallback((patch: Record<string, unknown>) => {
+    void apiJson('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }).catch(() => {});
   }, []);
 
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  const handleChangeProvider = useCallback(
+    (prov: AIProviderId, model: string) => {
+      setSelectedProvider(prov);
+      setSelectedModel(model);
+      persistSettingsPatch({ selectedProvider: prov, selectedModel: model });
+    },
+    [persistSettingsPatch]
+  );
+
+  const handleChangeModel = useCallback(
+    (model: string) => {
+      setSelectedModel(model);
+      persistSettingsPatch({ selectedModel: model });
+    },
+    [persistSettingsPatch]
+  );
+
+  const handleChangeAlgorithm = useCallback(
+    (alg: SearchAlgorithm) => {
+      setSearchAlgorithm(alg);
+      persistSettingsPatch({ searchAlgorithm: alg });
+    },
+    [persistSettingsPatch]
+  );
+
+  const handleChangeAlpha = useCallback(
+    (val: number) => {
+      setAlpha(val);
+      persistSettingsPatch({ alpha: val });
+    },
+    [persistSettingsPatch]
+  );
+
+  const handleToggleRag = useCallback(
+    (enabled: boolean) => {
+      setUseRag(enabled);
+      persistSettingsPatch({ useRag: enabled });
+    },
+    [persistSettingsPatch]
+  );
+
+  const handleChangeResultCount = useCallback(
+    (count: number) => {
+      setResultCount(count);
+      persistSettingsPatch({ resultCount: count });
+    },
+    [persistSettingsPatch]
+  );
+
+  const handleChangeJudgeMode = useCallback(
+    (mode: JudgeMode) => {
+      setJudgeMode(mode);
+      persistSettingsPatch({ judgeMode: mode });
+    },
+    [persistSettingsPatch]
+  );
+
+  // Hydrate saved provider, model, retrieval, and judge settings from app-data settings.json
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await apiJson<{
+          settings: {
+            selectedProvider?: AIProviderId;
+            selectedModel?: string;
+            searchAlgorithm?: SearchAlgorithm;
+            alpha?: number;
+            useRag?: boolean;
+            resultCount?: number;
+            judgeMode?: JudgeMode;
+          };
+          providers?: ProviderStatusInfo[];
+        }>('/api/settings');
+        const s = res.settings;
+        if (s?.selectedProvider) setSelectedProvider(s.selectedProvider);
+        if (s?.selectedModel) setSelectedModel(s.selectedModel);
+        if (s?.searchAlgorithm) setSearchAlgorithm(s.searchAlgorithm);
+        if (typeof s?.alpha === 'number') setAlpha(s.alpha);
+        if (typeof s?.useRag === 'boolean') setUseRag(s.useRag);
+        if (typeof s?.resultCount === 'number') setResultCount(s.resultCount);
+        if (s?.judgeMode) setJudgeMode(s.judgeMode);
+        if (res.providers?.length) setProviders(res.providers);
+      } catch {
+        // Fallback defaults remain active
+      }
+    })();
+  }, []);
+
+  const refreshProviders = useCallback(async () => {
+    try {
+      const data = await apiJson<{
+        providers: ProviderStatusInfo[];
+        localModels: LocalModelSpec[];
+        localConfig: LocalEngineConfig;
+        downloads: LocalDownloadJob[];
+      }>('/api/providers');
+      if (data.providers?.length) setProviders(data.providers);
+      if (data.localModels) setLocalModels(data.localModels);
+      if (data.localConfig) setLocalConfig(data.localConfig);
+      if (data.downloads) setDownloads(data.downloads);
+    } catch {
+      // Keep DEFAULT_PROVIDERS so Settings → AI & Retrieval is never empty
+    }
   }, []);
 
   const loadBootstrap = useCallback(async () => {
+    // Always load provider catalog independently of PostgreSQL state
+    void refreshProviders();
     try {
       const data = await apiJson<BootstrapPayload>('/api/bootstrap');
-      setProviders(data.providers);
+      if (data.providers?.length) setProviders(data.providers);
       setLocalModels(data.localModels);
       if (data.localConfig) setLocalConfig(data.localConfig);
       if (data.downloads) setDownloads(data.downloads);
       setFaculties(data.faculties);
       setSessions(data.sessions);
       setCorpusStats(data.corpusStats);
-
-      const geminiProv = data.providers.find((p) => p.id === 'gemini');
-      if (geminiProv && !geminiProv.configured) {
-        setSelectedProvider('local');
-        setSelectedModel(data.localConfig?.activeModelId || 'lumina-offline-rag');
-      }
     } catch (err) {
-      notify(
-        'Workspace load issue',
-        err instanceof Error ? err.message : 'Unable to initialize lumina-chatbot.',
-        'error'
-      );
+      const message = err instanceof Error ? err.message : 'Unable to initialize lumina-chatbot.';
+      if (/database|temporarily unavailable/i.test(message)) {
+        notify(
+          'Database not set up',
+          'Open Settings → Migration & Database and click One-Click Setup & Migrate to create your local database.',
+          'warning'
+        );
+      } else {
+        notify('Workspace load issue', message, 'error');
+      }
     }
-  }, [notify]);
+  }, [notify, refreshProviders]);
 
   useEffect(() => {
-    if (!authLoading) {
-      setActiveSessionId(null);
-      setMessages([]);
-      void loadBootstrap();
-    }
-  }, [authLoading, user?.uid, loadBootstrap]);
+    void loadBootstrap();
+  }, [loadBootstrap]);
 
   const loadSessionMessages = useCallback(
     async (sessionId: number) => {
@@ -193,6 +470,19 @@ function LuminaWorkspace() {
   };
 
   const handleSendPrompt = async (prompt: string) => {
+    // Only require a configured AI provider key when RAG (AI generation) is ON.
+    // When RAG is OFF, Lumina queries your local PostgreSQL database directly with zero AI.
+    const activeProv = providers.find((p) => p.id === selectedProvider);
+    if (useRag && activeProv && activeProv.id !== 'local' && !activeProv.configured) {
+      notify(
+        `${activeProv.name} API key required`,
+        `Add your ${activeProv.name} key or switch provider in Settings → AI & Retrieval, or turn RAG OFF for pure local database search.`,
+        'warning',
+        { label: 'Open Settings', onClick: openSettings, autoOpen: true }
+      );
+      return;
+    }
+
     const optimisticUserMsg: ChatMessageRecord = {
       id: Date.now(),
       sessionId: activeSessionId ?? 0,
@@ -249,7 +539,15 @@ function LuminaWorkspace() {
             setStreamingJudgeVerdict(verdict);
           },
           onError: (msg) => {
-            notify('Provider response error', msg, 'error');
+            if (/API key|not configured/i.test(msg)) {
+              notify('Model needs configuration', msg, 'warning', {
+                label: 'Open Settings',
+                onClick: openSettings,
+                autoOpen: true,
+              });
+            } else {
+              notify('Provider response error', msg, 'error');
+            }
           },
         },
         controller.signal
@@ -301,114 +599,175 @@ function LuminaWorkspace() {
     setActiveTab('library');
   };
 
-  const refreshProviders = async () => {
-    const data = await apiJson<{
-      providers: ProviderStatusInfo[];
-      localModels: LocalModelSpec[];
-      localConfig: LocalEngineConfig;
-      downloads: LocalDownloadJob[];
-    }>('/api/providers');
-    setProviders(data.providers);
-    setLocalModels(data.localModels);
-    if (data.localConfig) setLocalConfig(data.localConfig);
-    if (data.downloads) setDownloads(data.downloads);
-  };
-
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
+  const tabTitles: Record<WorkspaceTab, string> = {
+    chat: activeSession?.title ?? 'Chat',
+    search: 'Search Lab',
+    library: 'arXiv & PDFs',
+    database: 'Database Explorer',
+  };
+
+  // Island window shell: unified atmospheric gradient canvas behind
+  // Titlebar, Activity bars, and Statusbar, with floating rounded
+  // islands separated by 8px smooth-resize gaps.
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#EDEEF2] dark:bg-[#111216] text-[#181B20] dark:text-[#ECEFF4] p-3 flex gap-3">
-      <SidebarIsland
+    <div className="lumina-shell h-screen w-screen overflow-hidden flex flex-col text-[#181B20] dark:text-[#ECEFF4]">
+      <Titlebar title={tabTitles[activeTab]} />
+
+      <div className="flex-1 min-h-0 flex px-1 pb-0.5">
+        <Activitybar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          sidebarOpen={showLeftSidebar}
+          onToggleSidebar={toggleLeftSidebar}
+          onOpenSettings={openSettings}
+        />
+
+        {showLeftSidebar && (
+          <>
+            <Sidebar
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              width={leftResize.width}
+              isDragging={leftResize.isDragging}
+              onSelectSession={handleSelectSession}
+              onCreateSession={handleCreateSession}
+              onTogglePinSession={handleTogglePin}
+              onDeleteSession={handleDeleteSession}
+            />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize history sidebar"
+              title="Drag to resize · Double-click to reset"
+              className="island-resizer"
+              {...leftResize.handleProps}
+            />
+          </>
+        )}
+
+        <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
+          {activeTab === 'chat' && (
+            <ChatWorkspace
+              session={activeSession}
+              messages={messages}
+              streamingText={streamingText}
+              streamingCitations={streamingCitations}
+              streamingAccuracy={streamingAccuracy}
+              streamingJudgeVerdict={streamingJudgeVerdict}
+              isStreaming={isStreaming}
+              selectedProvider={selectedProvider}
+              selectedModel={selectedModel}
+              searchAlgorithm={searchAlgorithm}
+              alpha={alpha}
+              useRag={useRag}
+              resultCount={resultCount}
+              judgeMode={judgeMode}
+              onChangeAlgorithm={handleChangeAlgorithm}
+              onChangeAlpha={handleChangeAlpha}
+              onToggleRag={handleToggleRag}
+              onChangeResultCount={handleChangeResultCount}
+              onChangeJudgeMode={handleChangeJudgeMode}
+              onSaveMessageJudge={handleSaveMessageJudgeVerdict}
+              onOpenSettings={openSettings}
+              onSendPrompt={handleSendPrompt}
+              onStopStreaming={handleStopStreaming}
+              onOpenCitationPaper={handleOpenPaperPdf}
+              showAnalytics={showRightSidebar}
+              onShowAnalyticsChange={setShowRightSidebar}
+            />
+          )}
+
+          {activeTab === 'search' && (
+            <div className="lumina-island flex-1 min-w-0 h-full flex overflow-hidden">
+              <HybridSearchLab onOpenPaperPdf={handleOpenPaperPdf} onNotify={notify} />
+            </div>
+          )}
+
+          {activeTab === 'library' && (
+            <div className="lumina-island flex-1 min-w-0 h-full flex overflow-hidden">
+              <ArxivLibrary
+                faculties={faculties}
+                initialPdfArxivId={pendingPdfArxivId}
+                onClearInitialPdf={() => setPendingPdfArxivId(null)}
+                onCorpusChanged={() => void loadBootstrap()}
+                onNotify={notify}
+              />
+            </div>
+          )}
+
+          {activeTab === 'database' && (
+            <div className="lumina-island flex-1 min-w-0 h-full flex overflow-hidden">
+              <DatabaseExplorer
+                onCorpusChanged={() => void loadBootstrap()}
+                onNotify={notify}
+              />
+            </div>
+          )}
+        </main>
+
+        <RightActivitybar
+          active={showRightSidebar && activeTab === 'chat'}
+          disabled={activeTab !== 'chat'}
+          onToggle={toggleRightSidebar}
+        />
+      </div>
+
+      <Statusbar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelectSession={handleSelectSession}
-        onCreateSession={handleCreateSession}
-        onTogglePinSession={handleTogglePin}
-        onDeleteSession={handleDeleteSession}
+        selectedProvider={selectedProvider}
+        selectedModel={selectedModel}
+        searchAlgorithm={searchAlgorithm}
+        isStreaming={isStreaming}
         corpusPapersCount={corpusStats.papers}
         corpusChunksCount={corpusStats.chunks}
+        errors={globalErrors}
+        statusNotice={statusNotice}
+        onOpenErrorModal={toggleErrorMenu}
+        onOpenSettings={openSettings}
+        onOpenLibrary={openLibraryTab}
       />
 
-      <main className="flex-1 min-w-0 h-full flex overflow-hidden">
-        {activeTab === 'chat' && (
-          <ChatWorkspaceIsland
-            session={activeSession}
-            messages={messages}
-            streamingText={streamingText}
-            streamingCitations={streamingCitations}
-            streamingAccuracy={streamingAccuracy}
-            streamingJudgeVerdict={streamingJudgeVerdict}
-            isStreaming={isStreaming}
-            selectedProvider={selectedProvider}
-            selectedModel={selectedModel}
-            searchAlgorithm={searchAlgorithm}
-            alpha={alpha}
-            useRag={useRag}
-            resultCount={resultCount}
-            judgeMode={judgeMode}
-            onChangeAlgorithm={setSearchAlgorithm}
-            onChangeAlpha={setAlpha}
-            onChangeResultCount={setResultCount}
-            onChangeJudgeMode={setJudgeMode}
-            onSaveMessageJudge={handleSaveMessageJudgeVerdict}
-            onOpenSettings={() => setActiveTab('settings')}
-            onSendPrompt={handleSendPrompt}
-            onStopStreaming={handleStopStreaming}
-            onOpenCitationPaper={handleOpenPaperPdf}
-          />
-        )}
+      <GlobalErrorModal
+        open={showErrorModal}
+        errors={globalErrors}
+        onClose={closeErrorModal}
+        onClearAll={clearAllErrors}
+        onDismissOne={dismissOneError}
+      />
 
-        {activeTab === 'search' && (
-          <HybridSearchLabIsland onOpenPaperPdf={handleOpenPaperPdf} onNotify={notify} />
-        )}
-
-        {activeTab === 'library' && (
-          <ArxivLibraryIsland
-            faculties={faculties}
-            initialPdfArxivId={pendingPdfArxivId}
-            onClearInitialPdf={() => setPendingPdfArxivId(null)}
-            onCorpusChanged={() => void loadBootstrap()}
-            onNotify={notify}
-          />
-        )}
-
-        {activeTab === 'settings' && (
-          <SettingsIsland
-            providers={providers}
-            localModels={localModels}
-            localConfig={localConfig}
-            downloads={downloads}
-            selectedProvider={selectedProvider}
-            selectedModel={selectedModel}
-            searchAlgorithm={searchAlgorithm}
-            alpha={alpha}
-            useRag={useRag}
-            resultCount={resultCount}
-            judgeMode={judgeMode}
-            onChangeProvider={(prov, model) => {
-              setSelectedProvider(prov);
-              setSelectedModel(model);
-            }}
-            onChangeModel={setSelectedModel}
-            onChangeAlgorithm={setSearchAlgorithm}
-            onChangeAlpha={setAlpha}
-            onToggleRag={setUseRag}
-            onChangeResultCount={setResultCount}
-            onChangeJudgeMode={setJudgeMode}
-            onRefreshProviders={refreshProviders}
-            onSelectLocalModelForChat={(modelId) => {
-              setSelectedProvider('local');
-              setSelectedModel(modelId);
-            }}
-            onCorpusChanged={() => void loadBootstrap()}
-            onNotify={notify}
-          />
-        )}
-      </main>
-
-      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+      <SettingContainer
+        open={showSettings}
+        onClose={() => setShowSettings(false)}
+        providers={providers}
+        localModels={localModels}
+        localConfig={localConfig}
+        downloads={downloads}
+        selectedProvider={selectedProvider}
+        selectedModel={selectedModel}
+        searchAlgorithm={searchAlgorithm}
+        alpha={alpha}
+        useRag={useRag}
+        resultCount={resultCount}
+        judgeMode={judgeMode}
+        onChangeProvider={handleChangeProvider}
+        onChangeModel={handleChangeModel}
+        onChangeAlgorithm={handleChangeAlgorithm}
+        onChangeAlpha={handleChangeAlpha}
+        onToggleRag={handleToggleRag}
+        onChangeResultCount={handleChangeResultCount}
+        onChangeJudgeMode={handleChangeJudgeMode}
+        onRefreshProviders={refreshProviders}
+        onSelectLocalModelForChat={(modelId) => {
+          setSelectedProvider('local');
+          setSelectedModel(modelId);
+        }}
+        onCorpusChanged={() => void loadBootstrap()}
+        onNotify={notify}
+      />
     </div>
   );
 }
@@ -416,9 +775,9 @@ function LuminaWorkspace() {
 export default function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
+      <UpdaterProvider>
         <LuminaWorkspace />
-      </AuthProvider>
+      </UpdaterProvider>
     </ThemeProvider>
   );
 }

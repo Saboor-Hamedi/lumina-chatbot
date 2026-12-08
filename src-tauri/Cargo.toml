@@ -4,16 +4,29 @@ version = "1.0.0"
 description = "Offline-capable AI research assistant and hybrid-search desktop workspace"
 authors = ["Lumina Research"]
 edition = "2021"
+rust-version = "1.91"
+resolver = "3"
 
 [lib]
 name = "lumina_chatbot_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only app: use rlib only (cdylib/staticlib are mobile-only and exceed
+# the 65,535 PE DLL export ordinal limit on x86_64-pc-windows-gnu / MinGW).
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# schemars 0.8 (pulled in by tauri-plugin/tauri-utils build deps) uses
+# indexmap 1.x without its "std" feature; on newer rustc versions the
+# autocfg std-probe then fails and schemars no longer compiles
+# (IndexMap<K, V> loses its default hasher). Enabling "std" in the host
+# build graph forces the correct cfg via feature unification.
+indexmap1-host = { package = "indexmap", version = "=1.9.2", features = ["std"] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

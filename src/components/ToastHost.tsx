@@ -1,4 +1,3 @@
-import React from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
 export type ToastVariant = 'info' | 'success' | 'warning' | 'error';
@@ -15,14 +14,16 @@ interface ToastHostProps {
   onDismiss: (id: string) => void;
 }
 
+/**
+ * Notifications render in normal layout flow above the status bar —
+ * they never pop up over the chat, float, or cast a shadow. When
+ * there are no toasts this renders nothing (zero height).
+ */
 export function ToastHost({ toasts, onDismiss }: ToastHostProps) {
   if (toasts.length === 0) return null;
 
   return (
-    <div
-      className="fixed bottom-3.5 right-3.5 z-50 flex flex-col gap-2 max-w-md w-full pointer-events-none"
-      aria-live="polite"
-    >
+    <div className="shrink-0 flex flex-col" aria-live="polite">
       {toasts.map((toast) => {
         const icon =
           toast.variant === 'success' ? (
@@ -38,15 +39,15 @@ export function ToastHost({ toasts, onDismiss }: ToastHostProps) {
         return (
           <div
             key={toast.id}
-            className="pointer-events-auto island-panel shadow-md px-3.5 py-2.5 flex items-start gap-2.5"
+            className="px-4 py-2 flex items-start gap-2.5 bg-[#F8F9FB] dark:bg-[#15171C] border-t border-black/[0.07] dark:border-white/[0.08]"
           >
             {icon}
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 flex items-baseline gap-2 flex-wrap">
               <p className="text-xs font-semibold text-[#111318] dark:text-[#ECEFF4] leading-snug">
                 {toast.title}
               </p>
               {toast.description && (
-                <p className="mt-0.5 text-[11px] text-[#525A69] dark:text-[#8B94A7] leading-relaxed break-words">
+                <p className="text-[11px] text-[#525A69] dark:text-[#8B94A7] leading-relaxed break-words">
                   {toast.description}
                 </p>
               )}

@@ -1,0 +1,254 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import type { AIProviderId, JudgeMode, SearchAlgorithm, ThemeMode } from '../types/lumina.ts';
+
+export type CloudProviderKeyId = 'gemini' | 'deepseek' | 'anthropic' | 'openrouter';
+
+export interface AppSettingsPayload {
+  theme: ThemeMode;
+  selectedProvider: AIProviderId;
+  selectedModel: string;
+  searchAlgorithm: SearchAlgorithm;
+  alpha: number;
+  useRag: boolean;
+  resultCount: number;
+  judgeMode: JudgeMode;
+  apiKeys: Record<CloudProviderKeyId, string>;
+}
+
+interface StoredEncryptedBlob {
+  iv: string;
+  tag: string;
+  data: string;
+}
+
+interface StoredSettingsFile {
+  version: 1;
+  theme: ThemeMode;
+  selectedProvider: AIProviderId;
+  selectedModel: string;
+  searchAlgorithm: SearchAlgorithm;
+  alpha: number;
+  useRag: boolean;
+  resultCount: number;
+  judgeMode: JudgeMode;
+  encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
+}
+
+const ENV_KEY_MAP: Record<CloudProviderKeyId, string> = {
+  gemini: 'GEMINI_API_KEY',
+  deepseek: 'DEEPSEEK_API_KEY',
+  anthropic: 'ANTHROPIC_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+};
+
+function resolveAppDataDir(): string {
+  if (process.env.LUMINA_DATA_DIR) return process.env.LUMINA_DATA_DIR;
+  const home = os.homedir();
+  if (process.platform === 'win32') {
+    const base = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    return path.join(base, 'ai.lumina.chatbot');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'ai.lumina.chatbot');
+  }
+  const xdg = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  return path.join(xdg, 'ai.lumina.chatbot');
+}
+
+const DATA_DIR = resolveAppDataDir();
+const SETTINGS_PATH = path.join(DATA_DIR, 'settings.json');
+const KEY_PATH = path.join(DATA_DIR, '.keystore.bin');
+
+function ensureDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+/**
+ * Loads or generates a 32-byte local master key stored in app-data
+ * (restricted to user-only permissions on POSIX) for AES-256-GCM encryption
+ * of API keys at rest.
+ */
+function getMasterKey(): Buffer {
+  ensureDir();
+  if (fs.existsSync(KEY_PATH)) {
+    const existing = fs.readFileSync(KEY_PATH);
+    if (existing.length === 32) return existing;
+  }
+  const key = crypto.randomBytes(32);
+  fs.writeFileSync(KEY_PATH, key, { mode: 0o600 });
+  return key;
+}
+
+function encryptSecret(plaintext: string): StoredEncryptedBlob {
+  const key = getMasterKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    data: encrypted.toString('base64'),
+  };
+}
+
+function decryptSecret(blob?: StoredEncryptedBlob): string {
+  if (!blob?.iv || !blob?.tag || !blob?.data) return '';
+  try {
+    const key = getMasterKey();
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      key,
+      Buffer.from(blob.iv, 'base64')
+    );
+    decipher.setAuthTag(Buffer.from(blob.tag, 'base64'));
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(blob.data, 'base64')),
+      decipher.final(),
+    ]);
+    return plain.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+const DEFAULT_STORED: StoredSettingsFile = {
+  version: 1,
+  theme: 'system',
+  selectedProvider: 'deepseek',
+  selectedModel: 'deepseek-flash',
+  searchAlgorithm: 'hybrid',
+  alpha: 0.5,
+  useRag: false,
+  resultCount: 5,
+  judgeMode: 'ai',
+  encryptedKeys: {},
+};
+
+function readRawFile(): StoredSettingsFile {
+  ensureDir();
+  if (!fs.existsSync(SETTINGS_PATH)) {
+    return { ...DEFAULT_STORED, encryptedKeys: {} };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8')) as Partial<StoredSettingsFile>;
+    return {
+      ...DEFAULT_STORED,
+      ...parsed,
+      encryptedKeys: { ...(parsed.encryptedKeys ?? {}) },
+    };
+  } catch {
+    return { ...DEFAULT_STORED, encryptedKeys: {} };
+  }
+}
+
+function writeRawFile(file: StoredSettingsFile) {
+  ensureDir();
+  fs.writeFileSync(SETTINGS_PATH, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
+}
+
+export function getAppSettings(): AppSettingsPayload {
+  const raw = readRawFile();
+  const apiKeys: Record<CloudProviderKeyId, string> = {
+    gemini: decryptSecret(raw.encryptedKeys.gemini) || (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' ? process.env.GEMINI_API_KEY : ''),
+    deepseek: decryptSecret(raw.encryptedKeys.deepseek) || process.env.DEEPSEEK_API_KEY || '',
+    anthropic: decryptSecret(raw.encryptedKeys.anthropic) || process.env.ANTHROPIC_API_KEY || '',
+    openrouter: decryptSecret(raw.encryptedKeys.openrouter) || process.env.OPENROUTER_API_KEY || '',
+  };
+  return {
+    theme: raw.theme,
+    selectedProvider: raw.selectedProvider,
+    selectedModel: raw.selectedModel,
+    searchAlgorithm: raw.searchAlgorithm,
+    alpha: raw.alpha,
+    useRag: raw.useRag,
+    resultCount: raw.resultCount,
+    judgeMode: raw.judgeMode,
+    apiKeys,
+  };
+}
+
+export function hydrateEnvFromAppSettings(): void {
+  const settings = getAppSettings();
+  for (const [provider, envName] of Object.entries(ENV_KEY_MAP) as [CloudProviderKeyId, string][]) {
+    const val = settings.apiKeys[provider];
+    if (val) process.env[envName] = val;
+  }
+}
+
+export function saveProviderApiKey(provider: CloudProviderKeyId, apiKey: string): AppSettingsPayload {
+  const raw = readRawFile();
+  const trimmed = apiKey.trim();
+  const envName = ENV_KEY_MAP[provider];
+  if (trimmed) {
+    raw.encryptedKeys[provider] = encryptSecret(trimmed);
+    process.env[envName] = trimmed;
+  } else {
+    delete raw.encryptedKeys[provider];
+    delete process.env[envName];
+  }
+  writeRawFile(raw);
+  return getAppSettings();
+}
+
+export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettingsPayload {
+  const raw = readRawFile();
+  if (patch.theme === 'system' || patch.theme === 'light' || patch.theme === 'dark') {
+    raw.theme = patch.theme;
+  }
+  if (
+    patch.selectedProvider === 'gemini' ||
+    patch.selectedProvider === 'openrouter' ||
+    patch.selectedProvider === 'deepseek' ||
+    patch.selectedProvider === 'anthropic' ||
+    patch.selectedProvider === 'local'
+  ) {
+    raw.selectedProvider = patch.selectedProvider;
+  }
+  if (typeof patch.selectedModel === 'string' && patch.selectedModel.trim()) {
+    raw.selectedModel = patch.selectedModel.trim().slice(0, 140);
+  }
+  if (
+    patch.searchAlgorithm === 'hybrid' ||
+    patch.searchAlgorithm === 'rrf' ||
+    patch.searchAlgorithm === 'semantic' ||
+    patch.searchAlgorithm === 'bm25' ||
+    patch.searchAlgorithm === 'keyword'
+  ) {
+    raw.searchAlgorithm = patch.searchAlgorithm;
+  }
+  if (typeof patch.alpha === 'number' && Number.isFinite(patch.alpha)) {
+    raw.alpha = Math.min(1, Math.max(0, patch.alpha));
+  }
+  if (typeof patch.useRag === 'boolean') {
+    raw.useRag = patch.useRag;
+  }
+  if (typeof patch.resultCount === 'number' && Number.isFinite(patch.resultCount)) {
+    raw.resultCount = Math.min(10, Math.max(1, Math.round(patch.resultCount)));
+  }
+  if (patch.judgeMode === 'ai' || patch.judgeMode === 'human') {
+    raw.judgeMode = patch.judgeMode;
+  }
+  if (patch.apiKeys) {
+    for (const provider of Object.keys(ENV_KEY_MAP) as CloudProviderKeyId[]) {
+      if (typeof patch.apiKeys[provider] === 'string') {
+        const val = patch.apiKeys[provider].trim();
+        const envName = ENV_KEY_MAP[provider];
+        if (val) {
+          raw.encryptedKeys[provider] = encryptSecret(val);
+          process.env[envName] = val;
+        } else {
+          delete raw.encryptedKeys[provider];
+          delete process.env[envName];
+        }
+      }
+    }
+  }
+  writeRawFile(raw);
+  return getAppSettings();
+}

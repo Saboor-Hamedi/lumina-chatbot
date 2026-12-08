@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Type } from '@google/genai';
 import { getServerGeminiClient } from './embeddings.ts';
+import { getAppSettings } from './appSettingsStore.ts';
 import { executeHybridSearch } from './hybridSearch.ts';
 import type {
   AIProviderId,
@@ -50,7 +51,9 @@ export type StreamEvent =
   | { type: 'done'; latencyMs: number; provider: AIProviderId; model: string }
   | { type: 'error'; message: string };
 
-const MODELS_CACHE_DIR = path.resolve(process.cwd(), '.lumina-cache', 'models');
+// In the packaged desktop app LUMINA_DATA_DIR points at the writable app-data folder.
+const DATA_DIR = process.env.LUMINA_DATA_DIR || process.cwd();
+const MODELS_CACHE_DIR = path.resolve(DATA_DIR, '.lumina-cache', 'models');
 
 function ensureModelsDir() {
   if (!fs.existsSync(MODELS_CACHE_DIR)) {
@@ -167,6 +170,14 @@ export class AISourceOfTruth {
     CURATED_LOCAL_MODELS.map((m) => [m.id, { ...m }])
   );
   private downloadJobs = new Map<string, LocalDownloadJob>();
+  private openRouterModels: { id: string; label: string; contextWindow: string }[] = [
+    { id: 'openrouter/free', label: 'OpenRouter Free Router (Auto)', contextWindow: 'FREE · Auto' },
+    { id: 'deepseek/deepseek-r1-0528:free', label: 'DeepSeek R1 (Free)', contextWindow: 'FREE · 128K' },
+    { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B Instruct (Free)', contextWindow: 'FREE · 128K' },
+    { id: 'google/gemma-3-27b-it:free', label: 'Gemma 3 27B (Free)', contextWindow: 'FREE · 128K' },
+    { id: 'qwen/qwen3-235b-a22b:free', label: 'Qwen 3 235B (Free)', contextWindow: 'FREE · 128K' },
+    { id: 'mistralai/mistral-small-3.1-24b-instruct:free', label: 'Mistral Small 3.1 24B (Free)', contextWindow: 'FREE · 128K' },
+  ];
   private localConfig: LocalEngineConfig = {
     activeEngine: 'llama.cpp',
     activeModelId: 'lumina-offline-rag',
@@ -222,9 +233,73 @@ export class AISourceOfTruth {
     );
   }
 
+  public async fetchOpenRouterFreeModels(): Promise<{ id: string; label: string; contextWindow: string }[]> {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'User-Agent': 'LuminaChatbotResearchAssistant/1.0',
+    };
+    if (process.env.OPENROUTER_API_KEY) {
+      headers.Authorization = `Bearer ${process.env.OPENROUTER_API_KEY}`;
+    }
+
+    const res = await fetch('https://openrouter.ai/api/v1/models', {
+      headers,
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      throw new Error(`OpenRouter models API responded with HTTP ${res.status}`);
+    }
+
+    const payload = (await res.json()) as {
+      data?: Array<{
+        id: string;
+        name?: string;
+        context_length?: number;
+        pricing?: { prompt?: string; completion?: string };
+      }>;
+    };
+
+    const raw = payload.data ?? [];
+    const freeOnly = raw.filter((m) => {
+      if (!m?.id) return false;
+      if (m.id === 'openrouter/free' || m.id.endsWith(':free')) return true;
+      const p = Number(m.pricing?.prompt ?? '1');
+      const c = Number(m.pricing?.completion ?? '1');
+      return Number.isFinite(p) && Number.isFinite(c) && p === 0 && c === 0;
+    });
+
+    const formatCtx = (ctx?: number) => {
+      if (!ctx || !Number.isFinite(ctx)) return 'FREE';
+      if (ctx >= 1_000_000) return `FREE · ${(ctx / 1_000_000).toFixed(0)}M`;
+      return `FREE · ${Math.round(ctx / 1000)}K`;
+    };
+
+    const mapped = freeOnly.map((m) => ({
+      id: m.id,
+      label: m.name ? m.name.replace(/\s*\(free\)\s*$/i, ' (Free)') : `${m.id} (Free)`,
+      contextWindow: formatCtx(m.context_length),
+    }));
+
+    const hasAuto = mapped.some((m) => m.id === 'openrouter/free');
+    const result = hasAuto
+      ? [
+          ...mapped.filter((m) => m.id === 'openrouter/free'),
+          ...mapped.filter((m) => m.id !== 'openrouter/free'),
+        ]
+      : [
+          { id: 'openrouter/free', label: 'OpenRouter Free Router (Auto)', contextWindow: 'FREE · Auto' },
+          ...mapped,
+        ];
+
+    if (result.length > 0) {
+      this.openRouterModels = result.slice(0, 60);
+    }
+    return this.openRouterModels;
+  }
+
   public getProviderCatalog(): ProviderStatusInfo[] {
-    const appUrl = process.env.APP_URL || 'http://localhost:3000';
-    const openRouterCallback = encodeURIComponent(appUrl);
+    const appUrl = process.env.APP_URL || 'http://127.0.0.1:3000';
+    const openRouterCallback = encodeURIComponent(`${appUrl.replace(/\/$/, '')}/api/providers/openrouter/callback`);
 
     return [
       {
@@ -241,25 +316,23 @@ export class AISourceOfTruth {
       {
         id: 'openrouter',
         name: 'OpenRouter',
-        description: 'Unified multi-model routing with one-click OAuth PKCE authorization.',
+        description: 'One-click OAuth PKCE connect with live Free Models (:free) & multi-model routing.',
         configured: Boolean(process.env.OPENROUTER_API_KEY),
         isOfflineCapable: false,
         oauthConnectUrl: `https://openrouter.ai/auth?callback_url=${openRouterCallback}`,
-        models: [
-          { id: 'anthropic/claude-3.7-sonnet', label: 'Claude 3.7 Sonnet (OpenRouter)', contextWindow: '200K tokens' },
-          { id: 'deepseek/deepseek-r1', label: 'DeepSeek R1 (OpenRouter)', contextWindow: '128K tokens' },
-          { id: 'meta-llama/llama-3.3-70b-instruct', label: 'Llama 3.3 70B Instruct', contextWindow: '128K tokens' },
-        ],
+        models: this.openRouterModels,
       },
       {
         id: 'deepseek',
         name: 'DeepSeek',
-        description: 'DeepSeek V3 & R1 reasoning models via server-side API route.',
+        description: 'Cheapest cloud option: DeepSeek V4.1 Flash ($0.15/1M in, $0.003 cache hit) & V4 Pro.',
         configured: Boolean(process.env.DEEPSEEK_API_KEY),
         isOfflineCapable: false,
         models: [
-          { id: 'deepseek-chat', label: 'DeepSeek V3 Chat', contextWindow: '64K tokens' },
-          { id: 'deepseek-reasoner', label: 'DeepSeek R1 Reasoner', contextWindow: '64K tokens' },
+          { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash (Cheapest)', contextWindow: '$0.15/1M' },
+          { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', contextWindow: '$0.66/1M' },
+          { id: 'deepseek-chat', label: 'DeepSeek V3 Chat', contextWindow: '64K' },
+          { id: 'deepseek-reasoner', label: 'DeepSeek R1 Reasoner', contextWindow: '64K' },
         ],
       },
       {
@@ -729,7 +802,8 @@ export class AISourceOfTruth {
     let accuracySummary: AlgorithmAccuracySummary | null = null;
     let judgeVerdict: JudgeVerdict | null = null;
 
-    if (req.useRag && lastUserMessage.trim()) {
+    // Always search the local PostgreSQL database with the selected algorithm.
+    if (lastUserMessage.trim()) {
       try {
         const retrieved = await this.retrieveCitationsForQuery({
           query: lastUserMessage,
@@ -748,38 +822,83 @@ export class AISourceOfTruth {
           accuracySummary,
         });
       } catch (err) {
-        console.warn('RAG retrieval skipped due to error:', err);
+        console.warn('Database retrieval skipped due to error:', err);
       }
     }
+
+    // RAG OFF: pure local PostgreSQL database fetch — ZERO AI / ZERO LLM calls.
+    if (!req.useRag) {
+      const algLabel =
+        req.searchAlgorithm === 'semantic'
+          ? 'Semantic'
+          : req.searchAlgorithm === 'rrf'
+            ? 'RRF'
+            : req.searchAlgorithm === 'bm25'
+              ? 'BM25'
+              : 'Hybrid';
+
+      const dbOnlyText =
+        citations.length === 0
+          ? `No matching records in your local PostgreSQL database for **"${lastUserMessage}"** (${algLabel}).`
+          : `Found **${citations.length}** matching record${citations.length === 1 ? '' : 's'} in your local PostgreSQL database (${algLabel}).`;
+
+      emit({ type: 'delta', text: dbOnlyText });
+      const latencyMs = Math.round(performance.now() - startedAt);
+      const tokenCount = 0;
+      emit({ type: 'usage', promptTokens: 0, completionTokens: 0, totalTokens: 0 });
+      emit({ type: 'done', latencyMs, provider: req.provider, model: 'postgresql' });
+      return {
+        fullText: dbOnlyText,
+        citations,
+        accuracySummary,
+        judgeVerdict: null,
+        tokenCount,
+        latencyMs,
+      };
+    }
+
+    // RAG ON: send retrieved DB passages + compact history to the selected AI provider.
+    const compactMessages = req.messages.slice(-8).map((m, idx, arr) => ({
+      role: m.role,
+      content: idx === arr.length - 1 ? m.content : m.content.slice(0, 1200),
+    }));
 
     const systemInstruction = this.buildSystemInstruction(citations, req.searchAlgorithm, judgeMode);
     const promptTokens =
       this.estimateTokens(systemInstruction) +
-      req.messages.reduce((sum, m) => sum + this.estimateTokens(m.content), 0);
+      compactMessages.reduce((sum, m) => sum + this.estimateTokens(m.content), 0);
 
     let fullText = '';
 
-    // Run AI Judge concurrently with LLM streaming if judgeMode === 'ai' and citations exist
+    // Run AI Judge ONLY when RAG is ON, judgeMode === 'ai', and citations exist
     const aiJudgePromise =
       judgeMode === 'ai' && citations.length > 0
         ? this.evaluateWithAiJudge({ query: lastUserMessage, citations, accuracySummary })
         : Promise.resolve(null);
 
+    const savedKeys = getAppSettings().apiKeys;
+    const openRouterKey = process.env.OPENROUTER_API_KEY || savedKeys.openrouter || '';
+    const deepSeekKey = process.env.DEEPSEEK_API_KEY || savedKeys.deepseek || '';
+    const anthropicKey = process.env.ANTHROPIC_API_KEY || savedKeys.anthropic || '';
+
     try {
       if (req.provider === 'gemini') {
-        fullText = await this.streamGemini(req.model, systemInstruction, req.messages, (chunk) => {
+        if (!process.env.GEMINI_API_KEY && savedKeys.gemini) {
+          process.env.GEMINI_API_KEY = savedKeys.gemini;
+        }
+        fullText = await this.streamGemini(req.model, systemInstruction, compactMessages, (chunk) => {
           emit({ type: 'delta', text: chunk });
         });
       } else if (req.provider === 'openrouter') {
         fullText = await this.streamOpenAICompatible({
           url: 'https://openrouter.ai/api/v1/chat/completions',
-          apiKey: process.env.OPENROUTER_API_KEY,
+          apiKey: openRouterKey,
           providerLabel: 'OpenRouter',
           model: req.model,
           systemInstruction,
-          messages: req.messages,
+          messages: compactMessages,
           extraHeaders: {
-            'HTTP-Referer': process.env.APP_URL || 'http://localhost:3000',
+            'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
             'X-Title': 'lumina-chatbot',
           },
           onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
@@ -787,18 +906,21 @@ export class AISourceOfTruth {
       } else if (req.provider === 'deepseek') {
         fullText = await this.streamOpenAICompatible({
           url: 'https://api.deepseek.com/chat/completions',
-          apiKey: process.env.DEEPSEEK_API_KEY,
+          apiKey: deepSeekKey,
           providerLabel: 'DeepSeek',
           model: req.model,
           systemInstruction,
-          messages: req.messages,
+          messages: compactMessages,
           onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
         });
       } else if (req.provider === 'anthropic') {
+        if (!process.env.ANTHROPIC_API_KEY && anthropicKey) {
+          process.env.ANTHROPIC_API_KEY = anthropicKey;
+        }
         fullText = await this.streamAnthropic(
           req.model,
           systemInstruction,
-          req.messages,
+          compactMessages,
           (chunk) => emit({ type: 'delta', text: chunk })
         );
       } else {
@@ -843,7 +965,7 @@ export class AISourceOfTruth {
     const ai = getServerGeminiClient();
     if (!ai) {
       throw new Error(
-        'Google Gemini API key is not configured on the server. Switch to Local Engine in Settings for 100% offline RAG.'
+        'Google Gemini needs an API key. Add your key or switch provider in Settings → AI & Retrieval.'
       );
     }
 
@@ -886,7 +1008,7 @@ export class AISourceOfTruth {
   }): Promise<string> {
     if (!opts.apiKey) {
       throw new Error(
-        `${opts.providerLabel} is not configured in server environment secrets. Switch provider in Settings.`
+        `${opts.providerLabel} needs an API key. Add your key or switch provider in Settings → AI & Retrieval.`
       );
     }
 
@@ -900,6 +1022,7 @@ export class AISourceOfTruth {
       body: JSON.stringify({
         model: opts.model,
         stream: true,
+        max_tokens: 1024,
         messages: [
           { role: 'system', content: opts.systemInstruction },
           ...opts.messages,
@@ -956,7 +1079,7 @@ export class AISourceOfTruth {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) {
       throw new Error(
-        'Anthropic Claude is not configured in server environment secrets. Switch provider in Settings.'
+        'Anthropic Claude needs an API key. Add your key or switch provider in Settings → AI & Retrieval.'
       );
     }
 

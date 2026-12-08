@@ -1,5 +1,8 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import * as schema from './schema.ts';
 
 declare global {
@@ -9,20 +12,68 @@ declare global {
   var _postgresHostLabel: string | undefined;
 }
 
+/**
+ * Look up a password in the standard libpq password file
+ * (%APPDATA%\postgresql\pgpass.conf on Windows, ~/.pgpass elsewhere,
+ * or $PGPASSFILE). Returns undefined when no matching entry exists.
+ * This lets a password-protected local PostgreSQL work without an
+ * SQL_PASSWORD in .env, exactly like psql does.
+ */
+function lookupPgpassPassword(host: string, port: number, database: string, user: string): string | undefined {
+  const pgpassPath =
+    process.env.PGPASSFILE ||
+    (process.platform === 'win32'
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'postgresql', 'pgpass.conf')
+      : path.join(os.homedir(), '.pgpass'));
+  try {
+    if (!fs.existsSync(pgpassPath)) return undefined;
+    for (const rawLine of fs.readFileSync(pgpassPath, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      // Honor backslash escapes for ':' and '\' inside fields.
+      const fields = line
+        .replace(/\\\\/g, '\u0000')
+        .replace(/\\:/g, '\u0001')
+        .split(':')
+        .map((f) => f.replace(/\u0000/g, '\\').replace(/\u0001/g, ':'));
+      if (fields.length !== 5) continue;
+      const [h, p, db, u, password] = fields;
+      const matches = (want: string, got: string) => want === '*' || want === got;
+      if (
+        matches(h, host) &&
+        matches(p, String(port)) &&
+        matches(db, database) &&
+        matches(u, user)
+      ) {
+        return password;
+      }
+    }
+  } catch {
+    // Ignore unreadable pgpass files; env vars remain the primary source.
+  }
+  return undefined;
+}
+
 function buildDefaultPool(): Pool {
+  const host = process.env.SQL_HOST || '127.0.0.1';
+  const port = process.env.SQL_PORT ? Number(process.env.SQL_PORT) : 5432;
+  const user = process.env.SQL_USER || 'postgres';
+  const database = process.env.SQL_DB_NAME || 'lumina_research';
   const newPool = new Pool({
-    host: process.env.SQL_HOST || '127.0.0.1',
-    port: process.env.SQL_PORT ? Number(process.env.SQL_PORT) : 5432,
-    user: process.env.SQL_USER || 'postgres',
-    password: process.env.SQL_PASSWORD,
-    database: process.env.SQL_DB_NAME || 'lumina_research',
+    host,
+    port,
+    user,
+    password:
+      process.env.SQL_PASSWORD ||
+      lookupPgpassPassword(host, port, database, user) ||
+      undefined,
+    database,
     max: 10,
     connectionTimeoutMillis: 15000,
   });
 
-  newPool.on('error', (err) => {
-    console.error('Unexpected error on idle SQL pool client:', err);
-  });
+  // Silent: idle-client failures are normal before first-run migration.
+  newPool.on('error', () => {});
   return newPool;
 }
 
@@ -80,9 +131,7 @@ export async function switchActiveLocalPool(config: {
     max: 10,
     connectionTimeoutMillis: 5000,
   });
-  nextPool.on('error', (err) => {
-    console.error('Unexpected error on local PostgreSQL pool client:', err);
-  });
+  nextPool.on('error', () => {});
 
   // Verify connectivity before swapping
   const client = await nextPool.connect();

@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 
 export interface LuminaSelectOption<T extends string = string> {
@@ -18,15 +19,17 @@ interface LuminaSelectProps<T extends string = string> {
   placeholder?: string;
   searchable?: boolean;
   align?: 'left' | 'right';
+  direction?: 'down' | 'up';
   size?: 'sm' | 'md';
   className?: string;
   menuClassName?: string;
 }
 
 /**
- * Bespoke, architectural 5px-radius option selector for lumina-chatbot.
- * Replaces all native browser <select> controls with a calm, keyboard-accessible
- * IntelliJ Island dropdown surface featuring structured labels, descriptions, and tabular metadata.
+ * Compact, portal-rendered option selector for lumina-chatbot.
+ * Renders its menu into document.body with fixed viewport positioning so it
+ * NEVER clips or hides inside modals or overflow-hidden islands, and auto-flips
+ * upward whenever there isn't enough space below.
  */
 export function LuminaSelect<T extends string = string>({
   value,
@@ -37,14 +40,17 @@ export function LuminaSelect<T extends string = string>({
   placeholder = 'Select…',
   searchable = false,
   align = 'left',
-  size = 'md',
+  direction = 'down',
   className = '',
   menuClassName = '',
 }: LuminaSelectProps<T>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightIndex, setHighlightIndex] = useState(0);
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
 
@@ -64,10 +70,65 @@ export function LuminaSelect<T extends string = string>({
     );
   }, [options, query]);
 
+  const updateMenuPosition = () => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const estimatedHeight = Math.min(300, filtered.length * 36 + (searchable ? 46 : 12));
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = direction === 'up' || (spaceBelow < estimatedHeight && spaceAbove > spaceBelow);
+
+    const width = Math.max(rect.width, 180);
+    const left =
+      align === 'right'
+        ? Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+        : Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+
+    if (openUp) {
+      setMenuStyle({
+        position: 'fixed',
+        left,
+        bottom: window.innerHeight - rect.top + 6,
+        minWidth: rect.width,
+        maxWidth: Math.min(340, window.innerWidth - 16),
+        zIndex: 9999,
+      });
+    } else {
+      setMenuStyle({
+        position: 'fixed',
+        left,
+        top: rect.bottom + 6,
+        minWidth: rect.width,
+        maxWidth: Math.min(340, window.innerWidth - 16),
+        zIndex: 9999,
+      });
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updateMenuPosition();
+    const onScrollOrResize = () => updateMenuPosition();
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    return () => {
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, filtered.length, direction, align]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (evt: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(evt.target as Node)) {
+      const target = evt.target as Node;
+      if (
+        rootRef.current &&
+        !rootRef.current.contains(target) &&
+        menuRef.current &&
+        !menuRef.current.contains(target)
+      ) {
         setOpen(false);
       }
     };
@@ -119,27 +180,24 @@ export function LuminaSelect<T extends string = string>({
     }
   };
 
-  const sizeClasses =
-    size === 'sm'
-      ? 'h-8 px-2.5 text-xs gap-2'
-      : 'h-9 px-3 text-xs gap-2.5';
-
   return (
     <div ref={rootRef} className={`relative inline-block ${className}`} onKeyDown={handleKeyDown}>
       <button
+        ref={triggerRef}
         type="button"
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
+        title={selected ? selected.label : placeholder}
         onClick={() => setOpen((v) => !v)}
-        className={`w-full ${sizeClasses} rounded-[5px] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] border transition-colors flex items-center justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 ${
+        className={`w-full h-8 px-2.5 text-xs gap-2 rounded-lg bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] border transition-colors flex items-center justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 ${
           open
             ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-[#23272F]'
             : 'border-black/[0.08] dark:border-white/[0.09]'
         }`}
       >
-        <span className="min-w-0 flex items-center gap-2 truncate">
+        <span className="min-w-0 flex items-center gap-1.5 truncate">
           {prefix && (
             <span className="text-[11px] font-mono text-[#6B7280] dark:text-[#8E95A5] shrink-0">
               {prefix}
@@ -150,7 +208,7 @@ export function LuminaSelect<T extends string = string>({
           </span>
         </span>
 
-        <span className="flex items-center gap-2 shrink-0">
+        <span className="flex items-center gap-1.5 shrink-0">
           {selected?.meta && (
             <span className="hidden sm:inline text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
               {selected.meta}
@@ -164,86 +222,85 @@ export function LuminaSelect<T extends string = string>({
         </span>
       </button>
 
-      {open && (
-        <div
-          id={listboxId}
-          role="listbox"
-          className={`absolute z-50 mt-1.5 min-w-[210px] w-full rounded-[5px] bg-white dark:bg-[#1E2026] border border-black/[0.1] dark:border-white/[0.1] shadow-[0_8px_28px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_32px_rgba(0,0,0,0.48)] overflow-hidden ${
-            align === 'right' ? 'right-0' : 'left-0'
-          } ${menuClassName}`}
-        >
-          {searchable && (
-            <div className="p-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  ref={searchRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter options…"
-                  className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-[5px] bg-[#F4F5F8] dark:bg-[#16181D] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none"
-                />
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            id={listboxId}
+            role="listbox"
+            style={menuStyle}
+            className={`lumina-select-menu rounded-xl bg-white dark:bg-[#1A1C23] border border-black/[0.1] dark:border-white/[0.12] shadow-xl overflow-hidden ${menuClassName}`}
+          >
+            {searchable && (
+              <div className="p-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Filter options…"
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-[#F4F5F8] dark:bg-[#12141A] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none"
+                  />
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <div className="max-h-64 overflow-y-auto island-scroll p-1 space-y-0.5">
-            {filtered.length === 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-[#6B7280] dark:text-[#8E95A5]">
-                No matching options
-              </div>
-            ) : (
-              filtered.map((opt, idx) => {
-                const isSelected = opt.value === value;
-                const isHighlighted = idx === highlightIndex;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    disabled={opt.disabled}
-                    onMouseEnter={() => setHighlightIndex(idx)}
-                    onClick={() => {
-                      if (opt.disabled) return;
-                      onChange(opt.value);
-                      setOpen(false);
-                    }}
-                    className={`w-full px-2.5 py-2 rounded-[5px] text-left flex items-start justify-between gap-2.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                      isSelected
-                        ? 'bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.16] text-[#1D4ED8] dark:text-[#93C5FD]'
-                        : isHighlighted
-                          ? 'bg-[#F3F4F7] dark:bg-[#262932] text-[#181B20] dark:text-[#ECEFF4]'
-                          : 'text-[#181B20] dark:text-[#D5DAE3]'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium truncate">{opt.label}</span>
+            <div className="max-h-72 overflow-y-auto p-1 space-y-0.5">
+              {filtered.length === 0 ? (
+                <div className="px-3 py-3 text-center text-xs text-[#6B7280] dark:text-[#8E95A5]">
+                  No matching options
+                </div>
+              ) : (
+                filtered.map((opt, idx) => {
+                  const isSelected = opt.value === value;
+                  const isHighlighted = idx === highlightIndex;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      disabled={opt.disabled}
+                      onMouseEnter={() => setHighlightIndex(idx)}
+                      onClick={() => {
+                        if (opt.disabled) return;
+                        onChange(opt.value);
+                        setOpen(false);
+                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-lg text-left transition-colors flex items-center justify-between gap-2.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                        isSelected
+                          ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] text-[#1D4ED8] dark:text-[#93C5FD]'
+                          : isHighlighted
+                            ? 'bg-black/[0.04] dark:bg-white/[0.05] text-[#181B20] dark:text-[#ECEFF4]'
+                            : 'text-[#374151] dark:text-[#D1D5DB]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs font-medium leading-tight truncate block">
+                          {opt.label}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {opt.meta && (
-                          <span className="text-[10px] font-mono tabular-nums opacity-70 shrink-0">
+                          <span className="text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
                             {opt.meta}
                           </span>
                         )}
+                        {isSelected && (
+                          <Check className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                        )}
                       </div>
-                      {opt.description && (
-                        <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] mt-0.5 leading-snug line-clamp-2">
-                          {opt.description}
-                        </p>
-                      )}
-                    </div>
-
-                    <span className="w-4 h-4 flex items-center justify-center shrink-0 mt-0.5">
-                      {isSelected && <Check className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />}
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

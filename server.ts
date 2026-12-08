@@ -1,15 +1,24 @@
 import dotenv from 'dotenv';
-dotenv.config();
 
+import { spawn } from 'child_process';
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
-import { db } from './src/db/index.ts';
+import { db, pool } from './src/db/index.ts';
 import { chatMessages, chatSessions, papers, searchLogs } from './src/db/schema.ts';
-import { optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { dbAdmin, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { aiSourceOfTruth } from './src/services/aiSourceOfTruth.ts';
+import {
+  getAppSettings,
+  hydrateEnvFromAppSettings,
+  saveProviderApiKey,
+  updateAppSettings,
+  type CloudProviderKeyId,
+} from './src/services/appSettingsStore.ts';
+import { computeFastLocalEmbedding384, formatPgVector } from './src/services/embeddings.ts';
+import { cleanText } from './src/services/textPipeline.ts';
 import {
   ARXIV_FACULTIES,
   fetchAndCacheArxivPdf,
@@ -35,7 +44,25 @@ import type {
   SearchAlgorithm,
 } from './src/types/lumina.ts';
 
+// Desktop app: this server is API-only (localhost backend for the Tauri
+// app, bundled as a sidecar). It never serves the frontend.
+// Env: `.env` next to the working directory, plus `<data dir>/.env` in the
+// packaged app (LUMINA_DATA_DIR = Tauri app-data folder).
+dotenv.config({ quiet: true });
+if (process.env.LUMINA_DATA_DIR) {
+  dotenv.config({ path: path.join(process.env.LUMINA_DATA_DIR, '.env'), override: false, quiet: true });
+}
+
 const PORT = Number(process.env.PORT) || 3000;
+
+/**
+ * Route errors stay off the console by default: a fresh install has no
+ * database yet, and that normal first-run state must not spam the log.
+ * Set LUMINA_DEBUG=1 to see full request error stacks while developing.
+ */
+const logError = (...args: unknown[]) => {
+  if (process.env.LUMINA_DEBUG === '1') console.error(...args);
+};
 const VALID_ALGORITHMS = new Set<SearchAlgorithm>(['hybrid', 'semantic', 'bm25', 'keyword', 'rrf']);
 const VALID_PROVIDERS = new Set<AIProviderId>(['gemini', 'openrouter', 'deepseek', 'anthropic', 'local']);
 
@@ -63,8 +90,33 @@ function parsePersistedMessageMeta(raw: string | null): PersistedMessageMeta {
 }
 
 async function startServer() {
+  // Hydrate encrypted API keys from app-data settings.json into process.env on startup
+  hydrateEnvFromAppSettings();
   const app = express();
   app.use(express.json({ limit: '10mb' }));
+
+  // Localhost-only API: allow the Tauri webview origins and Vite dev origin.
+  const ALLOWED_ORIGINS = new Set([
+    'tauri://localhost',
+    'http://tauri.localhost',
+    'https://tauri.localhost',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+  ]);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   // ------------------------------------------------------------------
   // Bootstrap & Workspace Context
@@ -72,8 +124,6 @@ async function startServer() {
   app.get('/api/bootstrap', optionalAuth, async (req: AuthRequest, res) => {
     try {
       const userId = req.dbUser!.id;
-      // Auto-seed foundational hybrid-search papers if the corpus is completely empty
-      await seedStarterCorpusIfEmpty(userId);
 
       const [sessions, paperCountRes, docCountRes] = await Promise.all([
         db
@@ -111,7 +161,7 @@ async function startServer() {
         },
       });
     } catch (error) {
-      console.error('Bootstrap failed:', error);
+      logError('Bootstrap failed:', error);
       res.status(500).json({ error: 'Unable to load workspace state.' });
     }
   });
@@ -144,7 +194,7 @@ async function startServer() {
         })),
       });
     } catch (error) {
-      console.error('Fetch sessions failed:', error);
+      logError('Fetch sessions failed:', error);
       res.status(500).json({ error: 'Unable to load chat sessions.' });
     }
   });
@@ -181,7 +231,7 @@ async function startServer() {
         },
       });
     } catch (error) {
-      console.error('Create session failed:', error);
+      logError('Create session failed:', error);
       res.status(500).json({ error: 'Unable to create chat session.' });
     }
   });
@@ -233,7 +283,7 @@ async function startServer() {
         },
       });
     } catch (error) {
-      console.error('Update session failed:', error);
+      logError('Update session failed:', error);
       res.status(500).json({ error: 'Unable to update session.' });
     }
   });
@@ -251,7 +301,7 @@ async function startServer() {
 
       res.json({ deleted: true });
     } catch (error) {
-      console.error('Delete session failed:', error);
+      logError('Delete session failed:', error);
       res.status(500).json({ error: 'Unable to delete session.' });
     }
   });
@@ -300,7 +350,7 @@ async function startServer() {
         }),
       });
     } catch (error) {
-      console.error('Fetch messages failed:', error);
+      logError('Fetch messages failed:', error);
       res.status(500).json({ error: 'Unable to load conversation messages.' });
     }
   });
@@ -375,13 +425,14 @@ async function startServer() {
         tokenCount: userTokens,
       });
 
-      // Load recent conversation history for multi-turn context
+      // Load recent conversation history (capped to last 8 turns to keep token usage lean)
       const historyRows = await db
         .select()
         .from(chatMessages)
         .where(eq(chatMessages.sessionId, sessionId))
-        .orderBy(asc(chatMessages.createdAt))
-        .limit(20);
+        .orderBy(desc(chatMessages.createdAt))
+        .limit(8);
+      historyRows.reverse();
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -445,7 +496,7 @@ async function startServer() {
 
       res.end();
     } catch (error) {
-      console.error('Streaming chat failed:', error);
+      logError('Streaming chat failed:', error);
       if (!res.headersSent) {
         const msg = error instanceof Error ? error.message : 'Unable to stream response.';
         res.status(500).json({ error: msg });
@@ -477,7 +528,7 @@ async function startServer() {
 
       res.json(payload);
     } catch (error) {
-      console.error('Hybrid search failed:', error);
+      logError('Hybrid search failed:', error);
       res.status(500).json({ error: 'Search query failed. Verify PostgreSQL pgvector status in Settings.' });
     }
   });
@@ -494,7 +545,7 @@ async function startServer() {
       const report = await compareAllSearchAlgorithms(query, topK, alpha, req.dbUser!.id);
       res.json(report);
     } catch (error) {
-      console.error('Algorithm comparison failed:', error);
+      logError('Algorithm comparison failed:', error);
       res.status(500).json({ error: 'Unable to compare search algorithms.' });
     }
   });
@@ -514,7 +565,7 @@ async function startServer() {
         })),
       });
     } catch (error) {
-      console.error('Fetch search logs failed:', error);
+      logError('Fetch search logs failed:', error);
       res.status(500).json({ error: 'Unable to load search logs.' });
     }
   });
@@ -522,7 +573,7 @@ async function startServer() {
   // ------------------------------------------------------------------
   // arXiv Search, Cached Native PDF Viewer & Offline Ingestion Pipeline
   // ------------------------------------------------------------------
-  app.get('/api/arxiv/search', optionalAuth, async (req: AuthRequest, res) => {
+  app.get('/api/arxiv/search', async (req, res) => {
     try {
       const q = String(req.query.q ?? '').trim();
       const faculty = String(req.query.faculty ?? 'all');
@@ -531,9 +582,12 @@ async function startServer() {
       const results = await searchArxivPapers(q, faculty, maxResults);
       res.json({ papers: results, faculties: ARXIV_FACULTIES });
     } catch (error) {
-      console.error('arXiv search failed:', error);
+      logError('arXiv search failed:', error);
       res.status(502).json({
-        error: 'Unable to reach arXiv API right now. You can still browse and query your offline library.',
+        error:
+          error instanceof Error
+            ? `arXiv search failed: ${error.message}`
+            : 'Unable to reach arXiv API right now. You can still browse and query your offline library.',
       });
     }
   });
@@ -552,7 +606,7 @@ async function startServer() {
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.send(buffer);
     } catch (error) {
-      console.error('arXiv PDF stream failed:', error);
+      logError('arXiv PDF stream failed:', error);
       res.status(404).json({ error: 'Unable to load PDF document.' });
     }
   });
@@ -585,7 +639,7 @@ async function startServer() {
         })),
       });
     } catch (error) {
-      console.error('Fetch papers failed:', error);
+      logError('Fetch papers failed:', error);
       res.status(500).json({ error: 'Unable to load ingested papers.' });
     }
   });
@@ -614,7 +668,7 @@ async function startServer() {
 
       res.json({ summary });
     } catch (error) {
-      console.error('Paper ingestion failed:', error);
+      logError('Paper ingestion failed:', error);
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Unable to ingest paper.',
       });
@@ -639,7 +693,7 @@ async function startServer() {
 
       res.json({ summary });
     } catch (error) {
-      console.error('Raw text ingestion failed:', error);
+      logError('Raw text ingestion failed:', error);
       res.status(500).json({ error: 'Unable to ingest research note.' });
     }
   });
@@ -654,7 +708,7 @@ async function startServer() {
       bm25Engine.markDirty();
       res.json({ deleted: true });
     } catch (error) {
-      console.error('Delete paper failed:', error);
+      logError('Delete paper failed:', error);
       res.status(500).json({ error: 'Unable to delete paper.' });
     }
   });
@@ -692,7 +746,7 @@ async function startServer() {
         accuracySummary: retrieved.accuracySummary,
       });
     } catch (error) {
-      console.error('Chat retrieval failed:', error);
+      logError('Chat retrieval failed:', error);
       res.status(500).json({ error: 'Unable to run retrieval analytics.' });
     }
   });
@@ -715,7 +769,7 @@ async function startServer() {
       });
       res.json({ verdict });
     } catch (error) {
-      console.error('AI Judge evaluation failed:', error);
+      logError('AI Judge evaluation failed:', error);
       res.status(500).json({ error: 'Unable to run AI Judge.' });
     }
   });
@@ -759,15 +813,55 @@ async function startServer() {
 
       res.json({ saved: true, verdict });
     } catch (error) {
-      console.error('Save judge verdict failed:', error);
+      logError('Save judge verdict failed:', error);
       res.status(500).json({ error: 'Unable to save judgment.' });
     }
   });
 
   // ------------------------------------------------------------------
-  // AI Providers, Local Models & HuggingFace GGUF Hub
+  // Encrypted App-Data Settings (theme, provider, model, AES-256-GCM keys)
+  // & System Browser URL Opener (for reliable OAuth inside Tauri WebView2)
   // ------------------------------------------------------------------
-  app.get('/api/providers', optionalAuth, (_req, res) => {
+  app.get('/api/settings', (_req, res) => {
+    res.json({
+      settings: getAppSettings(),
+      providers: aiSourceOfTruth.getProviderCatalog(),
+    });
+  });
+
+  app.patch('/api/settings', (req, res) => {
+    const settings = updateAppSettings(req.body ?? {});
+    res.json({
+      settings,
+      providers: aiSourceOfTruth.getProviderCatalog(),
+    });
+  });
+
+  app.post('/api/system/open-url', (req, res) => {
+    const rawUrl = String(req.body?.url ?? '').trim();
+    if (!/^https:\/\/(openrouter\.ai|arxiv\.org|github\.com)\//i.test(rawUrl)) {
+      return res.status(400).json({ error: 'Only trusted HTTPS URLs can be opened.' });
+    }
+    try {
+      if (process.platform === 'win32') {
+        // Use rundll32 directly (no cmd.exe shell) so `&` query params in OAuth PKCE URLs are never truncated
+        spawn('rundll32', ['url.dll,FileProtocolHandler', rawUrl], {
+          detached: true,
+          stdio: 'ignore',
+        }).unref();
+      } else if (process.platform === 'darwin') {
+        spawn('open', [rawUrl], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn('xdg-open', [rawUrl], { detached: true, stdio: 'ignore' }).unref();
+      }
+      res.json({ opened: true });
+    } catch (error) {
+      logError('Failed to open external browser:', error);
+      res.status(500).json({ error: 'Unable to open system browser.' });
+    }
+  });
+
+  app.get('/api/providers', (_req, res) => {
     res.json({
       providers: aiSourceOfTruth.getProviderCatalog(),
       localModels: aiSourceOfTruth.getLocalModels(),
@@ -776,7 +870,120 @@ async function startServer() {
     });
   });
 
-  app.post('/api/providers/local/config', optionalAuth, (req, res) => {
+  app.post('/api/providers/keys', (req, res) => {
+    const provider = String(req.body?.provider ?? '').trim() as CloudProviderKeyId;
+    if (!['gemini', 'deepseek', 'anthropic', 'openrouter'].includes(provider)) {
+      return res.status(400).json({ error: 'Unsupported provider. Use gemini, deepseek, anthropic, or openrouter.' });
+    }
+    const apiKey = String(req.body?.apiKey ?? '').trim();
+    const settings = saveProviderApiKey(provider, apiKey);
+    res.json({
+      saved: true,
+      provider,
+      configured: Boolean(apiKey),
+      settings,
+      providers: aiSourceOfTruth.getProviderCatalog(),
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // OpenRouter One-Click OAuth PKCE + Live Free Models Loader
+  // ------------------------------------------------------------------
+  let pendingOpenRouterPkce: { verifier: string; createdAt: number } | null = null;
+
+  app.get('/api/providers/openrouter/auth-url', (req, res) => {
+    const verifier = crypto.randomBytes(48).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    pendingOpenRouterPkce = { verifier, createdAt: Date.now() };
+
+    const host = req.get('host') || `127.0.0.1:${process.env.PORT || 3000}`;
+    const callbackUrl = `http://${host}/api/providers/openrouter/callback`;
+    const authUrl =
+      `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}` +
+      `&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
+
+    res.json({ url: authUrl, callbackUrl });
+  });
+
+  app.get('/api/providers/openrouter/callback', async (req, res) => {
+    const code = String(req.query.code ?? '').trim();
+    if (!code) {
+      res.status(400).send('<html><body style="font-family:sans-serif;padding:32px"><h3>Missing OpenRouter authorization code.</h3></body></html>');
+      return;
+    }
+
+    const pkce = pendingOpenRouterPkce;
+    pendingOpenRouterPkce = null;
+
+    try {
+      const bodyPayload: Record<string, string> = { code };
+      if (pkce && Date.now() - pkce.createdAt < 15 * 60 * 1000) {
+        bodyPayload.code_verifier = pkce.verifier;
+        bodyPayload.code_challenge_method = 'S256';
+      }
+
+      const exchangeRes = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!exchangeRes.ok) {
+        const errText = await exchangeRes.text();
+        throw new Error(`OpenRouter key exchange failed (${exchangeRes.status}): ${errText.slice(0, 180)}`);
+      }
+
+      const data = (await exchangeRes.json()) as { key?: string };
+      if (!data.key) {
+        throw new Error('OpenRouter did not return an API key.');
+      }
+
+      saveProviderApiKey('openrouter', data.key);
+
+      // Immediately refresh live free models catalog in the background
+      await aiSourceOfTruth.fetchOpenRouterFreeModels().catch(() => {});
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(`<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>OpenRouter Connected — Lumina Chatbot</title></head>
+  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f121a;color:#eceff4;font-family:system-ui,-apple-system,sans-serif">
+    <div style="max-width:420px;padding:28px 32px;border-radius:14px;background:#16181f;border:1px solid rgba(255,255,255,0.08);text-align:center">
+      <div style="font-size:28px;margin-bottom:10px">✓</div>
+      <h2 style="margin:0 0 8px;font-size:18px">OpenRouter Connected</h2>
+      <p style="margin:0;font-size:13px;color:#9ca3b4;line-height:1.5">
+        Your OpenRouter account and free models are now active in Lumina Chatbot. You can close this tab and return to the app.
+      </p>
+    </div>
+    <script>setTimeout(() => { try { window.close(); } catch {} }, 1800);</script>
+  </body>
+</html>`);
+    } catch (error) {
+      logError('OpenRouter OAuth callback failed:', error);
+      const msg = error instanceof Error ? error.message : 'Authorization failed.';
+      res.status(502).send(
+        `<html><body style="font-family:system-ui,sans-serif;padding:32px;background:#0f121a;color:#eceff4"><h3>OpenRouter Connection Failed</h3><p style="color:#f87171">${msg}</p></body></html>`
+      );
+    }
+  });
+
+  app.get('/api/providers/openrouter/free-models', async (_req, res) => {
+    try {
+      const models = await aiSourceOfTruth.fetchOpenRouterFreeModels();
+      res.json({
+        models,
+        providers: aiSourceOfTruth.getProviderCatalog(),
+      });
+    } catch (error) {
+      logError('OpenRouter free models fetch failed:', error);
+      res.status(502).json({
+        error: error instanceof Error ? error.message : 'Unable to fetch OpenRouter free models.',
+      });
+    }
+  });
+
+  app.post('/api/providers/local/config', (req, res) => {
     const config = aiSourceOfTruth.updateLocalEngineConfig(req.body ?? {});
     res.json({
       localConfig: config,
@@ -785,13 +992,13 @@ async function startServer() {
     });
   });
 
-  app.get('/api/providers/huggingface/search', optionalAuth, async (req, res) => {
+  app.get('/api/providers/huggingface/search', async (req, res) => {
     try {
       const q = String(req.query.q ?? '').trim();
       const models = await aiSourceOfTruth.searchHuggingFaceGguf(q);
       res.json({ models });
     } catch (error) {
-      console.error('HuggingFace search failed:', error);
+      logError('HuggingFace search failed:', error);
       res.status(502).json({
         error: 'Unable to query HuggingFace Hub right now. Check network connectivity or select a curated local model.',
       });
@@ -819,7 +1026,7 @@ async function startServer() {
         downloads: aiSourceOfTruth.getDownloadJobs(),
       });
     } catch (error) {
-      console.error('Local model download failed:', error);
+      logError('Local model download failed:', error);
       res.status(400).json({
         error: error instanceof Error ? error.message : 'Unable to download model from HuggingFace.',
       });
@@ -853,17 +1060,17 @@ async function startServer() {
   // ------------------------------------------------------------------
   // Local PostgreSQL One-Click Setup, Migrations & Extension Validator
   // ------------------------------------------------------------------
-  app.get('/api/db/status', optionalAuth, async (_req, res) => {
+  app.get('/api/db/status', dbAdmin, async (_req, res) => {
     try {
       const report = await runConnectAndVerifyMigrations();
       res.json({ report });
     } catch (error) {
-      console.error('Database verification failed:', error);
+      logError('Database verification failed:', error);
       res.status(503).json({ error: 'Unable to connect to PostgreSQL instance.' });
     }
   });
 
-  app.post('/api/db/migrate', optionalAuth, async (req, res) => {
+  app.post('/api/db/migrate', dbAdmin, async (req, res) => {
     try {
       const host = typeof req.body?.host === 'string' ? req.body.host : '127.0.0.1';
       const port = Number(req.body?.port) || 5432;
@@ -882,7 +1089,7 @@ async function startServer() {
       });
       res.json({ report });
     } catch (error) {
-      console.error('Database migration verification failed:', error);
+      logError('Database migration verification failed:', error);
       res.status(400).json({
         error:
           error instanceof Error
@@ -892,47 +1099,349 @@ async function startServer() {
     }
   });
 
-  app.post('/api/db/reindex', optionalAuth, async (_req, res) => {
+  app.post('/api/db/reindex', dbAdmin, async (_req, res) => {
     try {
       const result = await reembedAllDocumentsWithFastLocal();
       res.json(result);
     } catch (error) {
-      console.error('Fast-local re-embedding failed:', error);
+      logError('Fast-local re-embedding failed:', error);
       res.status(500).json({ error: 'Unable to re-embed local corpus.' });
     }
   });
 
   // ------------------------------------------------------------------
-  // Frontend Mounting (Vite dev middleware or built static dist/)
+  // Database Explorer (Keyset Pagination for 1M–2M+ Chunks, Scored Search,
+  // Single-Row Update/Re-Embed/Delete, and Safe Corpus Truncate)
   // ------------------------------------------------------------------
-  const isProd = process.env.NODE_ENV === 'production';
-  const distPath = path.resolve(process.cwd(), 'dist');
+  async function getCorpusTableStats() {
+    const approxRes = await pool.query<{ relname: string; est: string }>(
+      `SELECT relname, GREATEST(reltuples, 0)::bigint::text AS est
+       FROM pg_class
+       WHERE relname IN ('document', 'document_embedding', 'papers')`
+    );
+    const estMap = new Map(approxRes.rows.map((r) => [r.relname, Number(r.est) || 0]));
+    const estDocs = estMap.get('document') ?? 0;
 
-  if (!isProd) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else if (fs.existsSync(distPath)) {
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    // Exact count when under 50k rows; O(1) pg_class estimate for million-row tables
+    if (estDocs < 50_000) {
+      const exactRes = await pool.query<{ docs: number; embeds: number; papers: number }>(
+        `SELECT
+           (SELECT count(*)::int FROM document) AS docs,
+           (SELECT count(*)::int FROM document_embedding) AS embeds,
+           (SELECT count(*)::int FROM papers) AS papers`
+      );
+      const row = exactRes.rows[0];
+      return {
+        totalChunks: row?.docs ?? 0,
+        totalEmbeddings: row?.embeds ?? 0,
+        totalPapers: row?.papers ?? 0,
+        approx: false,
+      };
+    }
+
+    return {
+      totalChunks: estDocs,
+      totalEmbeddings: estMap.get('document_embedding') ?? 0,
+      totalPapers: estMap.get('papers') ?? 0,
+      approx: true,
+    };
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`lumina-chatbot server running on http://0.0.0.0:${PORT}`);
-    // Silently align starter/existing corpus vectors into the fast-local-384 noise-cleaned space
-    void reembedAllDocumentsWithFastLocal()
-      .then((r) => {
-        if (r.reembedded > 0) {
-          console.log(`Aligned ${r.reembedded} chunks in fast-local-384 (${r.elapsedMs}ms)`);
+  app.get('/api/db/documents', dbAdmin, async (req, res) => {
+    try {
+      const q = String(req.query.q ?? '').trim();
+      const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 50));
+      const cursorRaw = req.query.cursor ? Number(req.query.cursor) : null;
+      const cursor = cursorRaw && Number.isInteger(cursorRaw) && cursorRaw > 0 ? cursorRaw : null;
+      const algParam = String(req.query.algorithm ?? '') as SearchAlgorithm;
+      const algorithm: SearchAlgorithm = VALID_ALGORITHMS.has(algParam) ? algParam : 'hybrid';
+
+      const stats = await getCorpusTableStats();
+
+      // Direct primary-key lookup when user enters `#123` or `123`
+      if (/^#?\d+$/.test(q)) {
+        const targetId = Number(q.replace(/^#/, ''));
+        const pkRes = await pool.query(
+          `SELECT d.id, d.paper_id, d.content, d.raw_content, d.language, d.chunk_index, d.page_number, d.created_at,
+                  p.title AS paper_title, p.arxiv_id, p.faculty,
+                  EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
+           FROM document d
+           LEFT JOIN papers p ON p.id = d.paper_id
+           WHERE d.id = $1`,
+          [targetId]
+        );
+        const items = pkRes.rows.map((r) => ({
+          id: Number(r.id),
+          paperId: r.paper_id ? Number(r.paper_id) : null,
+          paperTitle: r.paper_title || `Document #${r.id}`,
+          arxivId: r.arxiv_id || null,
+          faculty: r.faculty || null,
+          content: String(r.raw_content || r.content || ''),
+          cleanedContent: String(r.content || ''),
+          language: r.language || 'en',
+          chunkIndex: Number(r.chunk_index ?? 0),
+          pageNumber: r.page_number ? Number(r.page_number) : null,
+          hasEmbedding: Boolean(r.has_embedding),
+          createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+          score: null,
+          cosine: null,
+          rrfScore: null,
+          bm25Score: null,
+          ftsScore: null,
+        }));
+        return res.json({ items, nextCursor: null, hasMore: false, stats, mode: 'id' });
+      }
+
+      // Text search mode: return live Cosine / RRF / BM25 / FTS scores
+      if (q.length > 0) {
+        const searchResp = await executeHybridSearch({
+          query: q,
+          algorithm,
+          topK: limit,
+          alpha: 0.5,
+          logQuery: false,
+        });
+
+        const docIds = searchResp.results.map((r) => r.docId);
+        let metaMap = new Map<number, { createdAt: string | null; language: string; faculty: string | null; hasEmbedding: boolean; cleanedContent: string }>();
+        if (docIds.length > 0) {
+          const metaRes = await pool.query(
+            `SELECT d.id, d.content, d.language, d.created_at, p.faculty,
+                    EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
+             FROM document d
+             LEFT JOIN papers p ON p.id = d.paper_id
+             WHERE d.id = ANY($1::int[])`,
+            [docIds]
+          );
+          metaMap = new Map(
+            metaRes.rows.map((r) => [
+              Number(r.id),
+              {
+                createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+                language: r.language || 'en',
+                faculty: r.faculty || null,
+                hasEmbedding: Boolean(r.has_embedding),
+                cleanedContent: String(r.content || ''),
+              },
+            ])
+          );
         }
-      })
-      .catch(() => {
-        // Non-fatal if DB is not yet initialized
+
+        const items = searchResp.results.map((r) => {
+          const meta = metaMap.get(r.docId);
+          return {
+            id: r.docId,
+            paperId: r.paperId,
+            paperTitle: r.paperTitle || `Document #${r.docId}`,
+            arxivId: r.arxivId,
+            faculty: meta?.faculty ?? null,
+            content: r.rawContent,
+            cleanedContent: meta?.cleanedContent ?? r.content,
+            language: meta?.language ?? 'en',
+            chunkIndex: r.chunkIndex,
+            pageNumber: r.pageNumber,
+            hasEmbedding: meta?.hasEmbedding ?? true,
+            createdAt: meta?.createdAt ?? null,
+            score: r.score,
+            cosine: r.vectorSimilarity,
+            rrfScore: r.rrfScore,
+            bm25Score: r.bm25Score ?? 0,
+            ftsScore: r.ftsScore ?? 0,
+          };
+        });
+
+        return res.json({
+          items,
+          nextCursor: null,
+          hasMore: false,
+          stats,
+          latencyMs: searchResp.stats.latencyMs,
+          mode: 'search',
+        });
+      }
+
+      // Browse mode: O(log N) keyset pagination using primary key index (handles 2M+ rows)
+      const browseRes = await pool.query(
+        `SELECT d.id, d.paper_id, d.content, d.raw_content, d.language, d.chunk_index, d.page_number, d.created_at,
+                p.title AS paper_title, p.arxiv_id, p.faculty,
+                EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
+         FROM document d
+         LEFT JOIN papers p ON p.id = d.paper_id
+         WHERE ($1::int IS NULL OR d.id < $1::int)
+         ORDER BY d.id DESC
+         LIMIT $2`,
+        [cursor, limit + 1]
+      );
+
+      const hasMore = browseRes.rows.length > limit;
+      const pageRows = hasMore ? browseRes.rows.slice(0, limit) : browseRes.rows;
+      const nextCursor = hasMore ? Number(pageRows[pageRows.length - 1].id) : null;
+
+      const items = pageRows.map((r) => ({
+        id: Number(r.id),
+        paperId: r.paper_id ? Number(r.paper_id) : null,
+        paperTitle: r.paper_title || `Document #${r.id}`,
+        arxivId: r.arxiv_id || null,
+        faculty: r.faculty || null,
+        content: String(r.raw_content || r.content || ''),
+        cleanedContent: String(r.content || ''),
+        language: r.language || 'en',
+        chunkIndex: Number(r.chunk_index ?? 0),
+        pageNumber: r.page_number ? Number(r.page_number) : null,
+        hasEmbedding: Boolean(r.has_embedding),
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+        score: null,
+        cosine: null,
+        rrfScore: null,
+        bm25Score: null,
+        ftsScore: null,
+      }));
+
+      res.json({ items, nextCursor, hasMore, stats, mode: 'browse' });
+    } catch (error) {
+      logError('Fetch DB documents failed:', error);
+      res.status(503).json({
+        error: 'Unable to query PostgreSQL documents. Run One-Click Setup & Migrate in Settings first.',
       });
+    }
+  });
+
+  app.patch('/api/db/documents/:id', dbAdmin, async (req, res) => {
+    try {
+      const docId = Number(req.params.id);
+      if (!Number.isInteger(docId) || docId <= 0) {
+        return res.status(400).json({ error: 'Invalid document ID.' });
+      }
+      const rawContent = String(req.body?.content ?? '').trim();
+      if (!rawContent) {
+        return res.status(400).json({ error: 'Document content cannot be empty.' });
+      }
+
+      const cleaned = cleanText(rawContent);
+      const updated = await pool.query(
+        `UPDATE document
+         SET raw_content = $1,
+             content = $2,
+             content_tsvector = to_tsvector('english', $2)
+         WHERE id = $3
+         RETURNING id, created_at`,
+        [rawContent, cleaned, docId]
+      );
+      if (updated.rowCount === 0) {
+        return res.status(404).json({ error: `Document #${docId} not found.` });
+      }
+
+      // Immediately refresh 384-d vector embedding for this chunk
+      const vec = computeFastLocalEmbedding384(cleaned);
+      const vecLiteral = formatPgVector(vec);
+      const existingEmb = await pool.query(`SELECT id FROM document_embedding WHERE doc_id = $1 LIMIT 1`, [docId]);
+      if (existingEmb.rowCount && existingEmb.rowCount > 0) {
+        await pool.query(`UPDATE document_embedding SET embedding = $1::vector WHERE doc_id = $2`, [vecLiteral, docId]);
+      } else {
+        await pool.query(`INSERT INTO document_embedding (doc_id, embedding) VALUES ($1, $2::vector)`, [docId, vecLiteral]);
+      }
+      bm25Engine.markDirty();
+
+      res.json({
+        updated: true,
+        id: docId,
+        content: rawContent,
+        cleanedContent: cleaned,
+        hasEmbedding: true,
+      });
+    } catch (error) {
+      logError('Update document failed:', error);
+      res.status(500).json({ error: 'Unable to update and re-embed document chunk.' });
+    }
+  });
+
+  app.post('/api/db/documents/:id/reembed', dbAdmin, async (req, res) => {
+    try {
+      const docId = Number(req.params.id);
+      if (!Number.isInteger(docId) || docId <= 0) {
+        return res.status(400).json({ error: 'Invalid document ID.' });
+      }
+      const found = await pool.query<{ content: string; raw_content: string | null }>(
+        `SELECT content, raw_content FROM document WHERE id = $1 LIMIT 1`,
+        [docId]
+      );
+      const row = found.rows[0];
+      if (!row) {
+        return res.status(404).json({ error: `Document #${docId} not found.` });
+      }
+
+      const cleaned = cleanText(row.raw_content || row.content);
+      await pool.query(
+        `UPDATE document SET content = $1, content_tsvector = to_tsvector('english', $1) WHERE id = $2`,
+        [cleaned, docId]
+      );
+      const vec = computeFastLocalEmbedding384(cleaned);
+      const vecLiteral = formatPgVector(vec);
+      const existingEmb = await pool.query(`SELECT id FROM document_embedding WHERE doc_id = $1 LIMIT 1`, [docId]);
+      if (existingEmb.rowCount && existingEmb.rowCount > 0) {
+        await pool.query(`UPDATE document_embedding SET embedding = $1::vector WHERE doc_id = $2`, [vecLiteral, docId]);
+      } else {
+        await pool.query(`INSERT INTO document_embedding (doc_id, embedding) VALUES ($1, $2::vector)`, [docId, vecLiteral]);
+      }
+      bm25Engine.markDirty();
+
+      res.json({ reembedded: true, id: docId, hasEmbedding: true });
+    } catch (error) {
+      logError('Single chunk re-embed failed:', error);
+      res.status(500).json({ error: 'Unable to re-embed chunk.' });
+    }
+  });
+
+  app.delete('/api/db/documents/:id', dbAdmin, async (req, res) => {
+    try {
+      const docId = Number(req.params.id);
+      if (!Number.isInteger(docId) || docId <= 0) {
+        return res.status(400).json({ error: 'Invalid document ID.' });
+      }
+      const deleted = await pool.query<{ paper_id: number | null }>(
+        `DELETE FROM document WHERE id = $1 RETURNING paper_id`,
+        [docId]
+      );
+      if (deleted.rowCount === 0) {
+        return res.status(404).json({ error: `Document #${docId} not found.` });
+      }
+      const paperId = deleted.rows[0]?.paper_id;
+      if (paperId) {
+        await pool.query(
+          `UPDATE papers SET chunk_count = GREATEST(chunk_count - 1, 0) WHERE id = $1`,
+          [paperId]
+        );
+      }
+      bm25Engine.markDirty();
+      res.json({ deleted: true, id: docId });
+    } catch (error) {
+      logError('Delete document chunk failed:', error);
+      res.status(500).json({ error: 'Unable to delete document chunk.' });
+    }
+  });
+
+  app.post('/api/db/truncate', dbAdmin, async (_req, res) => {
+    try {
+      // Truncate only corpus data tables — preserves users, provider configs, and chat threads
+      await pool.query(
+        `TRUNCATE TABLE document_embedding, document, papers, search_logs RESTART IDENTITY CASCADE`
+      );
+      bm25Engine.markDirty();
+      res.json({
+        truncated: true,
+        preserved: ['users', 'user_provider_configs', 'chat_sessions', 'chat_messages'],
+      });
+    } catch (error) {
+      logError('Truncate corpus tables failed:', error);
+      res.status(500).json({ error: 'Unable to truncate corpus tables.' });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // API-only server (desktop backend — the Tauri app serves the frontend)
+  // ------------------------------------------------------------------
+  app.listen(PORT, '127.0.0.1', () => {
+    console.log(`lumina-chatbot API server running on http://127.0.0.1:${PORT}`);
   });
 }
 

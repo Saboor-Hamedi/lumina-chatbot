@@ -1,20 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
-  Award,
   BarChart2,
   Bot,
   Check,
-  ChevronDown,
-  ChevronUp,
   RefreshCw,
   Settings,
   Square,
   User,
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
-import { LuminaSelect } from './LuminaSelect';
-import { RetrievalAnalyticsPanel } from './RetrievalAnalyticsPanel';
+import { useIslandResize } from '../hooks/useIslandResize';
+import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
+import { RightSidebar } from './rightsidebar/RightSidebar';
 import { RichMarkdown } from './RichMarkdown';
 import type {
   AIProviderId,
@@ -27,7 +25,7 @@ import type {
   SearchAlgorithm,
 } from '../types/lumina';
 
-interface ChatWorkspaceIslandProps {
+interface ChatWorkspaceProps {
   session: ChatSessionRecord | null;
   messages: ChatMessageRecord[];
   streamingText: string;
@@ -44,6 +42,7 @@ interface ChatWorkspaceIslandProps {
   judgeMode: JudgeMode;
   onChangeAlgorithm: (alg: SearchAlgorithm) => void;
   onChangeAlpha: (alpha: number) => void;
+  onToggleRag: (enabled: boolean) => void;
   onChangeResultCount: (count: number) => void;
   onChangeJudgeMode: (mode: JudgeMode) => void;
   onSaveMessageJudge: (messageId: number, verdict: JudgeVerdict) => Promise<void>;
@@ -51,19 +50,17 @@ interface ChatWorkspaceIslandProps {
   onSendPrompt: (prompt: string) => void;
   onStopStreaming: () => void;
   onOpenCitationPaper: (arxivId: string) => void;
+  /** Controlled right-sidebar (Retrieval Analytics) visibility; falls back to internal state when omitted. */
+  showAnalytics?: boolean;
+  onShowAnalyticsChange?: (show: boolean) => void;
 }
 
-const FOUR_ALGORITHMS: { id: SearchAlgorithm; short: string; label: string }[] = [
-  { id: 'hybrid', short: 'Weighted Hybrid', label: 'Weighted Hybrid (α·Lexical + (1-α)·Dense)' },
-  { id: 'rrf', short: 'RRF', label: 'Reciprocal Rank Fusion (k=60)' },
-  { id: 'semantic', short: 'Dense Vector', label: 'Dense Vector (384-d cosine)' },
-  { id: 'bm25', short: 'BM25 Lexical', label: 'BM25 Okapi + PG FTS' },
+const ALGORITHM_DROPDOWN_OPTIONS: LuminaSelectOption<SearchAlgorithm>[] = [
+  { value: 'hybrid', label: 'Hybrid', description: 'Weighted lexical + semantic fusion', meta: 'α' },
+  { value: 'rrf', label: 'RRF', description: 'Reciprocal Rank Fusion (k=60)', meta: 'k=60' },
+  { value: 'semantic', label: 'Semantic', description: '384-d cosine embedding search', meta: '384-d' },
+  { value: 'bm25', label: 'BM25', description: 'Okapi BM25 + PostgreSQL FTS', meta: 'Lexical' },
 ];
-
-const RESULT_COUNT_OPTIONS = Array.from({ length: 10 }, (_, i) => ({
-  value: String(i + 1),
-  label: `${i + 1} ${i === 0 ? 'result' : 'results'}`,
-}));
 
 const STARTER_PROMPTS = [
   'What is RAG and how does it combine parametric and non-parametric memory?',
@@ -71,7 +68,7 @@ const STARTER_PROMPTS = [
   'How do HNSW proximity graphs scale approximate nearest neighbor retrieval in local PostgreSQL?',
 ];
 
-export function ChatWorkspaceIsland({
+export function ChatWorkspace({
   session,
   messages,
   streamingText,
@@ -88,6 +85,7 @@ export function ChatWorkspaceIsland({
   judgeMode,
   onChangeAlgorithm,
   onChangeAlpha,
+  onToggleRag,
   onChangeResultCount,
   onChangeJudgeMode,
   onSaveMessageJudge,
@@ -95,9 +93,20 @@ export function ChatWorkspaceIsland({
   onSendPrompt,
   onStopStreaming,
   onOpenCitationPaper,
-}: ChatWorkspaceIslandProps) {
+  showAnalytics: controlledShowAnalytics,
+  onShowAnalyticsChange,
+}: ChatWorkspaceProps) {
   const [input, setInput] = useState('');
-  const [showAnalytics, setShowAnalytics] = useState(false);
+  const [internalShowAnalytics, setInternalShowAnalytics] = useState(false);
+  const showAnalytics = controlledShowAnalytics ?? internalShowAnalytics;
+  const setShowAnalytics = (updater: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof updater === 'function' ? updater(showAnalytics) : updater;
+    if (onShowAnalyticsChange) {
+      onShowAnalyticsChange(next);
+    } else {
+      setInternalShowAnalytics(next);
+    }
+  };
   const [analyticsQuery, setAnalyticsQuery] = useState('');
   const [analyticsCitations, setAnalyticsCitations] = useState<ChatCitation[]>([]);
   const [analyticsAccuracy, setAnalyticsAccuracy] = useState<AlgorithmAccuracySummary | null>(null);
@@ -105,11 +114,28 @@ export function ChatWorkspaceIsland({
   const [analyticsLatency, setAnalyticsLatency] = useState(0);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
-  const [collapsedResults, setCollapsedResults] = useState<Record<number, boolean>>({});
+  const [selectedDocIdsByMsg, setSelectedDocIdsByMsg] = useState<Record<number, number[]>>({});
+  const [analyticsSelectedDocIds, setAnalyticsSelectedDocIds] = useState<number[]>([]);
   const [judgingMsgId, setJudgingMsgId] = useState<number | null>(null);
-  const [humanNotes, setHumanNotes] = useState<Record<number, string>>({});
 
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const rightResize = useIslandResize({
+    storageKey: 'lumina:right-island-width',
+    defaultWidth: 368,
+    minWidth: 260,
+    maxWidth: 560,
+    side: 'right',
+    collapseThreshold: 190,
+    onCollapse: () => setShowAnalytics(false),
+  });
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const onFocusComposer = () => composerRef.current?.focus();
+    window.addEventListener('lumina:focus-composer', onFocusComposer);
+    return () => window.removeEventListener('lumina:focus-composer', onFocusComposer);
+  }, []);
 
   useEffect(() => {
     if (streamingCitations.length > 0) {
@@ -143,7 +169,11 @@ export function ChatWorkspaceIsland({
   }, [messages, streamingCitations, streamingAccuracy, streamingJudgeVerdict]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    // Scroll only the inner chat container directly — never call scrollIntoView(),
+    // which shifts outer viewport ancestors in WebView2 and makes the shell jump.
+    el.scrollTop = el.scrollHeight;
   }, [messages.length, streamingText]);
 
   const runLiveReRetrieval = async (
@@ -267,12 +297,30 @@ export function ChatWorkspaceIsland({
     }
   };
 
-  const inspectMessageCitations = (msg: ChatMessageRecord, precedingPrompt: string) => {
-    setAnalyticsCitations(msg.citations);
-    setAnalyticsAccuracy(msg.accuracySummary ?? null);
-    setAnalyticsJudgeVerdict(msg.judgeVerdict ?? null);
+  const toggleSelectDocForMsg = (msgKey: number, docId: number) => {
+    setSelectedDocIdsByMsg((prev) => {
+      const current = prev[msgKey] ?? [];
+      const next = current.includes(docId)
+        ? current.filter((id) => id !== docId)
+        : [...current, docId];
+      return { ...prev, [msgKey]: next };
+    });
+  };
+
+  const inspectMessageCitations = (
+    msg: ChatMessageRecord | undefined,
+    precedingPrompt: string,
+    citations: ChatCitation[],
+    accuracySummary: AlgorithmAccuracySummary | null,
+    judgeVerdict: JudgeVerdict | null,
+    selectedIds: number[]
+  ) => {
+    setAnalyticsCitations(citations);
+    setAnalyticsAccuracy(accuracySummary);
+    setAnalyticsJudgeVerdict(judgeVerdict);
     setAnalyticsQuery(precedingPrompt);
-    setAnalyticsLatency(msg.latencyMs);
+    setAnalyticsLatency(msg?.latencyMs ?? 0);
+    setAnalyticsSelectedDocIds(selectedIds);
     setShowAnalytics(true);
   };
 
@@ -286,303 +334,233 @@ export function ChatWorkspaceIsland({
   }) => {
     if (opts.citations.length === 0) return null;
     const msgKey = opts.msg?.id ?? -1;
-    const isCollapsed = Boolean(collapsedResults[msgKey]);
     const visibleCitations = opts.citations.slice(0, resultCount);
+    const selectedIds = selectedDocIdsByMsg[msgKey] ?? [];
 
     return (
-      <div className="mt-4 rounded-[5px] border border-black/[0.07] dark:border-white/[0.07] bg-[#F8F9FB] dark:bg-[#15171C] overflow-hidden">
-        {/* Header Bar: Result Count + Most Accurate Algorithm */}
-        <div className="px-3.5 py-2.5 border-b border-black/[0.06] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() =>
-                setCollapsedResults((prev) => ({ ...prev, [msgKey]: !prev[msgKey] }))
-              }
-              className="font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {isCollapsed ? (
-                <ChevronDown className="w-3.5 h-3.5 text-[#6B7280]" />
-              ) : (
-                <ChevronUp className="w-3.5 h-3.5 text-[#6B7280]" />
-              )}
-              <span>
-                Retrieved Results ({visibleCitations.length}/{resultCount} max)
-              </span>
-            </button>
+      <div className="mt-3 space-y-2">
+        {/* Clean selectable result cards directly in the chat stream (no dropdown wrapper) */}
+        <div className="space-y-2">
+          {visibleCitations.map((c) => {
+            const isSelected = selectedIds.includes(c.docId);
+            const isWinner = opts.judgeVerdict?.winnerDocId === c.docId;
+            return (
+              <div
+                key={`${c.docId}-${c.index}`}
+                onClick={() => toggleSelectDocForMsg(msgKey, c.docId)}
+                role="checkbox"
+                aria-checked={isSelected}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleSelectDocForMsg(msgKey, c.docId);
+                  }
+                }}
+                className={`p-3 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
+                  isSelected
+                    ? 'bg-[#2563EB]/[0.06] dark:bg-[#3B82F6]/[0.13] border-[#2563EB]/50 dark:border-[#60A5FA]/50'
+                    : isWinner
+                      ? 'bg-emerald-500/[0.04] dark:bg-emerald-500/[0.08] border-emerald-500/35'
+                      : 'bg-[#F8F9FB] dark:bg-[#101218] border-black/[0.06] dark:border-white/[0.07] hover:border-black/[0.15] dark:hover:border-white/[0.16]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex items-center gap-2 text-xs">
+                    <span
+                      className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
+                        isSelected
+                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                          : 'border-black/[0.2] dark:border-white/[0.22] bg-white dark:bg-[#16181F]'
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                    </span>
+                    <span className="font-mono font-semibold text-[#2563EB] dark:text-[#60A5FA] shrink-0">
+                      [{c.index}] #{c.docId}
+                    </span>
+                    <span className="font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
+                      {c.paperTitle}
+                    </span>
+                    {c.pageNumber && (
+                      <span className="text-[10px] font-mono text-[#6B7280] dark:text-[#8E95A5] shrink-0">
+                        p.{c.pageNumber}
+                      </span>
+                    )}
+                  </div>
 
-            {opts.accuracySummary && opts.accuracySummary.rankings[0]?.resultCount > 0 && (
-              <>
-                <span className="text-[#9CA3AF]">·</span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                  <Award className="w-3 h-3 shrink-0" />
-                  <span>
-                    Most accurate: {opts.accuracySummary.bestLabel} (
-                    {Math.round((opts.accuracySummary.rankings[0]?.accuracyScore ?? 0) * 100)}%)
-                  </span>
-                </span>
-              </>
+                  <div className="flex items-center gap-2 shrink-0 text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+                    <span>Cos {c.vectorSimilarity.toFixed(3)}</span>
+                    {isWinner && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-sans font-medium">
+                        Closest
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <p className="text-xs text-[#374151] dark:text-[#B8C0CF] leading-relaxed text-justify pl-6">
+                  {c.snippet}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Multi-select Analyze Action Bar */}
+        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+            <span className="font-mono tabular-nums">
+              {selectedIds.length} of {visibleCitations.length} selected
+            </span>
+            {selectedIds.length < visibleCitations.length ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedDocIdsByMsg((prev) => ({
+                    ...prev,
+                    [msgKey]: visibleCitations.map((c) => c.docId),
+                  }))
+                }
+                className="hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:underline cursor-pointer"
+              >
+                Select all
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedDocIdsByMsg((prev) => ({ ...prev, [msgKey]: [] }))
+                }
+                className="hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:underline cursor-pointer"
+              >
+                Clear
+              </button>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            {opts.msg && judgeMode === 'ai' && (
+            {opts.msg && judgeMode === 'ai' && useRag && (
               <button
                 type="button"
                 disabled={judgingMsgId === opts.msg.id}
                 onClick={() => void handleRunAiJudgeOnMessage(opts.msg!, opts.promptText)}
-                className="text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                className="h-7 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] text-[11px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
               >
                 {judgingMsgId === opts.msg.id ? (
                   <RefreshCw className="w-3 h-3 animate-spin" />
                 ) : (
                   <Bot className="w-3 h-3" />
                 )}
-                <span>{opts.judgeVerdict?.judgeType === 'ai' ? 'Re-judge with AI' : 'Run AI Judge'}</span>
+                <span>AI Judge</span>
               </button>
             )}
 
-            {opts.msg && (
-              <button
-                type="button"
-                onClick={() => inspectMessageCitations(opts.msg!, opts.promptText)}
-                className="text-[11px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1 cursor-pointer"
-              >
-                <BarChart2 className="w-3 h-3" />
-                <span>Analytics</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() =>
+                inspectMessageCitations(
+                  opts.msg,
+                  opts.promptText,
+                  visibleCitations,
+                  opts.accuracySummary,
+                  opts.judgeVerdict,
+                  selectedIds
+                )
+              }
+              className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <BarChart2 className="w-3.5 h-3.5" />
+              <span>
+                {selectedIds.length > 0 ? `Analyze (${selectedIds.length} selected)` : 'Analyze'}
+              </span>
+            </button>
           </div>
         </div>
 
-        {!isCollapsed && (
-          <>
-            {/* Compact 4-Algorithm Accuracy Comparison Strip */}
-            {opts.accuracySummary && opts.accuracySummary.rankings.length > 0 && (
-              <div className="px-3.5 py-2 border-b border-black/[0.05] dark:border-white/[0.05] bg-white/60 dark:bg-[#191C22]/60 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums">
-                {opts.accuracySummary.rankings.map((row) => {
-                  const isWinner = row.algorithm === opts.accuracySummary?.bestAlgorithm && row.accuracyScore > 0;
-                  return (
-                    <span
-                      key={row.algorithm}
-                      className={
-                        isWinner
-                          ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                          : 'text-[#6B7280] dark:text-[#8E95A5]'
-                      }
-                    >
-                      {row.label}: {Math.round(row.accuracyScore * 100)}%
-                      {row.topDocId ? ` (#${row.topDocId})` : ''}
-                    </span>
-                  );
-                })}
+        {/* Concluding Judge Verdict (when AI/Human judge verdict exists) */}
+        {opts.judgeVerdict && (
+          <div className="px-3.5 py-2.5 rounded-xl border border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#1D2027] space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+                {opts.judgeVerdict.judgeType === 'ai' ? (
+                  <Bot className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                ) : (
+                  <User className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                )}
+                <span>
+                  {opts.judgeVerdict.judgeType === 'ai' ? 'AI Judge' : 'Human Judge'} · Closest #
+                  {opts.judgeVerdict.winnerDocId}
+                </span>
               </div>
-            )}
-
-            {/* Retrieved Passages List (1..10) */}
-            <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-              {visibleCitations.map((c) => {
-                const isWinner = opts.judgeVerdict?.winnerDocId === c.docId;
-                return (
-                  <div
-                    key={`${c.docId}-${c.index}`}
-                    className={`px-3.5 py-2.5 space-y-1.5 ${
-                      isWinner ? 'bg-[#2563EB]/[0.045] dark:bg-[#3B82F6]/[0.09]' : ''
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0 flex items-center gap-2 text-xs">
-                        <span className="font-mono font-semibold text-[#2563EB] dark:text-[#60A5FA] shrink-0">
-                          ID #{c.docId}
-                        </span>
-                        <span className="font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
-                          {c.paperTitle}
-                        </span>
-                        {c.pageNumber && (
-                          <span className="text-[11px] font-mono text-[#6B7280] dark:text-[#8E95A5] shrink-0">
-                            p.{c.pageNumber}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono tabular-nums">
-                        <span className="text-[#2563EB] dark:text-[#60A5FA]">
-                          RRF {c.rrfScore.toFixed(3)}
-                        </span>
-                        <span className="text-amber-700 dark:text-amber-400">
-                          Lex {c.lexicalWeight.toFixed(3)}
-                        </span>
-                        <span className="text-emerald-700 dark:text-emerald-400">
-                          Vec {c.vectorSimilarity.toFixed(3)}
-                        </span>
-
-                        {judgeMode === 'human' && opts.msg && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleHumanPickResult(opts.msg!, c, humanNotes[opts.msg!.id])
-                            }
-                            className={`ml-1 px-2 py-0.5 rounded-[5px] font-sans text-[11px] font-medium border transition-colors inline-flex items-center gap-1 cursor-pointer ${
-                              isWinner
-                                ? 'bg-emerald-600 text-white border-emerald-600'
-                                : 'bg-white dark:bg-[#1E2128] border-black/[0.09] dark:border-white/[0.1] text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]'
-                            }`}
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>{isWinner ? 'Closest (Human)' : 'Judge Closest'}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-[#4B5563] dark:text-[#A3AAB9] leading-relaxed">
-                      “{c.snippet}”
-                    </p>
-                  </div>
-                );
-              })}
+              <span className="text-[10px] font-mono text-[#6B7280] dark:text-[#8E95A5]">
+                {opts.judgeVerdict.bestAlgorithmForWinner}
+              </span>
             </div>
-
-            {/* Optional Human Judge Rationale Input */}
-            {judgeMode === 'human' && opts.msg && (
-              <div className="px-3.5 py-2.5 border-t border-black/[0.05] dark:border-white/[0.06] bg-white/70 dark:bg-[#191C22] flex flex-wrap items-center gap-2">
-                <User className="w-3.5 h-3.5 text-[#525A69] dark:text-[#9CA3B4] shrink-0" />
-                <input
-                  type="text"
-                  value={humanNotes[opts.msg.id] ?? ''}
-                  onChange={(e) =>
-                    setHumanNotes((prev) => ({ ...prev, [opts.msg!.id]: e.target.value }))
-                  }
-                  placeholder="Optional human judge note (why your chosen ID is closest) — then click Judge Closest above…"
-                  className="flex-1 min-w-[200px] text-xs bg-transparent text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none"
-                />
-              </div>
-            )}
-
-            {/* Concluding Judge Verdict (at the end of the results: ID + "double-quoted result" + why closest) */}
-            {opts.judgeVerdict && (
-              <div className="px-4 py-3 border-t border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#1D2027] space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#181B20] dark:text-[#ECEFF4]">
-                    {opts.judgeVerdict.judgeType === 'ai' ? (
-                      <Bot className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                    ) : (
-                      <User className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    )}
-                    <span>
-                      {opts.judgeVerdict.judgeType === 'ai'
-                        ? 'AI Judge Conclusion'
-                        : 'Human Judge Conclusion'}
-                    </span>
-                    <span className="font-mono text-[#2563EB] dark:text-[#60A5FA]">
-                      ID #{opts.judgeVerdict.winnerDocId}
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-mono text-[#6B7280] dark:text-[#8E95A5]">
-                    {opts.judgeVerdict.paperTitle} · best search: {opts.judgeVerdict.bestAlgorithmForWinner}
-                  </span>
-                </div>
-
-                <p className="text-xs italic text-[#181B20] dark:text-[#ECEFF4] leading-relaxed">
-                  "{opts.judgeVerdict.quotedResult}"
-                </p>
-
-                <p className="text-xs text-[#4B5563] dark:text-[#A3AAB9] leading-relaxed">
-                  <span className="font-medium text-[#181B20] dark:text-[#ECEFF4]">Why it is closest: </span>
-                  {opts.judgeVerdict.rationale}
-                </p>
-              </div>
-            )}
-          </>
+            <p className="text-xs text-[#4B5563] dark:text-[#A3AAB9] leading-relaxed text-justify">
+              {opts.judgeVerdict.rationale}
+            </p>
+          </div>
         )}
       </div>
     );
   };
 
   return (
-    <div className="flex-1 min-w-0 h-full flex gap-3 overflow-hidden">
-      {/* Main Serene Conversational Island */}
-      <section className="flex-1 min-w-0 h-full flex flex-col island-panel overflow-hidden">
-        {/* Minimal Calm Header — NO option selects for provider/model here (moved to Settings) */}
+    <div className="flex-1 min-w-0 h-full flex overflow-hidden">
+      {/* Main chat island — identical elevated surface to the sidebars */}
+      <section className="lumina-island flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        {/* Clean, airy header — only title, clickable model pill, and compact Judge switch */}
         <header className="px-5 py-3 border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-4 shrink-0">
-          <div className="min-w-0 flex items-center gap-3">
+          <div className="min-w-0 flex items-center gap-2.5">
             <h1 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4] truncate">
-              {session ? session.title : 'lumina-chatbot'}
+              {session ? session.title : 'Lumina'}
             </h1>
             <button
               type="button"
               onClick={onOpenSettings}
               title="Change AI provider & model in Settings"
-              className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-mono text-[#6B7280] dark:text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer whitespace-nowrap"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[11px] font-mono text-[#525A69] dark:text-[#9CA3B4] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>{selectedModel}</span>
               <Settings className="w-3 h-3 opacity-70" />
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Judge Mode Toggle: AI vs Human */}
-            <div
-              role="group"
-              aria-label="Retrieval Judge Mode"
-              className="inline-flex items-center p-0.5 rounded-[5px] bg-[#F1F3F7] dark:bg-[#14161B] border border-black/[0.05] dark:border-white/[0.06]"
-            >
-              <button
-                type="button"
-                onClick={() => onChangeJudgeMode('ai')}
-                className={`px-2.5 py-1 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                  judgeMode === 'ai'
-                    ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                    : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
-                }`}
-              >
-                <Bot className="w-3 h-3" />
-                <span>AI Judge</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeJudgeMode('human')}
-                className={`px-2.5 py-1 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                  judgeMode === 'human'
-                    ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                    : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
-                }`}
-              >
-                <User className="w-3 h-3" />
-                <span>Human Judge</span>
-              </button>
-            </div>
-
-            {/* Unique 1-10 Result Count Selector */}
-            <LuminaSelect
-              ariaLabel="Max results per search (1-10)"
-              prefix="Top"
-              size="sm"
-              align="right"
-              value={String(resultCount)}
-              options={RESULT_COUNT_OPTIONS}
-              onChange={(v) => handleResultCountSwitch(Number(v))}
-              className="w-[126px]"
-            />
-
-            {/* Retrieval Analytics Island Toggle */}
+          <div
+            role="group"
+            aria-label="Retrieval Judge Mode"
+            className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F3F7] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06] shrink-0"
+          >
             <button
               type="button"
-              onClick={() => setShowAnalytics((v) => !v)}
-              className={`h-8 px-2.5 rounded-[5px] text-xs font-medium border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                showAnalytics
-                  ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.18] border-[#2563EB]/40 dark:border-[#60A5FA]/40 text-[#1D4ED8] dark:text-[#93C5FD]'
-                  : 'border-black/[0.08] dark:border-white/[0.09] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+              onClick={() => onChangeJudgeMode('ai')}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                judgeMode === 'ai'
+                  ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
+                  : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
               }`}
             >
-              <BarChart2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Analytics</span>
+              <Bot className="w-3 h-3" />
+              <span>AI Judge</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeJudgeMode('human')}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                judgeMode === 'human'
+                  ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
+                  : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+              }`}
+            >
+              <User className="w-3 h-3" />
+              <span>Human</span>
             </button>
           </div>
         </header>
 
         {/* Conversational Stream (Claude.ai calm editorial width) */}
-        <div className="flex-1 overflow-y-auto island-scroll px-6 py-7">
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto island-scroll px-6 py-7">
           <div className="max-w-[740px] mx-auto">
             {messages.length === 0 && !isStreaming ? (
               <div className="py-12 space-y-8">
@@ -701,7 +679,6 @@ export function ChatWorkspaceIsland({
                   </article>
                 )}
 
-                <div ref={bottomRef} />
               </div>
             )}
           </div>
@@ -714,47 +691,54 @@ export function ChatWorkspaceIsland({
             className="max-w-[740px] mx-auto rounded-[5px] border border-black/[0.09] dark:border-white/[0.09] bg-[#F8F9FB] dark:bg-[#15171C] focus-within:border-[#2563EB]/60 dark:focus-within:border-[#60A5FA]/60 transition-colors p-2.5"
           >
             <textarea
+              ref={composerRef}
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask lumina-chatbot (e.g., “what is rag”)…"
+              placeholder="Search your database or ask Lumina… (Ctrl+L)"
               className="w-full resize-none bg-transparent px-1.5 py-1 text-sm text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none max-h-40"
             />
 
             <div className="mt-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 px-1">
-              {/* Quiet 4-Algorithm Switcher inside Composer Footer */}
-              <div className="flex flex-wrap items-center gap-1">
-                {FOUR_ALGORITHMS.map((alg) => {
-                  const isActive = searchAlgorithm === alg.id;
-                  return (
-                    <button
-                      key={alg.id}
-                      type="button"
-                      title={alg.label}
-                      onClick={() => handleAlgorithmSwitch(alg.id)}
-                      className={`px-2 py-1 rounded-[5px] text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                        isActive
-                          ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] border border-black/[0.08] dark:border-white/[0.1]'
-                          : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] border border-transparent'
-                      }`}
-                    >
-                      {alg.short}
-                    </button>
-                  );
-                })}
-                {!useRag && (
-                  <span className="ml-1 text-[10px] font-mono text-amber-600 dark:text-amber-400">
-                    (RAG off)
-                  </span>
-                )}
+              {/* Algorithm Dropdown (Hybrid, RRF, Semantic, BM25) + 1-Click RAG Toggle */}
+              <div className="flex flex-wrap items-center gap-2">
+                <LuminaSelect
+                  ariaLabel="Search Algorithm"
+                  size="sm"
+                  direction="up"
+                  value={searchAlgorithm}
+                  options={ALGORITHM_DROPDOWN_OPTIONS}
+                  onChange={handleAlgorithmSwitch}
+                  className="w-[144px]"
+                  menuClassName="w-64"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => onToggleRag(!useRag)}
+                  aria-pressed={useRag}
+                  title={
+                    useRag
+                      ? 'RAG is ON: fetches DB results and evaluates them with AI'
+                      : 'RAG is OFF: fetches matching results directly from PostgreSQL only'
+                  }
+                  className={`h-8 px-2.5 rounded-[5px] text-[11px] font-medium border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    useRag
+                      ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] border-[#2563EB]/45 dark:border-[#60A5FA]/45 text-[#1D4ED8] dark:text-[#93C5FD]'
+                      : 'bg-white dark:bg-[#1D2027] border-black/[0.09] dark:border-white/[0.1] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      useRag ? 'bg-[#2563EB] dark:bg-[#60A5FA]' : 'bg-[#9CA3AF] dark:bg-[#6B7280]'
+                    }`}
+                  />
+                  <span>RAG {useRag ? 'ON' : 'OFF'}</span>
+                </button>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="hidden sm:inline text-[11px] font-mono text-[#6B7280] dark:text-[#8E95A5]">
-                  {selectedProvider}
-                </span>
-
                 {isStreaming ? (
                   <button
                     type="button"
@@ -780,33 +764,51 @@ export function ChatWorkspaceIsland({
         </div>
       </section>
 
-      {/* Side-by-Side Retrieval Analytics Island */}
+      {/* 8px interactive resize gap + Right Analytics island */}
       {showAnalytics && (
-        <RetrievalAnalyticsPanel
-          query={analyticsQuery}
-          algorithm={searchAlgorithm}
-          alpha={alpha}
-          resultCount={resultCount}
-          latencyMs={analyticsLatency}
-          citations={analyticsCitations}
-          accuracySummary={analyticsAccuracy}
-          judgeMode={judgeMode}
-          judgeVerdict={analyticsJudgeVerdict}
-          loading={analyticsLoading}
-          onChangeAlgorithm={handleAlgorithmSwitch}
-          onChangeAlpha={handleAlphaSwitch}
-          onChangeResultCount={handleResultCountSwitch}
-          onHumanPickCitation={(c) => {
-            const lastAssistant = [...messages]
-              .reverse()
-              .find((m) => m.role === 'assistant' && m.citations.length > 0);
-            if (lastAssistant) {
-              void handleHumanPickResult(lastAssistant, c, humanNotes[lastAssistant.id]);
+        <>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Retrieval Analytics"
+            title="Drag to resize · Double-click to reset"
+            className="island-resizer"
+            {...rightResize.handleProps}
+          />
+          <RightSidebar
+            query={analyticsQuery}
+            algorithm={searchAlgorithm}
+            alpha={alpha}
+            resultCount={resultCount}
+            latencyMs={analyticsLatency}
+            citations={analyticsCitations}
+            accuracySummary={analyticsAccuracy}
+            judgeMode={judgeMode}
+            judgeVerdict={analyticsJudgeVerdict}
+            loading={analyticsLoading}
+            selectedDocIds={analyticsSelectedDocIds}
+            onToggleSelectDocId={(docId) =>
+              setAnalyticsSelectedDocIds((prev) =>
+                prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+              )
             }
-          }}
-          onOpenPaperPdf={onOpenCitationPaper}
-          onClose={() => setShowAnalytics(false)}
-        />
+            width={rightResize.width}
+            isDragging={rightResize.isDragging}
+            onChangeAlgorithm={handleAlgorithmSwitch}
+            onChangeAlpha={handleAlphaSwitch}
+            onChangeResultCount={handleResultCountSwitch}
+            onHumanPickCitation={(c) => {
+              const lastAssistant = [...messages]
+                .reverse()
+                .find((m) => m.role === 'assistant' && m.citations.length > 0);
+              if (lastAssistant) {
+                void handleHumanPickResult(lastAssistant, c);
+              }
+            }}
+            onOpenPaperPdf={onOpenCitationPaper}
+            onClose={() => setShowAnalytics(false)}
+          />
+        </>
       )}
     </div>
   );

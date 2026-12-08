@@ -1,0 +1,177 @@
+/*
+ * Titlebar — fixed 38px top bar of the island window shell.
+ * Shares the exact same transparent chrome as the Activity bars and
+ * Statusbar so the unified shell gradient flows seamlessly underneath.
+ */
+
+.titlebar {
+  height: 38px;
+  min-height: 38px;
+  max-height: 38px;
+  flex: 0 0 38px;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  user-select: none;
+  background: transparent;
+  color: #181b20;
+  /* Tauri / Electron frameless drag regions */
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.dark .titlebar {
+  background: transparent;
+  color: #eceff4;
+}
+
+.titlebar button,
+.titlebar a,
+.titlebar input {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.titlebar__brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.titlebar__mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 11px;
+  color: #2563eb;
+  background-color: rgba(37, 99, 235, 0.1);
+}
+
+.dark .titlebar__mark {
+  color: #60a5fa;
+  background-color: rgba(59, 130, 246, 0.2);
+}
+
+.titlebar__name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.titlebar__center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  font-size: 12px;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dark .titlebar__center {
+  color: #8e95a5;
+}
+
+.titlebar__controls {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* Minimize / maximize / close: same height as the titlebar (38px). */
+.titlebar__btn {
+  height: 38px;
+  min-height: 38px;
+  max-height: 38px;
+  width: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  appearance: none;
+}
+
+.titlebar__btn:hover {
+  background-color: rgba(15, 23, 42, 0.06);
+}
+
+.dark .titlebar__btn:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.titlebar__btn:focus-visible {
+  outline: 2px solid rgba(37, 99, 235, 0.45);
+  outline-offset: -2px;
+}
+
+.titlebar__btn--close:hover {
+  background-color: #e81123;
+  color: #ffffff;
+}
+
+.titlebar__btn--close:active {
+  background-color: #c50e1f;
+  color: #ffffff;
+}
+
+/* Update button — same 38px height as the titlebar, sits left of the window controls. */
+.titlebar__updatebtn {
+  height: 38px;
+  min-height: 38px;
+  max-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 0;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+}
+
+.titlebar__updatebtn:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+.titlebar__updatebtn:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.titlebar__updatebtn--ghost {
+  background: transparent;
+  color: inherit;
+  padding: 0 10px;
+}
+
+.titlebar__updatebtn--ghost:hover:not(:disabled) {
+  background-color: rgba(15, 23, 42, 0.06);
+}
+
+.dark .titlebar__updatebtn--ghost:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.08);
+}

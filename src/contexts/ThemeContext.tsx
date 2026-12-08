@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { apiJson } from '../lib/apiClient';
 import type { ThemeMode } from '../types/lumina';
 
 interface ThemeContextValue {
@@ -13,22 +14,24 @@ const ThemeContext = createContext<ThemeContextValue>({
   setTheme: () => {},
 });
 
-const STORAGE_KEY = 'lumina_theme_preference';
-
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeMode>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === 'light' || saved === 'dark' || saved === 'system') {
-        return saved;
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-    return 'system';
-  });
-
+  const [theme, setThemeState] = useState<ThemeMode>('system');
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
+
+  // Hydrate saved theme from app-data settings.json (no localStorage)
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await apiJson<{ settings: { theme?: ThemeMode } }>('/api/settings');
+        const saved = res.settings?.theme;
+        if (saved === 'light' || saved === 'dark' || saved === 'system') {
+          setThemeState(saved);
+        }
+      } catch {
+        // Default to system until API is reachable
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -65,11 +68,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     root.classList.add('theme-transition');
     window.setTimeout(() => root.classList.remove('theme-transition'), 260);
     setThemeState(mode);
-    try {
-      localStorage.setItem(STORAGE_KEY, mode);
-    } catch {
-      // Ignore storage write errors
-    }
+    void apiJson('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ theme: mode }),
+    }).catch(() => {});
   };
 
   return (

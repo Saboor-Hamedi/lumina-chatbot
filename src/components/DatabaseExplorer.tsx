@@ -1,0 +1,632 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import {
+  AlertTriangle,
+  Check,
+  Database,
+  Edit3,
+  Loader2,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { apiJson } from '../lib/apiClient';
+import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
+import type { SearchAlgorithm } from '../types/lumina';
+
+interface DbChunkRow {
+  id: number;
+  paperId: number | null;
+  paperTitle: string;
+  arxivId: string | null;
+  faculty: string | null;
+  content: string;
+  cleanedContent: string;
+  language: string;
+  chunkIndex: number;
+  pageNumber: number | null;
+  hasEmbedding: boolean;
+  createdAt: string | null;
+  score: number | null;
+  cosine: number | null;
+  rrfScore: number | null;
+  bm25Score: number | null;
+  ftsScore: number | null;
+}
+
+interface DbStats {
+  totalChunks: number;
+  totalEmbeddings: number;
+  totalPapers: number;
+  approx: boolean;
+}
+
+interface DbDocumentsResponse {
+  items: DbChunkRow[];
+  nextCursor: number | null;
+  hasMore: boolean;
+  stats: DbStats;
+  latencyMs?: number;
+  mode: 'browse' | 'search' | 'id';
+}
+
+interface DatabaseExplorerProps {
+  onCorpusChanged: () => void;
+  onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+const SEARCH_ALGORITHMS: LuminaSelectOption<SearchAlgorithm>[] = [
+  { value: 'hybrid', label: 'Hybrid', meta: 'α' },
+  { value: 'rrf', label: 'RRF', meta: 'k=60' },
+  { value: 'semantic', label: 'Semantic', meta: '384-d' },
+  { value: 'bm25', label: 'BM25', meta: 'Lexical' },
+];
+
+function formatNumber(n: number): string {
+  return n.toLocaleString();
+}
+
+function formatTimestamp(iso: string | null): string {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export function DatabaseExplorer({ onCorpusChanged, onNotify }: DatabaseExplorerProps) {
+  const [items, setItems] = useState<DbChunkRow[]>([]);
+  const [stats, setStats] = useState<DbStats>({
+    totalChunks: 0,
+    totalEmbeddings: 0,
+    totalPapers: 0,
+    approx: false,
+  });
+  const [query, setQuery] = useState('');
+  const [activeQuery, setActiveQuery] = useState('');
+  const [algorithm, setAlgorithm] = useState<SearchAlgorithm>('hybrid');
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reindexingAll, setReindexingAll] = useState(false);
+  const [busyRowId, setBusyRowId] = useState<number | null>(null);
+
+  // Two-step safe truncate confirmation
+  const [confirmTruncate, setConfirmTruncate] = useState(false);
+  const [truncating, setTruncating] = useState(false);
+
+  // Inline edit drawer state
+  const [editingRow, setEditingRow] = useState<DbChunkRow | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const fetchPage = useCallback(
+    async (opts: { q: string; alg: SearchAlgorithm; cursor?: number | null; append?: boolean }) => {
+      if (opts.append) setLoadingMore(true);
+      else setLoading(true);
+
+      try {
+        const params = new URLSearchParams({ limit: '50', algorithm: opts.alg });
+        if (opts.q.trim()) params.set('q', opts.q.trim());
+        if (opts.cursor) params.set('cursor', String(opts.cursor));
+
+        const data = await apiJson<DbDocumentsResponse>(`/api/db/documents?${params.toString()}`);
+        setStats(data.stats);
+        setNextCursor(data.nextCursor);
+        setHasMore(data.hasMore);
+        setLatencyMs(typeof data.latencyMs === 'number' ? data.latencyMs : null);
+        setItems((prev) => (opts.append ? [...prev, ...data.items] : data.items));
+      } catch (err) {
+        onNotify(
+          'Database query failed',
+          err instanceof Error ? err.message : 'Unable to fetch PostgreSQL documents.',
+          'error'
+        );
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [onNotify]
+  );
+
+  useEffect(() => {
+    void fetchPage({ q: '', alg: algorithm });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const rowVirtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 118,
+    overscan: 10,
+  });
+
+  // Infinite scroll trigger when approaching bottom of loaded chunks
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  useEffect(() => {
+    const last = virtualItems[virtualItems.length - 1];
+    if (!last || !hasMore || loadingMore || loading || !nextCursor) return;
+    if (last.index >= items.length - 8) {
+      void fetchPage({ q: activeQuery, alg: algorithm, cursor: nextCursor, append: true });
+    }
+  }, [virtualItems, hasMore, loadingMore, loading, nextCursor, items.length, activeQuery, algorithm, fetchPage]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = query.trim();
+    setActiveQuery(trimmed);
+    void fetchPage({ q: trimmed, alg: algorithm });
+  };
+
+  const handleClearSearch = () => {
+    setQuery('');
+    setActiveQuery('');
+    void fetchPage({ q: '', alg: algorithm });
+  };
+
+  const handleReembedRow = async (row: DbChunkRow) => {
+    setBusyRowId(row.id);
+    try {
+      await apiJson(`/api/db/documents/${row.id}/reembed`, { method: 'POST' });
+      setItems((prev) => prev.map((it) => (it.id === row.id ? { ...it, hasEmbedding: true } : it)));
+      onNotify('Chunk re-embedded', `Updated 384-d vector for chunk #${row.id}.`, 'success');
+    } catch (err) {
+      onNotify('Re-embed failed', err instanceof Error ? err.message : 'Unable to re-embed chunk.', 'error');
+    } finally {
+      setBusyRowId(null);
+    }
+  };
+
+  const handleDeleteRow = async (row: DbChunkRow) => {
+    setBusyRowId(row.id);
+    try {
+      await apiJson(`/api/db/documents/${row.id}`, { method: 'DELETE' });
+      setItems((prev) => prev.filter((it) => it.id !== row.id));
+      setStats((s) => ({
+        ...s,
+        totalChunks: Math.max(0, s.totalChunks - 1),
+        totalEmbeddings: row.hasEmbedding ? Math.max(0, s.totalEmbeddings - 1) : s.totalEmbeddings,
+      }));
+      onCorpusChanged();
+      onNotify('Chunk deleted', `Removed chunk #${row.id} from PostgreSQL.`, 'success');
+    } catch (err) {
+      onNotify('Delete failed', err instanceof Error ? err.message : 'Unable to delete chunk.', 'error');
+    } finally {
+      setBusyRowId(null);
+    }
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingRow || !editDraft.trim()) return;
+    setSavingEdit(true);
+    try {
+      const res = await apiJson<{ content: string; cleanedContent: string; hasEmbedding: boolean }>(
+        `/api/db/documents/${editingRow.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ content: editDraft.trim() }),
+        }
+      );
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === editingRow.id
+            ? { ...it, content: res.content, cleanedContent: res.cleanedContent, hasEmbedding: res.hasEmbedding }
+            : it
+        )
+      );
+      setEditingRow(null);
+      onNotify('Chunk updated & re-embedded', `Saved chunk #${editingRow.id} and refreshed its 384-d vector.`, 'success');
+    } catch (err) {
+      onNotify('Update failed', err instanceof Error ? err.message : 'Unable to save chunk.', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleReembedAll = async () => {
+    setReindexingAll(true);
+    try {
+      const res = await apiJson<{ reembedded: number; elapsedMs: number }>('/api/db/reindex', {
+        method: 'POST',
+      });
+      onNotify(
+        'Corpus re-embedded',
+        `Re-embedded ${formatNumber(res.reembedded)} chunks in ${res.elapsedMs} ms.`,
+        'success'
+      );
+      onCorpusChanged();
+      void fetchPage({ q: activeQuery, alg: algorithm });
+    } catch (err) {
+      onNotify('Re-embed all failed', err instanceof Error ? err.message : 'Unable to re-embed corpus.', 'error');
+    } finally {
+      setReindexingAll(false);
+    }
+  };
+
+  const handleTruncateData = async () => {
+    if (!confirmTruncate) {
+      setConfirmTruncate(true);
+      window.setTimeout(() => setConfirmTruncate(false), 5000);
+      return;
+    }
+    setTruncating(true);
+    try {
+      await apiJson('/api/db/truncate', { method: 'POST' });
+      setConfirmTruncate(false);
+      setItems([]);
+      setNextCursor(null);
+      setHasMore(false);
+      setStats({ totalChunks: 0, totalEmbeddings: 0, totalPapers: 0, approx: false });
+      onCorpusChanged();
+      onNotify(
+        'Data tables truncated',
+        'Cleared all chunks, vectors, papers, and search logs (user profile & chat threads preserved).',
+        'success'
+      );
+    } catch (err) {
+      onNotify('Truncate failed', err instanceof Error ? err.message : 'Unable to truncate tables.', 'error');
+    } finally {
+      setTruncating(false);
+    }
+  };
+
+  return (
+    <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+      {/* Header + Stats */}
+      <header className="px-5 py-3 border-b border-black/[0.06] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Database className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+          <h1 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
+            Database Explorer
+          </h1>
+          <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+            <span className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+              {stats.approx ? '~' : ''}
+              {formatNumber(stats.totalChunks)} chunks
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+              {stats.approx ? '~' : ''}
+              {formatNumber(stats.totalEmbeddings)} vectors
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+              {formatNumber(stats.totalPapers)} papers
+            </span>
+            {latencyMs !== null && (
+              <span className="text-emerald-600 dark:text-emerald-400">{latencyMs.toFixed(1)} ms</span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={reindexingAll}
+            onClick={() => void handleReembedAll()}
+            className="h-8 px-3 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+          >
+            {reindexingAll ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+            )}
+            <span>Re-Embed All</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={truncating}
+            onClick={() => void handleTruncateData()}
+            title="Truncates chunks, embeddings, papers, and search logs while keeping user profile & chat threads"
+            className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+              confirmTruncate
+                ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                : 'border border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+            }`}
+          >
+            {truncating ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5" />
+            )}
+            <span>{confirmTruncate ? 'Click Again to Truncate' : 'Truncate Data'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetchPage({ q: activeQuery, alg: algorithm })}
+            title="Refresh"
+            aria-label="Refresh database table"
+            className="h-8 w-8 rounded-lg border border-black/[0.09] dark:border-white/[0.1] flex items-center justify-center text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </header>
+
+      {/* Search Bar */}
+      <form
+        onSubmit={handleSearchSubmit}
+        className="px-5 py-2.5 border-b border-black/[0.05] dark:border-white/[0.06] bg-[#F8F9FB] dark:bg-[#101218] flex flex-wrap items-center gap-2 shrink-0"
+      >
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by text, semantic query, or #id (scored with Cosine, RRF, BM25)…"
+            className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg bg-white dark:bg-[#16181F] border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <LuminaSelect
+          ariaLabel="Search ranking algorithm"
+          value={algorithm}
+          options={SEARCH_ALGORITHMS}
+          onChange={(nextAlg) => {
+            setAlgorithm(nextAlg);
+            if (activeQuery) void fetchPage({ q: activeQuery, alg: nextAlg });
+          }}
+          className="w-[140px]"
+          menuClassName="w-48"
+        />
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span>Search</span>
+        </button>
+      </form>
+
+      {/* Virtualized Chunk Table (Keyset Paginated for 1M–2M+ Rows) */}
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
+        {loading && items.length === 0 ? (
+          <div className="p-12 flex items-center justify-center gap-2 text-xs text-[#6B7280] dark:text-[#8E95A5]">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Loading PostgreSQL chunks…</span>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="p-12 text-center space-y-2">
+            <p className="text-sm font-medium text-[#181B20] dark:text-[#ECEFF4]">
+              {activeQuery ? `No chunks matched "${activeQuery}"` : 'Your database is empty'}
+            </p>
+            <p className="text-xs text-[#6B7280] dark:text-[#8E95A5] max-w-md mx-auto">
+              {activeQuery
+                ? 'Try another search term or switch between Hybrid, RRF, Semantic, and BM25.'
+                : 'Ingest arXiv PDFs or add your own notes in the arXiv & PDFs tab — chunks and 384-d embeddings will appear here.'}
+            </p>
+          </div>
+        ) : (
+          <div
+            style={{
+              height: `${rowVirtualizer.getTotalSize()}px`,
+              width: '100%',
+              position: 'relative',
+            }}
+          >
+            {virtualItems.map((vRow) => {
+              const row = items[vRow.index];
+              const isBusy = busyRowId === row.id;
+              return (
+                <div
+                  key={row.id}
+                  data-index={vRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${vRow.start}px)`,
+                  }}
+                  className="px-5 py-3 border-b border-black/[0.05] dark:border-white/[0.06] hover:bg-black/[0.018] dark:hover:bg-white/[0.02] transition-colors"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
+                    <div className="min-w-0 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-mono font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                        #{row.id}
+                      </span>
+                      <span className="font-medium text-[#181B20] dark:text-[#ECEFF4] truncate max-w-[360px]">
+                        {row.paperTitle}
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+                        chunk {row.chunkIndex}
+                        {row.pageNumber ? ` · p.${row.pageNumber}` : ''}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                          row.hasEmbedding
+                            ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {row.hasEmbedding ? '384-d vector' : 'no vector'}
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-[#8E95A5]">
+                        {formatTimestamp(row.createdAt)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {row.score !== null && (
+                        <div className="flex items-center gap-1.5 mr-2 text-[10px] font-mono tabular-nums">
+                          <span className="px-1.5 py-0.5 rounded bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA] font-semibold">
+                            Score {row.score.toFixed(3)}
+                          </span>
+                          {row.cosine !== null && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                              Cos {row.cosine.toFixed(3)}
+                            </span>
+                          )}
+                          {row.rrfScore !== null && (
+                            <span className="hidden md:inline px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
+                              RRF {row.rrfScore.toFixed(3)}
+                            </span>
+                          )}
+                          {row.bm25Score !== null && (
+                            <span className="hidden lg:inline px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                              BM25 {row.bm25Score.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          setEditingRow(row);
+                          setEditDraft(row.content);
+                        }}
+                        title="Edit chunk content"
+                        className="p-1.5 rounded-md text-[#6B7280] hover:text-[#181B20] dark:text-[#8E95A5] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleReembedRow(row)}
+                        title="Re-embed this chunk (384-d)"
+                        className="p-1.5 rounded-md text-[#6B7280] hover:text-[#2563EB] dark:text-[#8E95A5] dark:hover:text-[#60A5FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDeleteRow(row)}
+                        title="Delete this chunk"
+                        className="p-1.5 rounded-md text-[#6B7280] hover:text-rose-600 dark:text-[#8E95A5] dark:hover:text-rose-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-[#4B5563] dark:text-[#A3AAB9] leading-relaxed line-clamp-2">
+                    {row.content}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {hasMore && (
+          <div className="py-4 flex justify-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() => void fetchPage({ q: activeQuery, alg: algorithm, cursor: nextCursor, append: true })}
+              className="px-4 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] text-xs font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{loadingMore ? 'Loading next 50 chunks…' : 'Load more chunks'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Inline Chunk Edit Modal */}
+      {editingRow && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          onClick={() => setEditingRow(null)}
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit chunk #${editingRow.id}`}
+            className="lumina-island w-full max-w-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-mono font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                  Edit Chunk #{editingRow.id}
+                </span>
+                <span className="text-[#6B7280] dark:text-[#8E95A5] truncate max-w-[380px]">
+                  {editingRow.paperTitle}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRow(null)}
+                className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </header>
+
+            <div className="p-4 space-y-3">
+              <textarea
+                rows={8}
+                value={editDraft}
+                onChange={(e) => setEditDraft(e.target.value)}
+                className="w-full p-3 text-xs leading-relaxed rounded-lg bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.09] dark:border-white/[0.09] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/35"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+                  Saving automatically updates full-text index and re-embeds the 384-d vector.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingRow(null)}
+                    className="px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] text-xs font-medium text-[#525A69] dark:text-[#9CA3B4] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEdit || !editDraft.trim()}
+                    onClick={() => void handleSaveEdit()}
+                    className="px-4 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                  >
+                    {savingEdit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                    <span>Save &amp; Re-Embed</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

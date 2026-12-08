@@ -22,7 +22,9 @@ export const ARXIV_FACULTIES = [
   { id: 'eess', label: 'Electrical Eng. & Systems', queryPrefix: 'cat:eess.*' },
 ] as const;
 
-const PDF_CACHE_DIR = path.resolve(process.cwd(), '.lumina-cache', 'pdfs');
+// In the packaged desktop app LUMINA_DATA_DIR points at the writable app-data folder.
+const DATA_DIR = process.env.LUMINA_DATA_DIR || process.cwd();
+const PDF_CACHE_DIR = path.resolve(DATA_DIR, '.lumina-cache', 'pdfs');
 
 function ensurePdfCacheDir() {
   if (!fs.existsSync(PDF_CACHE_DIR)) {
@@ -93,15 +95,26 @@ export async function searchArxivPapers(
   const faculty = ARXIV_FACULTIES.find((f) => f.id === facultyId) ?? ARXIV_FACULTIES[0];
   const cleanQuery = query.trim();
 
+  const buildTerms = (raw: string) => {
+    const terms = raw
+      .replace(/[^\w\s.-]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    if (terms.length === 0) return '';
+    if (terms.length === 1) return `all:${terms[0]}`;
+    return `(${terms.map((t) => `all:${t}`).join(' AND ')})`;
+  };
+
+  const termExpr = buildTerms(cleanQuery);
   let searchQuery = '';
-  if (cleanQuery && faculty.queryPrefix) {
-    searchQuery = `all:${cleanQuery} AND ${faculty.queryPrefix}`;
-  } else if (cleanQuery) {
-    searchQuery = `all:${cleanQuery}`;
+  if (termExpr && faculty.queryPrefix) {
+    searchQuery = `${termExpr} AND ${faculty.queryPrefix}`;
+  } else if (termExpr) {
+    searchQuery = termExpr;
   } else if (faculty.queryPrefix) {
     searchQuery = faculty.queryPrefix;
   } else {
-    searchQuery = 'all:hybrid search retrieval augmented generation';
+    searchQuery = '(all:retrieval AND all:augmented AND all:generation)';
   }
 
   const params = new URLSearchParams({
@@ -115,8 +128,10 @@ export async function searchArxivPapers(
   const url = `https://export.arxiv.org/api/query?${params.toString()}`;
   const response = await fetch(url, {
     headers: {
-      'User-Agent': 'LuminaChatbotResearchAssistant/1.0',
+      'User-Agent': 'LuminaChatbotResearchAssistant/1.0 (+https://github.com/lumina-chatbot)',
+      Accept: 'application/atom+xml, application/xml, text/xml',
     },
+    signal: AbortSignal.timeout(15000),
   });
 
   if (!response.ok) {
@@ -126,9 +141,15 @@ export async function searchArxivPapers(
   const xml = await response.text();
   const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
 
-  // Check which arXiv IDs are already ingested in PostgreSQL
-  const existingPapers = await db.select().from(papers);
-  const existingMap = new Map(existingPapers.map((p) => [p.arxivId, p]));
+  // Check which arXiv IDs are already ingested in PostgreSQL (best-effort;
+  // arXiv search must still work even if PostgreSQL has not been set up yet).
+  let existingMap = new Map<string, typeof papers.$inferSelect>();
+  try {
+    const existingPapers = await db.select().from(papers);
+    existingMap = new Map(existingPapers.map((p) => [p.arxivId, p]));
+  } catch {
+    // Database not configured/migrated yet — return live arXiv results anyway
+  }
 
   const parsed: ArxivPaper[] = [];
 

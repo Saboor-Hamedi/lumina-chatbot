@@ -30,8 +30,54 @@ const EXPECTED_TABLES = [
   'user_provider_configs',
 ];
 
+export function migrationDir(): string {
+  // Packaged desktop app: SQL files ship as bundled resources.
+  return process.env.LUMINA_MIGRATION_DIR || path.resolve(process.cwd(), 'migration');
+}
+
+/** Where the packaged desktop app keeps its writable data (falls back to cwd in dev). */
+function dataDir(): string {
+  return process.env.LUMINA_DATA_DIR || process.cwd();
+}
+
+/**
+ * Persist a working database connection to `.env` (app-data dir in the
+ * packaged app, repo root in dev) so the next start connects with the
+ * same host/port/user/password/database without re-entering settings.
+ * Best-effort: failures are ignored.
+ */
+function persistDbEnv(config: {
+  host: string;
+  port: number;
+  user: string;
+  password?: string;
+  database: string;
+}): void {
+  try {
+    const envPath = path.join(dataDir(), '.env');
+    const values: Record<string, string> = {
+      SQL_HOST: config.host,
+      SQL_PORT: String(config.port),
+      SQL_USER: config.user,
+      SQL_DB_NAME: config.database,
+    };
+    if (config.password) values.SQL_PASSWORD = config.password;
+
+    let content = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
+    for (const [key, value] of Object.entries(values)) {
+      const line = `${key}=${value}`;
+      const pattern = new RegExp(`^${key}=.*$`, 'm');
+      content = pattern.test(content) ? content.replace(pattern, line) : `${content}${content && !content.endsWith('\n') ? '\n' : ''}${line}\n`;
+    }
+    fs.mkdirSync(path.dirname(envPath), { recursive: true });
+    fs.writeFileSync(envPath, content);
+  } catch {
+    // Non-fatal: the in-memory pool switch already applied for this session.
+  }
+}
+
 export function listMigrationFiles(): string[] {
-  const dir = path.resolve(process.cwd(), 'migration');
+  const dir = migrationDir();
   if (!fs.existsSync(dir)) return [];
   return fs
     .readdirSync(dir)
@@ -113,7 +159,7 @@ export async function runConnectAndVerifyMigrations(params?: {
       });
 
       const targetPool = getActivePool();
-      const migDir = path.resolve(process.cwd(), 'migration');
+      const migDir = migrationDir();
       for (const file of migrationFiles) {
         const sqlText = fs.readFileSync(path.join(migDir, file), 'utf8');
         try {
@@ -122,6 +168,13 @@ export async function runConnectAndVerifyMigrations(params?: {
           console.warn(`Migration ${file} notice:`, migErr instanceof Error ? migErr.message : migErr);
         }
       }
+      persistDbEnv({
+        host: safeHost,
+        port: safePort,
+        user: safeUser,
+        password: params.password || undefined,
+        database: safeDb,
+      });
       notice = `Connected directly to local PostgreSQL (${safeHost}:${safePort}/${safeDb}) and executed ${migrationFiles.length} migration scripts.`;
     } catch (localErr) {
       await adminPool.end().catch(() => {});

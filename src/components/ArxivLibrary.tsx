@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
+import { useIslandResize } from '../hooks/useIslandResize';
 import { LuminaSelect } from './LuminaSelect';
 import type { ArxivPaper, IngestionSummary, PaperRecord } from '../types/lumina';
 
@@ -19,7 +20,7 @@ interface FacultyOption {
   label: string;
 }
 
-interface ArxivLibraryIslandProps {
+interface ArxivLibraryProps {
   faculties: FacultyOption[];
   initialPdfArxivId: string | null;
   onClearInitialPdf: () => void;
@@ -27,13 +28,13 @@ interface ArxivLibraryIslandProps {
   onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
-export function ArxivLibraryIsland({
+export function ArxivLibrary({
   faculties,
   initialPdfArxivId,
   onClearInitialPdf,
   onCorpusChanged,
   onNotify,
-}: ArxivLibraryIslandProps) {
+}: ArxivLibraryProps) {
   const [subTab, setSubTab] = useState<'arxiv' | 'library' | 'note'>('arxiv');
   const [faculty, setFaculty] = useState('cs_ir');
   const [query, setQuery] = useState('hybrid search dense retrieval bm25');
@@ -57,6 +58,16 @@ export function ArxivLibraryIsland({
   const [noteFaculty, setNoteFaculty] = useState('Research Notes');
   const [noteBody, setNoteBody] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+
+  const pdfResize = useIslandResize({
+    storageKey: 'lumina:pdf-pane-width',
+    defaultWidth: 540,
+    minWidth: 320,
+    maxWidth: 960,
+    side: 'right',
+    collapseThreshold: 220,
+    onCollapse: () => setActivePdfPaper(null),
+  });
 
   const loadLibrary = async () => {
     try {
@@ -199,8 +210,8 @@ export function ArxivLibraryIsland({
   };
 
   return (
-    <div className="flex-1 min-w-0 h-full flex gap-3 overflow-hidden">
-      <section className="flex-1 min-w-0 h-full flex flex-col island-panel overflow-hidden">
+    <div className="flex-1 min-w-0 h-full flex overflow-hidden">
+      <section className="flex-1 min-w-0 h-full flex flex-col bg-white dark:bg-[#1B1D22] overflow-hidden">
         <header className="px-6 py-3.5 border-b border-black/[0.05] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div>
             <h1 className="font-display font-semibold text-base text-[#181B20] dark:text-[#ECEFF4]">
@@ -223,7 +234,7 @@ export function ArxivLibraryIsland({
                 onClick={() => setSubTab(t.id as typeof subTab)}
                 className={`px-3 py-1.5 rounded-[4px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   subTab === t.id
-                    ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                    ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4]'
                     : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                 }`}
               >
@@ -515,71 +526,91 @@ export function ArxivLibraryIsland({
       </section>
 
       {activePdfPaper && (
-        <aside className="w-[48%] min-w-[400px] h-full flex flex-col island-panel overflow-hidden shrink-0">
-          <header className="px-4 py-3 border-b border-[#E6EAF0] dark:border-[#222732] flex items-center justify-between gap-3 shrink-0">
-            <div className="min-w-0">
-              <h2 className="font-display font-semibold text-xs text-[#111318] dark:text-[#ECEFF4] truncate">
-                {activePdfPaper.title}
-              </h2>
-              <p className="text-[11px] text-[#525A69] dark:text-[#8B94A7] font-mono truncate">
-                arXiv:{activePdfPaper.arxivId} · {activePdfPaper.faculty}
-              </p>
+        <>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize PDF viewer"
+            title="Drag to resize PDF · Double-click to reset"
+            className="island-resizer"
+            {...pdfResize.handleProps}
+          />
+          <aside
+            style={{ width: `${pdfResize.width}px` }}
+            className={`shrink-0 h-full overflow-hidden bg-white dark:bg-[#16181F] border-l border-black/[0.07] dark:border-white/[0.08] ${
+              pdfResize.isDragging ? '' : 'transition-[width] duration-150 ease-out'
+            }`}
+          >
+            <div
+              style={{ width: `${Math.max(pdfResize.width, 360)}px` }}
+              className="h-full flex flex-col"
+            >
+              <header className="px-4 py-3 border-b border-[#E6EAF0] dark:border-[#222732] flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <h2 className="font-display font-semibold text-xs text-[#111318] dark:text-[#ECEFF4] truncate">
+                    {activePdfPaper.title}
+                  </h2>
+                  <p className="text-[11px] text-[#525A69] dark:text-[#8B94A7] font-mono truncate">
+                    arXiv:{activePdfPaper.arxivId} · {activePdfPaper.faculty}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <a
+                    href={`/api/arxiv/pdf/${encodeURIComponent(activePdfPaper.arxivId)}?download=1`}
+                    download={`${activePdfPaper.arxivId}.pdf`}
+                    className="px-2.5 py-1.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] text-xs font-medium text-[#111318] dark:text-[#ECEFF4] hover:border-[#1D4ED8] inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    disabled={ingestingId === activePdfPaper.arxivId}
+                    onClick={() =>
+                      void handleIngestPaper({
+                        arxivId: activePdfPaper.arxivId,
+                        title: activePdfPaper.title,
+                        authors: activePdfPaper.authors,
+                        abstract: activePdfPaper.abstract,
+                        categories: activePdfPaper.categories,
+                        faculty: activePdfPaper.faculty,
+                        publishedAt: activePdfPaper.publishedAt,
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-[5px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                  >
+                    {ingestingId === activePdfPaper.arxivId ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Database className="w-3.5 h-3.5" />
+                    )}
+                    <span>{activePdfPaper.ingested ? 'Re-Embed' : 'Ingest & Embed'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActivePdfPaper(null)}
+                    className="p-1.5 rounded-[5px] text-[#8B94A7] hover:text-[#111318] dark:hover:text-[#ECEFF4] cursor-pointer"
+                    aria-label="Close PDF reader"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </header>
+
+              <div className="flex-1 bg-[#EAECEF] dark:bg-[#0E1014] relative">
+                <iframe
+                  key={activePdfPaper.arxivId}
+                  src={`/api/arxiv/pdf/${encodeURIComponent(activePdfPaper.arxivId)}`}
+                  title={`PDF Viewer — ${activePdfPaper.title}`}
+                  className={`w-full h-full border-0 ${pdfResize.isDragging ? 'pointer-events-none' : ''}`}
+                />
+              </div>
             </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <a
-                href={`/api/arxiv/pdf/${encodeURIComponent(activePdfPaper.arxivId)}?download=1`}
-                download={`${activePdfPaper.arxivId}.pdf`}
-                className="px-2.5 py-1.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] text-xs font-medium text-[#111318] dark:text-[#ECEFF4] hover:border-[#1D4ED8] inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Save</span>
-              </a>
-
-              <button
-                type="button"
-                disabled={ingestingId === activePdfPaper.arxivId}
-                onClick={() =>
-                  void handleIngestPaper({
-                    arxivId: activePdfPaper.arxivId,
-                    title: activePdfPaper.title,
-                    authors: activePdfPaper.authors,
-                    abstract: activePdfPaper.abstract,
-                    categories: activePdfPaper.categories,
-                    faculty: activePdfPaper.faculty,
-                    publishedAt: activePdfPaper.publishedAt,
-                  })
-                }
-                className="px-2.5 py-1.5 rounded-[5px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-              >
-                {ingestingId === activePdfPaper.arxivId ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Database className="w-3.5 h-3.5" />
-                )}
-                <span>{activePdfPaper.ingested ? 'Re-Embed' : 'Ingest & Embed'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActivePdfPaper(null)}
-                className="p-1.5 rounded-[5px] text-[#8B94A7] hover:text-[#111318] dark:hover:text-[#ECEFF4] cursor-pointer"
-                aria-label="Close PDF reader"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </header>
-
-          <div className="flex-1 bg-[#EAECEF] dark:bg-[#0E1014] relative">
-            <iframe
-              key={activePdfPaper.arxivId}
-              src={`/api/arxiv/pdf/${encodeURIComponent(activePdfPaper.arxivId)}`}
-              title={`PDF Viewer — ${activePdfPaper.title}`}
-              className="w-full h-full border-0"
-            />
-          </div>
-        </aside>
+          </aside>
+        </>
       )}
     </div>
   );

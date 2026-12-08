@@ -1,8 +1,14 @@
 node_modules/
-build/
 dist/
+build/
 coverage/
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/resources/
+*.key
+*.key.pub
 .DS_Store
 *.log
-.env*
+.env
+.env.*
 !.env.example

@@ -1,4 +1,4 @@
-import { auth } from './firebase';
+import { isTauriRuntime } from '../components/titlebar/utils/windowControls';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
@@ -8,31 +8,29 @@ import type {
   SearchAlgorithm,
 } from '../types/lumina';
 
-async function buildAuthHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
+/**
+ * API base URL. In the desktop (Tauri) app the frontend is served from
+ * `tauri://localhost`, so API calls go to the local sidecar server on
+ * 127.0.0.1:3000. In browser dev, Vite proxies `/api` to the same server.
+ */
+export const API_BASE = isTauriRuntime() ? 'http://127.0.0.1:3000' : '';
+
+function apiUrl(url: string): string {
+  return url.startsWith('http') ? url : `${API_BASE}${url}`;
+}
+
+function buildHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return {
     'Content-Type': 'application/json',
     ...extra,
   };
-
-  if (auth.currentUser) {
-    try {
-      const token = await auth.currentUser.getIdToken();
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
-    } catch {
-      // Proceed without token if refresh fails
-    }
-  }
-
-  return headers;
 }
 
 export async function apiJson<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const headers = await buildAuthHeaders(
+  const headers = buildHeaders(
     (options.headers as Record<string, string> | undefined) ?? {}
   );
-  const response = await fetch(url, {
+  const response = await fetch(apiUrl(url), {
     ...options,
     headers,
   });
@@ -75,8 +73,8 @@ export async function streamChatMessage(
   callbacks: StreamChatCallbacks,
   signal?: AbortSignal
 ): Promise<void> {
-  const headers = await buildAuthHeaders();
-  const response = await fetch('/api/chat/stream', {
+  const headers = buildHeaders();
+  const response = await fetch(apiUrl('/api/chat/stream'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),

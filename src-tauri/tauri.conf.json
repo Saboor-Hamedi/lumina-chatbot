@@ -4,21 +4,24 @@
   "version": "1.0.0",
   "identifier": "ai.lumina.chatbot",
   "build": {
-    "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "node scripts/dev.mjs",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "npm run build && npm run build:sidecar",
     "frontendDist": "../dist"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "Lumina Chatbot",
         "width": 1440,
-        "height": 900,
+        "height": 850,
         "minWidth": 1024,
-        "minHeight": 680,
+        "minHeight": 630,
+        "center": true,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "decorations": false
       }
     ],
     "security": {
@@ -28,8 +31,29 @@
   "bundle": {
     "active": true,
     "targets": ["dmg", "app", "msi", "nsis", "deb", "appimage"],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": ["binaries/lumina-server"],
+    "resources": ["resources/server.cjs", "resources/migration/*.sql"],
     "category": "Education",
     "shortDescription": "Offline AI research assistant and hybrid-search desktop workspace",
-    "longDescription": "Lumina Chatbot combines an IntelliJ Island UI, arXiv PDF reader, PostgreSQL pgvector + BM25 hybrid retrieval, and unified Cloud/Local LLM inference."
+    "longDescription": "Lumina Chatbot combines a flat desktop shell, arXiv PDF reader, PostgreSQL pgvector + BM25 hybrid retrieval, and unified Cloud/Local LLM inference."
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhFNTk1MEZDMjg2NzRCRDMKUldUVFMyY28vRkJaamswY21aelkrNWlObmk5eWFaZVpkUnp4b2lXVGJKVDE1OVM5Skg2QnF3V3oK",
+      "endpoints": [
+        "https://github.com/OWNER/lumina-chatbot/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -9,7 +9,7 @@ import type {
   SearchResponsePayload,
 } from '../types/lumina';
 
-interface HybridSearchLabIslandProps {
+interface HybridSearchLabProps {
   onOpenPaperPdf: (arxivId: string) => void;
   onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -22,7 +22,7 @@ const ALGORITHMS: { id: SearchAlgorithm; label: string }[] = [
   { id: 'keyword', label: 'PostgreSQL FTS' },
 ];
 
-export function HybridSearchLabIsland({ onOpenPaperPdf, onNotify }: HybridSearchLabIslandProps) {
+export function HybridSearchLab({ onOpenPaperPdf, onNotify }: HybridSearchLabProps) {
   const [query, setQuery] = useState('reciprocal rank fusion bm25 dense vector hnsw');
   const [viewMode, setViewMode] = useState<'compare' | 'single'>('compare');
   const [algorithm, setAlgorithm] = useState<SearchAlgorithm>('hybrid');
