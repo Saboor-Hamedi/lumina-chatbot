@@ -1,0 +1,138 @@
+import { auth } from './firebase';
+import type {
+  AIProviderId,
+  AlgorithmAccuracySummary,
+  ChatCitation,
+  JudgeMode,
+  JudgeVerdict,
+  SearchAlgorithm,
+} from '../types/lumina';
+
+async function buildAuthHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...extra,
+  };
+
+  if (auth.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      // Proceed without token if refresh fails
+    }
+  }
+
+  return headers;
+}
+
+export async function apiJson<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = await buildAuthHeaders(
+    (options.headers as Record<string, string> | undefined) ?? {}
+  );
+  const response = await fetch(url, {
+    ...options,
+    headers,
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error((data as { error?: string }).error || `Request failed (${response.status})`);
+  }
+  return data as T;
+}
+
+export interface StreamChatCallbacks {
+  onSession?: (sessionId: number) => void;
+  onCitations?: (
+    citations: ChatCitation[],
+    latencyMs: number,
+    algorithm: SearchAlgorithm,
+    accuracySummary?: AlgorithmAccuracySummary | null
+  ) => void;
+  onDelta?: (text: string) => void;
+  onJudge?: (verdict: JudgeVerdict) => void;
+  onUsage?: (usage: { promptTokens: number; completionTokens: number; totalTokens: number }) => void;
+  onDone?: (meta: { latencyMs: number; provider: AIProviderId; model: string }) => void;
+  onError?: (message: string) => void;
+}
+
+export async function streamChatMessage(
+  payload: {
+    sessionId?: number | null;
+    prompt: string;
+    provider: AIProviderId;
+    model: string;
+    searchAlgorithm: SearchAlgorithm;
+    alpha: number;
+    useRag: boolean;
+    topK?: number;
+    judgeMode?: JudgeMode;
+    localBaseUrl?: string;
+  },
+  callbacks: StreamChatCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const headers = await buildAuthHeaders();
+  const response = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    const msg = (errData as { error?: string }).error || `Stream failed (${response.status})`;
+    callbacks.onError?.(msg);
+    throw new Error(msg);
+  }
+
+  if (!response.body) {
+    const msg = 'No response stream returned from server.';
+    callbacks.onError?.(msg);
+    throw new Error(msg);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split('\n\n');
+    buffer = frames.pop() ?? '';
+
+    for (const frame of frames) {
+      const line = frame
+        .split('\n')
+        .find((l) => l.startsWith('data:'));
+      if (!line) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) continue;
+
+      try {
+        const evt = JSON.parse(jsonStr);
+        if (evt.type === 'session') callbacks.onSession?.(evt.sessionId);
+        else if (evt.type === 'citations') {
+          callbacks.onCitations?.(
+            evt.citations,
+            evt.latencyMs,
+            evt.algorithm,
+            evt.accuracySummary ?? null
+          );
+        } else if (evt.type === 'delta') callbacks.onDelta?.(evt.text);
+        else if (evt.type === 'judge') callbacks.onJudge?.(evt.verdict);
+        else if (evt.type === 'usage') callbacks.onUsage?.(evt);
+        else if (evt.type === 'done') callbacks.onDone?.(evt);
+        else if (evt.type === 'error') callbacks.onError?.(evt.message);
+      } catch {
+        // Ignore malformed partial SSE frame
+      }
+    }
+  }
+}

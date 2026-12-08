@@ -1,0 +1,6 @@
+{
+  "name": "Lumina Chatbot",
+  "description": "Offline-capable AI research assistant and hybrid-search laboratory with arXiv PDF ingestion, 4 retrieval algorithms, and PostgreSQL pgvector.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

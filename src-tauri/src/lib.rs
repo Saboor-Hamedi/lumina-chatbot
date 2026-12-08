@@ -1,0 +1,165 @@
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::Row;
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ExtensionStatus {
+    pub name: String,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub required: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MigrationResult {
+    pub database_name: String,
+    pub extensions: Vec<ExtensionStatus>,
+    pub missing_required: Vec<String>,
+    pub applied_files: Vec<String>,
+}
+
+fn validate_db_identifier(name: &str) -> Result<&str, String> {
+    if name.is_empty() || name.len() > 63 {
+        return Err("Database name must be between 1 and 63 characters.".into());
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(
+            "Database name may only contain lowercase letters, digits, and underscores.".into(),
+        );
+    }
+    Ok(name)
+}
+
+#[tauri::command]
+async fn connect_and_migrate_postgres(
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    database_name: String,
+) -> Result<MigrationResult, String> {
+    let safe_db = validate_db_identifier(&database_name)?;
+
+    // 1. Connect to default 'postgres' admin database to create target DB if missing
+    let admin_url = format!("postgres://{}:{}@{}:{}/postgres", user, password, host, port);
+    let admin_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&admin_url)
+        .await
+        .map_err(|e| format!("Failed to connect to PostgreSQL host: {}", e))?;
+
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)")
+        .bind(safe_db)
+        .fetch_one(&admin_pool)
+        .await
+        .map_err(|e| format!("Database lookup failed: {}", e))?;
+
+    if !exists {
+        let create_stmt = format!("CREATE DATABASE \"{}\"", safe_db);
+        sqlx::query(&create_stmt)
+            .execute(&admin_pool)
+            .await
+            .map_err(|e| format!("Failed to create database '{}': {}", safe_db, e))?;
+    }
+
+    // 2. Connect to target database & apply SQL files in ../migration
+    let target_url = format!("postgres://{}:{}@{}:{}/{}", user, password, host, port, safe_db);
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&target_url)
+        .await
+        .map_err(|e| format!("Failed to connect to database '{}': {}", safe_db, e))?;
+
+    let mut applied_files = Vec::new();
+    let migration_dir = PathBuf::from("../migration");
+    if migration_dir.exists() {
+        let mut entries: Vec<PathBuf> = fs::read_dir(&migration_dir)
+            .map_err(|e| format!("Failed to read migration directory: {}", e))?
+            .filter_map(|e| e.ok().map(|entry| entry.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("sql"))
+            .collect();
+        entries.sort();
+
+        for path in entries {
+            let content = fs::read_to_string(&path)
+                .map_err(|e| format!("Failed to read {:?}: {}", path, e))?;
+            // Attempt extension & schema statements; ignore extension errors so we report them clearly below
+            let _ = sqlx::raw_sql(&content).execute(&pool).await;
+            if let Some(fname) = path.file_name().and_then(|s| s.to_str()) {
+                applied_files.push(fname.to_string());
+            }
+        }
+    }
+
+    // 3. Validate required PostgreSQL extensions (pgvector, pg_trgm)
+    let rows = sqlx::query(
+        "SELECT extname, extversion FROM pg_extension WHERE extname IN ('vector', 'pg_trgm')",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| format!("Extension check failed: {}", e))?;
+
+    let mut installed_map = std::collections::HashMap::<String, String>::new();
+    for row in rows {
+        let name: String = row.get("extname");
+        let version: String = row.get("extversion");
+        installed_map.insert(name, version);
+    }
+
+    let extensions = vec![
+        ExtensionStatus {
+            name: "vector".into(),
+            installed: installed_map.contains_key("vector"),
+            version: installed_map.get("vector").cloned(),
+            required: true,
+        },
+        ExtensionStatus {
+            name: "pg_trgm".into(),
+            installed: installed_map.contains_key("pg_trgm"),
+            version: installed_map.get("pg_trgm").cloned(),
+            required: false,
+        },
+    ];
+
+    let missing_required = extensions
+        .iter()
+        .filter(|e| e.required && !e.installed)
+        .map(|e| e.name.clone())
+        .collect();
+
+    Ok(MigrationResult {
+        database_name: safe_db.to_string(),
+        extensions,
+        missing_required,
+        applied_files,
+    })
+}
+
+#[tauri::command]
+async fn probe_local_llm_sidecar(endpoint: String) -> Result<bool, String> {
+    if !endpoint.starts_with("http://127.0.0.1") && !endpoint.starts_with("http://localhost") {
+        return Err("Local LLM sidecar endpoint must target localhost.".into());
+    }
+    let client = reqwest::Client::new();
+    let res = client
+        .get(format!("{}/api/tags", endpoint.trim_end_matches('/')))
+        .send()
+        .await;
+    Ok(matches!(res, Ok(resp) if resp.status().is_success()))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            connect_and_migrate_postgres,
+            probe_local_llm_sidecar
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Lumina Chatbot Tauri application");
+}

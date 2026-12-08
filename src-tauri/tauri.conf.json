@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Lumina Chatbot",
+  "version": "1.0.0",
+  "identifier": "ai.lumina.chatbot",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Lumina Chatbot",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg", "app", "msi", "nsis", "deb", "appimage"],
+    "category": "Education",
+    "shortDescription": "Offline AI research assistant and hybrid-search desktop workspace",
+    "longDescription": "Lumina Chatbot combines an IntelliJ Island UI, arXiv PDF reader, PostgreSQL pgvector + BM25 hybrid retrieval, and unified Cloud/Local LLM inference."
+  }
+}
