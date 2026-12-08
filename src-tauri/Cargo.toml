@@ -1,6 +1,6 @@
 [package]
 name = "lumina-chatbot"
-version = "1.0.1"
+version = "1.0.2"
 description = "Offline-capable AI research assistant and hybrid-search desktop workspace"
 authors = ["Lumina Research"]
 edition = "2021"
