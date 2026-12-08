@@ -1,22 +1,15 @@
 #!/usr/bin/env node
 /**
- * Lumina Chatbot release script — `npm run publish` handles everything:
+ * Lumina Chatbot one-command release script — `npm run publish` handles everything:
  *
- *   npm run publish                       # bump patch + typecheck + build
- *   npm run publish -- minor --push       # …and commit, tag, push
- *   npm run publish -- 1.2.0 --push      # explicit version
- *   npm run publish -- patch --dry-run   # print the plan, change nothing
+ *   npm run publish                       # auto-keygen (if needed) + lint + build + bump patch + commit + tag + push
+ *   npm run publish -- minor              # bump minor and push
+ *   npm run publish -- 1.2.0              # explicit version and push
+ *   npm run publish -- --no-push          # local bump + build only (no git commit/push)
+ *   npm run publish -- --dry-run          # print the plan, change nothing
  *
- * With --push it also injects the updater public key and the GitHub
- * Releases endpoint into src-tauri/tauri.conf.json, commits the version
- * bump, tags `v<version>` and pushes — which triggers
- * .github/workflows/release.yml to build signed installers + updater
- * artifacts for Windows, macOS (arm64 + x64) and Linux. Installed apps
- * then silently check for the update and show an Update button in the
- * titlebar and in Settings.
- *
- * One-time setup (updater signing key): `npm run updater:keygen`
- * Flags: --push commit/tag/push · --skip-checks skip lint+build · --dry-run
+ * Pushing tag `v<version>` triggers .github/workflows/release.yml to build signed
+ * installers + updater artifacts for Windows, macOS (arm64 + x64) and Linux.
  */
 import fs from 'fs';
 import os from 'os';
@@ -26,7 +19,7 @@ import { spawnSync } from 'child_process';
 const root = process.cwd();
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
-const push = args.includes('--push') && !dryRun;
+const push = !args.includes('--no-push') && !dryRun;
 const skipChecks = args.includes('--skip-checks');
 const versionArg = args.find((a) => !a.startsWith('--')) || 'patch';
 
@@ -95,28 +88,31 @@ const pkg = readJson(pkgPath);
 const nextVersion = bumpVersion(pkg.version || '1.0.0', versionArg);
 console.log(`Lumina Chatbot release → v${nextVersion}${dryRun ? ' (dry-run)' : ''}`);
 
-const publicKey = resolvePublicKey();
-const endpoint = push ? resolveUpdaterEndpoint() : null;
+let publicKey = resolvePublicKey();
+const endpoint = resolveUpdaterEndpoint();
 
-if (push && !publicKey) {
-  console.error(`
-No Tauri updater public key found. One-time setup first:
+// Auto-generate signing keypair on first publish (and sync to GitHub Secrets if `gh` is logged in)
+if (!publicKey && !dryRun) {
+  console.log('\n[updater] No signing key found — running updater:keygen automatically...');
+  if (npmRun('updater:keygen') !== 0) process.exit(1);
+  publicKey = resolvePublicKey();
 
-  npm run updater:keygen
-
-Then add the generated private key as the GitHub Actions secret
-TAURI_SIGNING_PRIVATE_KEY (repo → Settings → Secrets → Actions),
-and re-run: npm run publish -- ${versionArg} --push
-`);
-  process.exit(1);
-}
-
-if (push) {
-  const dirty = gitOutput(['status', '--porcelain']);
-  if (dirty) {
-    console.error('Working tree is dirty — commit or stash everything before publishing:\n');
-    console.error(dirty);
-    process.exit(1);
+  const keyPath =
+    process.env.TAURI_KEY_PATH || path.join(os.homedir(), '.tauri', 'lumina.key');
+  if (fs.existsSync(keyPath)) {
+    const privateKeyContent = fs.readFileSync(keyPath, 'utf8');
+    const ghSync = spawnSync('gh', ['secret', 'set', 'TAURI_SIGNING_PRIVATE_KEY'], {
+      cwd: root,
+      input: privateKeyContent,
+      encoding: 'utf8',
+    });
+    if (ghSync.status === 0) {
+      console.log('[updater] Synced TAURI_SIGNING_PRIVATE_KEY to GitHub Actions secrets via gh CLI.');
+    } else {
+      console.warn(
+        `\n[updater] One-time manual step: paste contents of ${keyPath} into GitHub repo → Settings → Secrets → Actions as TAURI_SIGNING_PRIVATE_KEY (or run 'gh auth login' so publish syncs it automatically).\n`
+      );
+    }
   }
 }
 
@@ -130,9 +126,9 @@ if (!skipChecks && !dryRun) {
 if (dryRun) {
   console.log(`\n[dry-run] would bump ${pkg.version} → ${nextVersion} in:`);
   for (const f of VERSION_FILES) console.log(`  - ${f}`);
-  console.log(`[dry-run] updater public key: ${publicKey ? 'found (would be injected)' : 'NOT FOUND — run: npm run updater:keygen'}`);
-  console.log(`[dry-run] updater endpoint:   ${resolveUpdaterEndpoint() ?? 'not a GitHub remote'}`);
-  console.log(`[dry-run] --push:             ${args.includes('--push') ? 'commit + tag v' + nextVersion + ' + push (triggers release.yml)' : 'no'}`);
+  console.log(`[dry-run] updater public key: ${publicKey ? 'found (would be injected)' : 'not found (would auto-run updater:keygen)'}`);
+  console.log(`[dry-run] updater endpoint:   ${endpoint ?? 'not a GitHub remote'}`);
+  console.log(`[dry-run] push to GitHub:     ${!args.includes('--no-push') ? 'yes — commit + tag v' + nextVersion + ' + push (triggers release.yml)' : 'no (--no-push)'}`);
   process.exit(0);
 }
 
@@ -166,7 +162,7 @@ console.log(`\nBumped lumina-chatbot to v${nextVersion}`);
 
 // --- Commit, tag, push (triggers the cross-platform release workflow) -----
 if (push) {
-  if (git(['add', ...VERSION_FILES]) !== 0) process.exit(1);
+  if (git(['add', '-A']) !== 0) process.exit(1);
   if (git(['commit', '-m', `chore(release): v${nextVersion}`]) !== 0) process.exit(1);
   if (git(['tag', '-a', `v${nextVersion}`, '-m', `Release v${nextVersion}`]) !== 0) process.exit(1);
   if (git(['push', 'origin', 'HEAD', '--follow-tags']) !== 0) process.exit(1);
@@ -179,5 +175,5 @@ an Update button in the titlebar (and under Settings → App Update) — one cli
 downloads, installs and restarts.
 `);
 } else {
-  console.log(`\nTo ship it:  npm run publish -- ${versionArg} --push`);
+  console.log(`\nLocal bump complete (--no-push). Run 'npm run publish' when ready to ship.`);
 }
