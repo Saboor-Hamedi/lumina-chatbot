@@ -27,6 +27,7 @@ export interface SettingAiProps {
   searchAlgorithm: SearchAlgorithm;
   alpha: number;
   useRag: boolean;
+  developMode: boolean;
   resultCount: number;
   judgeMode: JudgeMode;
   onChangeProvider: (provider: AIProviderId, defaultModel: string) => void;
@@ -34,6 +35,7 @@ export interface SettingAiProps {
   onChangeAlgorithm: (alg: SearchAlgorithm) => void;
   onChangeAlpha: (alpha: number) => void;
   onToggleRag: (enabled: boolean) => void;
+  onToggleDevelopMode: (enabled: boolean) => void;
   onChangeResultCount: (count: number) => void;
   onChangeJudgeMode: (mode: JudgeMode) => void;
   onRefreshProviders: () => Promise<void>;
@@ -73,6 +75,7 @@ export function SettingAi({
   searchAlgorithm,
   alpha,
   useRag,
+  developMode,
   resultCount,
   judgeMode,
   onChangeProvider,
@@ -80,6 +83,7 @@ export function SettingAi({
   onChangeAlgorithm,
   onChangeAlpha,
   onToggleRag,
+  onToggleDevelopMode,
   onChangeResultCount,
   onChangeJudgeMode,
   onRefreshProviders,
@@ -178,6 +182,20 @@ export function SettingAi({
       setSavingKey(false);
     }
   };
+
+  const autoFetchedOpenRouterRef = useRef(false);
+
+  useEffect(() => {
+    if (selectedProvider !== 'openrouter' || autoFetchedOpenRouterRef.current) return;
+    autoFetchedOpenRouterRef.current = true;
+    setLoadingFreeModels(true);
+    apiJson<{ models: { id: string; label: string; contextWindow: string }[] }>(
+      '/api/providers/openrouter/free-models'
+    )
+      .then(() => onRefreshProviders())
+      .catch(() => {})
+      .finally(() => setLoadingFreeModels(false));
+  }, [selectedProvider, onRefreshProviders]);
 
   const handleLoadOpenRouterFreeModels = async () => {
     setLoadingFreeModels(true);
@@ -387,13 +405,43 @@ export function SettingAi({
         </div>
       </section>
 
-      {/* 2. Compact Retrieval & Judge Settings */}
+      {/* 2. Develop Mode & Retrieval / Judge Settings */}
       <section className="space-y-3">
-        <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
-          Retrieval &amp; Judge
-        </h2>
+        <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06]">
+          <div className="space-y-0.5">
+            <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
+              Develop Mode
+            </h2>
+            <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+              {developMode
+                ? 'ON — Shows algorithm switcher, RAG toggle, retrieval scores, AI/Human Judge, and Analytics.'
+                : 'OFF — Clean ChatGPT-style RAG workspace. AI reads your database automatically with all scoring and analytics hidden.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={developMode}
+            onClick={() => onToggleDevelopMode(!developMode)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              developMode ? 'bg-[#2563EB]' : 'bg-black/[0.15] dark:bg-white/[0.18]'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                developMode ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06]">
+        {developMode && (
+          <>
+            <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
+              Retrieval &amp; Judge
+            </h2>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06]">
           <div className="space-y-1">
             <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
               Default Search Algorithm
@@ -480,7 +528,9 @@ export function SettingAi({
               <span>Enable RAG evaluation</span>
             </label>
           </div>
-        </div>
+            </div>
+          </>
+        )}
       </section>
     </div>
   );

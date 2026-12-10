@@ -1,8 +1,10 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 import { Award, BarChart2, Bot, Check, Download, FileText, RefreshCw, User, X } from 'lucide-react';
+import { apiJson } from '../../lib/apiClient';
 import { LuminaSelect } from '../LuminaSelect';
 import type {
   AlgorithmAccuracySummary,
+  AlgorithmComparisonReport,
   ChatCitation,
   JudgeMode,
   JudgeVerdict,
@@ -76,6 +78,35 @@ export const RightSidebar = memo(function RightSidebar({
 }: RightSidebarProps) {
   const innerWidth = Math.max(width, MIN_INNER_WIDTH);
   const selectedSet = useMemo(() => new Set(selectedDocIds), [selectedDocIds]);
+  const [compareReport, setCompareReport] = useState<AlgorithmComparisonReport | null>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
+
+  // Auto-run 4-Algorithm Comparison (Top/Avg Score, Latency, Coverage, Jaccard Coherency Matrix)
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setCompareReport(null);
+      return;
+    }
+    let cancelled = false;
+    setCompareLoading(true);
+    apiJson<AlgorithmComparisonReport>('/api/search/compare', {
+      method: 'POST',
+      body: JSON.stringify({ query: trimmed, topK: Math.max(3, resultCount), alpha }),
+    })
+      .then((rep) => {
+        if (!cancelled) setCompareReport(rep);
+      })
+      .catch(() => {
+        if (!cancelled) setCompareReport(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCompareLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [query, resultCount, alpha]);
 
   // Thesis IR Metrics computed live from retrieved Top-K + multi-selected relevant set
   const metrics = useMemo(() => {
@@ -441,51 +472,205 @@ export const RightSidebar = memo(function RightSidebar({
                 </svg>
               </div>
 
-              {/* SVG Chart 2: 4-Algorithm Comparison */}
-              {accuracySummary && accuracySummary.rankings.length > 0 && (
-                <div className="p-3 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06] space-y-2">
+              {/* Live 4-Algorithm Comparison (Table + Latency + Quality-vs-Latency + 4x4 Jaccard Coherency Matrix) */}
+              {(compareReport || compareLoading || (accuracySummary && accuracySummary.rankings.length > 0)) && (
+                <div className="p-3 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06] space-y-3">
                   <div className="flex items-center justify-between text-[10px]">
                     <span className="font-semibold text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1">
                       <Award className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                      <span>Algorithm Comparison</span>
+                      <span>4-Algorithm Comparison</span>
                     </span>
-                    <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                      Best: {accuracySummary.bestLabel}
-                    </span>
+                    {compareLoading ? (
+                      <span className="font-mono text-[#6B7280] dark:text-[#8E95A5] inline-flex items-center gap-1">
+                        <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                        <span>Running…</span>
+                      </span>
+                    ) : compareReport && compareReport.entries.length > 0 ? (
+                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                        Winner:{' '}
+                        {[...compareReport.entries].sort((a, b) => b.topScore - a.topScore)[0]?.label}
+                      </span>
+                    ) : accuracySummary ? (
+                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                        Best: {accuracySummary.bestLabel}
+                      </span>
+                    ) : null}
                   </div>
 
-                  <div className="space-y-1.5">
-                    {accuracySummary.rankings.map((row) => {
-                      const pct = Math.min(100, Math.round(row.accuracyScore * 100));
-                      const isBest = row.algorithm === accuracySummary.bestAlgorithm && pct > 0;
-                      return (
-                        <div key={row.algorithm} className="space-y-0.5">
-                          <div className="flex items-center justify-between text-[10px] font-mono">
-                            <span className="text-[#374151] dark:text-[#C5CBD8]">{row.label}</span>
-                            <span
-                              className={
-                                isBest
-                                  ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                                  : 'text-[#6B7280] dark:text-[#8E95A5]'
-                              }
+                  {compareReport && compareReport.entries.length > 0 ? (
+                    <>
+                      {/* Per-Algorithm Metrics Table */}
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-[10px] font-mono tabular-nums border-collapse">
+                          <thead>
+                            <tr className="text-[#6B7280] dark:text-[#8E95A5] border-b border-black/[0.06] dark:border-white/[0.08]">
+                              <th className="text-left py-1 font-medium">Alg</th>
+                              <th className="text-right py-1 font-medium">Top</th>
+                              <th className="text-right py-1 font-medium">Avg</th>
+                              <th className="text-right py-1 font-medium">Lat</th>
+                              <th className="text-right py-1 font-medium">Hits</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(() => {
+                              const bestAlg = [...compareReport.entries].sort(
+                                (a, b) => b.topScore - a.topScore
+                              )[0]?.algorithm;
+                              return compareReport.entries.map((entry) => {
+                                const isWin = entry.algorithm === bestAlg && entry.topScore > 0;
+                                return (
+                                  <tr
+                                    key={entry.algorithm}
+                                    className={`border-b border-black/[0.04] dark:border-white/[0.05] last:border-0 ${
+                                      isWin
+                                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                        : 'text-[#374151] dark:text-[#C5CBD8]'
+                                    }`}
+                                  >
+                                    <td className="py-1 truncate max-w-[92px]">{entry.label}</td>
+                                    <td className="py-1 text-right">{entry.topScore.toFixed(3)}</td>
+                                    <td className="py-1 text-right">{entry.avgScore.toFixed(3)}</td>
+                                    <td className="py-1 text-right">{entry.latencyMs.toFixed(1)}ms</td>
+                                    <td className="py-1 text-right">{entry.resultCount}</td>
+                                  </tr>
+                                );
+                              });
+                            })()}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Quality vs. Latency Trade-Off Scatter (Clean, No Grid) */}
+                      {(() => {
+                        const maxLat = Math.max(1, ...compareReport.entries.map((e) => e.latencyMs));
+                        const maxAvg = Math.max(0.01, ...compareReport.entries.map((e) => e.avgScore));
+                        const palette: Record<string, string> = {
+                          hybrid: '#2563EB',
+                          rrf: '#6366F1',
+                          semantic: '#10B981',
+                          bm25: '#F59E0B',
+                        };
+                        return (
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-medium text-[#6B7280] dark:text-[#8E95A5]">
+                              Quality vs. Latency Trade-Off
+                            </p>
+                            <svg
+                              viewBox="0 0 300 105"
+                              className="w-full h-24 overflow-visible"
+                              role="img"
+                              aria-label="Quality vs Latency Trade-Off"
                             >
-                              {pct}%
-                            </span>
+                              <line x1="28" y1="84" x2="290" y2="84" stroke="currentColor" className="text-black/15 dark:text-white/15" />
+                              <line x1="28" y1="10" x2="28" y2="84" stroke="currentColor" className="text-black/15 dark:text-white/15" />
+                              {compareReport.entries.map((e) => {
+                                const cx = 36 + (e.latencyMs / maxLat) * 238;
+                                const cy = 78 - (e.avgScore / maxAvg) * 62;
+                                const fill = palette[e.algorithm] ?? '#2563EB';
+                                return (
+                                  <g key={e.algorithm}>
+                                    <circle cx={cx} cy={cy} r={5.5} fill={fill} opacity={0.9}>
+                                      <title>{`${e.label}: avg=${e.avgScore.toFixed(3)}, latency=${e.latencyMs.toFixed(1)}ms`}</title>
+                                    </circle>
+                                    <text
+                                      x={cx}
+                                      y={Math.max(11, cy - 8)}
+                                      textAnchor="middle"
+                                      className="text-[8.5px] font-mono fill-[#374151] dark:fill-[#C5CBD8]"
+                                    >
+                                      {e.label.split(' ')[0]}
+                                    </text>
+                                  </g>
+                                );
+                              })}
+                              <text x="160" y="99" textAnchor="middle" className="text-[8px] font-mono fill-[#6B7280] dark:fill-[#8E95A5]">
+                                Latency (ms) →
+                              </text>
+                              <text x="8" y="48" textAnchor="middle" transform="rotate(-90 8 48)" className="text-[8px] font-mono fill-[#6B7280] dark:fill-[#8E95A5]">
+                                Score
+                              </text>
+                            </svg>
                           </div>
-                          <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.07] overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                isBest
-                                  ? 'bg-emerald-500'
-                                  : 'bg-[#2563EB]/75 dark:bg-[#60A5FA]/75'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
+                        );
+                      })()}
+
+                      {/* 4x4 Algorithm Coherency Matrix (Jaccard Overlap) */}
+                      {compareReport.jaccardMatrix && Object.keys(compareReport.jaccardMatrix).length > 0 && (
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-medium text-[#6B7280] dark:text-[#8E95A5]">
+                            Algorithm Coherency Matrix (Jaccard Overlap)
+                          </p>
+                          <table className="w-full text-[9.5px] font-mono tabular-nums text-center border-collapse">
+                            <thead>
+                              <tr className="text-[#6B7280] dark:text-[#8E95A5]">
+                                <th className="py-0.5" />
+                                {compareReport.entries.map((e) => (
+                                  <th key={e.algorithm} className="py-0.5 font-medium uppercase">
+                                    {e.algorithm.slice(0, 3)}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {compareReport.entries.map((r1) => (
+                                <tr key={r1.algorithm}>
+                                  <th className="text-left pr-1 py-0.5 font-medium uppercase text-[#6B7280] dark:text-[#8E95A5]">
+                                    {r1.algorithm.slice(0, 3)}
+                                  </th>
+                                  {compareReport.entries.map((r2) => {
+                                    const val = compareReport.jaccardMatrix[r1.algorithm]?.[r2.algorithm] ?? 0;
+                                    const alphaBg = Math.max(0.06, Math.min(0.42, val * 0.42));
+                                    return (
+                                      <td
+                                        key={r2.algorithm}
+                                        className="py-1 rounded-[3px] text-[#181B20] dark:text-[#ECEFF4]"
+                                        style={{ backgroundColor: `rgba(37, 99, 235, ${alphaBg.toFixed(2)})` }}
+                                      >
+                                        {val.toFixed(2)}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
                         </div>
-                      );
-                    })}
-                  </div>
+                      )}
+                    </>
+                  ) : accuracySummary && accuracySummary.rankings.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {accuracySummary.rankings.map((row) => {
+                        const pct = Math.min(100, Math.round(row.accuracyScore * 100));
+                        const isBest = row.algorithm === accuracySummary.bestAlgorithm && pct > 0;
+                        return (
+                          <div key={row.algorithm} className="space-y-0.5">
+                            <div className="flex items-center justify-between text-[10px] font-mono">
+                              <span className="text-[#374151] dark:text-[#C5CBD8]">{row.label}</span>
+                              <span
+                                className={
+                                  isBest
+                                    ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                                    : 'text-[#6B7280] dark:text-[#8E95A5]'
+                                }
+                              >
+                                {pct}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.07] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  isBest
+                                    ? 'bg-emerald-500'
+                                    : 'bg-[#2563EB]/75 dark:bg-[#60A5FA]/75'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>

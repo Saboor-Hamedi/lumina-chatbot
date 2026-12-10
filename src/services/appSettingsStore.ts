@@ -13,6 +13,7 @@ export interface AppSettingsPayload {
   searchAlgorithm: SearchAlgorithm;
   alpha: number;
   useRag: boolean;
+  developMode: boolean;
   resultCount: number;
   judgeMode: JudgeMode;
   apiKeys: Record<CloudProviderKeyId, string>;
@@ -32,6 +33,7 @@ interface StoredSettingsFile {
   searchAlgorithm: SearchAlgorithm;
   alpha: number;
   useRag: boolean;
+  developMode: boolean;
   resultCount: number;
   judgeMode: JudgeMode;
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
@@ -124,7 +126,8 @@ const DEFAULT_STORED: StoredSettingsFile = {
   selectedModel: 'deepseek-flash',
   searchAlgorithm: 'hybrid',
   alpha: 0.5,
-  useRag: false,
+  useRag: true,
+  developMode: false,
   resultCount: 5,
   judgeMode: 'ai',
   encryptedKeys: {},
@@ -167,6 +170,7 @@ export function getAppSettings(): AppSettingsPayload {
     searchAlgorithm: raw.searchAlgorithm,
     alpha: raw.alpha,
     useRag: raw.useRag,
+    developMode: Boolean(raw.developMode),
     resultCount: raw.resultCount,
     judgeMode: raw.judgeMode,
     apiKeys,
@@ -227,6 +231,9 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   }
   if (typeof patch.useRag === 'boolean') {
     raw.useRag = patch.useRag;
+  }
+  if (typeof patch.developMode === 'boolean') {
+    raw.developMode = patch.developMode;
   }
   if (typeof patch.resultCount === 'number' && Number.isFinite(patch.resultCount)) {
     raw.resultCount = Math.min(10, Math.max(1, Math.round(patch.resultCount)));

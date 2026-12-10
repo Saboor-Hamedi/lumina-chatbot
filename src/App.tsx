@@ -12,6 +12,7 @@ import { Sidebar } from './components/sidebar/Sidebar';
 import { Statusbar } from './components/statusbar/Statusbar';
 import { Titlebar } from './components/titlebar/Titlebar';
 import { GlobalErrorModal, type GlobalErrorEntry } from './components/GlobalErrorModal';
+import { GlobalTooltipProvider } from './components/LuminaTooltip';
 import { useIslandResize } from './hooks/useIslandResize';
 import { apiJson, streamChatMessage } from './lib/apiClient';
 import type {
@@ -141,6 +142,7 @@ function LuminaWorkspace() {
   const [searchAlgorithm, setSearchAlgorithm] = useState<SearchAlgorithm>('hybrid');
   const [alpha, setAlpha] = useState(0.5);
   const [useRag, setUseRag] = useState(true);
+  const [developMode, setDevelopMode] = useState(false);
   const [resultCount, setResultCount] = useState(5); // 1 to 10
   const [judgeMode, setJudgeMode] = useState<JudgeMode>('ai');
 
@@ -149,6 +151,10 @@ function LuminaWorkspace() {
   const [streamingCitations, setStreamingCitations] = useState<ChatCitation[]>([]);
   const [streamingAccuracy, setStreamingAccuracy] = useState<AlgorithmAccuracySummary | null>(null);
   const [streamingJudgeVerdict, setStreamingJudgeVerdict] = useState<JudgeVerdict | null>(null);
+  const [memoryBadge, setMemoryBadge] = useState<{
+    action: 'saved' | 'updated' | 'deleted';
+    summary: string;
+  } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const [pendingPdfArxivId, setPendingPdfArxivId] = useState<string | null>(null);
@@ -250,15 +256,23 @@ function LuminaWorkspace() {
         window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
       }
     };
+    const onWheel = (event: WheelEvent) => {
+      // Prevent accidental whole-window pinch-zoom while still letting zoom modals capture it first
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+      }
+    };
     window.addEventListener('error', onWindowError);
     window.addEventListener('unhandledrejection', onUnhandledRejection);
     document.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       document.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('wheel', onWheel);
     };
   }, [notify]);
 
@@ -310,6 +324,21 @@ function LuminaWorkspace() {
     [persistSettingsPatch]
   );
 
+  const handleToggleDevelopMode = useCallback(
+    (enabled: boolean) => {
+      setDevelopMode(enabled);
+      if (!enabled) {
+        // Develop Mode OFF = clean ChatGPT-style RAG interacting with database automatically
+        setUseRag(true);
+        setActiveTab((prev) => (prev === 'search' ? 'chat' : prev));
+        persistSettingsPatch({ developMode: false, useRag: true });
+      } else {
+        persistSettingsPatch({ developMode: true });
+      }
+    },
+    [persistSettingsPatch]
+  );
+
   const handleChangeResultCount = useCallback(
     (count: number) => {
       setResultCount(count);
@@ -337,6 +366,7 @@ function LuminaWorkspace() {
             searchAlgorithm?: SearchAlgorithm;
             alpha?: number;
             useRag?: boolean;
+            developMode?: boolean;
             resultCount?: number;
             judgeMode?: JudgeMode;
           };
@@ -347,7 +377,12 @@ function LuminaWorkspace() {
         if (s?.selectedModel) setSelectedModel(s.selectedModel);
         if (s?.searchAlgorithm) setSearchAlgorithm(s.searchAlgorithm);
         if (typeof s?.alpha === 'number') setAlpha(s.alpha);
-        if (typeof s?.useRag === 'boolean') setUseRag(s.useRag);
+        if (typeof s?.developMode === 'boolean') {
+          setDevelopMode(s.developMode);
+          setUseRag(s.developMode ? Boolean(s?.useRag ?? true) : true);
+        } else if (typeof s?.useRag === 'boolean') {
+          setUseRag(s.useRag);
+        }
         if (typeof s?.resultCount === 'number') setResultCount(s.resultCount);
         if (s?.judgeMode) setJudgeMode(s.judgeMode);
         if (res.providers?.length) setProviders(res.providers);
@@ -438,6 +473,7 @@ function LuminaWorkspace() {
     setStreamingCitations([]);
     setStreamingAccuracy(null);
     setStreamingJudgeVerdict(null);
+    setMemoryBadge(null);
   };
 
   const handleTogglePin = async (session: ChatSessionRecord) => {
@@ -503,6 +539,7 @@ function LuminaWorkspace() {
     setStreamingCitations([]);
     setStreamingAccuracy(null);
     setStreamingJudgeVerdict(null);
+    setMemoryBadge(null);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -537,6 +574,9 @@ function LuminaWorkspace() {
           },
           onJudge: (verdict) => {
             setStreamingJudgeVerdict(verdict);
+          },
+          onMemory: (ev) => {
+            setMemoryBadge(ev);
           },
           onError: (msg) => {
             if (/API key|not configured/i.test(msg)) {
@@ -622,6 +662,7 @@ function LuminaWorkspace() {
           sidebarOpen={showLeftSidebar}
           onToggleSidebar={toggleLeftSidebar}
           onOpenSettings={openSettings}
+          developMode={developMode}
         />
 
         {showLeftSidebar && (
@@ -658,12 +699,14 @@ function LuminaWorkspace() {
               streamingCitations={streamingCitations}
               streamingAccuracy={streamingAccuracy}
               streamingJudgeVerdict={streamingJudgeVerdict}
+              memoryBadge={memoryBadge}
               isStreaming={isStreaming}
               selectedProvider={selectedProvider}
               selectedModel={selectedModel}
               searchAlgorithm={searchAlgorithm}
               alpha={alpha}
               useRag={useRag}
+              developMode={developMode}
               resultCount={resultCount}
               judgeMode={judgeMode}
               onChangeAlgorithm={handleChangeAlgorithm}
@@ -712,6 +755,7 @@ function LuminaWorkspace() {
         <RightActivitybar
           active={showRightSidebar && activeTab === 'chat'}
           disabled={activeTab !== 'chat'}
+          developMode={developMode}
           onToggle={toggleRightSidebar}
         />
       </div>
@@ -721,6 +765,7 @@ function LuminaWorkspace() {
         selectedProvider={selectedProvider}
         selectedModel={selectedModel}
         searchAlgorithm={searchAlgorithm}
+        developMode={developMode}
         isStreaming={isStreaming}
         corpusPapersCount={corpusStats.papers}
         corpusChunksCount={corpusStats.chunks}
@@ -751,6 +796,7 @@ function LuminaWorkspace() {
         searchAlgorithm={searchAlgorithm}
         alpha={alpha}
         useRag={useRag}
+        developMode={developMode}
         resultCount={resultCount}
         judgeMode={judgeMode}
         onChangeProvider={handleChangeProvider}
@@ -758,6 +804,7 @@ function LuminaWorkspace() {
         onChangeAlgorithm={handleChangeAlgorithm}
         onChangeAlpha={handleChangeAlpha}
         onToggleRag={handleToggleRag}
+        onToggleDevelopMode={handleToggleDevelopMode}
         onChangeResultCount={handleChangeResultCount}
         onChangeJudgeMode={handleChangeJudgeMode}
         onRefreshProviders={refreshProviders}
@@ -777,6 +824,7 @@ export default function App() {
     <ThemeProvider>
       <UpdaterProvider>
         <LuminaWorkspace />
+        <GlobalTooltipProvider />
       </UpdaterProvider>
     </ThemeProvider>
   );

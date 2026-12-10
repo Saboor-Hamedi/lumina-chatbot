@@ -57,6 +57,16 @@ for (const file of fs.readdirSync(migrationSrc).filter((f) => f.endsWith('.sql')
   console.log(`[sidecar] copied migration/${file}`);
 }
 
+const brainSrc = path.join(root, 'brain');
+const brainOut = path.join(resourcesDir, 'brain');
+if (fs.existsSync(brainSrc)) {
+  fs.mkdirSync(brainOut, { recursive: true });
+  for (const file of fs.readdirSync(brainSrc).filter((f) => f.endsWith('.md'))) {
+    fs.copyFileSync(path.join(brainSrc, file), path.join(brainOut, file));
+    console.log(`[sidecar] copied brain/${file}`);
+  }
+}
+
 const nodeBin = process.env.LUMINA_NODE_BIN || process.execPath;
 const destName = `lumina-server-${triple}${isWindowsTarget ? '.exe' : ''}`;
 const dest = path.join(binariesDir, destName);

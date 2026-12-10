@@ -82,7 +82,36 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         if (update) {
           pendingUpdate.current = update;
           setAvailableVersion(update.version);
-          setStatus('available');
+          // Silently download & stage the update in the background (VS Code style),
+          // then prompt the user to restart the app once ready.
+          setStatus('downloading');
+          setProgress(0);
+          let downloaded = 0;
+          let total = 0;
+          try {
+            await update.downloadAndInstall((event) => {
+              if (event.event === 'Started') {
+                total = event.data.contentLength ?? 0;
+                setProgress(total > 0 ? 0 : null);
+              } else if (event.event === 'Progress') {
+                downloaded += event.data.chunkLength;
+                setProgress(
+                  total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : null
+                );
+              } else if (event.event === 'Finished') {
+                setProgress(100);
+              }
+            });
+            setStatus('downloaded');
+          } catch (dlErr) {
+            if (manual) {
+              setError(dlErr instanceof Error ? dlErr.message : 'Update download failed.');
+              setStatus('error');
+            } else {
+              // Fall back to 'available' so the user can retry manually when online
+              setStatus('available');
+            }
+          }
         } else {
           pendingUpdate.current = null;
           setAvailableVersion(null);

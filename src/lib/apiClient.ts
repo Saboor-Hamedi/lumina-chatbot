@@ -30,16 +30,28 @@ export async function apiJson<T>(url: string, options: RequestInit = {}): Promis
   const headers = buildHeaders(
     (options.headers as Record<string, string> | undefined) ?? {}
   );
-  const response = await fetch(apiUrl(url), {
-    ...options,
-    headers,
-  });
+  const target = apiUrl(url);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(target, {
+        ...options,
+        headers,
+      });
 
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${response.status})`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error((data as { error?: string }).error || `Request failed (${response.status})`);
+      }
+      return data as T;
+    } catch (err) {
+      lastError = err;
+      const isNetworkErr = err instanceof TypeError;
+      if (!isNetworkErr || attempt === 2) throw err;
+      await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+    }
   }
-  return data as T;
+  throw lastError;
 }
 
 export interface StreamChatCallbacks {
@@ -52,6 +64,7 @@ export interface StreamChatCallbacks {
   ) => void;
   onDelta?: (text: string) => void;
   onJudge?: (verdict: JudgeVerdict) => void;
+  onMemory?: (event: { action: 'saved' | 'updated' | 'deleted'; summary: string }) => void;
   onUsage?: (usage: { promptTokens: number; completionTokens: number; totalTokens: number }) => void;
   onDone?: (meta: { latencyMs: number; provider: AIProviderId; model: string }) => void;
   onError?: (message: string) => void;
@@ -125,6 +138,7 @@ export async function streamChatMessage(
           );
         } else if (evt.type === 'delta') callbacks.onDelta?.(evt.text);
         else if (evt.type === 'judge') callbacks.onJudge?.(evt.verdict);
+        else if (evt.type === 'memory') callbacks.onMemory?.({ action: evt.action, summary: evt.summary });
         else if (evt.type === 'usage') callbacks.onUsage?.(evt);
         else if (evt.type === 'done') callbacks.onDone?.(evt);
         else if (evt.type === 'error') callbacks.onError?.(evt.message);

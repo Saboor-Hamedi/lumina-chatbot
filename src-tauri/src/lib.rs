@@ -153,23 +153,40 @@ async fn probe_local_llm_sidecar(endpoint: String) -> Result<bool, String> {
     Ok(matches!(res, Ok(resp) if resp.status().is_success()))
 }
 
+/// Strip Windows extended-length UNC prefix (`\\?\`) so Node.js (`lumina-server.exe`)
+/// receives a normal Win32 path for `argv[1]` and `current_dir`.
+#[cfg(not(debug_assertions))]
+fn clean_path(p: &std::path::Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+#[cfg(not(debug_assertions))]
+struct SidecarState(std::sync::Mutex<Option<tauri_plugin_shell::process::CommandChild>>);
+
 /// Start the local API server (Node.js sidecar, see scripts/prepare-sidecar.mjs)
 /// bundled with the desktop app. Production only: in dev, scripts/dev.mjs
 /// already runs the same server via tsx on http://127.0.0.1:3000.
 #[cfg(not(debug_assertions))]
 fn spawn_api_sidecar(app: &tauri::AppHandle) {
+    use std::io::Write;
     use tauri::Manager;
+    use tauri_plugin_shell::process::CommandEvent;
     use tauri_plugin_shell::ShellExt;
 
     let resource_dir = match app.path().resource_dir() {
-        Ok(p) => p,
+        Ok(p) => clean_path(&p),
         Err(e) => {
             eprintln!("[lumina] cannot resolve resource dir: {e}");
             return;
         }
     };
     let data_dir = match app.path().app_data_dir() {
-        Ok(p) => p,
+        Ok(p) => clean_path(&p),
         Err(e) => {
             eprintln!("[lumina] cannot resolve app data dir: {e}");
             return;
@@ -177,25 +194,22 @@ fn spawn_api_sidecar(app: &tauri::AppHandle) {
     };
     let _ = std::fs::create_dir_all(&data_dir);
 
-    // Locate the bundled API server script. Installed apps keep it in the
-    // resource dir; running the bare release binary (target/release/*.exe)
-    // needs fallbacks to the generated src-tauri/resources/ copy.
     let mut candidates = vec![
         resource_dir.join("server.cjs"),
         resource_dir.join("resources").join("server.cjs"),
     ];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
-            candidates.push(exe_dir.join("server.cjs"));
-            candidates.push(exe_dir.join("resources").join("server.cjs"));
-            // <src-tauri>/target/<profile>/<exe> -> <src-tauri>/resources/server.cjs
-            if let Some(src_tauri) = exe_dir.parent().and_then(|target_dir| target_dir.parent()) {
+            let clean_exe_dir = clean_path(exe_dir);
+            candidates.push(clean_exe_dir.join("server.cjs"));
+            candidates.push(clean_exe_dir.join("resources").join("server.cjs"));
+            if let Some(src_tauri) = clean_exe_dir.parent().and_then(|target_dir| target_dir.parent()) {
                 candidates.push(src_tauri.join("resources").join("server.cjs"));
             }
         }
     }
     let script = match candidates.iter().find(|p| p.exists()) {
-        Some(p) => p.clone(),
+        Some(p) => clean_path(p),
         None => {
             eprintln!("[lumina] API sidecar bundle missing (searched {candidates:?}); run `npm run build:sidecar`");
             return;
@@ -203,36 +217,84 @@ fn spawn_api_sidecar(app: &tauri::AppHandle) {
     };
     let script_dir = script.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| resource_dir.clone());
     let migration_dir = if script_dir.join("migration").exists() {
-        script_dir.join("migration")
+        clean_path(&script_dir.join("migration"))
     } else {
-        resource_dir.join("migration")
+        clean_path(&resource_dir.join("migration"))
     };
+    let brain_dir = if script_dir.join("brain").exists() {
+        clean_path(&script_dir.join("brain"))
+    } else {
+        clean_path(&resource_dir.join("brain"))
+    };
+
     let result = app
         .shell()
         .sidecar("lumina-server")
         .and_then(|cmd| {
             cmd.args([script.to_string_lossy().to_string()])
-                .env("LUMINA_DATA_DIR", &data_dir)
-                .env("LUMINA_MIGRATION_DIR", &migration_dir)
+                .env("PORT", "3000")
+                .env("NODE_ENV", "production")
+                .env("LUMINA_DATA_DIR", data_dir.to_string_lossy().to_string())
+                .env("LUMINA_MIGRATION_DIR", migration_dir.to_string_lossy().to_string())
+                .env("LUMINA_BRAIN_DIR", brain_dir.to_string_lossy().to_string())
                 .current_dir(&data_dir)
                 .spawn()
         });
 
     match result {
-        Ok((_receiver, _child)) => eprintln!("[lumina] local API sidecar started on http://127.0.0.1:3000"),
+        Ok((mut receiver, child)) => {
+            if let Some(state) = app.try_state::<SidecarState>() {
+                if let Ok(mut guard) = state.0.lock() {
+                    *guard = Some(child);
+                }
+            }
+            let log_path = data_dir.join("sidecar.log");
+            tauri::async_runtime::spawn(async move {
+                let mut log_file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&log_path)
+                    .ok();
+                while let Some(event) = receiver.recv().await {
+                    if let Some(f) = log_file.as_mut() {
+                        match event {
+                            CommandEvent::Stdout(line) => {
+                                let _ = writeln!(f, "[out] {}", String::from_utf8_lossy(&line));
+                            }
+                            CommandEvent::Stderr(line) => {
+                                let _ = writeln!(f, "[err] {}", String::from_utf8_lossy(&line));
+                            }
+                            CommandEvent::Error(err) => {
+                                let _ = writeln!(f, "[error] {err}");
+                            }
+                            CommandEvent::Terminated(payload) => {
+                                let _ = writeln!(f, "[exit] code={:?} signal={:?}", payload.code, payload.signal);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
+            eprintln!("[lumina] local API sidecar started on http://127.0.0.1:3000");
+        }
         Err(e) => eprintln!("[lumina] failed to start API sidecar: {e}"),
     }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
             #[cfg(not(debug_assertions))]
-            spawn_api_sidecar(app.handle());
+            {
+                use tauri::Manager;
+                app.manage(SidecarState(std::sync::Mutex::new(None)));
+                spawn_api_sidecar(app.handle());
+            }
             #[cfg(debug_assertions)]
             let _ = app;
             Ok(())
@@ -241,6 +303,22 @@ pub fn run() {
             connect_and_migrate_postgres,
             probe_local_llm_sidecar
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Lumina Chatbot Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Lumina Chatbot Tauri application");
+
+    app.run(|app_handle, event| {
+        #[cfg(not(debug_assertions))]
+        if let tauri::RunEvent::Exit = event {
+            use tauri::Manager;
+            if let Some(state) = app_handle.try_state::<SidecarState>() {
+                if let Ok(mut guard) = state.0.lock() {
+                    if let Some(child) = guard.take() {
+                        let _ = child.kill();
+                    }
+                }
+            }
+        }
+        #[cfg(debug_assertions)]
+        let _ = (app_handle, event);
+    });
 }

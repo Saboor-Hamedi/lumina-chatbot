@@ -21,7 +21,8 @@
         "center": true,
         "resizable": true,
         "fullscreen": false,
-        "decorations": false
+        "decorations": false,
+        "zoomHotkeysEnabled": true
       }
     ],
     "security": {
@@ -51,9 +52,13 @@
     ],
     "resources": [
       "resources/server.cjs",
-      "resources/migration/*.sql"
+      "resources/migration/*.sql",
+      "resources/brain/*.md"
     ],
     "category": "Education",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
     "shortDescription": "Offline AI research assistant and hybrid-search desktop workspace",
     "longDescription": "Lumina Chatbot combines a flat desktop shell, arXiv PDF reader, PostgreSQL pgvector + BM25 hybrid retrieval, and unified Cloud/Local LLM inference."
   },

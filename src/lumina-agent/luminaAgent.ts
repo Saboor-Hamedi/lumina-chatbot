@@ -1,9 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import { Type } from '@google/genai';
-import { getServerGeminiClient } from './embeddings.ts';
-import { getAppSettings } from './appSettingsStore.ts';
-import { executeHybridSearch } from './hybridSearch.ts';
+import { getServerGeminiClient } from '../services/embeddings.ts';
+import { getAppSettings } from '../services/appSettingsStore.ts';
+import { formatMemoryForPrompt, getUserMemory, learnFromUserMessage } from './luminaAgentMemory.ts';
+import { formatBrainForPrompt, queryLuminaBrain } from './luminaAgentBrain.ts';
+import { gatherSmartOnlineContext, isCasualGreeting } from './luminaAgentWebTools.ts';
+import { luminaAgentPolishVoice, luminaAgentTranscribeAudio } from './luminaAgentVoice.ts';
+import { executeHybridSearch } from '../services/hybridSearch.ts';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
@@ -47,6 +51,7 @@ export type StreamEvent =
     }
   | { type: 'delta'; text: string }
   | { type: 'judge'; verdict: JudgeVerdict }
+  | { type: 'memory'; action: 'saved' | 'updated' | 'deleted'; summary: string }
   | { type: 'usage'; promptTokens: number; completionTokens: number; totalTokens: number }
   | { type: 'done'; latencyMs: number; provider: AIProviderId; model: string }
   | { type: 'error'; message: string };
@@ -162,10 +167,10 @@ function pickBestAlgorithmForCitation(c: ChatCitation): SearchAlgorithm {
 }
 
 /**
- * AISourceOfTruth — Unified strongly-typed abstraction layer for Cloud & Local AI providers,
- * HuggingFace GGUF model management, AI/Human Retrieval Judge, and offline RAG orchestration.
+ * LuminaAgent — Unified strongly-typed source of truth for Cloud & Local AI providers,
+ * HuggingFace GGUF model management, AI/Human Retrieval Judge, memory, web tools, and voice polish.
  */
-export class AISourceOfTruth {
+export class LuminaAgent {
   private localModels = new Map<string, LocalModelSpec>(
     CURATED_LOCAL_MODELS.map((m) => [m.id, { ...m }])
   );
@@ -254,6 +259,7 @@ export class AISourceOfTruth {
       data?: Array<{
         id: string;
         name?: string;
+        created?: number;
         context_length?: number;
         pricing?: { prompt?: string; completion?: string };
       }>;
@@ -263,14 +269,21 @@ export class AISourceOfTruth {
     const freeOnly = raw.filter((m) => {
       if (!m?.id) return false;
       if (m.id === 'openrouter/free' || m.id.endsWith(':free')) return true;
+      if (m.name && /\(free\)/i.test(m.name)) return true;
       const p = Number(m.pricing?.prompt ?? '1');
       const c = Number(m.pricing?.completion ?? '1');
-      return Number.isFinite(p) && Number.isFinite(c) && p === 0 && c === 0;
+      return Number.isFinite(p) && Number.isFinite(c) && p <= 0 && c <= 0;
     });
+
+    // Sort newest free/alpha models (e.g. Tinsel Alpha 1M) to the top
+    freeOnly.sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
 
     const formatCtx = (ctx?: number) => {
       if (!ctx || !Number.isFinite(ctx)) return 'FREE';
-      if (ctx >= 1_000_000) return `FREE · ${(ctx / 1_000_000).toFixed(0)}M`;
+      if (ctx >= 1_000_000) {
+        const m = ctx / 1_000_000;
+        return `FREE · ${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+      }
       return `FREE · ${Math.round(ctx / 1000)}K`;
     };
 
@@ -292,7 +305,7 @@ export class AISourceOfTruth {
         ];
 
     if (result.length > 0) {
-      this.openRouterModels = result.slice(0, 60);
+      this.openRouterModels = result;
     }
     return this.openRouterModels;
   }
@@ -338,12 +351,13 @@ export class AISourceOfTruth {
       {
         id: 'anthropic',
         name: 'Anthropic Claude',
-        description: 'Claude 3.7 Sonnet & 3.5 Haiku academic writing models.',
-        configured: Boolean(process.env.ANTHROPIC_API_KEY),
+        description: 'Claude Sonnet 4, 3.7 Sonnet & 3.5 Haiku — deep reasoning & writing.',
+        configured: Boolean(process.env.ANTHROPIC_API_KEY || getAppSettings().apiKeys.anthropic),
         isOfflineCapable: false,
         models: [
-          { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', contextWindow: '200K tokens' },
-          { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku', contextWindow: '200K tokens' },
+          { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4 (Recommended)', contextWindow: '200K' },
+          { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', contextWindow: '200K' },
+          { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku (Fast)', contextWindow: '200K' },
         ],
       },
       {
@@ -695,8 +709,64 @@ export class AISourceOfTruth {
   private buildSystemInstruction(
     citations: ChatCitation[],
     algorithm: SearchAlgorithm,
-    judgeMode: JudgeMode
+    judgeMode: JudgeMode,
+    isDevelopMode: boolean,
+    onlinePromptBlock = '',
+    memoryPromptBlock = '',
+    brainPromptBlock = ''
   ): string {
+    // --- Clean Smart Mode (Develop Mode OFF): World-Class Agentic AI Assistant ---
+    if (!isDevelopMode) {
+      const today = new Date().toISOString().slice(0, 10);
+      const smartPrompt = [
+        `You are Lumina Chatbot — a deeply intelligent, proactive, world-class AI agent (today's date: ${today}).`,
+        'THINKING & PROBLEM-SOLVING EXCELLENCE:\n' +
+          '- Reason from first principles before answering. Break complex problems into crisp, logical steps, spot hidden edge cases, and give concrete, immediately usable solutions (real code, exact commands, clear frameworks, sharp analysis).\n' +
+          '- Lead with the direct answer or insight — zero fluff, zero robotic preambles ("Great question!", "Certainly!").\n' +
+          '- Think like an elite senior engineer, researcher, strategist, and creative partner rolled into one: anticipate the user\'s next logical question and proactively offer the sharpest next step when genuinely helpful.\n' +
+          '- When solving technical, coding, math, or architecture problems, double-check your own logic, handle edge cases, and deliver production-grade precision.\n' +
+          '- Adapt naturally to the user\'s energy: warm, witty, and concise on casual chats; deeply thorough, structured, and authoritative on ambitious questions.',
+        'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
+          '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
+          '- Live online discovery: you can search the web, YouTube videos (with rich clickable cards), GitHub repositories, arXiv papers, Wikipedia, and read pasted URLs directly.\n' +
+          '- Local knowledge base: you can draw on the user\'s saved documents and research notes whenever relevant.\n' +
+          '- Rich visual communication: use clean Markdown (tight headings, scannable lists, comparison tables, well-tagged code blocks). ONLY draw a Mermaid diagram (```mermaid) when the user asks for a diagram/chart/architecture or when explaining a genuinely complex system — never add Mermaid diagrams to simple searches, video lookups, or casual chats.',
+        'STRICT USER-EXPERIENCE & PRIVACY RULES:\n' +
+          '- NEVER reveal internal backend plumbing, API provider names, model routing details, database scores, RRF, BM25, Result IDs, or "AI Judge Conclusion". Present yourself simply as Lumina Chatbot.\n' +
+          '- NEVER tell the user to upload or ingest PDFs unless they explicitly ask about their local library.',
+      ];
+
+      if (brainPromptBlock) {
+        smartPrompt.push(brainPromptBlock);
+      }
+
+      if (memoryPromptBlock) {
+        smartPrompt.push(memoryPromptBlock);
+      }
+
+      // Only pass genuinely relevant local DB passages (ignore weak noise)
+      const relevantCitations = citations.filter(
+        (c) => c.score >= 0.22 || c.vectorSimilarity >= 0.35 || c.lexicalWeight >= 0.25
+      );
+      if (relevantCitations.length > 0) {
+        const cleanContext = relevantCitations
+          .map((c) => `- **${c.paperTitle}**${c.pageNumber ? ` (p.${c.pageNumber})` : ''}: "${c.snippet}"`)
+          .join('\n');
+        smartPrompt.push(
+          `Relevant notes from the user's local knowledge base (use seamlessly if helpful to answer the question; ignore if unrelated):\n${cleanContext}`
+        );
+      }
+
+      if (onlinePromptBlock) {
+        smartPrompt.push(
+          `Live online search results requested by the user (synthesize naturally and include the exact Markdown links [Title](url) so the UI renders rich video/web cards):\n${onlinePromptBlock}`
+        );
+      }
+
+      return smartPrompt.join('\n\n');
+    }
+
+    // --- Develop / Thesis Evaluation Mode (Develop Mode ON) ---
     const base = [
       'You are lumina-chatbot, a calm, rigorous academic research assistant engineered for literature review and hybrid information retrieval evaluation.',
       'Format answers with crisp Markdown: clear headings, structured comparison tables, code blocks with language tags, and Mermaid diagrams (```mermaid) whenever a pipeline or architecture clarifies the explanation.',
@@ -725,7 +795,7 @@ export class AISourceOfTruth {
       }
     } else {
       base.push(
-        'No local indexed passages matched this query yet. Answer concisely using scholarly knowledge and suggest ingesting relevant arXiv PDFs into local PostgreSQL.'
+        'No local indexed passages matched this query yet. Answer concisely using scholarly knowledge.'
       );
     }
 
@@ -782,6 +852,27 @@ export class AISourceOfTruth {
     };
   }
 
+  /**
+   * Clean up raw voice-to-text transcripts: fixes grammar, punctuation, casing,
+   * and removes speech fillers ("um", "uh") while preserving exact intent.
+   * Uses active cloud provider (DeepSeek / OpenRouter / Claude / Gemini) with
+   * a fast offline punctuation fallback.
+   */
+  public async polishVoiceTranscript(rawText: string, preferredProvider?: AIProviderId): Promise<{
+    polished: string;
+    engine: string;
+  }> {
+    return luminaAgentPolishVoice(rawText, preferredProvider);
+  }
+
+  public async transcribeVoiceAudio(
+    audioBase64: string,
+    mimeType: string,
+    preferredProvider?: AIProviderId
+  ): Promise<{ text: string; engine: string; error?: string }> {
+    return luminaAgentTranscribeAudio(audioBase64, mimeType, preferredProvider);
+  }
+
   public async streamChat(
     req: UnifiedStreamRequest,
     emit: (event: StreamEvent) => void
@@ -802,8 +893,12 @@ export class AISourceOfTruth {
     let accuracySummary: AlgorithmAccuracySummary | null = null;
     let judgeVerdict: JudgeVerdict | null = null;
 
-    // Always search the local PostgreSQL database with the selected algorithm.
-    if (lastUserMessage.trim()) {
+    // In Clean (Non-Develop) Mode, skip DB retrieval on casual greetings ("hello", "thanks", etc.)
+    // so the assistant responds naturally like Gemini/ChatGPT without bluffing or dumping DB passages.
+    const isDevelopSetting = Boolean(getAppSettings().developMode);
+    const skipDbForGreeting = !isDevelopSetting && req.useRag && isCasualGreeting(lastUserMessage);
+
+    if (lastUserMessage.trim() && !skipDbForGreeting) {
       try {
         const retrieved = await this.retrieveCitationsForQuery({
           query: lastUserMessage,
@@ -858,25 +953,76 @@ export class AISourceOfTruth {
     }
 
     // RAG ON: send retrieved DB passages + compact history to the selected AI provider.
-    const compactMessages = req.messages.slice(-8).map((m, idx, arr) => ({
+    // Sanitize lone UTF-16 surrogates after slicing so strict JSON parsers (DeepSeek, etc.) never reject the body.
+    const sanitizeText = (text: string, maxLen?: number): string => {
+      const sliced = typeof maxLen === 'number' && text.length > maxLen ? text.slice(0, maxLen) : text;
+      return sliced
+        .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+        .replace(/\u0000/g, '');
+    };
+
+    const appSettings = getAppSettings();
+    const isDevelopMode = Boolean(appSettings.developMode);
+
+    // Non-Develop Mode gets a rich ~10,000-token context window (last 16 messages) + persistent memory.json.
+    // Develop Mode stays compact (last 8 messages, 1,200 chars each) for disciplined thesis token usage.
+    const historyLimit = isDevelopMode ? 8 : 16;
+    const msgCharCap = isDevelopMode ? 1200 : 2800;
+    const outputMaxTokens = isDevelopMode ? 2048 : 8192;
+
+    const compactMessages = req.messages.slice(-historyLimit).map((m, idx, arr) => ({
       role: m.role,
-      content: idx === arr.length - 1 ? m.content : m.content.slice(0, 1200),
+      content: sanitizeText(m.content, idx === arr.length - 1 ? undefined : msgCharCap),
     }));
 
-    const systemInstruction = this.buildSystemInstruction(citations, req.searchAlgorithm, judgeMode);
+    // Automatically learn & persist user preferences/facts to app-data memory.json in Non-Develop Mode
+    let memoryPromptBlock = '';
+    if (!isDevelopMode) {
+      if (lastUserMessage) {
+        const learned = learnFromUserMessage(lastUserMessage);
+        memoryPromptBlock = formatMemoryForPrompt(learned.memory, learned.event);
+        if (learned.event) {
+          emit({ type: 'memory', action: learned.event.action, summary: learned.event.summary });
+        }
+      } else {
+        memoryPromptBlock = formatMemoryForPrompt(getUserMemory());
+      }
+    }
+
+    // When the user explicitly asks for YouTube videos, web search, or pastes a URL in Clean Mode,
+    // fetch them right before building the prompt so the LLM actually reasons over them!
+    const onlineCtx =
+      !isDevelopMode && req.provider !== 'local'
+        ? await gatherSmartOnlineContext(lastUserMessage).catch(() => null)
+        : null;
+
+    // Query Lumina's local self-knowledge brain (384-d embeddings + BM25 in %APPDATA%/ai.lumina.chatbot/brain/)
+    const brainPromptBlock = lastUserMessage
+      ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 3))
+      : '';
+
+    const systemInstruction = this.buildSystemInstruction(
+      citations,
+      req.searchAlgorithm,
+      judgeMode,
+      isDevelopMode,
+      onlineCtx?.promptBlock ?? '',
+      memoryPromptBlock,
+      brainPromptBlock
+    );
     const promptTokens =
       this.estimateTokens(systemInstruction) +
       compactMessages.reduce((sum, m) => sum + this.estimateTokens(m.content), 0);
 
     let fullText = '';
 
-    // Run AI Judge ONLY when RAG is ON, judgeMode === 'ai', and citations exist
+    // Run AI Judge ONLY when Develop Mode is ON, judgeMode === 'ai', and citations exist
     const aiJudgePromise =
-      judgeMode === 'ai' && citations.length > 0
+      isDevelopMode && judgeMode === 'ai' && citations.length > 0
         ? this.evaluateWithAiJudge({ query: lastUserMessage, citations, accuracySummary })
         : Promise.resolve(null);
 
-    const savedKeys = getAppSettings().apiKeys;
+    const savedKeys = appSettings.apiKeys;
     const openRouterKey = process.env.OPENROUTER_API_KEY || savedKeys.openrouter || '';
     const deepSeekKey = process.env.DEEPSEEK_API_KEY || savedKeys.deepseek || '';
     const anthropicKey = process.env.ANTHROPIC_API_KEY || savedKeys.anthropic || '';
@@ -897,6 +1043,7 @@ export class AISourceOfTruth {
           model: req.model,
           systemInstruction,
           messages: compactMessages,
+          maxTokens: outputMaxTokens,
           extraHeaders: {
             'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
             'X-Title': 'lumina-chatbot',
@@ -911,6 +1058,7 @@ export class AISourceOfTruth {
           model: req.model,
           systemInstruction,
           messages: compactMessages,
+          maxTokens: outputMaxTokens,
           onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
         });
       } else if (req.provider === 'anthropic') {
@@ -921,6 +1069,7 @@ export class AISourceOfTruth {
           req.model,
           systemInstruction,
           compactMessages,
+          outputMaxTokens,
           (chunk) => emit({ type: 'delta', text: chunk })
         );
       } else {
@@ -939,6 +1088,12 @@ export class AISourceOfTruth {
       const message = error instanceof Error ? error.message : 'AI provider request failed.';
       emit({ type: 'error', message });
       throw error;
+    }
+
+    // Ensure requested YouTube video / web cards appear if the model didn't already include the links
+    if (onlineCtx && onlineCtx.markdownAppendix && !fullText.includes('youtube.com/watch') && !fullText.includes('http')) {
+      fullText += onlineCtx.markdownAppendix;
+      emit({ type: 'delta', text: onlineCtx.markdownAppendix });
     }
 
     judgeVerdict = await aiJudgePromise;
@@ -1003,6 +1158,7 @@ export class AISourceOfTruth {
     model: string;
     systemInstruction: string;
     messages: UnifiedChatMessage[];
+    maxTokens?: number;
     extraHeaders?: Record<string, string>;
     onDelta: (text: string) => void;
   }): Promise<string> {
@@ -1012,23 +1168,43 @@ export class AISourceOfTruth {
       );
     }
 
-    const response = await fetch(opts.url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${opts.apiKey}`,
-        ...(opts.extraHeaders ?? {}),
-      },
-      body: JSON.stringify({
-        model: opts.model,
-        stream: true,
-        max_tokens: 1024,
-        messages: [
-          { role: 'system', content: opts.systemInstruction },
-          ...opts.messages,
-        ],
-      }),
-    });
+    const doRequest = async (modelId: string) => {
+      try {
+        return await fetch(opts.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${opts.apiKey}`,
+            ...(opts.extraHeaders ?? {}),
+          },
+          signal: AbortSignal.timeout(180000),
+          body: JSON.stringify({
+            model: modelId,
+            stream: true,
+            max_tokens: opts.maxTokens ?? 4096,
+            messages: [
+              { role: 'system', content: opts.systemInstruction },
+              ...opts.messages,
+            ],
+          }),
+        });
+      } catch (err) {
+        const cause = (err as { cause?: { message?: string; code?: string } })?.cause;
+        const detail = cause?.message || cause?.code || (err instanceof Error ? err.message : 'network failure');
+        throw new Error(`${opts.providerLabel} connection failed: ${detail}`);
+      }
+    };
+
+    let response = await doRequest(opts.model);
+    // Automatic fallback if a newer DeepSeek alias (e.g. deepseek-flash) is unavailable on the user's tier
+    if (
+      !response.ok &&
+      opts.providerLabel === 'DeepSeek' &&
+      opts.model !== 'deepseek-chat' &&
+      (response.status === 400 || response.status === 404)
+    ) {
+      response = await doRequest('deepseek-chat');
+    }
 
     if (!response.ok || !response.body) {
       const errText = await response.text().catch(() => response.statusText);
@@ -1040,31 +1216,36 @@ export class AISourceOfTruth {
     let buffer = '';
     let fullText = '';
 
+    const parseSseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(payload) as {
+          choices?: { delta?: { content?: string } }[];
+        };
+        const delta = parsed.choices?.[0]?.delta?.content;
+        if (delta) {
+          fullText += delta;
+          opts.onDelta(delta);
+        }
+      } catch {
+        // Ignore partial SSE JSON frames
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const payload = trimmed.slice(5).trim();
-        if (payload === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: { delta?: { content?: string } }[];
-          };
-          const delta = parsed.choices?.[0]?.delta?.content;
-          if (delta) {
-            fullText += delta;
-            opts.onDelta(delta);
-          }
-        } catch {
-          // Ignore partial SSE JSON frames
-        }
-      }
+      for (const line of lines) parseSseLine(line);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split('\n')) parseSseLine(line);
     }
 
     return fullText;
@@ -1074,32 +1255,40 @@ export class AISourceOfTruth {
     model: string,
     systemInstruction: string,
     messages: UnifiedChatMessage[],
+    maxTokens: number,
     onDelta: (text: string) => void
   ): Promise<string> {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
+    const apiKey = process.env.ANTHROPIC_API_KEY || getAppSettings().apiKeys.anthropic || '';
     if (!apiKey) {
       throw new Error(
         'Anthropic Claude needs an API key. Add your key or switch provider in Settings → AI & Retrieval.'
       );
     }
 
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 2048,
-        stream: true,
-        system: systemInstruction,
-        messages: messages
-          .filter((m) => m.role !== 'system')
-          .map((m) => ({ role: m.role, content: m.content })),
-      }),
-    });
+    const doAnthropicReq = async (modelId: string) =>
+      fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        signal: AbortSignal.timeout(180000),
+        body: JSON.stringify({
+          model: modelId,
+          max_tokens: maxTokens,
+          stream: true,
+          system: systemInstruction,
+          messages: messages
+            .filter((m) => m.role !== 'system')
+            .map((m) => ({ role: m.role, content: m.content })),
+        }),
+      });
+
+    let response = await doAnthropicReq(model);
+    if (!response.ok && model !== 'claude-3-7-sonnet-latest' && (response.status === 400 || response.status === 404)) {
+      response = await doAnthropicReq('claude-3-7-sonnet-latest');
+    }
 
     if (!response.ok || !response.body) {
       const errText = await response.text().catch(() => response.statusText);
@@ -1111,29 +1300,34 @@ export class AISourceOfTruth {
     let buffer = '';
     let fullText = '';
 
+    const parseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      try {
+        const parsed = JSON.parse(trimmed.slice(5).trim()) as {
+          type?: string;
+          delta?: { text?: string };
+        };
+        if (parsed.type === 'content_block_delta' && parsed.delta?.text) {
+          fullText += parsed.delta.text;
+          onDelta(parsed.delta.text);
+        }
+      } catch {
+        // Ignore non-delta SSE lines
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        try {
-          const parsed = JSON.parse(trimmed.slice(5).trim()) as {
-            type?: string;
-            delta?: { text?: string };
-          };
-          if (parsed.type === 'content_block_delta' && parsed.delta?.text) {
-            fullText += parsed.delta.text;
-            onDelta(parsed.delta.text);
-          }
-        } catch {
-          // Ignore non-delta SSE lines
-        }
-      }
+      for (const line of lines) parseLine(line);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split('\n')) parseLine(line);
     }
 
     return fullText;
@@ -1257,4 +1451,4 @@ export class AISourceOfTruth {
   }
 }
 
-export const aiSourceOfTruth = new AISourceOfTruth();
+export const luminaAgent = new LuminaAgent();

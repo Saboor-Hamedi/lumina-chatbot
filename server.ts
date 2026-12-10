@@ -9,7 +9,12 @@ import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { db, pool } from './src/db/index.ts';
 import { chatMessages, chatSessions, papers, searchLogs } from './src/db/schema.ts';
 import { dbAdmin, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
-import { aiSourceOfTruth } from './src/services/aiSourceOfTruth.ts';
+import {
+  clearUserMemory,
+  getUserMemory,
+  initLuminaBrainInBackground,
+  luminaAgent,
+} from './src/lumina-agent/index.ts';
 import {
   getAppSettings,
   hydrateEnvFromAppSettings,
@@ -92,6 +97,8 @@ function parsePersistedMessageMeta(raw: string | null): PersistedMessageMeta {
 async function startServer() {
   // Hydrate encrypted API keys from app-data settings.json into process.env on startup
   hydrateEnvFromAppSettings();
+  // Silently index & embed Lumina's self-knowledge brain into %APPDATA%/ai.lumina.chatbot/brain/
+  initLuminaBrainInBackground();
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
@@ -145,10 +152,10 @@ async function startServer() {
           photoUrl: req.dbUser!.photoUrl,
           isAuthenticated: Boolean(req.user),
         },
-        providers: aiSourceOfTruth.getProviderCatalog(),
-        localModels: aiSourceOfTruth.getLocalModels(),
-        localConfig: aiSourceOfTruth.getLocalEngineConfig(),
-        downloads: aiSourceOfTruth.getDownloadJobs(),
+        providers: luminaAgent.getProviderCatalog(),
+        localModels: luminaAgent.getLocalModels(),
+        localConfig: luminaAgent.getLocalEngineConfig(),
+        downloads: luminaAgent.getDownloadJobs(),
         faculties: ARXIV_FACULTIES,
         sessions: sessions.map((s) => ({
           ...s,
@@ -414,7 +421,7 @@ async function startServer() {
       }
 
       // Persist user message
-      const userTokens = aiSourceOfTruth.estimateTokens(prompt);
+      const userTokens = luminaAgent.estimateTokens(prompt);
       await db.insert(chatMessages).values({
         sessionId,
         role: 'user',
@@ -445,7 +452,7 @@ async function startServer() {
 
       writeEvent({ type: 'session', sessionId });
 
-      const result = await aiSourceOfTruth.streamChat(
+      const result = await luminaAgent.streamChat(
         {
           provider,
           model,
@@ -728,7 +735,7 @@ async function startServer() {
       const alpha = Math.min(1, Math.max(0, Number(req.body?.alpha ?? 0.5)));
       const topK = Math.min(10, Math.max(1, Math.round(Number(req.body?.topK) || 5)));
 
-      const retrieved = await aiSourceOfTruth.retrieveCitationsForQuery({
+      const retrieved = await luminaAgent.retrieveCitationsForQuery({
         query,
         algorithm,
         alpha,
@@ -762,7 +769,7 @@ async function startServer() {
       if (!query || citations.length === 0) {
         return res.status(400).json({ error: 'Query and retrieved results are required for AI Judge.' });
       }
-      const verdict = await aiSourceOfTruth.evaluateWithAiJudge({
+      const verdict = await luminaAgent.evaluateWithAiJudge({
         query,
         citations: citations.slice(0, 10),
         accuracySummary,
@@ -822,10 +829,50 @@ async function startServer() {
   // Encrypted App-Data Settings (theme, provider, model, AES-256-GCM keys)
   // & System Browser URL Opener (for reliable OAuth inside Tauri WebView2)
   // ------------------------------------------------------------------
+  app.get('/api/memory', (_req, res) => {
+    res.json({ memory: getUserMemory() });
+  });
+
+  app.delete('/api/memory', (_req, res) => {
+    res.json({ memory: clearUserMemory() });
+  });
+
+  // Voice audio transcription + grammar polish (works in Tauri WebView2 via MediaRecorder)
+  app.post('/api/voice/transcribe', async (req, res) => {
+    try {
+      const audioBase64 = String(req.body?.audioBase64 ?? '').trim();
+      const mimeType = String(req.body?.mimeType ?? 'audio/webm');
+      const provider = req.body?.provider as AIProviderId | undefined;
+      if (!audioBase64) return res.status(400).json({ error: 'No audio payload received.' });
+      const result = await luminaAgent.transcribeVoiceAudio(audioBase64, mimeType, provider);
+      if (result.error && !result.text) {
+        return res.status(422).json(result);
+      }
+      res.json(result);
+    } catch (error) {
+      logError('Voice transcribe failed:', error);
+      res.status(500).json({ error: 'Unable to transcribe recorded audio.' });
+    }
+  });
+
+  // Voice transcript AI grammar-polish (DB-free, works offline with local fallback)
+  app.post('/api/voice/polish', async (req, res) => {
+    try {
+      const text = String(req.body?.text ?? '').trim();
+      const provider = req.body?.provider as AIProviderId | undefined;
+      if (!text) return res.json({ polished: '', engine: 'local' });
+      const result = await luminaAgent.polishVoiceTranscript(text, provider);
+      res.json(result);
+    } catch (error) {
+      logError('Voice polish failed:', error);
+      res.json({ polished: String(req.body?.text ?? '').trim(), engine: 'local' });
+    }
+  });
+
   app.get('/api/settings', (_req, res) => {
     res.json({
       settings: getAppSettings(),
-      providers: aiSourceOfTruth.getProviderCatalog(),
+      providers: luminaAgent.getProviderCatalog(),
     });
   });
 
@@ -833,7 +880,7 @@ async function startServer() {
     const settings = updateAppSettings(req.body ?? {});
     res.json({
       settings,
-      providers: aiSourceOfTruth.getProviderCatalog(),
+      providers: luminaAgent.getProviderCatalog(),
     });
   });
 
@@ -863,10 +910,10 @@ async function startServer() {
 
   app.get('/api/providers', (_req, res) => {
     res.json({
-      providers: aiSourceOfTruth.getProviderCatalog(),
-      localModels: aiSourceOfTruth.getLocalModels(),
-      localConfig: aiSourceOfTruth.getLocalEngineConfig(),
-      downloads: aiSourceOfTruth.getDownloadJobs(),
+      providers: luminaAgent.getProviderCatalog(),
+      localModels: luminaAgent.getLocalModels(),
+      localConfig: luminaAgent.getLocalEngineConfig(),
+      downloads: luminaAgent.getDownloadJobs(),
     });
   });
 
@@ -882,7 +929,7 @@ async function startServer() {
       provider,
       configured: Boolean(apiKey),
       settings,
-      providers: aiSourceOfTruth.getProviderCatalog(),
+      providers: luminaAgent.getProviderCatalog(),
     });
   });
 
@@ -942,7 +989,7 @@ async function startServer() {
       saveProviderApiKey('openrouter', data.key);
 
       // Immediately refresh live free models catalog in the background
-      await aiSourceOfTruth.fetchOpenRouterFreeModels().catch(() => {});
+      await luminaAgent.fetchOpenRouterFreeModels().catch(() => {});
 
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(`<!doctype html>
@@ -970,10 +1017,10 @@ async function startServer() {
 
   app.get('/api/providers/openrouter/free-models', async (_req, res) => {
     try {
-      const models = await aiSourceOfTruth.fetchOpenRouterFreeModels();
+      const models = await luminaAgent.fetchOpenRouterFreeModels();
       res.json({
         models,
-        providers: aiSourceOfTruth.getProviderCatalog(),
+        providers: luminaAgent.getProviderCatalog(),
       });
     } catch (error) {
       logError('OpenRouter free models fetch failed:', error);
@@ -984,18 +1031,18 @@ async function startServer() {
   });
 
   app.post('/api/providers/local/config', (req, res) => {
-    const config = aiSourceOfTruth.updateLocalEngineConfig(req.body ?? {});
+    const config = luminaAgent.updateLocalEngineConfig(req.body ?? {});
     res.json({
       localConfig: config,
-      providers: aiSourceOfTruth.getProviderCatalog(),
-      localModels: aiSourceOfTruth.getLocalModels(),
+      providers: luminaAgent.getProviderCatalog(),
+      localModels: luminaAgent.getLocalModels(),
     });
   });
 
   app.get('/api/providers/huggingface/search', async (req, res) => {
     try {
       const q = String(req.query.q ?? '').trim();
-      const models = await aiSourceOfTruth.searchHuggingFaceGguf(q);
+      const models = await luminaAgent.searchHuggingFaceGguf(q);
       res.json({ models });
     } catch (error) {
       logError('HuggingFace search failed:', error);
@@ -1013,17 +1060,17 @@ async function startServer() {
       if (!repoId) {
         return res.status(400).json({ error: 'Repository ID is required.' });
       }
-      const job = await aiSourceOfTruth.downloadFromHuggingFace({
+      const job = await luminaAgent.downloadFromHuggingFace({
         repoId,
         quantization,
         modelName,
       });
       res.json({
         job,
-        localModels: aiSourceOfTruth.getLocalModels(),
-        localConfig: aiSourceOfTruth.getLocalEngineConfig(),
-        providers: aiSourceOfTruth.getProviderCatalog(),
-        downloads: aiSourceOfTruth.getDownloadJobs(),
+        localModels: luminaAgent.getLocalModels(),
+        localConfig: luminaAgent.getLocalEngineConfig(),
+        providers: luminaAgent.getProviderCatalog(),
+        downloads: luminaAgent.getDownloadJobs(),
       });
     } catch (error) {
       logError('Local model download failed:', error);
@@ -1035,25 +1082,25 @@ async function startServer() {
 
   app.delete('/api/providers/local/models/:id(*)', optionalAuth, (req, res) => {
     const modelId = decodeURIComponent(req.params.id || '');
-    const removed = aiSourceOfTruth.removeLocalModel(modelId);
+    const removed = luminaAgent.removeLocalModel(modelId);
     if (!removed) {
       return res.status(400).json({ error: 'Cannot remove built-in or unknown model.' });
     }
     res.json({
       removed: true,
-      localModels: aiSourceOfTruth.getLocalModels(),
-      localConfig: aiSourceOfTruth.getLocalEngineConfig(),
-      providers: aiSourceOfTruth.getProviderCatalog(),
+      localModels: luminaAgent.getLocalModels(),
+      localConfig: luminaAgent.getLocalEngineConfig(),
+      providers: luminaAgent.getProviderCatalog(),
     });
   });
 
   app.post('/api/providers/local/probe', optionalAuth, async (req, res) => {
     const baseUrl = typeof req.body?.baseUrl === 'string' ? req.body.baseUrl : undefined;
-    const status = await aiSourceOfTruth.probeLocalDaemon(baseUrl);
+    const status = await luminaAgent.probeLocalDaemon(baseUrl);
     res.json({
       ...status,
-      localModels: aiSourceOfTruth.getLocalModels(),
-      providers: aiSourceOfTruth.getProviderCatalog(),
+      localModels: luminaAgent.getLocalModels(),
+      providers: luminaAgent.getProviderCatalog(),
     });
   });
 

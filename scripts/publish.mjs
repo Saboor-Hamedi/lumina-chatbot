@@ -52,9 +52,10 @@ function run(command, commandArgs, { shell = false } = {}) {
 }
 
 function npmRun(script) {
-  return run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', script], {
-    shell: process.platform === 'win32',
-  });
+  if (process.platform === 'win32') {
+    return run('cmd.exe', ['/d', '/s', '/c', `npm run ${script}`]);
+  }
+  return run('npm', ['run', script]);
 }
 
 function git(commandArgs) {
@@ -166,14 +167,7 @@ if (push) {
   if (git(['commit', '-m', `chore(release): v${nextVersion}`]) !== 0) process.exit(1);
   if (git(['tag', '-a', `v${nextVersion}`, '-m', `Release v${nextVersion}`]) !== 0) process.exit(1);
   if (git(['push', 'origin', 'HEAD', '--follow-tags']) !== 0) process.exit(1);
-  console.log(`
-Tag v${nextVersion} pushed. .github/workflows/release.yml now builds signed installers
-for Windows, macOS (arm64 + x64) and Linux, plus updater artifacts (latest.json).
-
-Installed apps check silently in the background; when this update is ready users see
-an Update button in the titlebar (and under Settings → App Update) — one click
-downloads, installs and restarts.
-`);
+  console.log(`\n✓ Published v${nextVersion} — GitHub Actions is building installers & auto-updates.`);
 } else {
-  console.log(`\nLocal bump complete (--no-push). Run 'npm run publish' when ready to ship.`);
+  console.log(`\n✓ Bumped locally to v${nextVersion} (--no-push).`);
 }

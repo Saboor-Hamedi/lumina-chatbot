@@ -5,8 +5,9 @@ interface RightActivitybarProps {
   /** Whether the right sidebar (Retrieval Analytics) is shown. */
   active: boolean;
   onToggle: () => void;
-  /** The analytics panel only applies to the chat workspace. */
+  /** The analytics panel only applies to the chat workspace in Develop Mode. */
   disabled?: boolean;
+  developMode?: boolean;
 }
 
 /**
@@ -16,6 +17,7 @@ interface RightActivitybarProps {
 export const RightActivitybar = memo(function RightActivitybar({
   active,
   disabled = false,
+  developMode = false,
   onToggle,
 }: RightActivitybarProps) {
   return (
@@ -25,23 +27,25 @@ export const RightActivitybar = memo(function RightActivitybar({
       aria-label="Right activity bar"
       aria-orientation="vertical"
     >
-      <button
-        type="button"
-        onClick={onToggle}
-        disabled={disabled}
-        title={disabled ? 'Retrieval Analytics is available in Chat' : 'Toggle Retrieval Analytics'}
-        aria-label="Toggle Retrieval Analytics"
-        aria-pressed={active}
-        className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
-          disabled
-            ? 'text-[#B6BCC9] dark:text-[#4B5563] cursor-not-allowed'
-            : active
-              ? 'text-[#2563EB] dark:text-[#60A5FA] bg-white/80 dark:bg-white/[0.1] shadow-xs cursor-pointer'
-              : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] cursor-pointer'
-        }`}
-      >
-        <BarChart2 className="w-[18px] h-[18px]" strokeWidth={1.7} />
-      </button>
+      {developMode && (
+        <button
+          type="button"
+          onClick={onToggle}
+          disabled={disabled}
+          title={disabled ? 'Retrieval Analytics is available in Chat' : 'Toggle Retrieval Analytics'}
+          aria-label="Toggle Retrieval Analytics"
+          aria-pressed={active}
+          className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+            disabled
+              ? 'text-[#B6BCC9] dark:text-[#4B5563] cursor-not-allowed'
+              : active
+                ? 'text-[#2563EB] dark:text-[#60A5FA] bg-white/80 dark:bg-white/[0.1] shadow-xs cursor-pointer'
+                : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] cursor-pointer'
+          }`}
+        >
+          <BarChart2 className="w-[18px] h-[18px]" strokeWidth={1.7} />
+        </button>
+      )}
     </div>
   );
 });

@@ -22,6 +22,8 @@ interface ActivitybarProps {
   onToggleSidebar?: () => void;
   /** Opens the Settings modal (settings is a modal, not a workspace tab). */
   onOpenSettings?: () => void;
+  /** When false (clean ChatGPT mode), hides the developer Search Lab tab. */
+  developMode?: boolean;
 }
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: ReactNode }[] = [
@@ -42,6 +44,7 @@ export const Activitybar = memo(function Activitybar({
   sidebarOpen = true,
   onToggleSidebar,
   onOpenSettings,
+  developMode = false,
 }: ActivitybarProps) {
   const { theme, setTheme } = useTheme();
 
@@ -77,7 +80,7 @@ export const Activitybar = memo(function Activitybar({
 
       <div className="w-5 h-px bg-black/[0.08] dark:bg-white/[0.08] my-0.5" />
 
-      {NAV_ITEMS.map((item) => {
+      {NAV_ITEMS.filter((item) => developMode || item.id !== 'search').map((item) => {
         const isActive = activeTab === item.id;
         return (
           <button

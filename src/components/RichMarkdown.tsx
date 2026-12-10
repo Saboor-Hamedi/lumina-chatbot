@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import mermaid from 'mermaid';
@@ -10,14 +11,19 @@ import {
   Film,
   Image as ImageIcon,
   Maximize2,
+  Play,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
+import { apiJson } from '../lib/apiClient';
 import { useTheme } from '../contexts/ThemeContext';
 
 interface ExtractedMediaItem {
   kind: 'image' | 'video' | 'youtube';
   url: string;
   embedUrl?: string;
+  thumbnailUrl?: string;
   title: string;
   host: string;
 }
@@ -104,7 +110,8 @@ function extractRichAssets(markdown: string): {
         media.push({
           kind: 'youtube',
           url: parsed.href,
-          embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}`,
+          embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1`,
+          thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
           title: label,
           host: 'youtube.com',
         });
@@ -154,6 +161,8 @@ function extractRichAssets(markdown: string): {
   };
 }
 
+let mermaidRenderSeq = 0;
+
 const MermaidDiagram = memo(function MermaidDiagram({
   code,
   isStreaming,
@@ -162,42 +171,217 @@ const MermaidDiagram = memo(function MermaidDiagram({
   isStreaming?: boolean;
 }) {
   const { resolvedTheme } = useTheme();
-  const uniqueId = useId().replace(/:/g, '');
-  const containerRef = useRef<HTMLDivElement>(null);
+  const uniqueId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1.25);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const zoomScaleRef = useRef(1.25);
+  const panRef = useRef({ x: 0, y: 0 });
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const touchPinchRef = useRef<{
+    dist: number;
+    scale: number;
+    midX: number;
+    midY: number;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    zoomScaleRef.current = zoomScale;
+  }, [zoomScale]);
+
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  useEffect(() => {
+    if (!zoomOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoomOpen(false);
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoomScale((s) => Math.min(5, Number((s * 1.2).toFixed(3))));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setZoomScale((s) => Math.max(0.3, Number((s / 1.2).toFixed(3))));
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoomScale(1);
+        setPan({ x: 0, y: 0 });
+      }
+    };
+
+    // Capture-phase non-passive window wheel listener: catches Windows/macOS two-finger
+    // trackpad pinch (ctrlKey=true), two-finger scroll, and mouse wheel before WebView2 swallows it.
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rawY = e.deltaMode === 1 ? e.deltaY * 24 : e.deltaMode === 2 ? e.deltaY * 120 : e.deltaY;
+      if (rawY === 0) return;
+      const factor = e.ctrlKey || e.metaKey ? 0.015 : 0.0045;
+      const clamped = Math.max(-180, Math.min(180, rawY));
+      setZoomScale((s) => {
+        const next = s * Math.exp(-clamped * factor);
+        return Math.max(0.3, Math.min(5, Number(next.toFixed(3))));
+      });
+    };
+
+    // Native non-passive Touch events for touchscreen laptops & tablets (two-finger pinch + pan)
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const [a, b] = [e.touches[0], e.touches[1]];
+        touchPinchRef.current = {
+          dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+          scale: zoomScaleRef.current,
+          midX: (a.clientX + b.clientX) / 2,
+          midY: (a.clientY + b.clientY) / 2,
+          origPanX: panRef.current.x,
+          origPanY: panRef.current.y,
+        };
+        dragRef.current = null;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && touchPinchRef.current) {
+        e.preventDefault();
+        const [a, b] = [e.touches[0], e.touches[1]];
+        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        const midX = (a.clientX + b.clientX) / 2;
+        const midY = (a.clientY + b.clientY) / 2;
+        if (touchPinchRef.current.dist > 0) {
+          const next = touchPinchRef.current.scale * (dist / touchPinchRef.current.dist);
+          setZoomScale(Math.max(0.3, Math.min(5, Number(next.toFixed(3)))));
+        }
+        setPan({
+          x: touchPinchRef.current.origPanX + (midX - touchPinchRef.current.midX),
+          y: touchPinchRef.current.origPanY + (midY - touchPinchRef.current.midY),
+        });
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) touchPinchRef.current = null;
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    window.addEventListener('touchstart', onTouchStart, { passive: false });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd);
+    window.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [zoomOpen]);
 
   useEffect(() => {
     if (showSource || isStreaming) return;
+    const trimmed = code.trim();
+    if (!trimmed) return;
     let cancelled = false;
 
     const renderGraph = async () => {
       try {
+        const isDark = resolvedTheme === 'dark';
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'strict',
-          theme: resolvedTheme === 'dark' ? 'dark' : 'neutral',
+          theme: 'base',
           fontFamily: 'DM Sans, sans-serif',
-          flowchart: { curve: 'linear', htmlLabels: false },
+          flowchart: { curve: 'basis', htmlLabels: true, padding: 14 },
+          themeVariables: isDark
+            ? {
+                darkMode: true,
+                background: '#11141A',
+                primaryColor: '#1E3A8A',
+                primaryTextColor: '#F8FAFC',
+                primaryBorderColor: '#60A5FA',
+                secondaryColor: '#065F46',
+                secondaryTextColor: '#ECFDF5',
+                secondaryBorderColor: '#34D399',
+                tertiaryColor: '#4C1D95',
+                tertiaryTextColor: '#F5F3FF',
+                tertiaryBorderColor: '#A78BFA',
+                lineColor: '#94A3B8',
+                textColor: '#E2E8F0',
+                mainBkg: '#1E293B',
+                nodeBorder: '#60A5FA',
+                clusterBkg: '#161B26',
+                clusterBorder: '#475569',
+                titleColor: '#F8FAFC',
+                edgeLabelBackground: '#1E293B',
+                actorBkg: '#1E3A8A',
+                actorBorder: '#60A5FA',
+                actorTextColor: '#F8FAFC',
+                signalColor: '#93C5FD',
+                pie1: '#3B82F6',
+                pie2: '#10B981',
+                pie3: '#8B5CF6',
+                pie4: '#F59E0B',
+                pie5: '#EC4899',
+                pie6: '#06B6D4',
+                pie7: '#F97316',
+                pie8: '#84CC16',
+              }
+            : {
+                darkMode: false,
+                background: '#F8F9FB',
+                primaryColor: '#DBEAFE',
+                primaryTextColor: '#1E3A8A',
+                primaryBorderColor: '#2563EB',
+                secondaryColor: '#D1FAE5',
+                secondaryTextColor: '#065F46',
+                secondaryBorderColor: '#059669',
+                tertiaryColor: '#EDE9FE',
+                tertiaryTextColor: '#4C1D95',
+                tertiaryBorderColor: '#7C3AED',
+                lineColor: '#475569',
+                textColor: '#0F172A',
+                mainBkg: '#EFF6FF',
+                nodeBorder: '#2563EB',
+                clusterBkg: '#F1F5F9',
+                clusterBorder: '#94A3B8',
+                titleColor: '#0F172A',
+                edgeLabelBackground: '#FFFFFF',
+                actorBkg: '#DBEAFE',
+                actorBorder: '#2563EB',
+                actorTextColor: '#1E3A8A',
+                signalColor: '#2563EB',
+                pie1: '#2563EB',
+                pie2: '#059669',
+                pie3: '#7C3AED',
+                pie4: '#D97706',
+                pie5: '#DB2777',
+                pie6: '#0891B2',
+                pie7: '#EA580C',
+                pie8: '#65A30D',
+              },
         });
 
-        const { svg } = await mermaid.render(`lumina-mmd-${uniqueId}`, code.trim());
-        if (!cancelled && containerRef.current) {
-          // Safely parse SVG document without raw HTML injection
-          const parser = new DOMParser();
-          const doc = parser.parseFromString(svg, 'image/svg+xml');
-          const svgEl = doc.documentElement;
-          if (svgEl && svgEl.tagName.toLowerCase() === 'svg') {
-            svgEl.setAttribute('class', 'max-w-full h-auto mx-auto');
-            containerRef.current.replaceChildren(document.importNode(svgEl, true));
-            setRenderError(null);
-          } else {
-            setRenderError('Invalid diagram output');
-          }
+        const renderId = `lumina-mmd-${uniqueId}-${++mermaidRenderSeq}`;
+        const { svg } = await mermaid.render(renderId, trimmed);
+        if (!cancelled) {
+          setSvgMarkup(svg);
+          setRenderError(null);
         }
       } catch (err) {
         if (!cancelled) {
+          setSvgMarkup(null);
           setRenderError(err instanceof Error ? err.message : 'Unable to render diagram');
         }
       }
@@ -226,7 +410,7 @@ const MermaidDiagram = memo(function MermaidDiagram({
             className="inline-flex items-center gap-1 hover:text-[#111318] dark:hover:text-[#ECEFF4] cursor-pointer"
           >
             <Code2 className="w-3 h-3" />
-            <span>{showSource ? 'Diagram' : 'Source'}</span>
+            <span>{showSource ? 'Preview' : 'Source'}</span>
           </button>
           <button
             type="button"
@@ -239,13 +423,152 @@ const MermaidDiagram = memo(function MermaidDiagram({
         </div>
       </div>
 
-      {showSource || isStreaming || renderError ? (
+      {showSource || isStreaming ? (
         <pre className="p-3.5 text-xs font-mono text-[#1E2430] dark:text-[#D7DCE5] overflow-x-auto leading-relaxed">
           <code>{code}</code>
         </pre>
+      ) : renderError ? (
+        <div className="p-3.5 space-y-2">
+          <p className="text-[11px] font-mono text-amber-700 dark:text-amber-300">
+            Diagram preview error: {renderError}
+          </p>
+          <pre className="text-xs font-mono text-[#1E2430] dark:text-[#D7DCE5] overflow-x-auto leading-relaxed">
+            <code>{code}</code>
+          </pre>
+        </div>
+      ) : svgMarkup ? (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            setZoomScale(1.25);
+            setPan({ x: 0, y: 0 });
+            setZoomOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setZoomScale(1.25);
+              setPan({ x: 0, y: 0 });
+              setZoomOpen(true);
+            }
+          }}
+          title="Click to zoom diagram"
+          className="group relative p-4 overflow-x-auto flex items-center justify-center min-h-[96px] cursor-zoom-in [&_svg]:max-w-full [&_svg]:h-auto"
+        >
+          <div dangerouslySetInnerHTML={{ __html: svgMarkup }} />
+          <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/70 text-white">
+            <ZoomIn className="w-3 h-3" />
+            <span>Zoom</span>
+          </span>
+        </div>
       ) : (
-        <div ref={containerRef} className="p-4 overflow-x-auto flex items-center justify-center min-h-[96px]" />
+        <div className="p-4 flex items-center justify-center min-h-[96px] text-xs font-mono text-[#6B7280] dark:text-[#8E95A5]">
+          Rendering diagram…
+        </div>
       )}
+
+      {zoomOpen &&
+        svgMarkup &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{ touchAction: 'none' }}
+            className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-xs flex items-center justify-center p-5"
+            onClick={() => setZoomOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Zoomed Mermaid diagram"
+          >
+            <div
+              style={{ touchAction: 'none' }}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement).closest('button')) return;
+                if (e.pointerType === 'touch') return; // Handled by native touchstart/touchmove
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragRef.current = {
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  origX: pan.x,
+                  origY: pan.y,
+                };
+              }}
+              onPointerMove={(e) => {
+                if (!dragRef.current) return;
+                setPan({
+                  x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
+                  y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
+                });
+              }}
+              onPointerUp={() => {
+                dragRef.current = null;
+              }}
+              onPointerCancel={() => {
+                dragRef.current = null;
+              }}
+              className="relative max-w-6xl w-full h-[88vh] rounded-2xl bg-[#F8F9FB] dark:bg-[#11141A] border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
+            >
+              {/* Integrated floating icon-only controls (no separate titlebar) */}
+              <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1 p-1 rounded-full bg-white/90 dark:bg-[#1A1E29]/90 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setZoomScale((s) => Math.max(0.4, Number((s - 0.25).toFixed(2))))}
+                  data-lumina-tooltip="Zoom out"
+                  data-tooltip-shortcut="-"
+                  aria-label="Zoom out"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#374151] dark:text-[#D1D5DB] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer transition-colors"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZoomScale(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  data-lumina-tooltip="Reset zoom"
+                  data-tooltip-shortcut="0"
+                  aria-label="Reset zoom"
+                  className="px-2 h-7 rounded-full text-[11px] font-mono tabular-nums text-[#374151] dark:text-[#D1D5DB] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer transition-colors"
+                >
+                  {Math.round(zoomScale * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomScale((s) => Math.min(4, Number((s + 0.25).toFixed(2))))}
+                  data-lumina-tooltip="Zoom in"
+                  data-tooltip-shortcut="+"
+                  aria-label="Zoom in"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#374151] dark:text-[#D1D5DB] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer transition-colors"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <div className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.1] mx-0.5" />
+                <button
+                  type="button"
+                  onClick={() => setZoomOpen(false)}
+                  data-lumina-tooltip="Close"
+                  data-tooltip-shortcut="Esc"
+                  aria-label="Close zoom view"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#374151] dark:text-[#D1D5DB] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div
+                style={{
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomScale})`,
+                  transformOrigin: 'center center',
+                }}
+                className="transition-transform duration-75 ease-out pointer-events-none"
+                dangerouslySetInnerHTML={{ __html: svgMarkup }}
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });
@@ -266,19 +589,19 @@ const CodeFence = memo(function CodeFence({
   };
 
   return (
-    <div className="my-3.5 rounded-[5px] border border-[#262B36] bg-[#11141A] overflow-hidden">
-      <div className="px-3 py-1.5 border-b border-[#222732] flex items-center justify-between text-[11px] font-mono text-[#8B94A7]">
-        <span>{language || 'code'}</span>
+    <div className="my-3.5 rounded-xl border border-black/[0.09] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#0F131C] overflow-hidden shadow-xs">
+      <div className="px-3.5 py-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F1F5F9] dark:bg-[#161B26] flex items-center justify-between text-[11px] font-mono text-[#475569] dark:text-[#94A3B8]">
+        <span className="font-semibold lowercase tracking-tight">{language || 'code'}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 hover:text-white transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.07] text-[#334155] dark:text-[#CBD5E1] transition-colors cursor-pointer"
         >
-          {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+          {copied ? <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
+          <span>{copied ? 'Copied' : 'Copy code'}</span>
         </button>
       </div>
-      <pre className="p-3.5 text-xs font-mono text-[#E2E8F0] overflow-x-auto leading-relaxed">
+      <pre className="p-4 text-[13px] font-mono text-[#0F172A] dark:text-[#E2E8F0] overflow-x-auto leading-relaxed m-0 bg-transparent">
         <code>{code}</code>
       </pre>
     </div>
@@ -293,30 +616,68 @@ function ResilientMediaTile({
   onExpandImage: (item: ExtractedMediaItem) => void;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [playingYoutube, setPlayingYoutube] = useState(false);
 
   if (item.kind === 'youtube' && item.embedUrl) {
     return (
-      <div className="rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] bg-[#F5F6F8] dark:bg-[#11141A] overflow-hidden flex flex-col">
-        <div className="aspect-video bg-black">
-          <iframe
-            src={item.embedUrl}
-            title={item.title}
-            className="w-full h-full border-0"
-            allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-            allowFullScreen
-          />
+      <div className="group rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#141720] overflow-hidden flex flex-col shadow-xs hover:border-[#2563EB]/50 transition-colors">
+        <div className="aspect-video bg-black relative overflow-hidden">
+          {playingYoutube ? (
+            <iframe
+              src={item.embedUrl}
+              title={item.title}
+              className="w-full h-full border-0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPlayingYoutube(true)}
+              className="w-full h-full relative block cursor-pointer"
+              aria-label={`Play ${item.title}`}
+            >
+              {item.thumbnailUrl && !imgFailed ? (
+                <img
+                  src={item.thumbnailUrl}
+                  alt={item.title}
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  onError={() => setImgFailed(true)}
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-[#0F1218] text-white/60">
+                  <Film className="w-7 h-7" />
+                </div>
+              )}
+              <span className="absolute inset-0 bg-black/25 group-hover:bg-black/15 transition-colors flex items-center justify-center">
+                <span className="w-11 h-11 rounded-full bg-red-600/95 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                </span>
+              </span>
+              <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-white">
+                YouTube
+              </span>
+            </button>
+          )}
         </div>
-        <div className="px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
-          <span className="font-medium text-[#111318] dark:text-[#ECEFF4] truncate">{item.title}</span>
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noreferrer"
-            className="text-[#525A69] dark:text-[#8B94A7] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] shrink-0"
-            aria-label={`Open ${item.title}`}
+        <div className="px-3 py-2.5 flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-[#111318] dark:text-[#ECEFF4] line-clamp-1">{item.title}</span>
+          <button
+            type="button"
+            onClick={() =>
+              void apiJson('/api/system/open-url', {
+                method: 'POST',
+                body: JSON.stringify({ url: item.url }),
+              }).catch(() => window.open(item.url, '_blank', 'noopener,noreferrer'))
+            }
+            className="text-[#525A69] dark:text-[#8B94A7] hover:text-[#2563EB] dark:hover:text-[#60A5FA] shrink-0 cursor-pointer"
+            aria-label={`Open ${item.title} in browser`}
+            title="Open on YouTube"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          </button>
         </div>
       </div>
     );
@@ -382,6 +743,89 @@ function ResilientMediaTile({
   );
 }
 
+function getGitHubOgThumbnail(url: string): string | null {
+  const ghMatch = url.match(/^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)/i);
+  if (
+    ghMatch?.[1] &&
+    ghMatch?.[2] &&
+    !['topics', 'search', 'explore', 'orgs', 'settings'].includes(ghMatch[1].toLowerCase())
+  ) {
+    return `https://opengraph.githubassets.com/1/${ghMatch[1]}/${ghMatch[2]}`;
+  }
+  return null;
+}
+
+function RichLinkPreviewCard({ lnk }: { lnk: ExtractedLinkItem }) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const [faviconFailed, setFaviconFailed] = useState(false);
+  const ghThumb = useMemo(() => getGitHubOgThumbnail(lnk.url), [lnk.url]);
+  const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(lnk.host)}&sz=64`;
+
+  const handleOpen = () => {
+    void apiJson('/api/system/open-url', {
+      method: 'POST',
+      body: JSON.stringify({ url: lnk.url }),
+    }).catch(() => window.open(lnk.url, '_blank', 'noopener,noreferrer'));
+  };
+
+  if (ghThumb && !thumbFailed) {
+    return (
+      <button
+        type="button"
+        onClick={handleOpen}
+        className="group text-left rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#141720] hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60 transition-all overflow-hidden flex flex-col min-w-0 shadow-xs cursor-pointer"
+      >
+        <div className="aspect-[2/1] w-full relative bg-[#0D1117] overflow-hidden">
+          <img
+            src={ghThumb}
+            alt={lnk.title}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() => setThumbFailed(true)}
+            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+          />
+        </div>
+        <div className="px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+          <span className="text-xs font-medium text-[#111318] dark:text-[#ECEFF4] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] truncate">
+            {lnk.title}
+          </span>
+          <ExternalLink className="w-3 h-3 shrink-0 text-[#64748B]" />
+        </div>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleOpen}
+      className="group text-left p-2.5 rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#141720] hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60 transition-all flex items-start gap-2.5 min-w-0 cursor-pointer"
+    >
+      <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#1E2330] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5">
+        {!faviconFailed ? (
+          <img
+            src={faviconUrl}
+            alt={lnk.host}
+            referrerPolicy="no-referrer"
+            onError={() => setFaviconFailed(true)}
+            className="w-4 h-4 rounded-xs"
+          />
+        ) : (
+          <ExternalLink className="w-3.5 h-3.5 text-[#64748B]" />
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-medium text-[#111318] dark:text-[#ECEFF4] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] line-clamp-2 leading-snug">
+          {lnk.title}
+        </p>
+        <p className="text-[10.5px] font-mono text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
+          {lnk.host}
+        </p>
+      </div>
+    </button>
+  );
+}
+
 export const RichMarkdown = memo(function RichMarkdown({
   content,
   isStreaming = false,
@@ -395,6 +839,27 @@ export const RichMarkdown = memo(function RichMarkdown({
 
   return (
     <div className="space-y-4">
+      {/* ChatGPT / Perplexity-style Top Media & Source Cards (shown BEFORE the text explanation) */}
+      {media.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {media.map((item) => (
+            <ResilientMediaTile
+              key={item.url}
+              item={item}
+              onExpandImage={setLightboxItem}
+            />
+          ))}
+        </div>
+      )}
+
+      {links.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {links.map((lnk) => (
+            <RichLinkPreviewCard key={lnk.url} lnk={lnk} />
+          ))}
+        </div>
+      )}
+
       <div className="lumina-prose text-[#1E2430] dark:text-[#DCE1EA]">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
@@ -436,7 +901,16 @@ export const RichMarkdown = memo(function RichMarkdown({
               const parsed = href ? safeParseHttpUrl(href) : null;
               if (!parsed) return <span>{children}</span>;
               return (
-                <a href={parsed.href} target="_blank" rel="noreferrer">
+                <a
+                  href={parsed.href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void apiJson('/api/system/open-url', {
+                      method: 'POST',
+                      body: JSON.stringify({ url: parsed.href }),
+                    }).catch(() => window.open(parsed.href, '_blank', 'noopener,noreferrer'));
+                  }}
+                >
                   {children}
                 </a>
               );
@@ -446,52 +920,6 @@ export const RichMarkdown = memo(function RichMarkdown({
           {content}
         </ReactMarkdown>
       </div>
-
-      {/* Max 3-Column Visual Media Grid (Images & Videos) */}
-      {media.length > 0 && (
-        <div className="space-y-2 pt-1">
-          <p className="text-[11px] font-medium text-[#525A69] dark:text-[#8B94A7]">
-            Media ({media.length})
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {media.map((item) => (
-              <ResilientMediaTile
-                key={item.url}
-                item={item}
-                onExpandImage={setLightboxItem}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Max 3-Column Reference Links Grid */}
-      {links.length > 0 && (
-        <div className="space-y-2 pt-1">
-          <p className="text-[11px] font-medium text-[#525A69] dark:text-[#8B94A7]">
-            Referenced Links ({links.length})
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {links.map((lnk) => (
-              <a
-                key={lnk.url}
-                href={lnk.url}
-                target="_blank"
-                rel="noreferrer"
-                className="group p-2.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] bg-[#F8F9FB] dark:bg-[#11141A] hover:border-[#1D4ED8] dark:hover:border-[#3B82F6] transition-colors flex flex-col justify-between gap-1.5 min-w-0"
-              >
-                <span className="text-xs font-medium text-[#111318] dark:text-[#ECEFF4] group-hover:text-[#1D4ED8] dark:group-hover:text-[#60A5FA] line-clamp-2 leading-snug">
-                  {lnk.title}
-                </span>
-                <span className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#525A69] dark:text-[#8B94A7]">
-                  <span className="truncate">{lnk.host}</span>
-                  <ExternalLink className="w-3 h-3 shrink-0 opacity-70 group-hover:opacity-100" />
-                </span>
-              </a>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Lightbox Modal for Images */}
       {lightboxItem && (

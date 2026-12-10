@@ -16,6 +16,7 @@ interface StatusbarProps {
   selectedProvider: AIProviderId;
   selectedModel: string;
   searchAlgorithm: SearchAlgorithm;
+  developMode?: boolean;
   isStreaming: boolean;
   corpusPapersCount: number;
   corpusChunksCount: number;
@@ -39,6 +40,7 @@ export const Statusbar = memo(function Statusbar({
   selectedProvider,
   selectedModel,
   searchAlgorithm,
+  developMode = false,
   isStreaming,
   corpusPapersCount,
   corpusChunksCount,
@@ -67,7 +69,9 @@ export const Statusbar = memo(function Statusbar({
         >
           {selectedProvider} · {selectedModel}
         </button>
-        <span className="hidden md:inline whitespace-nowrap opacity-80">{searchAlgorithm}</span>
+        {developMode && (
+          <span className="hidden md:inline whitespace-nowrap opacity-80">{searchAlgorithm}</span>
+        )}
         {isStreaming && (
           <span className="inline-flex items-center gap-1.5 text-[#2563EB] dark:text-[#60A5FA] whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
