@@ -12,3 +12,4 @@ src-tauri/resources/
 .env
 .env.*
 !.env.example
+.lumina-cache/
