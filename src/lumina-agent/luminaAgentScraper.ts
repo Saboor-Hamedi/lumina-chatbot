@@ -9,6 +9,11 @@ export interface ScrapedTable {
   duckdbSql: string;
 }
 
+export interface ScrapedImage {
+  url: string;
+  alt: string;
+}
+
 export interface ScrapedPageResult {
   url: string;
   finalUrl: string;
@@ -21,6 +26,8 @@ export interface ScrapedPageResult {
   codeBlocks: string[];
   tables: ScrapedTable[];
   links: Array<{ text: string; url: string }>;
+  quotes: string[];
+  images: ScrapedImage[];
   jsonLdTypes: string[];
   markdownSummary: string;
   cleanMarkdown: string;
@@ -167,6 +174,8 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
         codeBlocks: [pretty.slice(0, 1400)],
         tables: [],
         links: [],
+        quotes: [],
+        images: [],
         jsonLdTypes: [],
         markdownSummary: `JSON response from ${finalUrl} (${rawBody.length} chars)`,
         cleanMarkdown: `# ${new URL(finalUrl).hostname}\n\nSource: ${finalUrl}\n\n\`\`\`json\n${pretty}\n\`\`\``,
@@ -191,6 +200,8 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
         codeBlocks: [],
         tables: [],
         links: [],
+        quotes: [],
+        images: [],
         jsonLdTypes: [],
         markdownSummary: `Plain document (${contentType || 'text'}) from ${finalUrl}`,
         cleanMarkdown: `# ${docTitle}\n\nSource: ${finalUrl}\n\n${textExcerpt}`,
@@ -354,6 +365,61 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
           ? $('[role="main"]').first()
           : $('body');
 
+    // Collect meaningful page images for explicit rich-fetch requests (ignored during plain scrapes)
+    const images: ScrapedImage[] = [];
+    const seenImgs = new Set<string>();
+    const SKIP_IMG_RE =
+      /favicon|sprite|avatar|logo|badge|emoji|1x1|pixel|spacer|tracker|analytics|doubleclick|adsense|gravatar|\.ico(?:\?|$)/i;
+    const addPageImage = (rawSrc: string | undefined, altRaw: string | undefined) => {
+      if (images.length >= 6 || !rawSrc) return;
+      const trimmedSrc = rawSrc.trim();
+      if (!trimmedSrc || trimmedSrc.startsWith('data:')) return;
+      try {
+        const resolved = new URL(trimmedSrc, finalUrl);
+        if (!isPublicHttpUrl(resolved.href) || seenImgs.has(resolved.href)) return;
+        if (SKIP_IMG_RE.test(resolved.pathname + resolved.search)) return;
+        seenImgs.add(resolved.href);
+        const cleanAlt = (altRaw || title || resolved.hostname).replace(/\s+/g, ' ').trim().slice(0, 120);
+        images.push({ url: resolved.href, alt: cleanAlt || 'Page visual' });
+      } catch {
+        // Ignore malformed image URL
+      }
+    };
+
+    addPageImage($('meta[property="og:image"]').attr('content'), $('meta[property="og:image:alt"]').attr('content') || title);
+    addPageImage($('meta[name="twitter:image"]').attr('content'), title);
+    mainEl.find('figure img, img').each((_, imgEl) => {
+      if (images.length >= 6) return;
+      const wAttr = Number($(imgEl).attr('width'));
+      const hAttr = Number($(imgEl).attr('height'));
+      if ((Number.isFinite(wAttr) && wAttr > 0 && wAttr < 72) || (Number.isFinite(hAttr) && hAttr > 0 && hAttr < 72)) {
+        return;
+      }
+      const src =
+        $(imgEl).attr('src') ||
+        $(imgEl).attr('data-src') ||
+        $(imgEl).attr('data-original') ||
+        $(imgEl).attr('srcset')?.split(',')[0]?.trim().split(/\s+/)[0];
+      const figCaption = $(imgEl).closest('figure').find('figcaption').text().replace(/\s+/g, ' ').trim();
+      const alt = $(imgEl).attr('alt') || figCaption || $(imgEl).attr('title') || title;
+      addPageImage(src, alt);
+    });
+
+    // Collect verbatim key quotes (preferring blockquotes, then crisp lead paragraphs)
+    const quotes: string[] = [];
+    const seenQuotes = new Set<string>();
+    mainEl.find('blockquote, p').each((_, el) => {
+      if (quotes.length >= 5) return;
+      if ($(el).closest('pre').length > 0) return;
+      const text = $(el).text().replace(/\s+/g, ' ').trim();
+      if (text.length < 60 || text.length > 420 || seenQuotes.has(text)) return;
+      const tag = (el as { tagName?: string }).tagName?.toLowerCase();
+      if (tag === 'blockquote' || quotes.length < 3) {
+        seenQuotes.add(text);
+        quotes.push(text);
+      }
+    });
+
     // Structured Markdown extraction preserving headings, paragraphs, bullets, blockquotes, and code blocks
     const mdLines: string[] = [`# ${title}`, `Source: ${finalUrl}`];
     if (description) mdLines.push(`> ${description}`);
@@ -441,6 +507,8 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
       codeBlocks,
       tables,
       links,
+      quotes,
+      images,
       jsonLdTypes: [...new Set(jsonLdTypes)],
       markdownSummary: parts.filter(Boolean).join('\n\n'),
       cleanMarkdown,

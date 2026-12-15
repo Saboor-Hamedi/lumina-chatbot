@@ -55,8 +55,17 @@ export async function apiJson<T>(url: string, options: RequestInit = {}): Promis
   throw lastError;
 }
 
+export function keepalivePostJson(url: string, payload: unknown): Promise<Response> {
+  return fetch(apiUrl(url), {
+    method: 'POST',
+    headers: buildHeaders(),
+    body: JSON.stringify(payload),
+    keepalive: true,
+  });
+}
+
 export interface StreamChatCallbacks {
-  onSession?: (sessionId: number) => void;
+  onSession?: (sessionId: number | null) => void;
   onCitations?: (
     citations: ChatCitation[],
     latencyMs: number,
@@ -77,6 +86,7 @@ export async function streamChatMessage(
   payload: {
     sessionId?: number | null;
     prompt: string;
+    history?: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
     quotedText?: string;
     provider: AIProviderId;
     model: string;

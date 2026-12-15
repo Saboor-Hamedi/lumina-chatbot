@@ -107,6 +107,11 @@ export interface ArxivPaper {
   faculty: string;
   publishedAt: string;
   pdfUrl: string;
+  landingUrl?: string;
+  source?: 'arxiv' | 'openalex' | 'semanticscholar';
+  citationCount?: number;
+  venue?: string;
+  doi?: string;
   ingested?: boolean;
   chunkCount?: number;
   paperDbId?: number;

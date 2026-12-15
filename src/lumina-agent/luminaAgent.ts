@@ -787,8 +787,11 @@ export class LuminaAgent {
       }
 
       if (onlinePromptBlock) {
+        const isRichFetch = onlinePromptBlock.includes('RICH PRESENTATION MODE');
         smartPrompt.push(
-          `Live scraped webpage & online search results requested by the user (synthesize thoroughly and include exact Markdown links [Title](url) so the UI renders rich video/web cards):\n${onlinePromptBlock}`
+          isRichFetch
+            ? `Live fetched website content requested by the user. Present it cleanly like ChatGPT/Gemini with the page title & clickable source link, embed the provided EXTRACTED PAGE IMAGES using Markdown (![caption](url)), quote key statements verbatim with Markdown blockquotes (> "..."), preserve tables/code cleanly, and summarize clearly:\n${onlinePromptBlock}`
+            : `Live scraped webpage & online search results requested by the user (synthesize thoroughly, include exact Markdown links [Title](url) so the UI renders rich video/web cards, and ignore page images unless explicitly listed in EXTRACTED PAGE IMAGES):\n${onlinePromptBlock}`
         );
       }
 
@@ -928,7 +931,7 @@ export class LuminaAgent {
     const isDevelopSetting = Boolean(getAppSettings().developMode);
     const skipDbForGreeting = !isDevelopSetting && req.useRag && isCasualGreeting(lastUserMessage);
 
-    if (lastUserMessage.trim() && !skipDbForGreeting) {
+    if (req.userId != null && lastUserMessage.trim() && !skipDbForGreeting) {
       try {
         const retrieved = await this.retrieveCitationsForQuery({
           query: lastUserMessage,
@@ -963,9 +966,11 @@ export class LuminaAgent {
               : 'Hybrid';
 
       const dbOnlyText =
-        citations.length === 0
-          ? `No matching records in your local PostgreSQL database for **"${lastUserMessage}"** (${algLabel}).`
-          : `Found **${citations.length}** matching record${citations.length === 1 ? '' : 's'} in your local PostgreSQL database (${algLabel}).`;
+        req.userId == null
+          ? 'No local PostgreSQL database is connected yet. Open **Settings → Migration & Database** to connect one, or turn **RAG ON** to chat with Lumina directly without a database.'
+          : citations.length === 0
+            ? `No matching records in your local PostgreSQL database for **"${lastUserMessage}"** (${algLabel}).`
+            : `Found **${citations.length}** matching record${citations.length === 1 ? '' : 's'} in your local PostgreSQL database (${algLabel}).`;
 
       emit({ type: 'delta', text: dbOnlyText });
       const latencyMs = Math.round(performance.now() - startedAt);
@@ -1151,8 +1156,14 @@ export class LuminaAgent {
       throw error;
     }
 
-    // Ensure requested YouTube video / web cards appear if the model didn't already include the links
-    if (onlineCtx && onlineCtx.markdownAppendix && !fullText.includes('youtube.com/watch') && !fullText.includes('http')) {
+    // Ensure requested YouTube video / web cards / fetched page images appear if the model omitted them
+    const needsAppendixImages =
+      Boolean(onlineCtx?.markdownAppendix.includes('![')) && !fullText.includes('![');
+    const needsAppendixLinks =
+      Boolean(onlineCtx?.markdownAppendix) &&
+      !fullText.includes('youtube.com/watch') &&
+      !fullText.includes('http');
+    if (onlineCtx && onlineCtx.markdownAppendix && (needsAppendixImages || needsAppendixLinks)) {
       fullText += onlineCtx.markdownAppendix;
       emit({ type: 'delta', text: onlineCtx.markdownAppendix });
     }

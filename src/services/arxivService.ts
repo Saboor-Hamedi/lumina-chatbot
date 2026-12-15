@@ -7,7 +7,10 @@ import { document, documentEmbedding, papers } from '../db/schema.ts';
 import { bm25Engine } from './bm25Engine.ts';
 import { formatPgVector, generateEmbeddings384 } from './embeddings.ts';
 import { processPagesIntoChunks } from './textPipeline.ts';
+import { isPublicHttpUrl } from '../lumina-agent/luminaAgentScraper.ts';
 import type { ArxivPaper, IngestionSummary } from '../types/lumina.ts';
+
+export type AcademicSearchSource = 'all' | 'arxiv' | 'openalex' | 'semanticscholar';
 
 export const ARXIV_FACULTIES = [
   { id: 'all', label: 'All Faculties', queryPrefix: '' },
@@ -95,59 +98,57 @@ export async function searchArxivPapers(
   const faculty = ARXIV_FACULTIES.find((f) => f.id === facultyId) ?? ARXIV_FACULTIES[0];
   const cleanQuery = query.trim();
 
-  const buildTerms = (raw: string) => {
+  const buildTerms = (raw: string, joiner: 'AND' | 'OR') => {
     const terms = raw
       .replace(/[^\w\s.-]/g, ' ')
       .split(/\s+/)
       .filter(Boolean);
     if (terms.length === 0) return '';
     if (terms.length === 1) return `all:${terms[0]}`;
-    return `(${terms.map((t) => `all:${t}`).join(' AND ')})`;
+    return `(${terms.map((t) => `all:${t}`).join(` ${joiner} `)})`;
   };
 
-  const termExpr = buildTerms(cleanQuery);
-  let searchQuery = '';
-  if (termExpr && faculty.queryPrefix) {
-    searchQuery = `${termExpr} AND ${faculty.queryPrefix}`;
-  } else if (termExpr) {
-    searchQuery = termExpr;
-  } else if (faculty.queryPrefix) {
-    searchQuery = faculty.queryPrefix;
-  } else {
-    searchQuery = '(all:retrieval AND all:augmented AND all:generation)';
-  }
+  const runArxivQuery = async (joiner: 'AND' | 'OR'): Promise<string[]> => {
+    const termExpr = buildTerms(cleanQuery, joiner);
+    let searchQuery = '';
+    if (termExpr && faculty.queryPrefix) {
+      searchQuery = `${termExpr} AND ${faculty.queryPrefix}`;
+    } else if (termExpr) {
+      searchQuery = termExpr;
+    } else if (faculty.queryPrefix) {
+      searchQuery = faculty.queryPrefix;
+    } else {
+      searchQuery = '(all:retrieval AND all:augmented AND all:generation)';
+    }
 
-  const params = new URLSearchParams({
-    search_query: searchQuery,
-    start: '0',
-    max_results: String(Math.min(25, Math.max(1, maxResults))),
-    sortBy: 'relevance',
-    sortOrder: 'descending',
-  });
+    const params = new URLSearchParams({
+      search_query: searchQuery,
+      start: '0',
+      max_results: String(Math.min(25, Math.max(1, maxResults))),
+      sortBy: 'relevance',
+      sortOrder: 'descending',
+    });
 
-  const url = `https://export.arxiv.org/api/query?${params.toString()}`;
-  const response = await fetch(url, {
-    headers: {
-      'User-Agent': 'LuminaChatbotResearchAssistant/1.0 (+https://github.com/lumina-chatbot)',
-      Accept: 'application/atom+xml, application/xml, text/xml',
-    },
-    signal: AbortSignal.timeout(15000),
-  });
+    const url = `https://export.arxiv.org/api/query?${params.toString()}`;
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'LuminaChatbotResearchAssistant/1.0 (+https://github.com/lumina-chatbot)',
+        Accept: 'application/atom+xml, application/xml, text/xml',
+      },
+      signal: AbortSignal.timeout(12000),
+    });
 
-  if (!response.ok) {
-    throw new Error(`arXiv API responded with status ${response.status}`);
-  }
+    if (!response.ok) {
+      throw new Error(`arXiv API responded with status ${response.status}`);
+    }
 
-  const xml = await response.text();
-  const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
+    const xml = await response.text();
+    return xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
+  };
 
-  // Check which arXiv IDs are already ingested
-  let existingMap = new Map<string, { id: number; arxivId: string; chunkCount: number }>();
-  try {
-    const existingPapers = await db.select().from(papers);
-    existingMap = new Map(existingPapers.map((p) => [p.arxivId, p]));
-  } catch {
-    // Database may not be initialized yet — still return live arXiv results
+  let entries = await runArxivQuery('AND');
+  if (entries.length === 0 && cleanQuery.split(/\s+/).filter(Boolean).length >= 2) {
+    entries = await runArxivQuery('OR').catch(() => []);
   }
 
   const parsed: ArxivPaper[] = [];
@@ -168,8 +169,6 @@ export async function searchArxivPapers(
     const catMatches = [...entry.matchAll(/<category[^>]*term="([^"]+)"/gi)];
     const categories = Array.from(new Set(catMatches.map((m) => m[1])));
 
-    const existing = existingMap.get(arxivId);
-
     parsed.push({
       arxivId,
       title,
@@ -179,13 +178,257 @@ export async function searchArxivPapers(
       faculty: inferFacultyFromCategories(categories),
       publishedAt,
       pdfUrl: `https://arxiv.org/pdf/${arxivId}.pdf`,
-      ingested: Boolean(existing),
-      chunkCount: existing?.chunkCount ?? 0,
-      paperDbId: existing?.id,
+      landingUrl: `https://arxiv.org/abs/${arxivId}`,
+      source: 'arxiv',
+      venue: 'arXiv',
     });
   }
 
   return parsed;
+}
+
+function reconstructOpenAlexAbstract(inverted?: Record<string, number[]> | null): string {
+  if (!inverted || typeof inverted !== 'object') return '';
+  const words: string[] = [];
+  for (const [word, positions] of Object.entries(inverted)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      if (Number.isInteger(pos) && pos >= 0 && pos < 1500) {
+        words[pos] = word;
+      }
+    }
+  }
+  return words.filter(Boolean).join(' ').slice(0, 2400);
+}
+
+async function searchOpenAlexPapers(
+  query: string,
+  facultyId: string,
+  maxResults = 10
+): Promise<ArxivPaper[]> {
+  const faculty = ARXIV_FACULTIES.find((f) => f.id === facultyId);
+  const cleanQuery = query.trim() || (faculty && faculty.id !== 'all' ? faculty.label : 'retrieval augmented generation');
+  const params = new URLSearchParams({
+    search: cleanQuery,
+    'per-page': String(Math.min(20, Math.max(1, maxResults))),
+    sort: query.trim() ? 'relevance_score:desc' : 'cited_by_count:desc',
+  });
+  const res = await fetch(`https://api.openalex.org/works?${params.toString()}`, {
+    headers: {
+      'User-Agent': 'LuminaChatbotResearchAssistant/1.0 (mailto:research@lumina.local)',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    results?: Array<{
+      id?: string;
+      doi?: string;
+      title?: string;
+      publication_date?: string;
+      publication_year?: number;
+      cited_by_count?: number;
+      abstract_inverted_index?: Record<string, number[]> | null;
+      authorships?: Array<{ author?: { display_name?: string } }>;
+      primary_location?: {
+        landing_page_url?: string;
+        pdf_url?: string;
+        source?: { display_name?: string };
+      };
+      best_oa_location?: {
+        landing_page_url?: string;
+        pdf_url?: string;
+      };
+      open_access?: { oa_url?: string };
+      concepts?: Array<{ display_name?: string }>;
+    }>;
+  };
+
+  const out: ArxivPaper[] = [];
+  for (const w of data.results ?? []) {
+    const title = (w.title || '').replace(/\s+/g, ' ').trim();
+    if (!title) continue;
+    const shortId = (w.id || '').split('/').pop() || `${Date.now()}-${out.length}`;
+    const safeId = `oa-${shortId.replace(/[^a-zA-Z0-9._-]/g, '')}`.slice(0, 32);
+    const pdfCandidate =
+      w.best_oa_location?.pdf_url ||
+      w.primary_location?.pdf_url ||
+      (w.open_access?.oa_url?.toLowerCase().includes('.pdf') ? w.open_access.oa_url : '') ||
+      '';
+    const landingUrl =
+      w.primary_location?.landing_page_url ||
+      w.best_oa_location?.landing_page_url ||
+      w.doi ||
+      w.id ||
+      '';
+    const authors = (w.authorships ?? [])
+      .map((a) => a.author?.display_name?.trim())
+      .filter((n): n is string => Boolean(n));
+    const categories = (w.concepts ?? [])
+      .slice(0, 3)
+      .map((c) => c.display_name?.trim())
+      .filter((c): c is string => Boolean(c));
+    const abstract = reconstructOpenAlexAbstract(w.abstract_inverted_index) || 'OpenAlex indexed scholarly work.';
+
+    out.push({
+      arxivId: safeId,
+      title,
+      authors: authors.length > 0 ? authors : ['OpenAlex Author'],
+      abstract,
+      categories: categories.length > 0 ? categories : ['OpenAlex'],
+      faculty: categories[0] || faculty?.label || 'Scholarly Research',
+      publishedAt: w.publication_date || (w.publication_year ? `${w.publication_year}-01-01` : ''),
+      pdfUrl: pdfCandidate,
+      landingUrl,
+      source: 'openalex',
+      citationCount: typeof w.cited_by_count === 'number' ? w.cited_by_count : undefined,
+      venue: w.primary_location?.source?.display_name || 'OpenAlex',
+      doi: w.doi ? w.doi.replace(/^https?:\/\/doi\.org\//i, '') : undefined,
+    });
+  }
+  return out;
+}
+
+async function searchSemanticScholarPapers(
+  query: string,
+  maxResults = 10
+): Promise<ArxivPaper[]> {
+  const cleanQuery = query.trim() || 'retrieval augmented generation';
+  const params = new URLSearchParams({
+    query: cleanQuery,
+    limit: String(Math.min(20, Math.max(1, maxResults))),
+    fields: 'title,abstract,authors,year,publicationDate,citationCount,venue,openAccessPdf,externalIds,fieldsOfStudy,url',
+  });
+  const res = await fetch(`https://api.semanticscholar.org/graph/v1/paper/search?${params.toString()}`, {
+    headers: {
+      'User-Agent': 'LuminaChatbotResearchAssistant/1.0',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    data?: Array<{
+      paperId?: string;
+      title?: string;
+      abstract?: string | null;
+      authors?: Array<{ name?: string }>;
+      year?: number;
+      publicationDate?: string | null;
+      citationCount?: number;
+      venue?: string;
+      openAccessPdf?: { url?: string } | null;
+      externalIds?: { ArXiv?: string; DOI?: string };
+      fieldsOfStudy?: string[] | null;
+      url?: string;
+    }>;
+  };
+
+  const out: ArxivPaper[] = [];
+  for (const p of data.data ?? []) {
+    const title = (p.title || '').replace(/\s+/g, ' ').trim();
+    if (!title) continue;
+    const arxivExt = p.externalIds?.ArXiv?.replace(/\//g, '_');
+    const rawId = arxivExt || (p.paperId ? `s2-${p.paperId.slice(0, 24)}` : `s2-${Date.now()}-${out.length}`);
+    const safeId = rawId.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 32);
+    const pdfUrl =
+      p.openAccessPdf?.url ||
+      (arxivExt ? `https://arxiv.org/pdf/${arxivExt}.pdf` : '');
+    const authors = (p.authors ?? [])
+      .map((a) => a.name?.trim())
+      .filter((n): n is string => Boolean(n));
+    const fields = (p.fieldsOfStudy ?? []).filter(Boolean);
+
+    out.push({
+      arxivId: safeId,
+      title,
+      authors: authors.length > 0 ? authors : ['Semantic Scholar Author'],
+      abstract: (p.abstract || '').trim() || 'Indexed via Semantic Scholar.',
+      categories: fields.length > 0 ? fields.slice(0, 3) : ['Semantic Scholar'],
+      faculty: fields[0] || 'Scholarly Research',
+      publishedAt: p.publicationDate || (p.year ? `${p.year}-01-01` : ''),
+      pdfUrl,
+      landingUrl: p.url || (arxivExt ? `https://arxiv.org/abs/${arxivExt}` : ''),
+      source: arxivExt ? 'arxiv' : 'semanticscholar',
+      citationCount: typeof p.citationCount === 'number' ? p.citationCount : undefined,
+      venue: p.venue || 'Semantic Scholar',
+      doi: p.externalIds?.DOI,
+    });
+  }
+  return out;
+}
+
+export async function searchAcademicPapers(
+  query: string,
+  facultyId = 'all',
+  maxResults = 15,
+  source: AcademicSearchSource = 'all'
+): Promise<ArxivPaper[]> {
+  const perSource = source === 'all' ? Math.max(6, Math.ceil(maxResults / 2)) : maxResults;
+
+  const tasks: Promise<ArxivPaper[]>[] = [];
+  if (source === 'all' || source === 'arxiv') {
+    tasks.push(searchArxivPapers(query, facultyId, perSource));
+  }
+  if (source === 'all' || source === 'openalex') {
+    tasks.push(searchOpenAlexPapers(query, facultyId, perSource));
+  }
+  if (source === 'all' || source === 'semanticscholar') {
+    tasks.push(searchSemanticScholarPapers(query, perSource));
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  const combined: ArxivPaper[] = [];
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled') {
+      combined.push(...outcome.value);
+    }
+  }
+
+  // Deduplicate by DOI or normalized title, keeping richest metadata (PDF URL + citations)
+  const deduped: ArxivPaper[] = [];
+  const keyToIdx = new Map<string, number>();
+  for (const item of combined) {
+    const normTitle = item.title.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const key = item.doi ? `doi:${item.doi.toLowerCase()}` : `t:${normTitle}`;
+    const existingIdx = keyToIdx.get(key) ?? keyToIdx.get(`t:${normTitle}`);
+    if (existingIdx !== undefined) {
+      const prev = deduped[existingIdx];
+      deduped[existingIdx] = {
+        ...prev,
+        pdfUrl: prev.pdfUrl || item.pdfUrl,
+        landingUrl: prev.landingUrl || item.landingUrl,
+        citationCount: Math.max(prev.citationCount ?? 0, item.citationCount ?? 0) || undefined,
+        venue: prev.venue && prev.venue !== 'arXiv' ? prev.venue : item.venue || prev.venue,
+        doi: prev.doi || item.doi,
+        abstract: prev.abstract.length >= item.abstract.length ? prev.abstract : item.abstract,
+      };
+      continue;
+    }
+    keyToIdx.set(key, deduped.length);
+    keyToIdx.set(`t:${normTitle}`, deduped.length);
+    deduped.push(item);
+  }
+
+  // Annotate already-ingested papers when PostgreSQL is connected (safe no-op if DB offline)
+  let existingMap = new Map<string, { id: number; arxivId: string; chunkCount: number }>();
+  try {
+    const existingPapers = await db.select().from(papers);
+    existingMap = new Map(existingPapers.map((p) => [p.arxivId, p]));
+  } catch {
+    // Database may not be initialized yet — still return free academic results
+  }
+
+  return deduped.slice(0, maxResults).map((p) => {
+    const existing = existingMap.get(p.arxivId);
+    return {
+      ...p,
+      ingested: Boolean(existing),
+      chunkCount: existing?.chunkCount ?? 0,
+      paperDbId: existing?.id,
+    };
+  });
 }
 
 export async function fetchAndCacheArxivPdf(arxivId: string): Promise<{ buffer: Buffer; localPath: string }> {
@@ -225,22 +468,46 @@ export async function ingestArxivPaper(params: {
   categories: string[];
   faculty: string;
   publishedAt: string;
+  pdfUrl?: string;
   userId?: number | null;
   forceOffline?: boolean;
 }): Promise<IngestionSummary> {
   const startedAt = performance.now();
   const safeId = sanitizeArxivId(params.arxivId);
+  const isExternalPaper = safeId.startsWith('oa-') || safeId.startsWith('s2-');
+  const resolvedPdfUrl = isExternalPaper
+    ? (params.pdfUrl && isPublicHttpUrl(params.pdfUrl) ? params.pdfUrl : '')
+    : `https://arxiv.org/pdf/${safeId}.pdf`;
 
   let pages: string[] = [];
   let localPdfPath: string | null = null;
 
   try {
-    const fetched = await fetchAndCacheArxivPdf(safeId);
-    localPdfPath = fetched.localPath;
-    const extracted = await extractText(new Uint8Array(fetched.buffer), { mergePages: false });
-    pages = Array.isArray(extracted.text)
-      ? extracted.text.filter((p) => p && p.trim().length > 0)
-      : [String(extracted.text ?? '')];
+    if (!isExternalPaper) {
+      const fetched = await fetchAndCacheArxivPdf(safeId);
+      localPdfPath = fetched.localPath;
+      const extracted = await extractText(new Uint8Array(fetched.buffer), { mergePages: false });
+      pages = Array.isArray(extracted.text)
+        ? extracted.text.filter((p) => p && p.trim().length > 0)
+        : [String(extracted.text ?? '')];
+    } else if (resolvedPdfUrl) {
+      const resp = await fetch(resolvedPdfUrl, {
+        headers: { 'User-Agent': 'LuminaChatbotResearchAssistant/1.0' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (resp.ok) {
+        const buffer = Buffer.from(await resp.arrayBuffer());
+        if (buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
+          const cachePath = getSafeCachedPdfPath(safeId);
+          fs.writeFileSync(cachePath, buffer);
+          localPdfPath = cachePath;
+          const extracted = await extractText(new Uint8Array(buffer), { mergePages: false });
+          pages = Array.isArray(extracted.text)
+            ? extracted.text.filter((p) => p && p.trim().length > 0)
+            : [String(extracted.text ?? '')];
+        }
+      }
+    }
   } catch (pdfErr) {
     console.warn(`PDF text extraction fallback to abstract for ${safeId}:`, pdfErr);
   }
@@ -299,7 +566,7 @@ export async function ingestArxivPaper(params: {
         faculty: params.faculty,
         categories: params.categories.join(', '),
         publishedAt: params.publishedAt,
-        pdfUrl: `https://arxiv.org/pdf/${safeId}.pdf`,
+        pdfUrl: resolvedPdfUrl,
         localPdfPath,
         chunkCount: chunks.length,
       })

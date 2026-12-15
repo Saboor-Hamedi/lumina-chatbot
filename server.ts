@@ -8,13 +8,14 @@ import path from 'path';
 import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { db, pool } from './src/db/index.ts';
 import { chatMessages, chatSessions, papers, searchLogs } from './src/db/schema.ts';
-import { dbAdmin, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { dbAdmin, dbOptionalAuth, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
   clearUserMemory,
   getUserMemory,
   initLuminaBrainInBackground,
   luminaAgent,
 } from './src/lumina-agent/index.ts';
+import { isPublicHttpUrl } from './src/lumina-agent/luminaAgentScraper.ts';
 import {
   getAppSettings,
   hydrateEnvFromAppSettings,
@@ -30,8 +31,9 @@ import {
   ingestArxivPaper,
   ingestRawDocumentText,
   sanitizeArxivId,
-  searchArxivPapers,
+  searchAcademicPapers,
   seedStarterCorpusIfEmpty,
+  type AcademicSearchSource,
 } from './src/services/arxivService.ts';
 import { bm25Engine } from './src/services/bm25Engine.ts';
 import {
@@ -138,10 +140,27 @@ async function startServer() {
   // ------------------------------------------------------------------
   // Bootstrap & Workspace Context
   // ------------------------------------------------------------------
-  app.get('/api/bootstrap', optionalAuth, async (req: AuthRequest, res) => {
+  app.get('/api/bootstrap', dbOptionalAuth, async (req: AuthRequest, res) => {
     try {
-      const userId = req.dbUser!.id;
+      const basePayload = {
+        providers: luminaAgent.getProviderCatalog(),
+        localModels: luminaAgent.getLocalModels(),
+        localConfig: luminaAgent.getLocalEngineConfig(),
+        downloads: luminaAgent.getDownloadJobs(),
+        faculties: ARXIV_FACULTIES,
+      };
 
+      if (!req.dbUser) {
+        return res.json({
+          ...basePayload,
+          dbConnected: false,
+          user: null,
+          sessions: [],
+          corpusStats: { papers: 0, chunks: 0 },
+        });
+      }
+
+      const userId = req.dbUser.id;
       const [sessions, paperCountRes, docCountRes] = await Promise.all([
         db
           .select()
@@ -154,19 +173,16 @@ async function startServer() {
       ]);
 
       res.json({
+        ...basePayload,
+        dbConnected: true,
         user: {
-          id: req.dbUser!.id,
-          uid: req.dbUser!.uid,
-          email: req.dbUser!.email,
-          displayName: req.dbUser!.displayName,
-          photoUrl: req.dbUser!.photoUrl,
+          id: req.dbUser.id,
+          uid: req.dbUser.uid,
+          email: req.dbUser.email,
+          displayName: req.dbUser.displayName,
+          photoUrl: req.dbUser.photoUrl,
           isAuthenticated: Boolean(req.user),
         },
-        providers: luminaAgent.getProviderCatalog(),
-        localModels: luminaAgent.getLocalModels(),
-        localConfig: luminaAgent.getLocalEngineConfig(),
-        downloads: luminaAgent.getDownloadJobs(),
-        faculties: ARXIV_FACULTIES,
         sessions: sessions.map((s) => ({
           ...s,
           createdAt: s.createdAt.toISOString(),
@@ -186,9 +202,12 @@ async function startServer() {
   // ------------------------------------------------------------------
   // Chat Sessions & Messages (Virtualized Sidebar Ready)
   // ------------------------------------------------------------------
-  app.get('/api/sessions', optionalAuth, async (req: AuthRequest, res) => {
+  app.get('/api/sessions', dbOptionalAuth, async (req: AuthRequest, res) => {
     try {
-      const userId = req.dbUser!.id;
+      if (!req.dbUser) {
+        return res.json({ sessions: [], dbConnected: false });
+      }
+      const userId = req.dbUser.id;
       const q = String(req.query.q ?? '').trim();
       const limit = Math.min(500, Math.max(10, Number(req.query.limit) || 200));
 
@@ -204,6 +223,7 @@ async function startServer() {
         .limit(limit);
 
       res.json({
+        dbConnected: true,
         sessions: rows.map((s) => ({
           ...s,
           createdAt: s.createdAt.toISOString(),
@@ -377,8 +397,9 @@ async function startServer() {
   // ------------------------------------------------------------------
   // AISourceOfTruth Unified Streaming Chat Endpoint (SSE)
   // ------------------------------------------------------------------
-  app.post('/api/chat/stream', optionalAuth, async (req: AuthRequest, res) => {
-    const userId = req.dbUser!.id;
+  app.post('/api/chat/stream', dbOptionalAuth, async (req: AuthRequest, res) => {
+    const hasDb = Boolean(req.dbUser?.id);
+    const userId = req.dbUser?.id ?? null;
     const prompt = String(req.body?.prompt ?? '').trim();
     if (!prompt) {
       return res.status(400).json({ error: 'Prompt cannot be empty.' });
@@ -399,62 +420,87 @@ async function startServer() {
     const quotedText =
       typeof req.body?.quotedText === 'string' ? req.body.quotedText.trim().slice(0, 2500) : '';
 
-    let sessionId = Number(req.body?.sessionId);
+    const rawClientHistory: unknown[] = Array.isArray(req.body?.history) ? req.body.history : [];
+    const sanitizedClientHistory = rawClientHistory
+      .filter(
+        (m: unknown): m is { role: 'user' | 'assistant' | 'system'; content: string } =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          typeof (m as { content?: unknown }).content === 'string' &&
+          ((m as { role?: unknown }).role === 'user' ||
+            (m as { role?: unknown }).role === 'assistant' ||
+            (m as { role?: unknown }).role === 'system')
+      )
+      .slice(-15)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    let sessionId: number | null = hasDb ? Number(req.body?.sessionId) : null;
 
     try {
-      if (!Number.isInteger(sessionId) || sessionId <= 0) {
-        const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
-        const created = await db
-          .insert(chatSessions)
-          .values({
-            userId,
-            title: autoTitle,
-            provider,
-            model,
-            searchAlgorithm,
-            alpha,
-          })
-          .returning();
-        sessionId = created[0].id;
-      } else {
-        const owned = await db
-          .select()
-          .from(chatSessions)
-          .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
-          .limit(1);
-        if (!owned[0]) {
-          return res.status(404).json({ error: 'Session not found.' });
-        }
-        if (owned[0].messageCount === 0 && owned[0].title === 'New Research Thread') {
+      let messagesForAgent: Array<{ role: 'user' | 'assistant' | 'system'; content: string }> = [
+        ...sanitizedClientHistory,
+        { role: 'user', content: prompt },
+      ];
+
+      if (hasDb && userId != null) {
+        if (!Number.isInteger(sessionId) || (sessionId ?? 0) <= 0) {
           const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
-          await db
-            .update(chatSessions)
-            .set({ title: autoTitle, provider, model, searchAlgorithm, alpha, updatedAt: new Date() })
-            .where(eq(chatSessions.id, sessionId));
+          const created = await db
+            .insert(chatSessions)
+            .values({
+              userId,
+              title: autoTitle,
+              provider,
+              model,
+              searchAlgorithm,
+              alpha,
+            })
+            .returning();
+          sessionId = created[0].id;
+        } else {
+          const owned = await db
+            .select()
+            .from(chatSessions)
+            .where(and(eq(chatSessions.id, sessionId!), eq(chatSessions.userId, userId)))
+            .limit(1);
+          if (!owned[0]) {
+            return res.status(404).json({ error: 'Session not found.' });
+          }
+          if (owned[0].messageCount === 0 && owned[0].title === 'New Research Thread') {
+            const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
+            await db
+              .update(chatSessions)
+              .set({ title: autoTitle, provider, model, searchAlgorithm, alpha, updatedAt: new Date() })
+              .where(eq(chatSessions.id, sessionId!));
+          }
         }
+
+        // Persist user message
+        const userTokens = luminaAgent.estimateTokens(prompt);
+        await db.insert(chatMessages).values({
+          sessionId: sessionId!,
+          role: 'user',
+          content: prompt,
+          provider,
+          model,
+          searchAlgorithm,
+          tokenCount: userTokens,
+          citationsJson: quotedText ? JSON.stringify({ citations: [], quotedText }) : undefined,
+        });
+
+        // Load recent conversation history (capped to last 8 turns to keep token usage lean)
+        const historyRows = await db
+          .select()
+          .from(chatMessages)
+          .where(eq(chatMessages.sessionId, sessionId!))
+          .orderBy(desc(chatMessages.createdAt))
+          .limit(8);
+        historyRows.reverse();
+        messagesForAgent = historyRows.map((m) => ({
+          role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+          content: m.content,
+        }));
       }
-
-      // Persist user message
-      const userTokens = luminaAgent.estimateTokens(prompt);
-      await db.insert(chatMessages).values({
-        sessionId,
-        role: 'user',
-        content: prompt,
-        provider,
-        model,
-        searchAlgorithm,
-        tokenCount: userTokens,
-        citationsJson: quotedText ? JSON.stringify({ citations: [], quotedText }) : undefined,
-      });
-
-      // Load recent conversation history (capped to last 8 turns to keep token usage lean)
-      const historyRows = await db
-        .select()
-        .from(chatMessages)
-        .where(eq(chatMessages.sessionId, sessionId))
-        .orderBy(desc(chatMessages.createdAt))
-        .limit(8);
-      historyRows.reverse();
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -465,16 +511,13 @@ async function startServer() {
         res.write(`data: ${JSON.stringify(payload)}\n\n`);
       };
 
-      writeEvent({ type: 'session', sessionId });
+      writeEvent({ type: 'session', sessionId, dbConnected: hasDb });
 
       const result = await luminaAgent.streamChat(
         {
           provider,
           model,
-          messages: historyRows.map((m) => ({
-            role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
-            content: m.content,
-          })),
+          messages: messagesForAgent,
           searchAlgorithm,
           alpha,
           useRag,
@@ -487,36 +530,38 @@ async function startServer() {
         (evt) => writeEvent(evt as unknown as Record<string, unknown>)
       );
 
-      // Persist assistant response with citations, 4-algorithm accuracy winner, judge verdict & scraped pages
-      const persistedMeta: PersistedMessageMeta = {
-        citations: result.citations,
-        accuracySummary: result.accuracySummary,
-        judgeVerdict: result.judgeVerdict,
-        scrapedPages: result.scrapedPages.length > 0 ? result.scrapedPages : undefined,
-      };
-      await db.insert(chatMessages).values({
-        sessionId,
-        role: 'assistant',
-        content: result.fullText,
-        provider,
-        model,
-        searchAlgorithm,
-        tokenCount: result.tokenCount,
-        latencyMs: result.latencyMs,
-        citationsJson: JSON.stringify(persistedMeta),
-      });
-
-      await db
-        .update(chatSessions)
-        .set({
-          messageCount: historyRows.length + 1,
+      if (hasDb && sessionId != null) {
+        // Persist assistant response with citations, 4-algorithm accuracy winner, judge verdict & scraped pages
+        const persistedMeta: PersistedMessageMeta = {
+          citations: result.citations,
+          accuracySummary: result.accuracySummary,
+          judgeVerdict: result.judgeVerdict,
+          scrapedPages: result.scrapedPages.length > 0 ? result.scrapedPages : undefined,
+        };
+        await db.insert(chatMessages).values({
+          sessionId,
+          role: 'assistant',
+          content: result.fullText,
           provider,
           model,
           searchAlgorithm,
-          alpha,
-          updatedAt: new Date(),
-        })
-        .where(eq(chatSessions.id, sessionId));
+          tokenCount: result.tokenCount,
+          latencyMs: result.latencyMs,
+          citationsJson: JSON.stringify(persistedMeta),
+        });
+
+        await db
+          .update(chatSessions)
+          .set({
+            messageCount: messagesForAgent.length + 1,
+            provider,
+            model,
+            searchAlgorithm,
+            alpha,
+            updatedAt: new Date(),
+          })
+          .where(eq(chatSessions.id, sessionId));
+      }
 
       res.end();
     } catch (error) {
@@ -601,17 +646,22 @@ async function startServer() {
     try {
       const q = String(req.query.q ?? '').trim();
       const faculty = String(req.query.faculty ?? 'all');
-      const maxResults = Math.min(25, Math.max(1, Number(req.query.limit) || 12));
+      const maxResults = Math.min(25, Math.max(1, Number(req.query.limit) || 15));
+      const rawSource = String(req.query.source ?? 'all');
+      const source: AcademicSearchSource =
+        rawSource === 'arxiv' || rawSource === 'openalex' || rawSource === 'semanticscholar'
+          ? rawSource
+          : 'all';
 
-      const results = await searchArxivPapers(q, faculty, maxResults);
+      const results = await searchAcademicPapers(q, faculty, maxResults, source);
       res.json({ papers: results, faculties: ARXIV_FACULTIES });
     } catch (error) {
-      logError('arXiv search failed:', error);
+      logError('Paper search failed:', error);
       res.status(502).json({
         error:
           error instanceof Error
-            ? `arXiv search failed: ${error.message}`
-            : 'Unable to reach arXiv API right now. You can still browse and query your offline library.',
+            ? `Paper search failed: ${error.message}`
+            : 'Unable to reach academic paper APIs right now. You can still browse your offline library.',
       });
     }
   });
@@ -635,8 +685,68 @@ async function startServer() {
     }
   });
 
-  app.get('/api/papers', optionalAuth, async (req: AuthRequest, res) => {
+  app.get('/api/papers/pdf-proxy', async (req, res) => {
     try {
+      const rawUrl = String(req.query.url ?? '').trim();
+      let currentUrl = isPublicHttpUrl(rawUrl);
+      if (!currentUrl) {
+        return res.status(400).json({ error: 'Valid public HTTP/HTTPS PDF URL is required.' });
+      }
+
+      let upstream: Response | null = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const resp = await fetch(currentUrl.href, {
+          headers: { 'User-Agent': 'LuminaChatbotResearchAssistant/1.0', Accept: 'application/pdf,*/*' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(15000),
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const location = resp.headers.get('location');
+          if (!location) {
+            return res.status(502).json({ error: 'Upstream PDF redirect missing Location header.' });
+          }
+          const nextUrl = isPublicHttpUrl(new URL(location, currentUrl.href).href);
+          if (!nextUrl) {
+            return res.status(400).json({ error: 'Blocked redirect to non-public address.' });
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream) {
+        return res.status(502).json({ error: 'Too many redirects from upstream PDF host.' });
+      }
+      if (!upstream.ok) {
+        return res.status(502).json({ error: `Upstream PDF returned status ${upstream.status}` });
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      const contentType = upstream.headers.get('content-type') || '';
+      const isPdfMagic = buf.subarray(0, 5).toString('ascii') === '%PDF-';
+      if (!isPdfMagic && !contentType.includes('pdf')) {
+        return res.status(422).json({ error: 'Upstream URL did not return a PDF file.' });
+      }
+      const isDownload = req.query.download === '1';
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="paper.pdf"`
+      );
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(buf);
+    } catch (error) {
+      logError('External PDF proxy failed:', error);
+      res.status(502).json({ error: 'Unable to stream external open-access PDF.' });
+    }
+  });
+
+  app.get('/api/papers', dbOptionalAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!req.dbUser) {
+        return res.json({ papers: [], dbConnected: false });
+      }
       const q = String(req.query.q ?? '').trim();
       const rows = q
         ? await db
@@ -647,6 +757,7 @@ async function startServer() {
         : await db.select().from(papers).orderBy(desc(papers.ingestedAt));
 
       res.json({
+        dbConnected: true,
         papers: rows.map((p) => ({
           id: p.id,
           arxivId: p.arxivId,
@@ -687,6 +798,7 @@ async function startServer() {
           : String(body.categories ?? 'cs.IR').split(',').map((s) => s.trim()),
         faculty: String(body.faculty ?? 'Computer Science'),
         publishedAt: String(body.publishedAt ?? new Date().toISOString().slice(0, 10)),
+        pdfUrl: typeof body.pdfUrl === 'string' ? body.pdfUrl : undefined,
         userId: req.dbUser!.id,
       });
 
@@ -903,21 +1015,23 @@ async function startServer() {
 
   app.post('/api/system/open-url', (req, res) => {
     const rawUrl = String(req.body?.url ?? '').trim();
-    if (!/^https:\/\/(openrouter\.ai|arxiv\.org|github\.com)\//i.test(rawUrl)) {
-      return res.status(400).json({ error: 'Only trusted HTTPS URLs can be opened.' });
+    const parsedUrl = isPublicHttpUrl(rawUrl);
+    if (!parsedUrl || parsedUrl.protocol !== 'https:') {
+      return res.status(400).json({ error: 'Only public HTTPS URLs can be opened.' });
     }
+    const safeHref = parsedUrl.href;
     try {
       let child;
       if (process.platform === 'win32') {
         // Use rundll32 directly (no cmd.exe shell) so `&` query params in OAuth PKCE URLs are never truncated
-        child = spawn('rundll32', ['url.dll,FileProtocolHandler', rawUrl], {
+        child = spawn('rundll32', ['url.dll,FileProtocolHandler', safeHref], {
           detached: true,
           stdio: 'ignore',
         });
       } else if (process.platform === 'darwin') {
-        child = spawn('open', [rawUrl], { detached: true, stdio: 'ignore' });
+        child = spawn('open', [safeHref], { detached: true, stdio: 'ignore' });
       } else {
-        child = spawn('xdg-open', [rawUrl], { detached: true, stdio: 'ignore' });
+        child = spawn('xdg-open', [safeHref], { detached: true, stdio: 'ignore' });
       }
       child.on('error', () => {});
       child.unref();

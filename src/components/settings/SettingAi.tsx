@@ -11,7 +11,7 @@ import {
   Sliders,
   User,
 } from 'lucide-react';
-import { apiJson } from '../../lib/apiClient';
+import { apiJson, keepalivePostJson } from '../../lib/apiClient';
 import { LuminaSelect, type LuminaSelectOption } from '../LuminaSelect';
 import type {
   AIProviderId,
@@ -139,12 +139,7 @@ export function SettingAi({
         const draft = (latestDraftsRef.current[prov] ?? '').trim();
         const saved = (latestSavedRef.current[prov] ?? '').trim();
         if (draft && draft !== saved) {
-          void fetch('/api/providers/keys', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider: prov, apiKey: draft }),
-            keepalive: true,
-          })
+          void keepalivePostJson('/api/providers/keys', { provider: prov, apiKey: draft })
             .then(() => onRefreshProviders())
             .catch(() => {});
         }

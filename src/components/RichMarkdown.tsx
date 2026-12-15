@@ -638,7 +638,7 @@ function ResilientMediaTile({
               void apiJson('/api/system/open-url', {
                 method: 'POST',
                 body: JSON.stringify({ url: item.url }),
-              }).catch(() => window.open(item.url, '_blank', 'noopener,noreferrer'))
+              }).catch(() => {})
             }
             className="text-[#525A69] dark:text-[#8B94A7] hover:text-[#2563EB] dark:hover:text-[#60A5FA] shrink-0 cursor-pointer"
             aria-label={`Open ${item.title} in browser`}
@@ -835,7 +835,7 @@ export const RichMarkdown = memo(function RichMarkdown({
                     void apiJson('/api/system/open-url', {
                       method: 'POST',
                       body: JSON.stringify({ url: parsed.href }),
-                    }).catch(() => window.open(parsed.href, '_blank', 'noopener,noreferrer'));
+                    }).catch(() => {});
                   }}
                 >
                   {children}

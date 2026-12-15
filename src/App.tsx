@@ -423,15 +423,7 @@ function LuminaWorkspace() {
       setCorpusStats(data.corpusStats);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to initialize lumina-chatbot.';
-      if (/database|temporarily unavailable/i.test(message)) {
-        notify(
-          'Database not set up',
-          'Open Settings → Migration & Database and click Connect to set up your local database.',
-          'warning'
-        );
-      } else {
-        notify('Workspace load issue', message, 'error');
-      }
+      notify('Workspace load issue', message, 'error');
     }
   }, [notify, refreshProviders]);
 
@@ -554,13 +546,24 @@ function LuminaWorkspace() {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    let resolvedSessionId = activeSessionId;
+    let resolvedSessionId: number | null = activeSessionId;
+    let accText = '';
+    let accCitations: ChatCitation[] = [];
+    let accAccuracy: AlgorithmAccuracySummary | null = null;
+    let accJudge: JudgeVerdict | null = null;
+    let accScraped: ScrapedPageMeta[] = [];
+    let accTokens = 0;
+    let accLatency = 0;
+    const clientHistory = messages
+      .slice(-15)
+      .map((m) => ({ role: m.role, content: m.content }));
 
     try {
       await streamChatMessage(
         {
           sessionId: activeSessionId,
           prompt,
+          history: clientHistory,
           quotedText: quotedText || undefined,
           provider: selectedProvider,
           model: selectedModel,
@@ -574,26 +577,39 @@ function LuminaWorkspace() {
         {
           onSession: (sid) => {
             resolvedSessionId = sid;
-            setActiveSessionId(sid);
+            if (sid != null) setActiveSessionId(sid);
           },
           onCitations: (cits, _latency, _alg, acc) => {
+            accCitations = cits;
             setStreamingCitations(cits);
-            if (acc) setStreamingAccuracy(acc);
+            if (acc) {
+              accAccuracy = acc;
+              setStreamingAccuracy(acc);
+            }
           },
           onStatus: (label) => {
             setStreamingStatus(label);
           },
           onScraped: (pages) => {
+            accScraped = pages;
             setStreamingScrapedPages(pages);
           },
           onDelta: (delta) => {
+            accText += delta;
             setStreamingText((prev) => prev + delta);
           },
           onJudge: (verdict) => {
+            accJudge = verdict;
             setStreamingJudgeVerdict(verdict);
           },
           onMemory: (ev) => {
             setMemoryBadge(ev);
+          },
+          onUsage: (usage) => {
+            accTokens = usage.totalTokens ?? 0;
+          },
+          onDone: (meta) => {
+            accLatency = meta.latencyMs ?? 0;
           },
           onError: (msg) => {
             if (/API key|not configured/i.test(msg)) {
@@ -610,10 +626,28 @@ function LuminaWorkspace() {
         controller.signal
       );
 
-      const sessionsResp = await apiJson<{ sessions: ChatSessionRecord[] }>('/api/sessions');
-      setSessions(sessionsResp.sessions);
-      if (resolvedSessionId) {
+      if (resolvedSessionId != null) {
+        const sessionsResp = await apiJson<{ sessions: ChatSessionRecord[] }>('/api/sessions');
+        setSessions(sessionsResp.sessions);
         await loadSessionMessages(resolvedSessionId);
+      } else if (accText.trim() || accCitations.length > 0 || accScraped.length > 0) {
+        const localAssistantMsg: ChatMessageRecord = {
+          id: Date.now() + 1,
+          sessionId: 0,
+          role: 'assistant',
+          content: accText,
+          provider: selectedProvider,
+          model: selectedModel,
+          searchAlgorithm,
+          tokenCount: accTokens,
+          latencyMs: accLatency,
+          citations: accCitations,
+          accuracySummary: accAccuracy,
+          judgeVerdict: accJudge,
+          scrapedPages: accScraped.length > 0 ? accScraped : undefined,
+          createdAt: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, localAssistantMsg]);
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -923,8 +957,7 @@ function LuminaWorkspace() {
           if (next.length) setProviders(next);
         }}
         onSelectLocalModelForChat={(modelId) => {
-          setSelectedProvider('local');
-          setSelectedModel(modelId);
+          handleChangeProvider('local', modelId);
         }}
         onCorpusChanged={() => void loadBootstrap()}
         onNotify={notify}

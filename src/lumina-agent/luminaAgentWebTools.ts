@@ -79,7 +79,12 @@ const VIDEO_INTENT_RE =
   /\b(youtube|video|videos|watch|clip|clips|tutorial\s+video|lecture\s+video|show\s+me\s+a?\s*video|find\s+a?\s*video)\b/i;
 
 const WEB_INTENT_RE =
-  /\b(search\s+(online|the\s+web|google|internet|on|in|for)|web\s+search|website|websites|online\s+(article|articles|source|sources|link|links|resources)|scrape|crawl|extract\s+from|parse\s+(?:this\s+)?url|read\s+(?:this\s+)?(?:link|page|site)|latest\s+news|current\s+(?:price|version|status|weather)|news\s+(?:about|on)|look\s+up\s+(online|on)|find\s+(online|on\s+the\s+web|websites?|links?|on\s+\w+))\b/i;
+  /\b(search\s+(online|the\s+web|google|internet|on|in|for)|web\s+search|website|websites|online\s+(article|articles|source|sources|link|links|resources)|scrape|crawl|fetch|bring|extract\s+from|parse\s+(?:this\s+)?url|read\s+(?:this\s+)?(?:link|page|site|website)|latest\s+news|current\s+(?:price|version|status|weather)|news\s+(?:about|on)|look\s+up\s+(online|on)|find\s+(online|on\s+the\s+web|websites?|links?|on\s+\w+))\b/i;
+
+const RICH_FETCH_INTENT_RE =
+  /\b(fetch|bring|show\s+me|display|render|view|present|quote|with\s+images?|include\s+images?|all\s+images?|photos?|pictures?|visuals?|full\s+content|page\s+content)\b/i;
+
+const PLAIN_SCRAPE_ONLY_RE = /\b(scrape|clean\s+text|text\s+only|without\s+images?|ignore\s+images?)\b/i;
 
 export function isCasualGreeting(query: string): boolean {
   const trimmed = query.trim();
@@ -121,20 +126,31 @@ function extractTargetSite(query: string): string | null {
 export function classifyOnlineSearchIntent(query: string): {
   wantVideos: boolean;
   wantWeb: boolean;
+  wantRichFetch: boolean;
   targetSite: string | null;
   directUrl: string | null;
   directUrls: string[];
 } {
   const trimmed = query.trim();
   if (trimmed.length < 4 || isCasualGreeting(trimmed)) {
-    return { wantVideos: false, wantWeb: false, targetSite: null, directUrl: null, directUrls: [] };
+    return {
+      wantVideos: false,
+      wantWeb: false,
+      wantRichFetch: false,
+      targetSite: null,
+      directUrl: null,
+      directUrls: [],
+    };
   }
   const directUrls = extractDirectUrls(trimmed);
   const directUrl = directUrls[0] ?? null;
   const wantVideos = VIDEO_INTENT_RE.test(trimmed);
   const targetSite = extractTargetSite(trimmed);
   const wantWeb = Boolean(targetSite) || WEB_INTENT_RE.test(trimmed);
-  return { wantVideos, wantWeb, targetSite, directUrl, directUrls };
+  const hasExplicitRichVerb = RICH_FETCH_INTENT_RE.test(trimmed);
+  const isPlainScrapeOnly = PLAIN_SCRAPE_ONLY_RE.test(trimmed) && !hasExplicitRichVerb;
+  const wantRichFetch = (directUrls.length > 0 || Boolean(targetSite)) && hasExplicitRichVerb && !isPlainScrapeOnly;
+  return { wantVideos, wantWeb, wantRichFetch, targetSite, directUrl, directUrls };
 }
 
 /** Scrape public web pages with Cheerio (title, metadata, headings, text, HTML tables -> DuckDB SQL, links). */
@@ -407,7 +423,8 @@ export async function gatherSmartOnlineContext(
   onStatus?: (label: string) => void
 ): Promise<SmartOnlineContext> {
   const cleanQuery = query.trim();
-  const { wantVideos, wantWeb, targetSite, directUrls } = classifyOnlineSearchIntent(cleanQuery);
+  const { wantVideos, wantWeb, wantRichFetch, targetSite, directUrls } =
+    classifyOnlineSearchIntent(cleanQuery);
   if (!wantVideos && !wantWeb && directUrls.length === 0) {
     return {
       videos: [],
@@ -423,7 +440,7 @@ export async function gatherSmartOnlineContext(
   let searchTerms = cleanQuery
     .replace(/https?:\/\/[^\s<>()]+/gi, ' ')
     .replace(
-      /\b(please|can you|could you|search|find|look up|show me|give me|scrape|crawl|extract|on youtube|youtube|videos?|online|on the web|web|websites?|links?)\b/gi,
+      /\b(please|can you|could you|search|find|look up|show me|give me|fetch|bring|display|render|scrape|crawl|extract|content from|with images?|on youtube|youtube|videos?|online|on the web|web|websites?|links?)\b/gi,
       ' '
     )
     .replace(/\b(?:on|in|from|at)\s+[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi, ' ')
@@ -442,7 +459,13 @@ export async function gatherSmartOnlineContext(
   }
 
   if (directUrls.length > 0) {
-    onStatus?.(directUrls.length > 1 ? 'Scraping websites…' : 'Scraping website…');
+    onStatus?.(
+      wantRichFetch
+        ? 'Fetching website content & visuals…'
+        : directUrls.length > 1
+          ? 'Scraping websites…'
+          : 'Scraping website…'
+    );
   } else if (wantVideos) {
     onStatus?.('Searching YouTube…');
   } else if (wantWeb) {
@@ -458,13 +481,42 @@ export async function gatherSmartOnlineContext(
     return searchWebFree(targetSite ? `site:${targetSite} ${searchTerms}` : searchTerms, 4);
   })();
 
-  const [videos, webResults, scrapedPages] = await Promise.all([
+  const [videos, webResults, initialScrapedPages] = await Promise.all([
     wantVideos ? searchYouTubeFree(searchTerms, 3) : Promise.resolve([]),
     webSearchPromise,
     directUrls.length > 0 ? scrapeUrls(directUrls) : Promise.resolve<ScrapedPageResult[]>([]),
   ]);
 
-  const pageExcerpt = scrapedPages.map((p) => p.markdownSummary).filter(Boolean).join('\n\n---\n\n');
+  let scrapedPages = initialScrapedPages;
+  // If user asked to fetch/bring a website by name without pasting full URL, fetch the top matched page automatically
+  if (scrapedPages.length === 0 && wantRichFetch && webResults.length > 0) {
+    const fetchedTop = await scrapeUrls([webResults[0].url]);
+    if (fetchedTop.length > 0) scrapedPages = fetchedTop;
+  }
+
+  const pageExcerpt = scrapedPages
+    .map((p) => {
+      if (!wantRichFetch) {
+        return `${p.markdownSummary}\n\nIMAGE HANDLING: Plain scrape requested — ignore page images and focus cleanly on structured text, tables, code, and links.`;
+      }
+      const extra: string[] = [p.markdownSummary];
+      if (p.quotes.length > 0) {
+        extra.push(`VERBATIM PAGE QUOTES:\n${p.quotes.map((q) => `> "${q}"`).join('\n')}`);
+      }
+      if (p.images.length > 0) {
+        extra.push(
+          `EXTRACTED PAGE IMAGES (${p.images.length} — embed these exact Markdown images ![caption](url) when presenting this website):\n` +
+            p.images.map((img) => `![${img.alt.replace(/[\[\]]/g, '')}](${img.url})`).join('\n')
+        );
+      }
+      extra.push(
+        'RICH PRESENTATION MODE: Present this fetched website like ChatGPT/Gemini — start with title + clickable source link, show extracted images as Markdown image embeds, quote key passages using Markdown blockquotes (> ...), preserve tables/code cleanly, and summarize clearly.'
+      );
+      return extra.join('\n\n');
+    })
+    .filter(Boolean)
+    .join('\n\n---\n\n');
+
   const duckdbTableSql = scrapedPages.map((p) => p.duckdbTableSql).filter(Boolean).join('\n\n');
 
   if (videos.length === 0 && webResults.length === 0 && !pageExcerpt) {
@@ -500,6 +552,15 @@ export async function gatherSmartOnlineContext(
       '### Related Videos\n' +
         videos.map((v) => `- [${v.title.replace(/[\[\]]/g, '')}](${v.url})`).join('\n')
     );
+  }
+  if (wantRichFetch && scrapedPages.length > 0) {
+    const imgs = scrapedPages.flatMap((p) => p.images).slice(0, 6);
+    if (imgs.length > 0) {
+      appendixParts.push(
+        '### Page Images\n' +
+          imgs.map((img) => `![${img.alt.replace(/[\[\]]/g, '')}](${img.url})`).join('\n')
+      );
+    }
   }
   if (webResults.length > 0) {
     appendixParts.push(

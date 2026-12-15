@@ -156,7 +156,19 @@ function readRawFile(): StoredSettingsFile {
 
 function writeRawFile(file: StoredSettingsFile) {
   ensureDir();
-  fs.writeFileSync(SETTINGS_PATH, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
+  const payload = `${JSON.stringify(file, null, 2)}\n`;
+  const tmpPath = path.join(DATA_DIR, `.settings.${process.pid}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, SETTINGS_PATH);
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp cleanup failure
+    }
+    fs.writeFileSync(SETTINGS_PATH, payload, { encoding: 'utf8', mode: 0o600 });
+  }
 }
 
 export function getAppSettings(): AppSettingsPayload {
