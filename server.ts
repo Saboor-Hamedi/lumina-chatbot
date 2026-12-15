@@ -44,6 +44,7 @@ import {
 import {
   createPostgresDatabase,
   deletePostgresDatabase,
+  getDatabaseStatusFast,
   listPostgresDatabases,
   runConnectAndVerifyMigrations,
 } from './src/services/migrationRunner.ts';
@@ -106,6 +107,54 @@ function parsePersistedMessageMeta(raw: string | null): PersistedMessageMeta {
   }
 }
 
+const CASUAL_GREETING_RE =
+  /^(hi|hello|hey|yo|sup|hola|greetings|good\s+(morning|afternoon|evening)|test|testing|ok|okay|help|start)[\s!?.]*$/i;
+
+function isDefaultOrCasualTitle(title: string): boolean {
+  const t = title.trim();
+  return !t || t === 'New Research Thread' || CASUAL_GREETING_RE.test(t);
+}
+
+function deriveSessionTitle(prompt: string): string {
+  let clean = prompt.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'New Research Thread';
+
+  const urlMatch = clean.match(/https?:\/\/([^\s/?#]+)([^\s#]*)/i);
+  if (urlMatch && clean.replace(urlMatch[0], '').trim().length < 18) {
+    const host = urlMatch[1].replace(/^www\./i, '');
+    const slug = urlMatch[2].replace(/\/+$/, '');
+    const shortPath = slug && slug !== '/' ? slug.slice(0, 26) : '';
+    return `${host}${shortPath}`.slice(0, 56);
+  }
+
+  clean = clean
+    .replace(/^(please\s+|can you\s+|could you\s+|would you\s+|hey\s+lumina[,:\s]*|lumina[,:\s]*)/i, '')
+    .replace(/^(help me\s+(to\s+)?|explain\s+to\s+me\s+|tell me\s+about\s+)/i, '')
+    .trim();
+
+  if (!clean) clean = prompt.replace(/\s+/g, ' ').trim();
+
+  const sentenceStop = clean.search(/[.!?\n]/);
+  if (sentenceStop > 14 && sentenceStop <= 54) {
+    clean = clean.slice(0, sentenceStop).trim();
+  }
+  if (clean.length > 52) {
+    const slice = clean.slice(0, 52);
+    const lastSpace = slice.lastIndexOf(' ');
+    clean = `${(lastSpace > 24 ? slice.slice(0, lastSpace) : slice).trim()}…`;
+  }
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+async function getActiveDbNameSafe(): Promise<string | null> {
+  try {
+    const res = await pool.query<{ db_name: string }>('SELECT current_database() AS db_name');
+    return res.rows[0]?.db_name ? String(res.rows[0].db_name) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function startServer() {
   // Hydrate encrypted API keys from app-data settings.json into process.env on startup
   hydrateEnvFromAppSettings();
@@ -154,27 +203,44 @@ async function startServer() {
         return res.json({
           ...basePayload,
           dbConnected: false,
+          activeDatabase: null,
           user: null,
           sessions: [],
           corpusStats: { papers: 0, chunks: 0 },
         });
       }
 
-      const userId = req.dbUser.id;
-      const [sessions, paperCountRes, docCountRes] = await Promise.all([
+      const [activeDatabase, sessions, approxStatsRes] = await Promise.all([
+        getActiveDbNameSafe(),
         db
           .select()
           .from(chatSessions)
-          .where(eq(chatSessions.userId, userId))
           .orderBy(desc(chatSessions.pinned), desc(chatSessions.updatedAt))
           .limit(200),
-        db.select({ count: sql<number>`count(*)::int` }).from(papers),
-        db.select({ count: sql<number>`count(*)::int` }).from(sql`document`),
+        pool.query<{ relname: string; est: string }>(
+          `SELECT relname, GREATEST(reltuples, 0)::bigint::text AS est
+           FROM pg_class
+           WHERE relname IN ('document', 'papers')`
+        ),
       ]);
+
+      const estMap = new Map(approxStatsRes.rows.map((r) => [r.relname, Number(r.est) || 0]));
+      const estDocs = estMap.get('document') ?? 0;
+      let paperCount = estMap.get('papers') ?? 0;
+      let chunkCount = estDocs;
+      if (estDocs < 10_000) {
+        const [paperCountRes, docCountRes] = await Promise.all([
+          db.select({ count: sql<number>`count(*)::int` }).from(papers),
+          db.select({ count: sql<number>`count(*)::int` }).from(sql`document`),
+        ]);
+        paperCount = paperCountRes[0]?.count ?? 0;
+        chunkCount = docCountRes[0]?.count ?? 0;
+      }
 
       res.json({
         ...basePayload,
         dbConnected: true,
+        activeDatabase,
         user: {
           id: req.dbUser.id,
           uid: req.dbUser.uid,
@@ -189,8 +255,8 @@ async function startServer() {
           updatedAt: s.updatedAt.toISOString(),
         })),
         corpusStats: {
-          papers: paperCountRes[0]?.count ?? 0,
-          chunks: docCountRes[0]?.count ?? 0,
+          papers: paperCount,
+          chunks: chunkCount,
         },
       });
     } catch (error) {
@@ -205,25 +271,22 @@ async function startServer() {
   app.get('/api/sessions', dbOptionalAuth, async (req: AuthRequest, res) => {
     try {
       if (!req.dbUser) {
-        return res.json({ sessions: [], dbConnected: false });
+        return res.json({ sessions: [], dbConnected: false, activeDatabase: null });
       }
-      const userId = req.dbUser.id;
       const q = String(req.query.q ?? '').trim();
       const limit = Math.min(500, Math.max(10, Number(req.query.limit) || 200));
 
-      const whereClause = q
-        ? and(eq(chatSessions.userId, userId), ilike(chatSessions.title, `%${q}%`))
-        : eq(chatSessions.userId, userId);
-
-      const rows = await db
-        .select()
-        .from(chatSessions)
-        .where(whereClause)
-        .orderBy(desc(chatSessions.pinned), desc(chatSessions.updatedAt))
-        .limit(limit);
+      const baseQuery = db.select().from(chatSessions);
+      const [activeDatabase, rows] = await Promise.all([
+        getActiveDbNameSafe(),
+        (q ? baseQuery.where(ilike(chatSessions.title, `%${q}%`)) : baseQuery)
+          .orderBy(desc(chatSessions.pinned), desc(chatSessions.updatedAt))
+          .limit(limit),
+      ]);
 
       res.json({
         dbConnected: true,
+        activeDatabase,
         sessions: rows.map((s) => ({
           ...s,
           createdAt: s.createdAt.toISOString(),
@@ -305,7 +368,7 @@ async function startServer() {
       const updated = await db
         .update(chatSessions)
         .set(updates)
-        .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, req.dbUser!.id)))
+        .where(eq(chatSessions.id, sessionId))
         .returning();
 
       if (!updated[0]) {
@@ -332,9 +395,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Invalid session ID.' });
       }
 
-      await db
-        .delete(chatSessions)
-        .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, req.dbUser!.id)));
+      await db.delete(chatSessions).where(eq(chatSessions.id, sessionId));
 
       res.json({ deleted: true });
     } catch (error) {
@@ -353,7 +414,7 @@ async function startServer() {
       const owned = await db
         .select({ id: chatSessions.id })
         .from(chatSessions)
-        .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, req.dbUser!.id)))
+        .where(eq(chatSessions.id, sessionId))
         .limit(1);
 
       if (!owned[0]) {
@@ -442,9 +503,11 @@ async function startServer() {
         { role: 'user', content: prompt },
       ];
 
+      let updatedSessionTitle: string | null = null;
+
       if (hasDb && userId != null) {
         if (!Number.isInteger(sessionId) || (sessionId ?? 0) <= 0) {
-          const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
+          const autoTitle = deriveSessionTitle(prompt);
           const created = await db
             .insert(chatSessions)
             .values({
@@ -457,21 +520,23 @@ async function startServer() {
             })
             .returning();
           sessionId = created[0].id;
+          updatedSessionTitle = autoTitle;
         } else {
           const owned = await db
             .select()
             .from(chatSessions)
-            .where(and(eq(chatSessions.id, sessionId!), eq(chatSessions.userId, userId)))
+            .where(eq(chatSessions.id, sessionId!))
             .limit(1);
           if (!owned[0]) {
             return res.status(404).json({ error: 'Session not found.' });
           }
-          if (owned[0].messageCount === 0 && owned[0].title === 'New Research Thread') {
-            const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
+          if (isDefaultOrCasualTitle(owned[0].title) && !CASUAL_GREETING_RE.test(prompt)) {
+            const autoTitle = deriveSessionTitle(prompt);
             await db
               .update(chatSessions)
               .set({ title: autoTitle, provider, model, searchAlgorithm, alpha, updatedAt: new Date() })
               .where(eq(chatSessions.id, sessionId!));
+            updatedSessionTitle = autoTitle;
           }
         }
 
@@ -507,69 +572,92 @@ async function startServer() {
       res.setHeader('Connection', 'keep-alive');
       res.flushHeaders?.();
 
+      let clientClosed = false;
+      req.on('close', () => {
+        clientClosed = true;
+      });
+      res.on('close', () => {
+        clientClosed = true;
+      });
+
       const writeEvent = (payload: Record<string, unknown>) => {
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        if (!clientClosed && !res.writableEnded) {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        }
       };
 
-      writeEvent({ type: 'session', sessionId, dbConnected: hasDb });
+      const keepaliveTimer = setInterval(() => {
+        if (!clientClosed && !res.writableEnded) {
+          res.write(': keepalive\n\n');
+        }
+      }, 12000);
 
-      const result = await luminaAgent.streamChat(
-        {
-          provider,
-          model,
-          messages: messagesForAgent,
-          searchAlgorithm,
-          alpha,
-          useRag,
-          topK,
-          judgeMode,
-          userId,
-          localBaseUrl,
-          quotedText: quotedText || undefined,
-        },
-        (evt) => writeEvent(evt as unknown as Record<string, unknown>)
-      );
+      try {
+        writeEvent({ type: 'session', sessionId, dbConnected: hasDb });
+        if (sessionId != null && updatedSessionTitle) {
+          writeEvent({ type: 'sessionTitle', sessionId, title: updatedSessionTitle });
+        }
 
-      if (hasDb && sessionId != null) {
-        // Persist assistant response with citations, 4-algorithm accuracy winner, judge verdict & scraped pages
-        const persistedMeta: PersistedMessageMeta = {
-          citations: result.citations,
-          accuracySummary: result.accuracySummary,
-          judgeVerdict: result.judgeVerdict,
-          scrapedPages: result.scrapedPages.length > 0 ? result.scrapedPages : undefined,
-        };
-        await db.insert(chatMessages).values({
-          sessionId,
-          role: 'assistant',
-          content: result.fullText,
-          provider,
-          model,
-          searchAlgorithm,
-          tokenCount: result.tokenCount,
-          latencyMs: result.latencyMs,
-          citationsJson: JSON.stringify(persistedMeta),
-        });
+        const result = await luminaAgent.streamChat(
+          {
+            provider,
+            model,
+            messages: messagesForAgent,
+            searchAlgorithm,
+            alpha,
+            useRag,
+            topK,
+            judgeMode,
+            userId,
+            localBaseUrl,
+            quotedText: quotedText || undefined,
+          },
+          (evt) => writeEvent(evt as unknown as Record<string, unknown>)
+        );
 
-        await db
-          .update(chatSessions)
-          .set({
-            messageCount: messagesForAgent.length + 1,
+        if (hasDb && sessionId != null) {
+          // Persist assistant response with citations, 4-algorithm accuracy winner, judge verdict & scraped pages
+          const persistedMeta: PersistedMessageMeta = {
+            citations: result.citations,
+            accuracySummary: result.accuracySummary,
+            judgeVerdict: result.judgeVerdict,
+            scrapedPages: result.scrapedPages.length > 0 ? result.scrapedPages : undefined,
+          };
+          await db.insert(chatMessages).values({
+            sessionId,
+            role: 'assistant',
+            content: result.fullText,
             provider,
             model,
             searchAlgorithm,
-            alpha,
-            updatedAt: new Date(),
-          })
-          .where(eq(chatSessions.id, sessionId));
-      }
+            tokenCount: result.tokenCount,
+            latencyMs: result.latencyMs,
+            citationsJson: JSON.stringify(persistedMeta),
+          });
 
-      res.end();
+          await db
+            .update(chatSessions)
+            .set({
+              messageCount: messagesForAgent.length + 1,
+              provider,
+              model,
+              searchAlgorithm,
+              alpha,
+              updatedAt: new Date(),
+            })
+            .where(eq(chatSessions.id, sessionId));
+        }
+
+        if (!res.writableEnded) res.end();
+      } finally {
+        clearInterval(keepaliveTimer);
+      }
     } catch (error) {
       logError('Streaming chat failed:', error);
       if (!res.headersSent) {
         const msg = error instanceof Error ? error.message : 'Unable to stream response.';
         res.status(500).json({ error: msg });
-      } else {
+      } else if (!res.writableEnded) {
         res.end();
       }
     }
@@ -933,10 +1021,10 @@ async function startServer() {
       const ownedSession = await db
         .select({ id: chatSessions.id })
         .from(chatSessions)
-        .where(and(eq(chatSessions.id, found[0].sessionId), eq(chatSessions.userId, req.dbUser!.id)))
+        .where(eq(chatSessions.id, found[0].sessionId))
         .limit(1);
       if (!ownedSession[0]) {
-        return res.status(403).json({ error: 'Not authorized to judge this message.' });
+        return res.status(404).json({ error: 'Session not found.' });
       }
 
       const meta = parsePersistedMessageMeta(found[0].citationsJson);
@@ -1244,7 +1332,7 @@ async function startServer() {
   // ------------------------------------------------------------------
   app.get('/api/db/status', dbAdmin, async (_req, res) => {
     try {
-      const report = await runConnectAndVerifyMigrations();
+      const report = await getDatabaseStatusFast();
       res.json({ report });
     } catch (error) {
       logError('Database verification failed:', error);
@@ -1476,8 +1564,8 @@ async function startServer() {
     const estMap = new Map(approxRes.rows.map((r) => [r.relname, Number(r.est) || 0]));
     const estDocs = estMap.get('document') ?? 0;
 
-    // Exact count when under 50k rows; O(1) pg_class estimate for million-row tables
-    if (estDocs < 50_000) {
+    // Exact count when under 10k rows; O(1) pg_class estimate for larger tables
+    if (estDocs < 10_000) {
       const exactRes = await pool.query<{ docs: number; embeds: number; papers: number }>(
         `SELECT
            (SELECT count(*)::int FROM document) AS docs,
@@ -1510,7 +1598,8 @@ async function startServer() {
       const algParam = String(req.query.algorithm ?? '') as SearchAlgorithm;
       const algorithm: SearchAlgorithm = VALID_ALGORITHMS.has(algParam) ? algParam : 'hybrid';
 
-      const stats = await getCorpusTableStats();
+      // Skip recounting corpus stats on cursor pagination ("Load more")
+      const stats = cursor ? null : await getCorpusTableStats();
 
       // Direct primary-key lookup when user enters `#123` or `123`
       if (/^#?\d+$/.test(q)) {
@@ -1617,8 +1706,7 @@ async function startServer() {
       // Browse mode: O(log N) keyset pagination using primary key index (handles 2M+ rows)
       const browseRes = await pool.query(
         `SELECT d.id, d.paper_id, d.content, d.raw_content, d.language, d.chunk_index, d.page_number, d.created_at,
-                p.title AS paper_title, p.arxiv_id, p.faculty,
-                EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
+                p.title AS paper_title, p.arxiv_id, p.faculty
          FROM document d
          LEFT JOIN papers p ON p.id = d.paper_id
          WHERE ($1::int IS NULL OR d.id < $1::int)
@@ -1631,25 +1719,39 @@ async function startServer() {
       const pageRows = hasMore ? browseRes.rows.slice(0, limit) : browseRes.rows;
       const nextCursor = hasMore ? Number(pageRows[pageRows.length - 1].id) : null;
 
-      const items = pageRows.map((r) => ({
-        id: Number(r.id),
-        paperId: r.paper_id ? Number(r.paper_id) : null,
-        paperTitle: r.paper_title || `Document #${r.id}`,
-        arxivId: r.arxiv_id || null,
-        faculty: r.faculty || null,
-        content: String(r.raw_content || r.content || ''),
-        cleanedContent: String(r.content || ''),
-        language: r.language || 'en',
-        chunkIndex: Number(r.chunk_index ?? 0),
-        pageNumber: r.page_number ? Number(r.page_number) : null,
-        hasEmbedding: Boolean(r.has_embedding),
-        createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
-        score: null,
-        cosine: null,
-        rrfScore: null,
-        bm25Score: null,
-        ftsScore: null,
-      }));
+      // Single batched embedding existence check instead of per-row correlated EXISTS
+      const pageIds = pageRows.map((r) => Number(r.id));
+      let embeddedIdSet = new Set<number>();
+      if (pageIds.length > 0) {
+        const embCheckRes = await pool.query<{ doc_id: number }>(
+          `SELECT DISTINCT doc_id FROM document_embedding WHERE doc_id = ANY($1::int[])`,
+          [pageIds]
+        );
+        embeddedIdSet = new Set(embCheckRes.rows.map((r) => Number(r.doc_id)));
+      }
+
+      const items = pageRows.map((r) => {
+        const id = Number(r.id);
+        return {
+          id,
+          paperId: r.paper_id ? Number(r.paper_id) : null,
+          paperTitle: r.paper_title || `Document #${id}`,
+          arxivId: r.arxiv_id || null,
+          faculty: r.faculty || null,
+          content: String(r.raw_content || r.content || ''),
+          cleanedContent: String(r.content || ''),
+          language: r.language || 'en',
+          chunkIndex: Number(r.chunk_index ?? 0),
+          pageNumber: r.page_number ? Number(r.page_number) : null,
+          hasEmbedding: embeddedIdSet.has(id),
+          createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+          score: null,
+          cosine: null,
+          rrfScore: null,
+          bm25Score: null,
+          ftsScore: null,
+        };
+      });
 
       res.json({ items, nextCursor, hasMore, stats, mode: 'browse' });
     } catch (error) {
@@ -1806,7 +1908,7 @@ async function startServer() {
     const vitePkg = 'vite';
     const { createServer: createViteServer } = await import(vitePkg);
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

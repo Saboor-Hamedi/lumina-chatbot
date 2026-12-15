@@ -34,6 +34,7 @@ import type {
 } from './types/lumina';
 
 interface BootstrapPayload {
+  activeDatabase?: string | null;
   providers: ProviderStatusInfo[];
   localModels: LocalModelSpec[];
   localConfig: LocalEngineConfig;
@@ -120,8 +121,28 @@ const DEFAULT_PROVIDERS: ProviderStatusInfo[] = [
 
 type NotifyVariant = 'info' | 'success' | 'warning' | 'error';
 
+function isBenignWebSocketNoise(msg: string): boolean {
+  return /websocket\s+closed\s+without\s+opened|failed\s+to\s+construct\s+'websocket'|@vite\/client|hmr|ws:\/\/|wss:\/\//i.test(
+    msg
+  );
+}
+
 function LuminaWorkspace() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTab>>(() => new Set(['chat']));
+  const selectTab = useCallback((tab: WorkspaceTab) => {
+    setActiveTab(tab);
+    setVisitedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }, []);
+
+  const [activeDatabaseName, setActiveDatabaseName] = useState<string | null>(null);
+  const activeDbRef = useRef<string | null | undefined>(undefined);
+  const [dbGeneration, setDbGeneration] = useState(0);
 
   const [providers, setProviders] = useState<ProviderStatusInfo[]>(DEFAULT_PROVIDERS);
   const [localModels, setLocalModels] = useState<LocalModelSpec[]>([]);
@@ -207,7 +228,7 @@ function LuminaWorkspace() {
   }, []);
   const toggleLeftSidebar = useCallback(() => setShowLeftSidebar((v) => !v), []);
   const toggleRightSidebar = useCallback(() => setShowRightSidebar((v) => !v), []);
-  const openLibraryTab = useCallback(() => setActiveTab('library'), []);
+  const openLibraryTab = useCallback(() => selectTab('library'), [selectTab]);
 
   const notify = useCallback(
     (
@@ -247,10 +268,13 @@ function LuminaWorkspace() {
   // disable default WebView2 browser context menu and accidental pinch-zoom.
   useEffect(() => {
     const onWindowError = (event: ErrorEvent) => {
-      notify('Runtime error', event.message || 'An unexpected error occurred.', 'error');
+      const msg = event.message || 'An unexpected error occurred.';
+      if (isBenignWebSocketNoise(msg)) return;
+      notify('Runtime error', msg, 'error');
     };
     const onUnhandledRejection = (event: PromiseRejectionEvent) => {
       const reason = event.reason instanceof Error ? event.reason.message : String(event.reason ?? 'Unhandled rejection');
+      if (isBenignWebSocketNoise(reason)) return;
       notify('Async error', reason, 'error');
     };
     const onContextMenu = (event: MouseEvent) => {
@@ -414,6 +438,24 @@ function LuminaWorkspace() {
     void refreshProviders();
     try {
       const data = await apiJson<BootstrapPayload>('/api/bootstrap');
+      const nextDb = data.activeDatabase ?? null;
+      const dbSwitched = activeDbRef.current !== undefined && activeDbRef.current !== nextDb;
+      activeDbRef.current = nextDb;
+      setActiveDatabaseName(nextDb);
+      setDbGeneration((g) => g + 1);
+
+      if (dbSwitched) {
+        setActiveSessionId(null);
+        setMessages([]);
+        setStreamingStatus(null);
+        setStreamingText('');
+        setStreamingCitations([]);
+        setStreamingAccuracy(null);
+        setStreamingJudgeVerdict(null);
+        setStreamingScrapedPages([]);
+        setMemoryBadge(null);
+      }
+
       if (data.providers?.length) setProviders(data.providers);
       setLocalModels(data.localModels);
       if (data.localConfig) setLocalConfig(data.localConfig);
@@ -469,6 +511,24 @@ function LuminaWorkspace() {
     setStreamingScrapedPages([]);
     setMemoryBadge(null);
   };
+
+  const handleRenameSession = useCallback(
+    async (sessionId: number, newTitle: string) => {
+      const trimmed = newTitle.trim().slice(0, 140);
+      if (!trimmed) return;
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: trimmed } : s)));
+      try {
+        const data = await apiJson<{ session: ChatSessionRecord }>(`/api/sessions/${sessionId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ title: trimmed }),
+        });
+        setSessions((prev) => prev.map((s) => (s.id === sessionId ? data.session : s)));
+      } catch {
+        notify('Unable to rename thread', 'Try again in a moment.', 'error');
+      }
+    },
+    [notify]
+  );
 
   const handleTogglePin = async (session: ChatSessionRecord) => {
     try {
@@ -579,6 +639,9 @@ function LuminaWorkspace() {
             resolvedSessionId = sid;
             if (sid != null) setActiveSessionId(sid);
           },
+          onSessionTitle: (sid, title) => {
+            setSessions((prev) => prev.map((s) => (s.id === sid ? { ...s, title } : s)));
+          },
           onCitations: (cits, _latency, _alg, acc) => {
             accCitations = cits;
             setStreamingCitations(cits);
@@ -627,8 +690,15 @@ function LuminaWorkspace() {
       );
 
       if (resolvedSessionId != null) {
-        const sessionsResp = await apiJson<{ sessions: ChatSessionRecord[] }>('/api/sessions');
+        const sessionsResp = await apiJson<{
+          sessions: ChatSessionRecord[];
+          activeDatabase?: string | null;
+        }>('/api/sessions');
         setSessions(sessionsResp.sessions);
+        if (sessionsResp.activeDatabase !== undefined) {
+          activeDbRef.current = sessionsResp.activeDatabase;
+          setActiveDatabaseName(sessionsResp.activeDatabase);
+        }
         await loadSessionMessages(resolvedSessionId);
       } else if (accText.trim() || accCitations.length > 0 || accScraped.length > 0) {
         const localAssistantMsg: ChatMessageRecord = {
@@ -716,37 +786,37 @@ function LuminaWorkspace() {
     openShortcuts: openShortcutsSettings,
     newThread: () => {
       setShowSettings(false);
-      setActiveTab('chat');
+      selectTab('chat');
       handleCreateSession();
       window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
     },
     focusComposer: () => {
       setShowSettings(false);
-      setActiveTab('chat');
+      selectTab('chat');
       window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
     },
     toggleLeftSidebar,
     toggleRightSidebar: () => {
       if (!developMode) return;
-      setActiveTab('chat');
+      selectTab('chat');
       setShowRightSidebar((v) => !v);
     },
     switchTabChat: () => {
       setShowSettings(false);
-      setActiveTab('chat');
+      selectTab('chat');
     },
     switchTabLibrary: () => {
       setShowSettings(false);
-      setActiveTab('library');
+      selectTab('library');
     },
     switchTabDatabase: () => {
       setShowSettings(false);
-      setActiveTab('database');
+      selectTab('database');
     },
     switchTabSearch: () => {
       if (!developMode) return;
       setShowSettings(false);
-      setActiveTab('search');
+      selectTab('search');
     },
     cycleTheme: () => {
       const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
@@ -755,7 +825,7 @@ function LuminaWorkspace() {
     },
     toggleVoiceInput: () => {
       setShowSettings(false);
-      setActiveTab('chat');
+      selectTab('chat');
       window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:toggle-voice')), 0);
     },
     stopGeneration: () => {
@@ -776,7 +846,7 @@ function LuminaWorkspace() {
 
   const handleOpenPaperPdf = (arxivId: string) => {
     setPendingPdfArxivId(arxivId);
-    setActiveTab('library');
+    selectTab('library');
   };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
@@ -798,7 +868,7 @@ function LuminaWorkspace() {
       <div className="flex-1 min-h-0 flex px-1 pb-0.5">
         <Activitybar
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={selectTab}
           sidebarOpen={showLeftSidebar}
           onToggleSidebar={toggleLeftSidebar}
           onOpenSettings={openSettings}
@@ -809,13 +879,16 @@ function LuminaWorkspace() {
           <>
             <Sidebar
               activeTab={activeTab}
-              onSelectTab={setActiveTab}
+              onSelectTab={selectTab}
               sessions={sessions}
               activeSessionId={activeSessionId}
+              activeDatabaseName={activeDatabaseName}
+              developMode={developMode}
               width={leftResize.width}
               isDragging={leftResize.isDragging}
               onSelectSession={handleSelectSession}
               onCreateSession={handleCreateSession}
+              onRenameSession={handleRenameSession}
               onTogglePinSession={handleTogglePin}
               onDeleteSession={handleDeleteSession}
             />
@@ -831,7 +904,7 @@ function LuminaWorkspace() {
         )}
 
         <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
-          {activeTab === 'chat' && (
+          <div className={activeTab === 'chat' ? 'flex-1 min-w-0 min-h-0 flex overflow-hidden' : 'hidden'}>
             <ChatWorkspace
               session={activeSession}
               messages={messages}
@@ -866,16 +939,28 @@ function LuminaWorkspace() {
               showAnalytics={showRightSidebar}
               onShowAnalyticsChange={setShowRightSidebar}
             />
-          )}
+          </div>
 
-          {activeTab === 'search' && (
-            <div className="lumina-island flex-1 min-w-0 h-full flex overflow-hidden">
+          {visitedTabs.has('search') && (
+            <div
+              className={
+                activeTab === 'search'
+                  ? 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  : 'hidden'
+              }
+            >
               <HybridSearchLab onOpenPaperPdf={handleOpenPaperPdf} onNotify={notify} />
             </div>
           )}
 
-          {activeTab === 'library' && (
-            <div className="lumina-island flex-1 min-w-0 h-full flex overflow-hidden">
+          {visitedTabs.has('library') && (
+            <div
+              className={
+                activeTab === 'library'
+                  ? 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  : 'hidden'
+              }
+            >
               <ArxivLibrary
                 faculties={faculties}
                 initialPdfArxivId={pendingPdfArxivId}
@@ -886,9 +971,17 @@ function LuminaWorkspace() {
             </div>
           )}
 
-          {activeTab === 'database' && (
-            <div className="lumina-island flex-1 min-w-0 h-full flex overflow-hidden">
+          {visitedTabs.has('database') && (
+            <div
+              className={
+                activeTab === 'database'
+                  ? 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  : 'hidden'
+              }
+            >
               <DatabaseExplorer
+                activeDatabaseName={activeDatabaseName}
+                refreshToken={dbGeneration}
                 onCorpusChanged={() => void loadBootstrap()}
                 onNotify={notify}
               />
