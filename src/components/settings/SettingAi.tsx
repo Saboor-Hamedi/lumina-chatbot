@@ -38,7 +38,8 @@ export interface SettingAiProps {
   onToggleDevelopMode: (enabled: boolean) => void;
   onChangeResultCount: (count: number) => void;
   onChangeJudgeMode: (mode: JudgeMode) => void;
-  onRefreshProviders: () => Promise<void>;
+  onRefreshProviders: () => Promise<unknown>;
+  onProvidersUpdated?: (providers: ProviderStatusInfo[]) => void;
   onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -87,22 +88,41 @@ export function SettingAi({
   onChangeResultCount,
   onChangeJudgeMode,
   onRefreshProviders,
+  onProvidersUpdated,
   onNotify,
 }: SettingAiProps) {
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [showKey, setShowKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
+  const [justSavedProvider, setJustSavedProvider] = useState<string | null>(null);
   const [connectingOpenRouter, setConnectingOpenRouter] = useState(false);
   const [loadingFreeModels, setLoadingFreeModels] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const latestDraftsRef = useRef<Record<string, string>>({});
+  const latestSavedRef = useRef<Record<string, string>>({});
+  const selectedProviderRef = useRef<AIProviderId>(selectedProvider);
+  selectedProviderRef.current = selectedProvider;
 
   const loadSavedSettings = async () => {
     try {
-      const res = await apiJson<{ settings: { apiKeys: Record<string, string> } }>('/api/settings');
+      const res = await apiJson<{
+        settings: { apiKeys: Record<string, string> };
+        providers?: ProviderStatusInfo[];
+      }>('/api/settings');
       const keys = res.settings?.apiKeys ?? {};
+      latestSavedRef.current = keys;
       setSavedKeys(keys);
-      setKeyDrafts((prev) => ({ ...keys, ...prev }));
+      setKeyDrafts((prev) => {
+        const merged: Record<string, string> = { ...keys };
+        for (const [k, v] of Object.entries(prev)) {
+          if (v !== undefined) merged[k] = v;
+        }
+        latestDraftsRef.current = merged;
+        return merged;
+      });
+      if (res.providers?.length) onProvidersUpdated?.(res.providers);
     } catch {
       // ignore if backend starting
     }
@@ -112,18 +132,37 @@ export function SettingAi({
     void loadSavedSettings();
     return () => {
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+      if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+      // Flush any unsaved non-empty API key draft if the user closes Settings right after pasting
+      const prov = selectedProviderRef.current;
+      if (prov !== 'local') {
+        const draft = (latestDraftsRef.current[prov] ?? '').trim();
+        const saved = (latestSavedRef.current[prov] ?? '').trim();
+        if (draft && draft !== saved) {
+          void fetch('/api/providers/keys', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ provider: prov, apiKey: draft }),
+            keepalive: true,
+          })
+            .then(() => onRefreshProviders())
+            .catch(() => {});
+        }
+      }
     };
   }, []);
 
   // Reset key visibility & sync saved key whenever user switches provider
   useEffect(() => {
     setShowKey(false);
+    setJustSavedProvider(null);
     if (selectedProvider !== 'local' && savedKeys[selectedProvider] !== undefined) {
-      setKeyDrafts((prev) =>
-        prev[selectedProvider] === undefined
-          ? { ...prev, [selectedProvider]: savedKeys[selectedProvider] }
-          : prev
-      );
+      setKeyDrafts((prev) => {
+        if (prev[selectedProvider] !== undefined) return prev;
+        const next = { ...prev, [selectedProvider]: savedKeys[selectedProvider] };
+        latestDraftsRef.current = next;
+        return next;
+      });
     }
   }, [selectedProvider, savedKeys]);
 
@@ -152,26 +191,50 @@ export function SettingAi({
     [activeProviderObj]
   );
 
-  const handleSaveApiKey = async () => {
-    if (selectedProvider === 'local') return;
+  const saveApiKeyValue = async (
+    providerId: AIProviderId,
+    rawKey: string,
+    silent = false
+  ) => {
+    if (providerId === 'local') return;
+    const trimmed = rawKey.trim();
+    if (trimmed === (latestSavedRef.current[providerId] ?? '').trim()) return;
+
     setSavingKey(true);
     try {
-      const res = await apiJson<{ settings: { apiKeys: Record<string, string> } }>(
-        '/api/providers/keys',
-        {
-          method: 'POST',
-          body: JSON.stringify({ provider: selectedProvider, apiKey: currentDraft.trim() }),
-        }
-      );
-      const nextKeys = res.settings?.apiKeys ?? { ...savedKeys, [selectedProvider]: currentDraft.trim() };
+      const res = await apiJson<{
+        settings: { apiKeys: Record<string, string> };
+        providers?: ProviderStatusInfo[];
+      }>('/api/providers/keys', {
+        method: 'POST',
+        body: JSON.stringify({ provider: providerId, apiKey: trimmed }),
+      });
+      const nextKeys = res.settings?.apiKeys ?? {
+        ...latestSavedRef.current,
+        [providerId]: trimmed,
+      };
+      latestSavedRef.current = nextKeys;
       setSavedKeys(nextKeys);
-      setKeyDrafts((prev) => ({ ...prev, [selectedProvider]: nextKeys[selectedProvider] ?? '' }));
-      await onRefreshProviders();
-      onNotify(
-        'API key saved',
-        `${activeProviderObj?.name ?? selectedProvider} key encrypted and saved in app data.`,
-        'success'
-      );
+      setKeyDrafts((prev) => {
+        const next = { ...prev, [providerId]: nextKeys[providerId] ?? '' };
+        latestDraftsRef.current = next;
+        return next;
+      });
+      if (res.providers?.length) {
+        onProvidersUpdated?.(res.providers);
+      } else {
+        await onRefreshProviders();
+      }
+      setJustSavedProvider(trimmed ? providerId : null);
+      if (!silent) {
+        onNotify(
+          trimmed ? 'API key saved' : 'API key cleared',
+          trimmed
+            ? `${activeProviderObj?.name ?? providerId} key encrypted and saved in app data.`
+            : `${activeProviderObj?.name ?? providerId} key removed.`,
+          'success'
+        );
+      }
     } catch (err) {
       onNotify(
         'Could not save API key',
@@ -182,6 +245,32 @@ export function SettingAi({
       setSavingKey(false);
     }
   };
+
+  const handleSaveApiKey = async () => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    await saveApiKeyValue(selectedProvider, currentDraft, false);
+  };
+
+  // Auto-save non-empty API keys shortly after typing/pasting so closing Settings never discards them
+  useEffect(() => {
+    if (selectedProvider === 'local') return;
+    const trimmed = currentDraft.trim();
+    if (!trimmed || trimmed === currentSaved.trim()) return;
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    const targetProvider = selectedProvider;
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      void saveApiKeyValue(targetProvider, trimmed, true);
+    }, 350);
+    return () => {
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [selectedProvider, currentDraft, currentSaved]);
 
   const autoFetchedOpenRouterRef = useRef(false);
 
@@ -366,9 +455,19 @@ export function SettingAi({
                   <input
                     type={showKey ? 'text' : 'password'}
                     value={currentDraft}
-                    onChange={(e) =>
-                      setKeyDrafts((prev) => ({ ...prev, [selectedProvider]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setKeyDrafts((prev) => {
+                        const next = { ...prev, [selectedProvider]: val };
+                        latestDraftsRef.current = next;
+                        return next;
+                      });
+                    }}
+                    onBlur={() => {
+                      if (currentDraft.trim() && currentDraft.trim() !== currentSaved.trim()) {
+                        void saveApiKeyValue(selectedProvider, currentDraft, true);
+                      }
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
@@ -397,9 +496,16 @@ export function SettingAi({
                   className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   {savingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                  <span>Save</span>
+                  <span>{savingKey ? 'Saving…' : !isDirty && (currentSaved.trim() || activeProviderObj?.configured) ? 'Saved' : 'Save'}</span>
                 </button>
               </div>
+              {(savingKey || justSavedProvider === selectedProvider || (!isDirty && activeProviderObj?.configured)) && (
+                <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                  {savingKey
+                    ? 'Encrypting and saving key…'
+                    : `${activeProviderObj?.name ?? selectedProvider} key saved and ready.`}
+                </p>
+              )}
             </div>
           )}
         </div>

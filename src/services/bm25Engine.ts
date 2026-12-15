@@ -1,5 +1,4 @@
-import { isDatabaseAvailable, pool } from '../db/index.ts';
-import { memoryStore } from '../db/memoryStore.ts';
+import { pool } from '../db/index.ts';
 import { extractMeaningfulTokens } from './textPipeline.ts';
 
 /**
@@ -59,63 +58,28 @@ class BM25OkapiEngine {
       return this.corpus.length;
     }
 
-    let sourceRows: {
-      id: number;
-      paper_id: number | null;
-      paper_title: string | null;
-      arxiv_id: string | null;
-      content: string;
-      raw_content: string;
-      language: string;
-      chunk_index: number;
-      page_number: number | null;
-      created_at: Date | string;
-    }[];
-
-    if (!(await isDatabaseAvailable())) {
-      const paperMap = new Map(memoryStore.papers.map((p) => [p.id, p]));
-      sourceRows = [...memoryStore.documents]
-        .sort((a, b) => a.id - b.id)
-        .map((d) => {
-          const paper = d.paperId ? paperMap.get(d.paperId) : undefined;
-          return {
-            id: d.id,
-            paper_id: d.paperId,
-            paper_title: paper?.title ?? null,
-            arxiv_id: paper?.arxivId ?? null,
-            content: d.content,
-            raw_content: d.rawContent ?? d.content,
-            language: d.language,
-            chunk_index: d.chunkIndex,
-            page_number: d.pageNumber,
-            created_at: d.createdAt,
-          };
-        });
-    } else {
-      const result = await pool.query(`
-        SELECT
-          d.id,
-          d.paper_id,
-          p.title AS paper_title,
-          p.arxiv_id,
-          d.content,
-          COALESCE(d.raw_content, d.content) AS raw_content,
-          COALESCE(d.language, 'en') AS language,
-          COALESCE(d.chunk_index, 0) AS chunk_index,
-          d.page_number,
-          d.created_at
-        FROM document d
-        LEFT JOIN papers p ON d.paper_id = p.id
-        ORDER BY d.id ASC
-      `);
-      sourceRows = result.rows;
-    }
+    const result = await pool.query(`
+      SELECT
+        d.id,
+        d.paper_id,
+        p.title AS paper_title,
+        p.arxiv_id,
+        d.content,
+        COALESCE(d.raw_content, d.content) AS raw_content,
+        COALESCE(d.language, 'en') AS language,
+        COALESCE(d.chunk_index, 0) AS chunk_index,
+        d.page_number,
+        d.created_at
+      FROM document d
+      LEFT JOIN papers p ON d.paper_id = p.id
+      ORDER BY d.id ASC
+    `);
 
     const docs: BM25CorpusDoc[] = [];
     const docFreqs = new Map<string, number>();
     let totalLength = 0;
 
-    for (const row of sourceRows) {
+    for (const row of result.rows) {
       const tokens = this.tokenize(row.content ?? '');
       if (tokens.length === 0) continue;
 

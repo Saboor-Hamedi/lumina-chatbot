@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 import { Check, Loader2, Mic, X } from 'lucide-react';
+import { useShortcuts } from '../contexts/ShortcutsContext';
 import { useVoiceInput } from '../hooks/useVoiceInput';
 import type { AIProviderId } from '../types/lumina';
 
@@ -27,15 +28,35 @@ export const VoiceInputButton = memo(function VoiceInputButton({
   disabled = false,
   onTranscribed,
 }: VoiceInputButtonProps) {
+  const { getShortcutLabel } = useShortcuts();
   const voice = useVoiceInput({ provider, onTranscribed });
 
-  // Keep latest callbacks in refs so the global keydown listener is NOT re-attached at 60fps
+  // Keep latest callbacks in refs so global listeners are NOT re-attached at 60fps
   const confirmRef = useRef(voice.confirmAndPolish);
   const cancelRef = useRef(voice.cancelListening);
+  const startRef = useRef(voice.startListening);
+  const stateRef = useRef(voice.state);
+  const disabledRef = useRef(disabled);
   useEffect(() => {
     confirmRef.current = voice.confirmAndPolish;
     cancelRef.current = voice.cancelListening;
-  }, [voice.confirmAndPolish, voice.cancelListening]);
+    startRef.current = voice.startListening;
+    stateRef.current = voice.state;
+    disabledRef.current = disabled;
+  }, [voice.confirmAndPolish, voice.cancelListening, voice.startListening, voice.state, disabled]);
+
+  useEffect(() => {
+    const onGlobalToggleVoice = () => {
+      if (disabledRef.current) return;
+      if (stateRef.current === 'listening') {
+        void confirmRef.current();
+      } else if (stateRef.current === 'idle' || stateRef.current === 'error') {
+        void startRef.current();
+      }
+    };
+    window.addEventListener('lumina:toggle-voice', onGlobalToggleVoice);
+    return () => window.removeEventListener('lumina:toggle-voice', onGlobalToggleVoice);
+  }, []);
 
   useEffect(() => {
     if (voice.state !== 'listening') return;
@@ -150,6 +171,7 @@ export const VoiceInputButton = memo(function VoiceInputButton({
         disabled={disabled}
         onClick={() => void voice.startListening()}
         data-lumina-tooltip="Voice input"
+        data-tooltip-shortcut={getShortcutLabel('toggleVoiceInput')}
         aria-label="Voice input"
         className={`w-8 h-8 rounded-full transition-colors inline-flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
           voice.state === 'error'

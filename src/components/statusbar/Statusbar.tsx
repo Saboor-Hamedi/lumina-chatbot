@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import type { WorkspaceTab } from '../activitybar/Activitybar';
 import type { GlobalErrorEntry } from '../GlobalErrorModal';
 import type { AIProviderId, SearchAlgorithm } from '../../types/lumina';
@@ -50,6 +51,7 @@ export const Statusbar = memo(function Statusbar({
   onOpenSettings,
   onOpenLibrary,
 }: StatusbarProps) {
+  const { getShortcutLabel } = useShortcuts();
   const latestError = errors[0] ?? null;
 
   return (
@@ -64,7 +66,8 @@ export const Statusbar = memo(function Statusbar({
         <button
           type="button"
           onClick={onOpenSettings}
-          title="Change AI provider & model"
+          data-lumina-tooltip="Change AI provider & settings"
+          data-tooltip-shortcut={getShortcutLabel('openSettings')}
           className="truncate hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
         >
           {selectedProvider} · {selectedModel}
@@ -114,7 +117,8 @@ export const Statusbar = memo(function Statusbar({
         <button
           type="button"
           onClick={onOpenLibrary}
-          title="Open arXiv & PDF Library"
+          data-lumina-tooltip="Open arXiv & PDF Library"
+          data-tooltip-shortcut={getShortcutLabel('switchTabLibrary')}
           className="flex items-center gap-2 shrink-0 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
         >
           <span>{corpusPapersCount} papers</span>

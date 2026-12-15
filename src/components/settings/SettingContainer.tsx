@@ -1,22 +1,26 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Bot, Cpu, Database, MonitorDown, User } from 'lucide-react';
+import { Bot, Cpu, Database, Keyboard, MonitorDown, User } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { Titlebar } from '../titlebar/Titlebar';
 import { useUpdater } from '../../contexts/UpdaterContext';
 import { SettingAccount } from './SettingAccount';
 import { SettingAi, type SettingAiProps } from './SettingAi';
 import { SettingLocalModels, type SettingLocalModelsProps } from './SettingLocalModels';
 import { SettingMigration, type SettingMigrationProps } from './SettingMigration';
+import { SettingShortcuts } from './SettingShortcuts';
 import { SettingUpdates } from './SettingUpdates';
 
-type SettingsSectionId = 'ai' | 'migration' | 'localModels' | 'account' | 'updates';
+export type SettingsSectionId = 'ai' | 'shortcuts' | 'migration' | 'localModels' | 'account' | 'updates';
 
 export interface SettingContainerProps extends SettingAiProps, SettingMigrationProps, SettingLocalModelsProps {
   open: boolean;
+  initialSection?: SettingsSectionId;
   onClose: () => void;
 }
 
 const SECTIONS: { id: SettingsSectionId; label: string; icon: ReactNode }[] = [
   { id: 'ai', label: 'AI & Retrieval', icon: <Bot className="w-4 h-4" strokeWidth={1.7} /> },
+  { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: <Keyboard className="w-4 h-4" strokeWidth={1.7} /> },
   { id: 'migration', label: 'Migration & Database', icon: <Database className="w-4 h-4" strokeWidth={1.7} /> },
   { id: 'localModels', label: 'Local Models', icon: <Cpu className="w-4 h-4" strokeWidth={1.7} /> },
   { id: 'account', label: 'Appearance', icon: <User className="w-4 h-4" strokeWidth={1.7} /> },
@@ -30,19 +34,26 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: ReactNode }[] = [
  * own `Setting*` component in this folder.
  */
 export function SettingContainer(props: SettingContainerProps) {
-  const { open, onClose } = props;
-  const [section, setSection] = useState<SettingsSectionId>('ai');
+  const { open, initialSection, onClose } = props;
+  const [section, setSection] = useState<SettingsSectionId>(initialSection ?? 'ai');
   const updater = useUpdater();
+  const { isRecording } = useShortcuts();
   const hasUpdate = updater.status === 'available' || updater.status === 'downloaded';
 
   useEffect(() => {
-    if (!open) return;
+    if (open && initialSection) {
+      setSection(initialSection);
+    }
+  }, [open, initialSection]);
+
+  useEffect(() => {
+    if (!open || isRecording) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, isRecording, onClose]);
 
   if (!open) return null;
 
@@ -98,6 +109,7 @@ export function SettingContainer(props: SettingContainerProps) {
 
           <div className="lumina-island flex-1 min-w-0 overflow-y-auto island-scroll p-6">
             {section === 'ai' && <SettingAi {...props} />}
+            {section === 'shortcuts' && <SettingShortcuts onNotify={props.onNotify} />}
             {section === 'migration' && <SettingMigration {...props} />}
             {section === 'localModels' && <SettingLocalModels {...props} />}
             {section === 'account' && <SettingAccount />}

@@ -183,6 +183,32 @@ export function GlobalTooltipProvider() {
     };
   }, []);
 
+  // Watch attribute changes on hovered host so dynamic shortcut tooltips update instantaneously
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!tooltip || !host || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      if (!document.contains(host)) return;
+      const nextText = (host.getAttribute('data-lumina-tooltip') || '').trim();
+      if (!nextText) {
+        setTooltip(null);
+        return;
+      }
+      const nextShortcut = host.getAttribute('data-tooltip-shortcut') || undefined;
+      const rect = host.getBoundingClientRect();
+      const sideAttr = (host.getAttribute('data-tooltip-side') as TooltipSide | null) || 'top';
+      const tipWidth = tipElRef.current?.getBoundingClientRect().width ?? 180;
+      const tipHeight = tipElRef.current?.getBoundingClientRect().height ?? 28;
+      const pos = computeTooltipPosition(rect, sideAttr, tipWidth, tipHeight);
+      setTooltip({ text: nextText, shortcut: nextShortcut, ...pos });
+    });
+    observer.observe(host, {
+      attributes: true,
+      attributeFilter: ['data-lumina-tooltip', 'data-tooltip-shortcut', 'data-tooltip-side'],
+    });
+    return () => observer.disconnect();
+  }, [tooltip]);
+
   // Refine exact pixel position once the tooltip DOM node is measured
   useEffect(() => {
     if (!tooltip || !hostRef.current || !tipElRef.current) return;
@@ -198,6 +224,10 @@ export function GlobalTooltipProvider() {
 
   if (!tooltip || typeof document === 'undefined') return null;
 
+  const shortcutTokens = tooltip.shortcut
+    ? tooltip.shortcut.split(' + ').filter(Boolean)
+    : [];
+
   return createPortal(
     <div
       ref={tipElRef}
@@ -206,13 +236,22 @@ export function GlobalTooltipProvider() {
         left: `${Math.round(tooltip.x)}px`,
         top: `${Math.round(tooltip.y)}px`,
       }}
-      className="fixed z-[9999] pointer-events-none select-none max-w-[280px] px-2.5 py-1.5 rounded-lg text-[11.5px] leading-snug font-medium tracking-[-0.005em] flex items-center gap-2 backdrop-blur-md transition-opacity duration-120 bg-white/[0.96] text-[#181B20] border border-black/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.16)] dark:bg-[#1E2330]/[0.96] dark:text-[#F1F5F9] dark:border-white/[0.12] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.62)]"
+      className="fixed z-[9999] pointer-events-none select-none max-w-[300px] px-2.5 py-1.5 rounded-lg text-[11.5px] leading-snug font-medium tracking-[-0.005em] flex items-center gap-2 backdrop-blur-md transition-opacity duration-120 bg-white/[0.96] text-[#181B20] border border-black/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.16)] dark:bg-[#1E2330]/[0.96] dark:text-[#F1F5F9] dark:border-white/[0.12] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.62)]"
     >
       <span className="break-words">{tooltip.text}</span>
-      {tooltip.shortcut && (
-        <kbd className="shrink-0 px-1.5 py-0.5 rounded-[5px] text-[10px] font-mono leading-none bg-black/[0.05] text-[#475569] border border-black/[0.09] dark:bg-white/[0.1] dark:text-[#CBD5E1] dark:border-white/[0.14]">
-          {tooltip.shortcut}
-        </kbd>
+      {shortcutTokens.length > 0 && (
+        <span className="shrink-0 inline-flex items-center gap-0.5">
+          {shortcutTokens.map((tok, idx) => (
+            <span key={`${tok}-${idx}`} className="inline-flex items-center gap-0.5">
+              {idx > 0 && (
+                <span className="text-[9px] font-mono text-[#94A3B8] dark:text-[#64748B]">+</span>
+              )}
+              <kbd className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-mono leading-none bg-black/[0.05] text-[#475569] border border-black/[0.09] dark:bg-white/[0.1] dark:text-[#CBD5E1] dark:border-white/[0.14]">
+                {tok}
+              </kbd>
+            </span>
+          ))}
+        </span>
       )}
     </div>,
     document.body

@@ -313,13 +313,21 @@ export class LuminaAgent {
   public getProviderCatalog(): ProviderStatusInfo[] {
     const appUrl = process.env.APP_URL || 'http://127.0.0.1:3000';
     const openRouterCallback = encodeURIComponent(`${appUrl.replace(/\/$/, '')}/api/providers/openrouter/callback`);
+    const savedKeys = getAppSettings().apiKeys;
+    const geminiKey =
+      (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+        ? process.env.GEMINI_API_KEY
+        : '') || savedKeys.gemini;
+    const openRouterKey = process.env.OPENROUTER_API_KEY || savedKeys.openrouter;
+    const deepSeekKey = process.env.DEEPSEEK_API_KEY || savedKeys.deepseek;
+    const anthropicKey = process.env.ANTHROPIC_API_KEY || savedKeys.anthropic;
 
     return [
       {
         id: 'gemini',
         name: 'Google Gemini',
         description: 'Server-managed Gemini 4 Hydrogen & Flash Lite models via @google/genai.',
-        configured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+        configured: Boolean(geminiKey),
         isOfflineCapable: false,
         models: [
           { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', contextWindow: '1M tokens' },
@@ -330,7 +338,7 @@ export class LuminaAgent {
         id: 'openrouter',
         name: 'OpenRouter',
         description: 'One-click OAuth PKCE connect with live Free Models (:free) & multi-model routing.',
-        configured: Boolean(process.env.OPENROUTER_API_KEY),
+        configured: Boolean(openRouterKey),
         isOfflineCapable: false,
         oauthConnectUrl: `https://openrouter.ai/auth?callback_url=${openRouterCallback}`,
         models: this.openRouterModels,
@@ -339,7 +347,7 @@ export class LuminaAgent {
         id: 'deepseek',
         name: 'DeepSeek',
         description: 'Cheapest cloud option: DeepSeek V4.1 Flash ($0.15/1M in, $0.003 cache hit) & V4 Pro.',
-        configured: Boolean(process.env.DEEPSEEK_API_KEY),
+        configured: Boolean(deepSeekKey),
         isOfflineCapable: false,
         models: [
           { id: 'deepseek-flash', label: 'DeepSeek V4.1 Flash (Cheapest)', contextWindow: '$0.15/1M' },
@@ -352,7 +360,7 @@ export class LuminaAgent {
         id: 'anthropic',
         name: 'Anthropic Claude',
         description: 'Claude Sonnet 4, 3.7 Sonnet & 3.5 Haiku — deep reasoning & writing.',
-        configured: Boolean(process.env.ANTHROPIC_API_KEY || getAppSettings().apiKeys.anthropic),
+        configured: Boolean(anthropicKey),
         isOfflineCapable: false,
         models: [
           { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4 (Recommended)', contextWindow: '200K' },

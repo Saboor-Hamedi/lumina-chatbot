@@ -6,8 +6,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
-import { db, isDatabaseAvailable, pool } from './src/db/index.ts';
-import { memoryStore } from './src/db/memoryStore.ts';
+import { db, pool } from './src/db/index.ts';
 import { chatMessages, chatSessions, papers, searchLogs } from './src/db/schema.ts';
 import { dbAdmin, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
@@ -133,38 +132,16 @@ async function startServer() {
     try {
       const userId = req.dbUser!.id;
 
-      let serializedSessions: Record<string, unknown>[];
-      let papersCount = 0;
-      let chunksCount = 0;
-
-      if (!(await isDatabaseAvailable())) {
-        const memSessions = memoryStore.listSessions(userId, '', 200);
-        serializedSessions = memSessions.map((s) => ({
-          ...s,
-          createdAt: s.createdAt.toISOString(),
-          updatedAt: s.updatedAt.toISOString(),
-        }));
-        papersCount = memoryStore.papers.length;
-        chunksCount = memoryStore.documents.length;
-      } else {
-        const [sessions, paperCountRes, docCountRes] = await Promise.all([
-          db
-            .select()
-            .from(chatSessions)
-            .where(eq(chatSessions.userId, userId))
-            .orderBy(desc(chatSessions.pinned), desc(chatSessions.updatedAt))
-            .limit(200),
-          db.select({ count: sql<number>`count(*)::int` }).from(papers),
-          db.select({ count: sql<number>`count(*)::int` }).from(sql`document`),
-        ]);
-        serializedSessions = sessions.map((s) => ({
-          ...s,
-          createdAt: s.createdAt.toISOString(),
-          updatedAt: s.updatedAt.toISOString(),
-        }));
-        papersCount = paperCountRes[0]?.count ?? 0;
-        chunksCount = docCountRes[0]?.count ?? 0;
-      }
+      const [sessions, paperCountRes, docCountRes] = await Promise.all([
+        db
+          .select()
+          .from(chatSessions)
+          .where(eq(chatSessions.userId, userId))
+          .orderBy(desc(chatSessions.pinned), desc(chatSessions.updatedAt))
+          .limit(200),
+        db.select({ count: sql<number>`count(*)::int` }).from(papers),
+        db.select({ count: sql<number>`count(*)::int` }).from(sql`document`),
+      ]);
 
       res.json({
         user: {
@@ -180,10 +157,14 @@ async function startServer() {
         localConfig: luminaAgent.getLocalEngineConfig(),
         downloads: luminaAgent.getDownloadJobs(),
         faculties: ARXIV_FACULTIES,
-        sessions: serializedSessions,
+        sessions: sessions.map((s) => ({
+          ...s,
+          createdAt: s.createdAt.toISOString(),
+          updatedAt: s.updatedAt.toISOString(),
+        })),
         corpusStats: {
-          papers: papersCount,
-          chunks: chunksCount,
+          papers: paperCountRes[0]?.count ?? 0,
+          chunks: docCountRes[0]?.count ?? 0,
         },
       });
     } catch (error) {
@@ -200,17 +181,6 @@ async function startServer() {
       const userId = req.dbUser!.id;
       const q = String(req.query.q ?? '').trim();
       const limit = Math.min(500, Math.max(10, Number(req.query.limit) || 200));
-
-      if (!(await isDatabaseAvailable())) {
-        const rows = memoryStore.listSessions(userId, q, limit);
-        return res.json({
-          sessions: rows.map((s) => ({
-            ...s,
-            createdAt: s.createdAt.toISOString(),
-            updatedAt: s.updatedAt.toISOString(),
-          })),
-        });
-      }
 
       const whereClause = q
         ? and(eq(chatSessions.userId, userId), ilike(chatSessions.title, `%${q}%`))
@@ -246,17 +216,6 @@ async function startServer() {
         ? (req.body.searchAlgorithm as SearchAlgorithm)
         : 'hybrid';
       const alpha = Math.min(1, Math.max(0, Number(req.body?.alpha ?? 0.5)));
-
-      if (!(await isDatabaseAvailable())) {
-        const s = memoryStore.createSession({ userId, title, provider, model, searchAlgorithm, alpha });
-        return res.status(201).json({
-          session: {
-            ...s,
-            createdAt: s.createdAt.toISOString(),
-            updatedAt: s.updatedAt.toISOString(),
-          },
-        });
-      }
 
       const inserted = await db
         .insert(chatSessions)
@@ -313,18 +272,6 @@ async function startServer() {
         updates.alpha = Math.min(1, Math.max(0, req.body.alpha));
       }
 
-      if (!(await isDatabaseAvailable())) {
-        const s = memoryStore.updateSession(sessionId, req.dbUser!.id, updates);
-        if (!s) return res.status(404).json({ error: 'Session not found.' });
-        return res.json({
-          session: {
-            ...s,
-            createdAt: s.createdAt.toISOString(),
-            updatedAt: s.updatedAt.toISOString(),
-          },
-        });
-      }
-
       const updated = await db
         .update(chatSessions)
         .set(updates)
@@ -355,11 +302,6 @@ async function startServer() {
         return res.status(400).json({ error: 'Invalid session ID.' });
       }
 
-      if (!(await isDatabaseAvailable())) {
-        memoryStore.deleteSession(sessionId, req.dbUser!.id);
-        return res.json({ deleted: true });
-      }
-
       await db
         .delete(chatSessions)
         .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, req.dbUser!.id)));
@@ -378,28 +320,21 @@ async function startServer() {
         return res.status(400).json({ error: 'Invalid session ID.' });
       }
 
-      let rows;
-      if (!(await isDatabaseAvailable())) {
-        const owned = memoryStore.getSession(sessionId, req.dbUser!.id);
-        if (!owned) return res.status(404).json({ error: 'Session not found.' });
-        rows = memoryStore.listMessages(sessionId);
-      } else {
-        const owned = await db
-          .select({ id: chatSessions.id })
-          .from(chatSessions)
-          .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, req.dbUser!.id)))
-          .limit(1);
+      const owned = await db
+        .select({ id: chatSessions.id })
+        .from(chatSessions)
+        .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, req.dbUser!.id)))
+        .limit(1);
 
-        if (!owned[0]) {
-          return res.status(404).json({ error: 'Session not found.' });
-        }
-
-        rows = await db
-          .select()
-          .from(chatMessages)
-          .where(eq(chatMessages.sessionId, sessionId))
-          .orderBy(asc(chatMessages.createdAt));
+      if (!owned[0]) {
+        return res.status(404).json({ error: 'Session not found.' });
       }
+
+      const rows = await db
+        .select()
+        .from(chatMessages)
+        .where(eq(chatMessages.sessionId, sessionId))
+        .orderBy(asc(chatMessages.createdAt));
 
       res.json({
         messages: rows.map((m) => {
@@ -453,101 +388,58 @@ async function startServer() {
     let sessionId = Number(req.body?.sessionId);
 
     try {
-      const useDb = await isDatabaseAvailable();
-
       if (!Number.isInteger(sessionId) || sessionId <= 0) {
         const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
-        if (!useDb) {
-          sessionId = memoryStore.createSession({
+        const created = await db
+          .insert(chatSessions)
+          .values({
             userId,
             title: autoTitle,
             provider,
             model,
             searchAlgorithm,
             alpha,
-          }).id;
-        } else {
-          const created = await db
-            .insert(chatSessions)
-            .values({
-              userId,
-              title: autoTitle,
-              provider,
-              model,
-              searchAlgorithm,
-              alpha,
-            })
-            .returning();
-          sessionId = created[0].id;
-        }
+          })
+          .returning();
+        sessionId = created[0].id;
       } else {
-        if (!useDb) {
-          const owned = memoryStore.getSession(sessionId, userId);
-          if (!owned) return res.status(404).json({ error: 'Session not found.' });
-          if (owned.messageCount === 0 && owned.title === 'New Research Thread') {
-            const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
-            memoryStore.updateSession(sessionId, userId, {
-              title: autoTitle,
-              provider,
-              model,
-              searchAlgorithm,
-              alpha,
-            });
-          }
-        } else {
-          const owned = await db
-            .select()
-            .from(chatSessions)
-            .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
-            .limit(1);
-          if (!owned[0]) {
-            return res.status(404).json({ error: 'Session not found.' });
-          }
-          if (owned[0].messageCount === 0 && owned[0].title === 'New Research Thread') {
-            const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
-            await db
-              .update(chatSessions)
-              .set({ title: autoTitle, provider, model, searchAlgorithm, alpha, updatedAt: new Date() })
-              .where(eq(chatSessions.id, sessionId));
-          }
+        const owned = await db
+          .select()
+          .from(chatSessions)
+          .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
+          .limit(1);
+        if (!owned[0]) {
+          return res.status(404).json({ error: 'Session not found.' });
+        }
+        if (owned[0].messageCount === 0 && owned[0].title === 'New Research Thread') {
+          const autoTitle = prompt.length > 56 ? `${prompt.slice(0, 56).trim()}…` : prompt;
+          await db
+            .update(chatSessions)
+            .set({ title: autoTitle, provider, model, searchAlgorithm, alpha, updatedAt: new Date() })
+            .where(eq(chatSessions.id, sessionId));
         }
       }
 
       // Persist user message
       const userTokens = luminaAgent.estimateTokens(prompt);
-      let historyRows: { role: string; content: string }[];
-      if (!useDb) {
-        memoryStore.addMessage({
-          sessionId,
-          role: 'user',
-          content: prompt,
-          provider,
-          model,
-          searchAlgorithm,
-          tokenCount: userTokens,
-        });
-        historyRows = memoryStore.listMessages(sessionId).slice(-8);
-      } else {
-        await db.insert(chatMessages).values({
-          sessionId,
-          role: 'user',
-          content: prompt,
-          provider,
-          model,
-          searchAlgorithm,
-          tokenCount: userTokens,
-        });
+      await db.insert(chatMessages).values({
+        sessionId,
+        role: 'user',
+        content: prompt,
+        provider,
+        model,
+        searchAlgorithm,
+        tokenCount: userTokens,
+      });
 
-        // Load recent conversation history (capped to last 8 turns to keep token usage lean)
-        const dbHistory = await db
-          .select()
-          .from(chatMessages)
-          .where(eq(chatMessages.sessionId, sessionId))
-          .orderBy(desc(chatMessages.createdAt))
-          .limit(8);
-        dbHistory.reverse();
-        historyRows = dbHistory;
-      }
+      // Load recent conversation history (capped to last 8 turns to keep token usage lean)
+      const historyRows = await db
+        .select()
+        .from(chatMessages)
+        .where(eq(chatMessages.sessionId, sessionId))
+        .orderBy(desc(chatMessages.createdAt))
+        .limit(8);
+      historyRows.reverse();
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -585,50 +477,29 @@ async function startServer() {
         accuracySummary: result.accuracySummary,
         judgeVerdict: result.judgeVerdict,
       };
-      if (!useDb) {
-        memoryStore.addMessage({
-          sessionId,
-          role: 'assistant',
-          content: result.fullText,
-          provider,
-          model,
-          searchAlgorithm,
-          tokenCount: result.tokenCount,
-          latencyMs: result.latencyMs,
-          citationsJson: JSON.stringify(persistedMeta),
-        });
-        memoryStore.updateSession(sessionId, userId, {
+      await db.insert(chatMessages).values({
+        sessionId,
+        role: 'assistant',
+        content: result.fullText,
+        provider,
+        model,
+        searchAlgorithm,
+        tokenCount: result.tokenCount,
+        latencyMs: result.latencyMs,
+        citationsJson: JSON.stringify(persistedMeta),
+      });
+
+      await db
+        .update(chatSessions)
+        .set({
           messageCount: historyRows.length + 1,
           provider,
           model,
           searchAlgorithm,
           alpha,
-        });
-      } else {
-        await db.insert(chatMessages).values({
-          sessionId,
-          role: 'assistant',
-          content: result.fullText,
-          provider,
-          model,
-          searchAlgorithm,
-          tokenCount: result.tokenCount,
-          latencyMs: result.latencyMs,
-          citationsJson: JSON.stringify(persistedMeta),
-        });
-
-        await db
-          .update(chatSessions)
-          .set({
-            messageCount: historyRows.length + 1,
-            provider,
-            model,
-            searchAlgorithm,
-            alpha,
-            updatedAt: new Date(),
-          })
-          .where(eq(chatSessions.id, sessionId));
-      }
+          updatedAt: new Date(),
+        })
+        .where(eq(chatSessions.id, sessionId));
 
       res.end();
     } catch (error) {
@@ -688,14 +559,6 @@ async function startServer() {
 
   app.get('/api/search/logs', optionalAuth, async (req: AuthRequest, res) => {
     try {
-      if (!(await isDatabaseAvailable())) {
-        return res.json({
-          logs: memoryStore.searchLogs.slice(0, 40).map((l) => ({
-            ...l,
-            createdAt: l.createdAt.toISOString(),
-          })),
-        });
-      }
       const rows = await db
         .select()
         .from(searchLogs)
@@ -758,21 +621,13 @@ async function startServer() {
   app.get('/api/papers', optionalAuth, async (req: AuthRequest, res) => {
     try {
       const q = String(req.query.q ?? '').trim();
-      const rows = !(await isDatabaseAvailable())
-        ? memoryStore.papers
-            .filter((p) => {
-              if (!q) return true;
-              const ql = q.toLowerCase();
-              return p.title.toLowerCase().includes(ql) || p.abstract.toLowerCase().includes(ql);
-            })
-            .sort((a, b) => b.ingestedAt.getTime() - a.ingestedAt.getTime())
-        : q
-          ? await db
-              .select()
-              .from(papers)
-              .where(or(ilike(papers.title, `%${q}%`), ilike(papers.abstract, `%${q}%`)))
-              .orderBy(desc(papers.ingestedAt))
-          : await db.select().from(papers).orderBy(desc(papers.ingestedAt));
+      const rows = q
+        ? await db
+            .select()
+            .from(papers)
+            .where(or(ilike(papers.title, `%${q}%`), ilike(papers.abstract, `%${q}%`)))
+            .orderBy(desc(papers.ingestedAt))
+        : await db.select().from(papers).orderBy(desc(papers.ingestedAt));
 
       res.json({
         papers: rows.map((p) => ({
@@ -856,11 +711,7 @@ async function startServer() {
       if (!Number.isInteger(paperId) || paperId <= 0) {
         return res.status(400).json({ error: 'Invalid paper ID.' });
       }
-      if (!(await isDatabaseAvailable())) {
-        memoryStore.deletePaper(paperId);
-      } else {
-        await db.delete(papers).where(eq(papers.id, paperId));
-      }
+      await db.delete(papers).where(eq(papers.id, paperId));
       bm25Engine.markDirty();
       res.json({ deleted: true });
     } catch (error) {
@@ -939,17 +790,6 @@ async function startServer() {
       const verdict = req.body?.verdict as JudgeVerdict | undefined;
       if (!verdict || typeof verdict.winnerDocId !== 'number') {
         return res.status(400).json({ error: 'Valid judge verdict is required.' });
-      }
-
-      if (!(await isDatabaseAvailable())) {
-        const found = memoryStore.findMessage(msgId);
-        if (!found) return res.status(404).json({ error: 'Message not found.' });
-        const ownedSession = memoryStore.getSession(found.sessionId, req.dbUser!.id);
-        if (!ownedSession) return res.status(403).json({ error: 'Not authorized to judge this message.' });
-        const meta = parsePersistedMessageMeta(found.citationsJson);
-        meta.judgeVerdict = verdict;
-        found.citationsJson = JSON.stringify(meta);
-        return res.json({ saved: true, verdict });
       }
 
       const found = await db
@@ -1325,15 +1165,6 @@ async function startServer() {
   // Single-Row Update/Re-Embed/Delete, and Safe Corpus Truncate)
   // ------------------------------------------------------------------
   async function getCorpusTableStats() {
-    if (!(await isDatabaseAvailable())) {
-      return {
-        totalChunks: memoryStore.documents.length,
-        totalEmbeddings: memoryStore.embeddings.size,
-        totalPapers: memoryStore.papers.length,
-        approx: false,
-      };
-    }
-
     const approxRes = await pool.query<{ relname: string; est: string }>(
       `SELECT relname, GREATEST(reltuples, 0)::bigint::text AS est
        FROM pg_class
@@ -1376,41 +1207,11 @@ async function startServer() {
       const algParam = String(req.query.algorithm ?? '') as SearchAlgorithm;
       const algorithm: SearchAlgorithm = VALID_ALGORITHMS.has(algParam) ? algParam : 'hybrid';
 
-      const useDb = await isDatabaseAvailable();
       const stats = await getCorpusTableStats();
 
       // Direct primary-key lookup when user enters `#123` or `123`
       if (/^#?\d+$/.test(q)) {
         const targetId = Number(q.replace(/^#/, ''));
-        if (!useDb) {
-          const paperMap = new Map(memoryStore.papers.map((p) => [p.id, p]));
-          const d = memoryStore.documents.find((doc) => doc.id === targetId);
-          const items = d
-            ? [
-                {
-                  id: d.id,
-                  paperId: d.paperId,
-                  paperTitle: (d.paperId ? paperMap.get(d.paperId)?.title : null) || `Document #${d.id}`,
-                  arxivId: (d.paperId ? paperMap.get(d.paperId)?.arxivId : null) || null,
-                  faculty: (d.paperId ? paperMap.get(d.paperId)?.faculty : null) || null,
-                  content: d.rawContent || d.content,
-                  cleanedContent: d.content,
-                  language: d.language || 'en',
-                  chunkIndex: d.chunkIndex,
-                  pageNumber: d.pageNumber,
-                  hasEmbedding: memoryStore.embeddings.has(d.id),
-                  createdAt: d.createdAt.toISOString(),
-                  score: null,
-                  cosine: null,
-                  rrfScore: null,
-                  bm25Score: null,
-                  ftsScore: null,
-                },
-              ]
-            : [];
-          return res.json({ items, nextCursor: null, hasMore: false, stats, mode: 'id' });
-        }
-
         const pkRes = await pool.query(
           `SELECT d.id, d.paper_id, d.content, d.raw_content, d.language, d.chunk_index, d.page_number, d.created_at,
                   p.title AS paper_title, p.arxiv_id, p.faculty,
@@ -1455,41 +1256,26 @@ async function startServer() {
         const docIds = searchResp.results.map((r) => r.docId);
         let metaMap = new Map<number, { createdAt: string | null; language: string; faculty: string | null; hasEmbedding: boolean; cleanedContent: string }>();
         if (docIds.length > 0) {
-          if (!useDb) {
-            const paperMap = new Map(memoryStore.papers.map((p) => [p.id, p]));
-            const idSet = new Set(docIds);
-            for (const d of memoryStore.documents) {
-              if (!idSet.has(d.id)) continue;
-              metaMap.set(d.id, {
-                createdAt: d.createdAt.toISOString(),
-                language: d.language || 'en',
-                faculty: (d.paperId ? paperMap.get(d.paperId)?.faculty : null) || null,
-                hasEmbedding: memoryStore.embeddings.has(d.id),
-                cleanedContent: d.content,
-              });
-            }
-          } else {
-            const metaRes = await pool.query(
-              `SELECT d.id, d.content, d.language, d.created_at, p.faculty,
-                      EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
-               FROM document d
-               LEFT JOIN papers p ON p.id = d.paper_id
-               WHERE d.id = ANY($1::int[])`,
-              [docIds]
-            );
-            metaMap = new Map(
-              metaRes.rows.map((r) => [
-                Number(r.id),
-                {
-                  createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
-                  language: r.language || 'en',
-                  faculty: r.faculty || null,
-                  hasEmbedding: Boolean(r.has_embedding),
-                  cleanedContent: String(r.content || ''),
-                },
-              ])
-            );
-          }
+          const metaRes = await pool.query(
+            `SELECT d.id, d.content, d.language, d.created_at, p.faculty,
+                    EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
+             FROM document d
+             LEFT JOIN papers p ON p.id = d.paper_id
+             WHERE d.id = ANY($1::int[])`,
+            [docIds]
+          );
+          metaMap = new Map(
+            metaRes.rows.map((r) => [
+              Number(r.id),
+              {
+                createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+                language: r.language || 'en',
+                faculty: r.faculty || null,
+                hasEmbedding: Boolean(r.has_embedding),
+                cleanedContent: String(r.content || ''),
+              },
+            ])
+          );
         }
 
         const items = searchResp.results.map((r) => {
@@ -1523,39 +1309,6 @@ async function startServer() {
           latencyMs: searchResp.stats.latencyMs,
           mode: 'search',
         });
-      }
-
-      if (!useDb) {
-        const paperMap = new Map(memoryStore.papers.map((p) => [p.id, p]));
-        const sorted = [...memoryStore.documents]
-          .filter((d) => cursor === null || d.id < cursor)
-          .sort((a, b) => b.id - a.id);
-        const hasMore = sorted.length > limit;
-        const pageRows = hasMore ? sorted.slice(0, limit) : sorted;
-        const nextCursor = hasMore ? pageRows[pageRows.length - 1].id : null;
-        const items = pageRows.map((d) => {
-          const paper = d.paperId ? paperMap.get(d.paperId) : undefined;
-          return {
-            id: d.id,
-            paperId: d.paperId,
-            paperTitle: paper?.title || `Document #${d.id}`,
-            arxivId: paper?.arxivId || null,
-            faculty: paper?.faculty || null,
-            content: d.rawContent || d.content,
-            cleanedContent: d.content,
-            language: d.language || 'en',
-            chunkIndex: d.chunkIndex,
-            pageNumber: d.pageNumber,
-            hasEmbedding: memoryStore.embeddings.has(d.id),
-            createdAt: d.createdAt.toISOString(),
-            score: null,
-            cosine: null,
-            rrfScore: null,
-            bm25Score: null,
-            ftsScore: null,
-          };
-        });
-        return res.json({ items, nextCursor, hasMore, stats, mode: 'browse' });
       }
 
       // Browse mode: O(log N) keyset pagination using primary key index (handles 2M+ rows)
@@ -1618,22 +1371,6 @@ async function startServer() {
       const cleaned = cleanText(rawContent);
       const vec = computeFastLocalEmbedding384(cleaned);
 
-      if (!(await isDatabaseAvailable())) {
-        const doc = memoryStore.documents.find((d) => d.id === docId);
-        if (!doc) return res.status(404).json({ error: `Document #${docId} not found.` });
-        doc.rawContent = rawContent;
-        doc.content = cleaned;
-        memoryStore.embeddings.set(docId, vec);
-        bm25Engine.markDirty();
-        return res.json({
-          updated: true,
-          id: docId,
-          content: rawContent,
-          cleanedContent: cleaned,
-          hasEmbedding: true,
-        });
-      }
-
       const updated = await pool.query(
         `UPDATE document
          SET raw_content = $1,
@@ -1676,16 +1413,6 @@ async function startServer() {
       if (!Number.isInteger(docId) || docId <= 0) {
         return res.status(400).json({ error: 'Invalid document ID.' });
       }
-      if (!(await isDatabaseAvailable())) {
-        const doc = memoryStore.documents.find((d) => d.id === docId);
-        if (!doc) return res.status(404).json({ error: `Document #${docId} not found.` });
-        const cleaned = cleanText(doc.rawContent || doc.content);
-        doc.content = cleaned;
-        memoryStore.embeddings.set(docId, computeFastLocalEmbedding384(cleaned));
-        bm25Engine.markDirty();
-        return res.json({ reembedded: true, id: docId, hasEmbedding: true });
-      }
-
       const found = await pool.query<{ content: string; raw_content: string | null }>(
         `SELECT content, raw_content FROM document WHERE id = $1 LIMIT 1`,
         [docId]
@@ -1723,13 +1450,6 @@ async function startServer() {
       if (!Number.isInteger(docId) || docId <= 0) {
         return res.status(400).json({ error: 'Invalid document ID.' });
       }
-      if (!(await isDatabaseAvailable())) {
-        const resDel = memoryStore.deleteDocument(docId);
-        if (!resDel.deleted) return res.status(404).json({ error: `Document #${docId} not found.` });
-        bm25Engine.markDirty();
-        return res.json({ deleted: true, id: docId });
-      }
-
       const deleted = await pool.query<{ paper_id: number | null }>(
         `DELETE FROM document WHERE id = $1 RETURNING paper_id`,
         [docId]
@@ -1754,14 +1474,10 @@ async function startServer() {
 
   app.post('/api/db/truncate', dbAdmin, async (_req, res) => {
     try {
-      if (!(await isDatabaseAvailable())) {
-        memoryStore.truncateCorpus();
-      } else {
-        // Truncate only corpus data tables — preserves users, provider configs, and chat threads
-        await pool.query(
-          `TRUNCATE TABLE document_embedding, document, papers, search_logs RESTART IDENTITY CASCADE`
-        );
-      }
+      // Truncate only corpus data tables — preserves users, provider configs, and chat threads
+      await pool.query(
+        `TRUNCATE TABLE document_embedding, document, papers, search_logs RESTART IDENTITY CASCADE`
+      );
       bm25Engine.markDirty();
       res.json({
         truncated: true,

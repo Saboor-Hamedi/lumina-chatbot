@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { BarChart2 } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 
 interface RightActivitybarProps {
   /** Whether the right sidebar (Retrieval Analytics) is shown. */
@@ -20,6 +21,8 @@ export const RightActivitybar = memo(function RightActivitybar({
   developMode = false,
   onToggle,
 }: RightActivitybarProps) {
+  const { getShortcutLabel } = useShortcuts();
+
   return (
     <div
       className="w-11 shrink-0 h-full flex flex-col items-center py-1 gap-1 select-none bg-transparent"
@@ -32,7 +35,9 @@ export const RightActivitybar = memo(function RightActivitybar({
           type="button"
           onClick={onToggle}
           disabled={disabled}
-          title={disabled ? 'Retrieval Analytics is available in Chat' : 'Toggle Retrieval Analytics'}
+          data-lumina-tooltip={disabled ? 'Retrieval Analytics is available in Chat' : 'Toggle Retrieval Analytics'}
+          data-tooltip-shortcut={disabled ? undefined : getShortcutLabel('toggleRightSidebar')}
+          data-tooltip-side="left"
           aria-label="Toggle Retrieval Analytics"
           aria-pressed={active}
           className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${

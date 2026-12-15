@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
 import { Award, BarChart2, Bot, Check, Download, FileText, RefreshCw, User, X } from 'lucide-react';
 import { apiJson } from '../../lib/apiClient';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { LuminaSelect } from '../LuminaSelect';
 import type {
   AlgorithmAccuracySummary,
@@ -76,6 +77,7 @@ export const RightSidebar = memo(function RightSidebar({
   onOpenPaperPdf,
   onClose,
 }: RightSidebarProps) {
+  const { getShortcutLabel } = useShortcuts();
   const innerWidth = Math.max(width, MIN_INNER_WIDTH);
   const selectedSet = useMemo(() => new Set(selectedDocIds), [selectedDocIds]);
   const [compareReport, setCompareReport] = useState<AlgorithmComparisonReport | null>(null);
@@ -223,6 +225,8 @@ export const RightSidebar = memo(function RightSidebar({
             <button
               type="button"
               onClick={onClose}
+              data-lumina-tooltip="Close Retrieval Analytics"
+              data-tooltip-shortcut={getShortcutLabel('toggleRightSidebar')}
               className="p-1 rounded-md text-[#6B7280] hover:text-[#181B20] dark:text-[#8E95A5] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] cursor-pointer"
               aria-label="Close Retrieval Analytics"
             >

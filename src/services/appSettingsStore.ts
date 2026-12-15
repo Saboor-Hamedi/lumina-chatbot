@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { AIProviderId, JudgeMode, SearchAlgorithm, ThemeMode } from '../types/lumina.ts';
+import { sanitizeShortcutMap, type ShortcutOverrideMap } from '../shortcuts/shortcutRegistry.ts';
 
 export type CloudProviderKeyId = 'gemini' | 'deepseek' | 'anthropic' | 'openrouter';
 
@@ -16,6 +17,7 @@ export interface AppSettingsPayload {
   developMode: boolean;
   resultCount: number;
   judgeMode: JudgeMode;
+  shortcuts: ShortcutOverrideMap;
   apiKeys: Record<CloudProviderKeyId, string>;
 }
 
@@ -36,6 +38,7 @@ interface StoredSettingsFile {
   developMode: boolean;
   resultCount: number;
   judgeMode: JudgeMode;
+  shortcuts?: ShortcutOverrideMap;
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
 }
 
@@ -130,6 +133,7 @@ const DEFAULT_STORED: StoredSettingsFile = {
   developMode: false,
   resultCount: 5,
   judgeMode: 'ai',
+  shortcuts: {},
   encryptedKeys: {},
 };
 
@@ -173,6 +177,7 @@ export function getAppSettings(): AppSettingsPayload {
     developMode: Boolean(raw.developMode),
     resultCount: raw.resultCount,
     judgeMode: raw.judgeMode,
+    shortcuts: sanitizeShortcutMap(raw.shortcuts),
     apiKeys,
   };
 }
@@ -240,6 +245,9 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   }
   if (patch.judgeMode === 'ai' || patch.judgeMode === 'human') {
     raw.judgeMode = patch.judgeMode;
+  }
+  if (patch.shortcuts !== undefined) {
+    raw.shortcuts = sanitizeShortcutMap(patch.shortcuts);
   }
   if (patch.apiKeys) {
     for (const provider of Object.keys(ENV_KEY_MAP) as CloudProviderKeyId[]) {

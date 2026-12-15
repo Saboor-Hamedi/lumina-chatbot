@@ -13,6 +13,7 @@ import {
 import { apiJson } from '../lib/apiClient';
 import { useIslandResize } from '../hooks/useIslandResize';
 import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
+import { useShortcuts } from '../contexts/ShortcutsContext';
 import { RightSidebar } from './rightsidebar/RightSidebar';
 import { RichMarkdown } from './RichMarkdown';
 import { VoiceInputButton } from './VoiceInputButton';
@@ -102,7 +103,9 @@ export function ChatWorkspace({
   showAnalytics: controlledShowAnalytics,
   onShowAnalyticsChange,
 }: ChatWorkspaceProps) {
+  const { getShortcutLabel } = useShortcuts();
   const [input, setInput] = useState('');
+  const focusShortcut = getShortcutLabel('focusComposer');
   const [internalShowAnalytics, setInternalShowAnalytics] = useState(false);
   const showAnalytics = controlledShowAnalytics ?? internalShowAnalytics;
   const setShowAnalytics = (updater: boolean | ((prev: boolean) => boolean)) => {
@@ -703,7 +706,11 @@ export function ChatWorkspace({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask Lumina Chatbot anything… (Ctrl+L)"
+              placeholder={
+                focusShortcut
+                  ? `Ask Lumina Chatbot anything… (${focusShortcut})`
+                  : 'Ask Lumina Chatbot anything…'
+              }
               className="w-full resize-none bg-transparent px-1 py-1 text-sm text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none max-h-40 overflow-y-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
             />
 
@@ -727,11 +734,12 @@ export function ChatWorkspace({
                       type="button"
                       onClick={() => onToggleRag(!useRag)}
                       aria-pressed={useRag}
-                      title={
+                      data-lumina-tooltip={
                         useRag
                           ? 'RAG is ON: fetches DB results and evaluates them with AI'
                           : 'RAG is OFF: fetches matching results directly from PostgreSQL only'
                       }
+                      data-tooltip-shortcut={getShortcutLabel('toggleRag')}
                       className={`h-8 px-2.5 rounded-full text-[11px] font-medium border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                         useRag
                           ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] border-[#2563EB]/45 dark:border-[#60A5FA]/45 text-[#1D4ED8] dark:text-[#93C5FD]'
@@ -772,6 +780,7 @@ export function ChatWorkspace({
                     type="button"
                     onClick={onStopStreaming}
                     data-lumina-tooltip="Stop generating"
+                    data-tooltip-shortcut={getShortcutLabel('stopGeneration')}
                     aria-label="Stop generating"
                     className="w-8 h-8 rounded-full bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
                   >

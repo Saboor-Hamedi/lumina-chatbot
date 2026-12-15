@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { getAppSettings } from './appSettingsStore.ts';
 import { extractMeaningfulTokens, normalizeContent } from './textPipeline.ts';
 
 export const EMBEDDING_DIM = 384;
@@ -6,6 +7,7 @@ export const EMBEDDING_DIM = 384;
 export type EmbeddingEngineKind = 'fast-local-384' | 'gemini-embedding-2';
 
 let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiKey = '';
 
 // High-speed bounded LRU cache for sub-millisecond query & chunk embeddings
 const MAX_CACHE_ENTRIES = 1024;
@@ -33,9 +35,13 @@ export function clearEmbeddingCache() {
 }
 
 export function getServerGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  if (!cachedGeminiClient) {
+  const envKey = process.env.GEMINI_API_KEY;
+  const apiKey =
+    (envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '') ||
+    getAppSettings().apiKeys.gemini;
+  if (!apiKey) return null;
+  if (!cachedGeminiClient || cachedGeminiKey !== apiKey) {
+    cachedGeminiKey = apiKey;
     cachedGeminiClient = new GoogleGenAI({
       apiKey,
       httpOptions: {

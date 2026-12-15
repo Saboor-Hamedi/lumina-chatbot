@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ThemeProvider } from './contexts/ThemeContext';
+import { ThemeProvider, useTheme } from './contexts/ThemeContext';
+import { ShortcutsProvider } from './contexts/ShortcutsContext';
 import { UpdaterProvider } from './contexts/UpdaterContext';
 import { ArxivLibrary } from './components/ArxivLibrary';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { DatabaseExplorer } from './components/DatabaseExplorer';
 import { HybridSearchLab } from './components/HybridSearchLab';
-import { SettingContainer } from './components/settings/SettingContainer';
+import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
 import { RightActivitybar } from './components/rightactivitybar/RightActivitybar';
 import { Sidebar } from './components/sidebar/Sidebar';
@@ -13,6 +14,7 @@ import { Statusbar } from './components/statusbar/Statusbar';
 import { Titlebar } from './components/titlebar/Titlebar';
 import { GlobalErrorModal, type GlobalErrorEntry } from './components/GlobalErrorModal';
 import { GlobalTooltipProvider } from './components/LuminaTooltip';
+import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useIslandResize } from './hooks/useIslandResize';
 import { apiJson, streamChatMessage } from './lib/apiClient';
 import type {
@@ -180,8 +182,17 @@ function LuminaWorkspace() {
   const [showRightSidebar, setShowRightSidebar] = useState(false);
   // Settings modal (titlebar = main titlebar), opened from the activity bar / chat header.
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionId>('ai');
+  const { theme, setTheme } = useTheme();
 
-  const openSettings = useCallback(() => setShowSettings(true), []);
+  const openSettings = useCallback(() => {
+    setSettingsInitialSection('ai');
+    setShowSettings(true);
+  }, []);
+  const openShortcutsSettings = useCallback(() => {
+    setSettingsInitialSection('shortcuts');
+    setShowSettings(true);
+  }, []);
   const toggleErrorMenu = useCallback(() => setShowErrorModal((v) => !v), []);
   const closeErrorModal = useCallback(() => setShowErrorModal(false), []);
   const clearAllErrors = useCallback(() => {
@@ -230,7 +241,7 @@ function LuminaWorkspace() {
   );
 
   // Capture uncaught runtime errors / promise rejections into the single Statusbar error indicator,
-  // disable default WebView2 browser context menu & Ctrl+P/Ctrl+S, and handle Ctrl+B / Ctrl+L.
+  // disable default WebView2 browser context menu and accidental pinch-zoom.
   useEffect(() => {
     const onWindowError = (event: ErrorEvent) => {
       notify('Runtime error', event.message || 'An unexpected error occurred.', 'error');
@@ -242,20 +253,6 @@ function LuminaWorkspace() {
     const onContextMenu = (event: MouseEvent) => {
       event.preventDefault();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLowerCase();
-      if (key === 'p' || key === 's') {
-        event.preventDefault();
-      } else if (key === 'b') {
-        event.preventDefault();
-        setShowRightSidebar((v) => !v);
-      } else if (key === 'l') {
-        event.preventDefault();
-        setActiveTab('chat');
-        window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
-      }
-    };
     const onWheel = (event: WheelEvent) => {
       // Prevent accidental whole-window pinch-zoom while still letting zoom modals capture it first
       if (event.ctrlKey || event.metaKey) {
@@ -265,13 +262,11 @@ function LuminaWorkspace() {
     window.addEventListener('error', onWindowError);
     window.addEventListener('unhandledrejection', onUnhandledRejection);
     document.addEventListener('contextmenu', onContextMenu);
-    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       document.removeEventListener('contextmenu', onContextMenu);
-      window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('wheel', onWheel);
     };
   }, [notify]);
@@ -392,7 +387,7 @@ function LuminaWorkspace() {
     })();
   }, []);
 
-  const refreshProviders = useCallback(async () => {
+  const refreshProviders = useCallback(async (): Promise<ProviderStatusInfo[] | null> => {
     try {
       const data = await apiJson<{
         providers: ProviderStatusInfo[];
@@ -404,8 +399,10 @@ function LuminaWorkspace() {
       if (data.localModels) setLocalModels(data.localModels);
       if (data.localConfig) setLocalConfig(data.localConfig);
       if (data.downloads) setDownloads(data.downloads);
+      return data.providers?.length ? data.providers : null;
     } catch {
       // Keep DEFAULT_PROVIDERS so Settings → AI & Retrieval is never empty
+      return null;
     }
   }, []);
 
@@ -508,7 +505,12 @@ function LuminaWorkspace() {
   const handleSendPrompt = async (prompt: string) => {
     // Only require a configured AI provider key when RAG (AI generation) is ON.
     // When RAG is OFF, Lumina queries your local PostgreSQL database directly with zero AI.
-    const activeProv = providers.find((p) => p.id === selectedProvider);
+    let activeProv = providers.find((p) => p.id === selectedProvider);
+    if (useRag && activeProv && activeProv.id !== 'local' && !activeProv.configured) {
+      const fresh = await refreshProviders();
+      const freshProv = fresh?.find((p) => p.id === selectedProvider);
+      if (freshProv) activeProv = freshProv;
+    }
     if (useRag && activeProv && activeProv.id !== 'local' && !activeProv.configured) {
       notify(
         `${activeProv.name} API key required`,
@@ -633,6 +635,72 @@ function LuminaWorkspace() {
   const handleStopStreaming = () => {
     abortRef.current?.abort();
   };
+
+  useGlobalShortcuts({
+    openSettings: () => setShowSettings((prev) => {
+      if (!prev) setSettingsInitialSection('ai');
+      return !prev;
+    }),
+    openShortcuts: openShortcutsSettings,
+    newThread: () => {
+      setShowSettings(false);
+      setActiveTab('chat');
+      handleCreateSession();
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
+    },
+    focusComposer: () => {
+      setShowSettings(false);
+      setActiveTab('chat');
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
+    },
+    toggleLeftSidebar,
+    toggleRightSidebar: () => {
+      if (!developMode) return;
+      setActiveTab('chat');
+      setShowRightSidebar((v) => !v);
+    },
+    switchTabChat: () => {
+      setShowSettings(false);
+      setActiveTab('chat');
+    },
+    switchTabLibrary: () => {
+      setShowSettings(false);
+      setActiveTab('library');
+    },
+    switchTabDatabase: () => {
+      setShowSettings(false);
+      setActiveTab('database');
+    },
+    switchTabSearch: () => {
+      if (!developMode) return;
+      setShowSettings(false);
+      setActiveTab('search');
+    },
+    cycleTheme: () => {
+      const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
+      setTheme(next);
+      notify('Theme updated', `Switched to ${next} theme`, 'info');
+    },
+    toggleVoiceInput: () => {
+      setShowSettings(false);
+      setActiveTab('chat');
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:toggle-voice')), 0);
+    },
+    stopGeneration: () => {
+      if (isStreaming) handleStopStreaming();
+    },
+    toggleRag: () => {
+      if (!developMode) return;
+      const next = !useRag;
+      handleToggleRag(next);
+      notify('RAG Mode', next ? 'RAG ON (AI synthesis)' : 'RAG OFF (pure local DB search)', 'info');
+    },
+    toggleDevelopMode: () => {
+      const next = !developMode;
+      handleToggleDevelopMode(next);
+      notify('Develop Mode', next ? 'Develop Mode enabled' : 'Clean Smart Mode enabled', 'info');
+    },
+  });
 
   const handleOpenPaperPdf = (arxivId: string) => {
     setPendingPdfArxivId(arxivId);
@@ -786,6 +854,7 @@ function LuminaWorkspace() {
 
       <SettingContainer
         open={showSettings}
+        initialSection={settingsInitialSection}
         onClose={() => setShowSettings(false)}
         providers={providers}
         localModels={localModels}
@@ -808,6 +877,9 @@ function LuminaWorkspace() {
         onChangeResultCount={handleChangeResultCount}
         onChangeJudgeMode={handleChangeJudgeMode}
         onRefreshProviders={refreshProviders}
+        onProvidersUpdated={(next) => {
+          if (next.length) setProviders(next);
+        }}
         onSelectLocalModelForChat={(modelId) => {
           setSelectedProvider('local');
           setSelectedModel(modelId);
@@ -822,10 +894,12 @@ function LuminaWorkspace() {
 export default function App() {
   return (
     <ThemeProvider>
-      <UpdaterProvider>
-        <LuminaWorkspace />
-        <GlobalTooltipProvider />
-      </UpdaterProvider>
+      <ShortcutsProvider>
+        <UpdaterProvider>
+          <LuminaWorkspace />
+          <GlobalTooltipProvider />
+        </UpdaterProvider>
+      </ShortcutsProvider>
     </ThemeProvider>
   );
 }

@@ -9,7 +9,7 @@ export interface SettingLocalModelsProps {
   localModels: LocalModelSpec[];
   localConfig: LocalEngineConfig;
   downloads: LocalDownloadJob[];
-  onRefreshProviders: () => Promise<void>;
+  onRefreshProviders: () => Promise<unknown>;
   onSelectLocalModelForChat: (modelId: string) => void;
   onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
 }

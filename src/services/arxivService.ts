@@ -2,8 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { eq, sql } from 'drizzle-orm';
 import { extractText } from 'unpdf';
-import { db, isDatabaseAvailable, pool } from '../db/index.ts';
-import { memoryStore } from '../db/memoryStore.ts';
+import { db, pool } from '../db/index.ts';
 import { document, documentEmbedding, papers } from '../db/schema.ts';
 import { bm25Engine } from './bm25Engine.ts';
 import { formatPgVector, generateEmbeddings384 } from './embeddings.ts';
@@ -142,17 +141,13 @@ export async function searchArxivPapers(
   const xml = await response.text();
   const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) ?? [];
 
-  // Check which arXiv IDs are already ingested (PostgreSQL or in-memory fallback)
+  // Check which arXiv IDs are already ingested
   let existingMap = new Map<string, { id: number; arxivId: string; chunkCount: number }>();
   try {
-    if (await isDatabaseAvailable()) {
-      const existingPapers = await db.select().from(papers);
-      existingMap = new Map(existingPapers.map((p) => [p.arxivId, p]));
-    } else {
-      existingMap = new Map(memoryStore.papers.map((p) => [p.arxivId, p]));
-    }
+    const existingPapers = await db.select().from(papers);
+    existingMap = new Map(existingPapers.map((p) => [p.arxivId, p]));
   } catch {
-    // Return live arXiv results anyway
+    // Database may not be initialized yet — still return live arXiv results
   }
 
   const parsed: ArxivPaper[] = [];
@@ -265,49 +260,6 @@ export async function ingestArxivPaper(params: {
     boundedChunks.map((c) => c.normalizedContent),
     false
   );
-
-  if (!(await isDatabaseAvailable())) {
-    const paperRec = memoryStore.upsertPaper({
-      userId: params.userId ?? null,
-      arxivId: safeId,
-      title: params.title,
-      authors: params.authors.join(', '),
-      abstract: params.abstract,
-      faculty: params.faculty,
-      categories: params.categories.join(', '),
-      publishedAt: params.publishedAt,
-      pdfUrl: `https://arxiv.org/pdf/${safeId}.pdf`,
-      localPdfPath,
-      chunkCount: boundedChunks.length,
-    });
-    for (let i = 0; i < boundedChunks.length; i++) {
-      const chunk = boundedChunks[i];
-      memoryStore.addDocumentChunk({
-        paperId: paperRec.id,
-        userId: params.userId ?? null,
-        content: chunk.normalizedContent,
-        rawContent: chunk.rawContent,
-        language,
-        chunkIndex: chunk.chunkIndex,
-        pageNumber: chunk.pageNumber,
-        embedding: vectors[i],
-      });
-    }
-    bm25Engine.markDirty();
-    return {
-      paperId: paperRec.id,
-      arxivId: safeId,
-      title: params.title,
-      language,
-      totalPages: boundedPages.length,
-      chunksCreated: boundedChunks.length,
-      successfulInserts: boundedChunks.length,
-      skippedShort,
-      noiseRemoved,
-      embeddingEngine: engine,
-      elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
-    };
-  }
 
   // Upsert paper metadata
   const existingRows = await db
@@ -422,49 +374,6 @@ export async function ingestRawDocumentText(params: {
   const slug = `local-${Date.now()}`;
   const { chunks, language, skippedShort, noiseRemoved } = processPagesIntoChunks([params.content]);
   const { vectors, engine } = await generateEmbeddings384(chunks.map((c) => c.normalizedContent));
-
-  if (!(await isDatabaseAvailable())) {
-    const paperRec = memoryStore.upsertPaper({
-      userId: params.userId ?? null,
-      arxivId: slug,
-      title: params.title.trim(),
-      authors: 'Local Thesis Note',
-      abstract: params.content.slice(0, 320),
-      faculty: params.faculty || 'Research Notes',
-      categories: 'local.note',
-      publishedAt: new Date().toISOString().slice(0, 10),
-      pdfUrl: '',
-      localPdfPath: null,
-      chunkCount: chunks.length,
-    });
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      memoryStore.addDocumentChunk({
-        paperId: paperRec.id,
-        userId: params.userId ?? null,
-        content: chunk.normalizedContent,
-        rawContent: chunk.rawContent,
-        language,
-        chunkIndex: chunk.chunkIndex,
-        pageNumber: 1,
-        embedding: vectors[i],
-      });
-    }
-    bm25Engine.markDirty();
-    return {
-      paperId: paperRec.id,
-      arxivId: slug,
-      title: params.title.trim(),
-      language,
-      totalPages: 1,
-      chunksCreated: chunks.length,
-      successfulInserts: chunks.length,
-      skippedShort,
-      noiseRemoved,
-      embeddingEngine: engine,
-      elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
-    };
-  }
 
   const insertedPaper = await db
     .insert(papers)

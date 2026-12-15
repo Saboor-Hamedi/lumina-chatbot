@@ -23,7 +23,7 @@ interface LocalModelsDashboardProps {
   localModels: LocalModelSpec[];
   localConfig: LocalEngineConfig;
   downloads: LocalDownloadJob[];
-  onUpdated: () => Promise<void>;
+  onUpdated: () => Promise<unknown>;
   onSelectLocalModelForChat: (modelId: string) => void;
   onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
 }

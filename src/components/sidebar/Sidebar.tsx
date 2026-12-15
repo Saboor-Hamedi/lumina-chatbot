@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Pin, Plus, Search, Trash2 } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import type { WorkspaceTab } from '../activitybar/Activitybar';
 import type { ChatSessionRecord } from '../../types/lumina';
 
@@ -36,6 +37,7 @@ export const Sidebar = memo(function Sidebar({
   onTogglePinSession,
   onDeleteSession,
 }: SidebarProps) {
+  const { getShortcutLabel } = useShortcuts();
   const [filterText, setFilterText] = useState('');
   const listParentRef = useRef<HTMLDivElement>(null);
 
@@ -75,6 +77,9 @@ export const Sidebar = memo(function Sidebar({
               onSelectTab('chat');
               onCreateSession();
             }}
+            data-lumina-tooltip="New chat thread"
+            data-tooltip-shortcut={getShortcutLabel('newThread')}
+            data-tooltip-side="bottom"
             className="w-full py-2 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
