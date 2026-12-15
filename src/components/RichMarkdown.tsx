@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
 import { useTheme } from '../contexts/ThemeContext';
+import { DuckDbCodeBlock } from './DuckDbCodeBlock';
 
 interface ExtractedMediaItem {
   kind: 'image' | 'video' | 'youtube';
@@ -866,11 +867,23 @@ export const RichMarkdown = memo(function RichMarkdown({
           components={{
             code({ className, children, ...props }) {
               const match = /language-([\w-]+)/.exec(className || '');
+              const lang = (match?.[1] || '').toLowerCase();
               const text = String(children).replace(/\n$/, '');
               const isBlock = Boolean(match) || text.includes('\n');
 
-              if (match?.[1] === 'mermaid') {
+              if (lang === 'mermaid') {
                 return <MermaidDiagram code={text} isStreaming={isStreaming} />;
+              }
+
+              if (isBlock && (lang === 'duckdb' || lang === 'sql')) {
+                return (
+                  <DuckDbCodeBlock
+                    code={text}
+                    language={lang}
+                    isStreaming={isStreaming}
+                    autoRun={lang === 'duckdb'}
+                  />
+                );
               }
 
               if (isBlock) {

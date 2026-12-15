@@ -39,7 +39,11 @@ import {
   executeHybridSearch,
   reembedAllDocumentsWithFastLocal,
 } from './src/services/hybridSearch.ts';
-import { runConnectAndVerifyMigrations } from './src/services/migrationRunner.ts';
+import {
+  createPostgresDatabase,
+  listPostgresDatabases,
+  runConnectAndVerifyMigrations,
+} from './src/services/migrationRunner.ts';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
@@ -1121,6 +1125,81 @@ async function startServer() {
     }
   });
 
+  app.get('/api/db/databases', dbAdmin, async (req, res) => {
+    try {
+      const result = await listPostgresDatabases({
+        host: typeof req.query?.host === 'string' ? req.query.host : undefined,
+        port: req.query?.port ? Number(req.query.port) : undefined,
+        user: typeof req.query?.user === 'string' ? req.query.user : undefined,
+        databaseName: typeof req.query?.databaseName === 'string' ? req.query.databaseName : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        reachable: false,
+        databases: [],
+        exists: false,
+        error: error instanceof Error ? error.message : 'Unable to list PostgreSQL databases.',
+      });
+    }
+  });
+
+  app.post('/api/db/databases', dbAdmin, async (req, res) => {
+    try {
+      const result = await listPostgresDatabases({
+        host: typeof req.body?.host === 'string' ? req.body.host : undefined,
+        port: req.body?.port ? Number(req.body.port) : undefined,
+        user: typeof req.body?.user === 'string' ? req.body.user : undefined,
+        password: typeof req.body?.password === 'string' ? req.body.password : undefined,
+        databaseName: typeof req.body?.databaseName === 'string' ? req.body.databaseName : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        reachable: false,
+        databases: [],
+        exists: false,
+        error: error instanceof Error ? error.message : 'Unable to list PostgreSQL databases.',
+      });
+    }
+  });
+
+  app.post('/api/db/create', dbAdmin, async (req, res) => {
+    try {
+      const host = typeof req.body?.host === 'string' ? req.body.host : '127.0.0.1';
+      const port = Number(req.body?.port) || 5432;
+      const user = typeof req.body?.user === 'string' ? req.body.user : 'postgres';
+      const password = typeof req.body?.password === 'string' ? req.body.password : undefined;
+      const databaseName = String(req.body?.databaseName ?? '').trim().slice(0, 64);
+      if (!databaseName) {
+        return res.status(400).json({ error: 'Database name is required.' });
+      }
+      const created = await createPostgresDatabase({ host, port, user, password, databaseName });
+      const report = await runConnectAndVerifyMigrations({
+        host,
+        port,
+        user,
+        password,
+        databaseName: created.databaseName,
+        preferLocal: true,
+        createIfMissing: true,
+      });
+      const databasesPayload = await listPostgresDatabases({
+        host,
+        port,
+        user,
+        password,
+        databaseName: created.databaseName,
+      });
+      res.json({ created: created.created, report, databasesPayload });
+    } catch (error) {
+      logError('Create database failed:', error);
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to create PostgreSQL database.',
+      });
+    }
+  });
+
   app.post('/api/db/migrate', dbAdmin, async (req, res) => {
     try {
       const host = typeof req.body?.host === 'string' ? req.body.host : '127.0.0.1';
@@ -1129,6 +1208,7 @@ async function startServer() {
       const password = typeof req.body?.password === 'string' ? req.body.password : undefined;
       const databaseName = String(req.body?.databaseName ?? '').trim().slice(0, 64);
       const preferLocal = req.body?.preferLocal !== false;
+      const createIfMissing = req.body?.createIfMissing !== false;
 
       const report = await runConnectAndVerifyMigrations({
         host,
@@ -1137,6 +1217,7 @@ async function startServer() {
         password,
         databaseName: databaseName || 'lumina_research',
         preferLocal,
+        createIfMissing,
       });
       res.json({ report });
     } catch (error) {

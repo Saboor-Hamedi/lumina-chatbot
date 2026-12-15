@@ -285,6 +285,22 @@ export interface DatabaseMigrationReport {
   checkedAt: string;
 }
 
+export interface PostgresDatabaseInfo {
+  name: string;
+  sizeLabel: string;
+  isCurrent: boolean;
+}
+
+export interface PostgresDatabasesPayload {
+  reachable: boolean;
+  hostLabel: string;
+  activeDatabase: string | null;
+  requestedDatabase: string;
+  exists: boolean;
+  databases: PostgresDatabaseInfo[];
+  error?: string;
+}
+
 export interface SearchLogRecord {
   id: number;
   query: string;

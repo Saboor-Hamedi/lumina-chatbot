@@ -25,3 +25,22 @@ export {
   type BrainIndexFile,
   type BrainSearchHit,
 } from './luminaAgentBrain.ts';
+export {
+  analyzeTokenization,
+  detectTokenizationRequest,
+  extractTextToTokenize,
+  formatTokenizationPromptBlock,
+  type BpeEncodingStats,
+  type TokenAnalysisResult,
+} from './luminaAgentTokenizer.ts';
+export {
+  isPublicHttpUrl,
+  scrapeWebsiteWithCheerio,
+  type ScrapedPageResult,
+  type ScrapedTable,
+} from './luminaAgentScraper.ts';
+export {
+  runDeterministicAgentTools,
+  type AgentToolExecutionResult,
+} from './luminaAgentTools.ts';
+

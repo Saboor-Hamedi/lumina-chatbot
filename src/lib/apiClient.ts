@@ -63,6 +63,7 @@ export interface StreamChatCallbacks {
     accuracySummary?: AlgorithmAccuracySummary | null
   ) => void;
   onDelta?: (text: string) => void;
+  onStatus?: (label: string) => void;
   onJudge?: (verdict: JudgeVerdict) => void;
   onMemory?: (event: { action: 'saved' | 'updated' | 'deleted'; summary: string }) => void;
   onUsage?: (usage: { promptTokens: number; completionTokens: number; totalTokens: number }) => void;
@@ -137,6 +138,7 @@ export async function streamChatMessage(
             evt.accuracySummary ?? null
           );
         } else if (evt.type === 'delta') callbacks.onDelta?.(evt.text);
+        else if (evt.type === 'status') callbacks.onStatus?.(evt.label);
         else if (evt.type === 'judge') callbacks.onJudge?.(evt.verdict);
         else if (evt.type === 'memory') callbacks.onMemory?.({ action: evt.action, summary: evt.summary });
         else if (evt.type === 'usage') callbacks.onUsage?.(evt);

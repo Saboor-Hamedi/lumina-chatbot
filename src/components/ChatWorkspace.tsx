@@ -31,6 +31,7 @@ import type {
 interface ChatWorkspaceProps {
   session: ChatSessionRecord | null;
   messages: ChatMessageRecord[];
+  streamingStatus?: string | null;
   streamingText: string;
   streamingCitations: ChatCitation[];
   streamingAccuracy: AlgorithmAccuracySummary | null;
@@ -76,6 +77,7 @@ const STARTER_PROMPTS = [
 export function ChatWorkspace({
   session,
   messages,
+  streamingStatus = null,
   streamingText,
   streamingCitations,
   streamingAccuracy,
@@ -672,7 +674,7 @@ export function ChatWorkspace({
                           <span className="relative inline-flex rounded-full h-2 w-2 bg-[#2563EB] dark:bg-[#60A5FA]" />
                         </span>
                         <span className="animate-pulse font-medium tracking-[-0.01em]">
-                          Thinking…
+                          {streamingStatus || 'Thinking…'}
                         </span>
                       </div>
                     )}

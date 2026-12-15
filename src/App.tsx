@@ -149,6 +149,7 @@ function LuminaWorkspace() {
   const [judgeMode, setJudgeMode] = useState<JudgeMode>('ai');
 
   const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [streamingCitations, setStreamingCitations] = useState<ChatCitation[]>([]);
   const [streamingAccuracy, setStreamingAccuracy] = useState<AlgorithmAccuracySummary | null>(null);
@@ -423,7 +424,7 @@ function LuminaWorkspace() {
       if (/database|temporarily unavailable/i.test(message)) {
         notify(
           'Database not set up',
-          'Open Settings → Migration & Database and click One-Click Setup & Migrate to create your local database.',
+          'Open Settings → Migration & Database and click Connect to set up your local database.',
           'warning'
         );
       } else {
@@ -466,6 +467,7 @@ function LuminaWorkspace() {
   const handleCreateSession = () => {
     setActiveSessionId(null);
     setMessages([]);
+    setStreamingStatus(null);
     setStreamingText('');
     setStreamingCitations([]);
     setStreamingAccuracy(null);
@@ -537,6 +539,7 @@ function LuminaWorkspace() {
 
     setMessages((prev) => [...prev, optimisticUserMsg]);
     setIsStreaming(true);
+    setStreamingStatus('Thinking…');
     setStreamingText('');
     setStreamingCitations([]);
     setStreamingAccuracy(null);
@@ -570,6 +573,9 @@ function LuminaWorkspace() {
           onCitations: (cits, _latency, _alg, acc) => {
             setStreamingCitations(cits);
             if (acc) setStreamingAccuracy(acc);
+          },
+          onStatus: (label) => {
+            setStreamingStatus(label);
           },
           onDelta: (delta) => {
             setStreamingText((prev) => prev + delta);
@@ -610,6 +616,7 @@ function LuminaWorkspace() {
       }
     } finally {
       setIsStreaming(false);
+      setStreamingStatus(null);
       setStreamingText('');
       setStreamingCitations([]);
       setStreamingAccuracy(null);
@@ -763,6 +770,7 @@ function LuminaWorkspace() {
             <ChatWorkspace
               session={activeSession}
               messages={messages}
+              streamingStatus={streamingStatus}
               streamingText={streamingText}
               streamingCitations={streamingCitations}
               streamingAccuracy={streamingAccuracy}

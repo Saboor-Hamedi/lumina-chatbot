@@ -9,6 +9,12 @@
  * All network calls have strict timeouts and fail silently when offline so local RAG never breaks.
  */
 
+import {
+  isPublicHttpUrl,
+  scrapeWebsiteWithCheerio,
+  type ScrapedPageResult,
+} from './luminaAgentScraper.ts';
+
 export interface FreeYouTubeVideo {
   videoId: string;
   title: string;
@@ -29,6 +35,8 @@ export interface SmartOnlineContext {
   videos: FreeYouTubeVideo[];
   webResults: FreeWebResult[];
   pageExcerpt: string;
+  scrapedPages: ScrapedPageResult[];
+  duckdbTableSql: string;
   promptBlock: string;
   markdownAppendix: string;
 }
@@ -71,7 +79,7 @@ const VIDEO_INTENT_RE =
   /\b(youtube|video|videos|watch|clip|clips|tutorial\s+video|lecture\s+video|show\s+me\s+a?\s*video|find\s+a?\s*video)\b/i;
 
 const WEB_INTENT_RE =
-  /\b(search\s+(online|the\s+web|google|internet|on|in|for)|web\s+search|website|websites|online\s+(article|articles|source|sources|link|links|resources)|latest\s+news|look\s+up\s+(online|on)|find\s+(online|on\s+the\s+web|websites?|links?|on\s+\w+))\b/i;
+  /\b(search\s+(online|the\s+web|google|internet|on|in|for)|web\s+search|website|websites|online\s+(article|articles|source|sources|link|links|resources)|scrape|crawl|extract\s+from|parse\s+(?:this\s+)?url|read\s+(?:this\s+)?(?:link|page|site)|latest\s+news|current\s+(?:price|version|status|weather)|news\s+(?:about|on)|look\s+up\s+(online|on)|find\s+(online|on\s+the\s+web|websites?|links?|on\s+\w+))\b/i;
 
 export function isCasualGreeting(query: string): boolean {
   const trimmed = query.trim();
@@ -79,19 +87,20 @@ export function isCasualGreeting(query: string): boolean {
   return GREETING_RE.test(trimmed);
 }
 
-function extractDirectUrl(query: string): string | null {
-  const match = query.match(/https?:\/\/[^\s<>()]+/i);
-  if (!match) return null;
-  const raw = match[0].replace(/[.,;!?]+$/, '');
-  try {
-    const u = new URL(raw);
-    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname.startsWith('192.168.') || u.hostname.startsWith('10.')) {
-      return null;
+function extractDirectUrls(query: string): string[] {
+  const matches = query.match(/https?:\/\/[^\s<>()]+/gi) ?? [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of matches) {
+    const raw = m.replace(/[.,;!?`'")\]]+$/, '');
+    const parsed = isPublicHttpUrl(raw);
+    if (parsed && !seen.has(parsed.href)) {
+      seen.add(parsed.href);
+      out.push(parsed.href);
     }
-    return u.href;
-  } catch {
-    return null;
+    if (out.length >= 2) break;
   }
+  return out;
 }
 
 function extractTargetSite(query: string): string | null {
@@ -114,44 +123,24 @@ export function classifyOnlineSearchIntent(query: string): {
   wantWeb: boolean;
   targetSite: string | null;
   directUrl: string | null;
+  directUrls: string[];
 } {
   const trimmed = query.trim();
   if (trimmed.length < 4 || isCasualGreeting(trimmed)) {
-    return { wantVideos: false, wantWeb: false, targetSite: null, directUrl: null };
+    return { wantVideos: false, wantWeb: false, targetSite: null, directUrl: null, directUrls: [] };
   }
-  const directUrl = extractDirectUrl(trimmed);
+  const directUrls = extractDirectUrls(trimmed);
+  const directUrl = directUrls[0] ?? null;
   const wantVideos = VIDEO_INTENT_RE.test(trimmed);
   const targetSite = extractTargetSite(trimmed);
   const wantWeb = Boolean(targetSite) || WEB_INTENT_RE.test(trimmed);
-  return { wantVideos, wantWeb, targetSite, directUrl };
+  return { wantVideos, wantWeb, targetSite, directUrl, directUrls };
 }
 
-/** Read a user-provided public web page and return a clean text excerpt. */
-async function fetchPageSummary(url: string): Promise<string> {
-  try {
-    const res = await fetch(url, {
-      headers: FETCH_HEADERS,
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) return '';
-    const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('text/') && !ct.includes('json') && !ct.includes('xml')) return '';
-    const raw = await res.text();
-    const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : url;
-    const cleaned = raw
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&amp;/g, '&')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 1800);
-    return `PAGE CONTENT (${title} — ${url}):\n${cleaned}`;
-  } catch {
-    return '';
-  }
+/** Scrape public web pages with Cheerio (title, metadata, headings, text, HTML tables -> DuckDB SQL, links). */
+async function scrapeUrls(urls: string[]): Promise<ScrapedPageResult[]> {
+  const results = await Promise.all(urls.map((u) => scrapeWebsiteWithCheerio(u)));
+  return results.filter((r): r is ScrapedPageResult => Boolean(r));
 }
 
 /** Search YouTube publicly (no API key needed) by parsing `ytInitialData`. */
@@ -411,19 +400,30 @@ export async function searchWebFree(query: string, limit = 5): Promise<FreeWebRe
 
 /**
  * Gather YouTube videos, native GitHub/arXiv results, universal site/web search,
- * or direct URL page content ONLY when the user explicitly requests them.
+ * or rich Cheerio-scraped webpage content ONLY when the user explicitly requests them.
  */
-export async function gatherSmartOnlineContext(query: string): Promise<SmartOnlineContext> {
+export async function gatherSmartOnlineContext(
+  query: string,
+  onStatus?: (label: string) => void
+): Promise<SmartOnlineContext> {
   const cleanQuery = query.trim();
-  const { wantVideos, wantWeb, targetSite, directUrl } = classifyOnlineSearchIntent(cleanQuery);
-  if (!wantVideos && !wantWeb && !directUrl) {
-    return { videos: [], webResults: [], pageExcerpt: '', promptBlock: '', markdownAppendix: '' };
+  const { wantVideos, wantWeb, targetSite, directUrls } = classifyOnlineSearchIntent(cleanQuery);
+  if (!wantVideos && !wantWeb && directUrls.length === 0) {
+    return {
+      videos: [],
+      webResults: [],
+      pageExcerpt: '',
+      scrapedPages: [],
+      duckdbTableSql: '',
+      promptBlock: '',
+      markdownAppendix: '',
+    };
   }
 
   let searchTerms = cleanQuery
     .replace(/https?:\/\/[^\s<>()]+/gi, ' ')
     .replace(
-      /\b(please|can you|could you|search|find|look up|show me|give me|on youtube|youtube|videos?|online|on the web|web|websites?|links?)\b/gi,
+      /\b(please|can you|could you|search|find|look up|show me|give me|scrape|crawl|extract|on youtube|youtube|videos?|online|on the web|web|websites?|links?)\b/gi,
       ' '
     )
     .replace(/\b(?:on|in|from|at)\s+[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi, ' ')
@@ -441,21 +441,42 @@ export async function gatherSmartOnlineContext(query: string): Promise<SmartOnli
     }
   }
 
+  if (directUrls.length > 0) {
+    onStatus?.(directUrls.length > 1 ? 'Scraping websites…' : 'Scraping website…');
+  } else if (wantVideos) {
+    onStatus?.('Searching YouTube…');
+  } else if (wantWeb) {
+    onStatus?.(targetSite ? `Searching ${targetSite}…` : 'Searching the web…');
+  }
+
+  // Only run extra open web search if user actually asked for web search (or provided no direct URL)
+  const shouldRunWebSearch = wantWeb && (directUrls.length === 0 || Boolean(targetSite));
   const webSearchPromise = (() => {
-    if (!wantWeb) return Promise.resolve<FreeWebResult[]>([]);
+    if (!shouldRunWebSearch) return Promise.resolve<FreeWebResult[]>([]);
     if (targetSite === 'github.com') return searchGitHubFree(searchTerms, 4);
     if (targetSite === 'arxiv.org') return searchArxivFree(searchTerms, 4);
     return searchWebFree(targetSite ? `site:${targetSite} ${searchTerms}` : searchTerms, 4);
   })();
 
-  const [videos, webResults, pageExcerpt] = await Promise.all([
+  const [videos, webResults, scrapedPages] = await Promise.all([
     wantVideos ? searchYouTubeFree(searchTerms, 3) : Promise.resolve([]),
     webSearchPromise,
-    directUrl ? fetchPageSummary(directUrl) : Promise.resolve(''),
+    directUrls.length > 0 ? scrapeUrls(directUrls) : Promise.resolve<ScrapedPageResult[]>([]),
   ]);
 
+  const pageExcerpt = scrapedPages.map((p) => p.markdownSummary).filter(Boolean).join('\n\n---\n\n');
+  const duckdbTableSql = scrapedPages.map((p) => p.duckdbTableSql).filter(Boolean).join('\n\n');
+
   if (videos.length === 0 && webResults.length === 0 && !pageExcerpt) {
-    return { videos, webResults, pageExcerpt, promptBlock: '', markdownAppendix: '' };
+    return {
+      videos,
+      webResults,
+      pageExcerpt,
+      scrapedPages,
+      duckdbTableSql,
+      promptBlock: '',
+      markdownAppendix: '',
+    };
   }
 
   const lines: string[] = [];
@@ -485,12 +506,19 @@ export async function gatherSmartOnlineContext(query: string): Promise<SmartOnli
       '### Web References\n' +
         webResults.map((w) => `- [${w.title.replace(/[\[\]]/g, '')}](${w.url})`).join('\n')
     );
+  } else if (scrapedPages.length > 0) {
+    appendixParts.push(
+      '### Scraped Sources\n' +
+        scrapedPages.map((p) => `- [${p.title.replace(/[\[\]]/g, '')}](${p.finalUrl})`).join('\n')
+    );
   }
 
   return {
     videos,
     webResults,
     pageExcerpt,
+    scrapedPages,
+    duckdbTableSql,
     promptBlock: lines.join('\n'),
     markdownAppendix: appendixParts.length > 0 ? `\n\n${appendixParts.join('\n\n')}` : '',
   };

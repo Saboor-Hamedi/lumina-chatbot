@@ -22,15 +22,18 @@
     "publish": "node scripts/publish.mjs"
   },
   "dependencies": {
+    "@duckdb/duckdb-wasm": "^1.33.1-dev57.0",
     "@google/genai": "^3.8.0",
     "@opencoredev/social-sdk": "^0.6.0",
     "@tanstack/react-virtual": "^3.14.32",
     "@tauri-apps/plugin-app": "^2.0.0-alpha.1",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "cheerio": "^1.2.0",
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.4",
     "express": "^4.21.2",
+    "js-tiktoken": "^1.0.21",
     "lucide-react": "^0.546.0",
     "mermaid": "^12.4.1",
     "motion": "^12.23.24",

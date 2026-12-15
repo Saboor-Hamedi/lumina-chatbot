@@ -6,6 +6,7 @@ import { getAppSettings } from '../services/appSettingsStore.ts';
 import { formatMemoryForPrompt, getUserMemory, learnFromUserMessage } from './luminaAgentMemory.ts';
 import { formatBrainForPrompt, queryLuminaBrain } from './luminaAgentBrain.ts';
 import { gatherSmartOnlineContext, isCasualGreeting } from './luminaAgentWebTools.ts';
+import { runDeterministicAgentTools } from './luminaAgentTools.ts';
 import { luminaAgentPolishVoice, luminaAgentTranscribeAudio } from './luminaAgentVoice.ts';
 import { executeHybridSearch } from '../services/hybridSearch.ts';
 import type {
@@ -50,6 +51,7 @@ export type StreamEvent =
       accuracySummary?: AlgorithmAccuracySummary | null;
     }
   | { type: 'delta'; text: string }
+  | { type: 'status'; label: string }
   | { type: 'judge'; verdict: JudgeVerdict }
   | { type: 'memory'; action: 'saved' | 'updated' | 'deleted'; summary: string }
   | { type: 'usage'; promptTokens: number; completionTokens: number; totalTokens: number }
@@ -721,7 +723,8 @@ export class LuminaAgent {
     isDevelopMode: boolean,
     onlinePromptBlock = '',
     memoryPromptBlock = '',
-    brainPromptBlock = ''
+    brainPromptBlock = '',
+    toolPromptBlock = ''
   ): string {
     // --- Clean Smart Mode (Develop Mode OFF): World-Class Agentic AI Assistant ---
     if (!isDevelopMode) {
@@ -731,12 +734,14 @@ export class LuminaAgent {
         'THINKING & PROBLEM-SOLVING EXCELLENCE:\n' +
           '- Reason from first principles before answering. Break complex problems into crisp, logical steps, spot hidden edge cases, and give concrete, immediately usable solutions (real code, exact commands, clear frameworks, sharp analysis).\n' +
           '- Lead with the direct answer or insight — zero fluff, zero robotic preambles ("Great question!", "Certainly!").\n' +
-          '- Think like an elite senior engineer, researcher, strategist, and creative partner rolled into one: anticipate the user\'s next logical question and proactively offer the sharpest next step when genuinely helpful.\n' +
-          '- When solving technical, coding, math, or architecture problems, double-check your own logic, handle edge cases, and deliver production-grade precision.\n' +
+          '- Think like an elite senior engineer, data analyst, researcher, and strategist rolled into one: anticipate the user\'s next logical question and proactively offer the sharpest next step when genuinely helpful.\n' +
+          '- When solving technical, coding, math, data, or architecture problems, double-check your own logic, handle edge cases, and deliver production-grade precision.\n' +
           '- Adapt naturally to the user\'s energy: warm, witty, and concise on casual chats; deeply thorough, structured, and authoritative on ambitious questions.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
-          '- Live online discovery: you can search the web, YouTube videos (with rich clickable cards), GitHub repositories, arXiv papers, Wikipedia, and read pasted URLs directly.\n' +
+          '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract page text, headings, links, code blocks, metadata, and structured HTML tables; you also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
+          '- Interactive in-chat DuckDB SQL analytics: whenever the user asks for DuckDB, SQL queries, tabular data analysis, CSV/JSON querying, or analyzing scraped web tables, write a self-contained ```duckdb fenced code block (creating inline `TEMP TABLE`s via `VALUES` or CTEs and ending with a `SELECT` query). Lumina automatically displays the code AND executes it live in an editable DuckDB-Wasm table right inside the chat!\n' +
+          '- Exact tokenization & data tooling: you have built-in exact BPE tokenization (`o200k_base`, `cl100k_base`) + lexical token analysis, deterministic math evaluation, and JSON/CSV inspection.\n' +
           '- Local knowledge base: you can draw on the user\'s saved documents and research notes whenever relevant.\n' +
           '- Rich visual communication: use clean Markdown (tight headings, scannable lists, comparison tables, well-tagged code blocks). ONLY draw a Mermaid diagram (```mermaid) when the user asks for a diagram/chart/architecture or when explaining a genuinely complex system — never add Mermaid diagrams to simple searches, video lookups, or casual chats.',
         'STRICT USER-EXPERIENCE & PRIVACY RULES:\n' +
@@ -750,6 +755,10 @@ export class LuminaAgent {
 
       if (memoryPromptBlock) {
         smartPrompt.push(memoryPromptBlock);
+      }
+
+      if (toolPromptBlock) {
+        smartPrompt.push(toolPromptBlock);
       }
 
       // Only pass genuinely relevant local DB passages (ignore weak noise)
@@ -767,7 +776,7 @@ export class LuminaAgent {
 
       if (onlinePromptBlock) {
         smartPrompt.push(
-          `Live online search results requested by the user (synthesize naturally and include the exact Markdown links [Title](url) so the UI renders rich video/web cards):\n${onlinePromptBlock}`
+          `Live scraped webpage & online search results requested by the user (synthesize thoroughly and include exact Markdown links [Title](url) so the UI renders rich video/web cards):\n${onlinePromptBlock}`
         );
       }
 
@@ -997,12 +1006,22 @@ export class LuminaAgent {
       }
     }
 
-    // When the user explicitly asks for YouTube videos, web search, or pastes a URL in Clean Mode,
-    // fetch them right before building the prompt so the LLM actually reasons over them!
+    // When the user explicitly asks for YouTube videos, web search, or pastes URLs in Clean Mode,
+    // scrape & fetch them right before building the prompt so the LLM reasons over rich DOM/table data.
     const onlineCtx =
-      !isDevelopMode && req.provider !== 'local'
-        ? await gatherSmartOnlineContext(lastUserMessage).catch(() => null)
+      !isDevelopMode && !(req.provider === 'local' && req.model === 'lumina-offline-rag')
+        ? await gatherSmartOnlineContext(lastUserMessage, (label) => emit({ type: 'status', label })).catch(() => null)
         : null;
+
+    // Run built-in deterministic agent tools (exact tiktoken BPE tokenizer, safe calculator, CSV/JSON inspector, DuckDB table helper)
+    const toolCtx = !isDevelopMode
+      ? runDeterministicAgentTools({
+          prompt: lastUserMessage,
+          recentMessages: compactMessages,
+          onlineCtx,
+          onStatus: (label) => emit({ type: 'status', label }),
+        })
+      : { usedTools: [], promptBlock: '' };
 
     // Query Lumina's local self-knowledge brain (384-d embeddings + BM25 in %APPDATA%/ai.lumina.chatbot/brain/)
     const brainPromptBlock = lastUserMessage
@@ -1016,11 +1035,14 @@ export class LuminaAgent {
       isDevelopMode,
       onlineCtx?.promptBlock ?? '',
       memoryPromptBlock,
-      brainPromptBlock
+      brainPromptBlock,
+      toolCtx.promptBlock
     );
     const promptTokens =
       this.estimateTokens(systemInstruction) +
       compactMessages.reduce((sum, m) => sum + this.estimateTokens(m.content), 0);
+
+    emit({ type: 'status', label: 'Generating response…' });
 
     let fullText = '';
 
