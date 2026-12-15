@@ -189,7 +189,22 @@ export interface ChatMessageRecord {
   citations: ChatCitation[];
   accuracySummary?: AlgorithmAccuracySummary | null;
   judgeVerdict?: JudgeVerdict | null;
+  scrapedPages?: ScrapedPageMeta[];
+  quotedText?: string;
   createdAt: string;
+}
+
+export interface ScrapedPageMeta {
+  url: string;
+  finalUrl: string;
+  title: string;
+  siteName: string;
+  description: string;
+  wordCount: number;
+  tablesCount: number;
+  cleanMarkdown: string;
+  duckdbTableSql?: string;
+  savedPaperId?: number;
 }
 
 export interface ProviderStatusInfo {
@@ -294,6 +309,9 @@ export interface PostgresDatabaseInfo {
 export interface PostgresDatabasesPayload {
   reachable: boolean;
   hostLabel: string;
+  activeHost?: string;
+  activePort?: number;
+  activeUser?: string;
   activeDatabase: string | null;
   requestedDatabase: string;
   exists: boolean;

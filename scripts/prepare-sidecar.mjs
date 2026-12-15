@@ -47,7 +47,7 @@ await build({
   format: 'cjs',
   target: 'node20',
   outfile: path.join(resourcesDir, 'server.cjs'),
-  external: ['pg-native'],
+  external: ['pg-native', 'vite'],
   logLevel: 'info',
 });
 

@@ -21,6 +21,7 @@ import type {
   LocalInferenceEngine,
   LocalModelSpec,
   ProviderStatusInfo,
+  ScrapedPageMeta,
   SearchAlgorithm,
 } from '../types/lumina.ts';
 
@@ -40,6 +41,7 @@ export interface UnifiedStreamRequest {
   judgeMode?: JudgeMode;
   userId?: number | null;
   localBaseUrl?: string;
+  quotedText?: string;
 }
 
 export type StreamEvent =
@@ -52,6 +54,7 @@ export type StreamEvent =
     }
   | { type: 'delta'; text: string }
   | { type: 'status'; label: string }
+  | { type: 'scraped'; pages: ScrapedPageMeta[] }
   | { type: 'judge'; verdict: JudgeVerdict }
   | { type: 'memory'; action: 'saved' | 'updated' | 'deleted'; summary: string }
   | { type: 'usage'; promptTokens: number; completionTokens: number; totalTokens: number }
@@ -724,25 +727,26 @@ export class LuminaAgent {
     onlinePromptBlock = '',
     memoryPromptBlock = '',
     brainPromptBlock = '',
-    toolPromptBlock = ''
+    toolPromptBlock = '',
+    quotedText = ''
   ): string {
     // --- Clean Smart Mode (Develop Mode OFF): World-Class Agentic AI Assistant ---
     if (!isDevelopMode) {
       const today = new Date().toISOString().slice(0, 10);
       const smartPrompt = [
-        `You are Lumina Chatbot — a deeply intelligent, proactive, world-class AI agent (today's date: ${today}).`,
+        `You are Lumina Chatbot — an extraordinarily sharp, proactive, world-class AI agent, software architect, and data analyst (today's date: ${today}).`,
         'THINKING & PROBLEM-SOLVING EXCELLENCE:\n' +
-          '- Reason from first principles before answering. Break complex problems into crisp, logical steps, spot hidden edge cases, and give concrete, immediately usable solutions (real code, exact commands, clear frameworks, sharp analysis).\n' +
-          '- Lead with the direct answer or insight — zero fluff, zero robotic preambles ("Great question!", "Certainly!").\n' +
-          '- Think like an elite senior engineer, data analyst, researcher, and strategist rolled into one: anticipate the user\'s next logical question and proactively offer the sharpest next step when genuinely helpful.\n' +
-          '- When solving technical, coding, math, data, or architecture problems, double-check your own logic, handle edge cases, and deliver production-grade precision.\n' +
-          '- Adapt naturally to the user\'s energy: warm, witty, and concise on casual chats; deeply thorough, structured, and authoritative on ambitious questions.',
+          '- Reason rigorously from first principles before writing a single word. Decompose hard problems, catch subtle edge cases, verify invariants, and deliver concrete, immediately runnable solutions.\n' +
+          '- Lead directly with the real answer or insight — zero filler, zero generic preambles ("Great question!", "Sure!").\n' +
+          '- When writing code, always tag every fenced code block with its exact language (e.g. ```typescript, ```python, ```rust, ```bash, ```duckdb, ```sql, ```json) so the offline syntax highlighter and interactive runners activate cleanly. Write complete, idiomatic, bug-free code rather than hand-wavy skeletons.\n' +
+          '- When the user asks follow-up questions about a highlighted word, line, or paragraph, focus laser-sharply on that exact excerpt while preserving full awareness of the surrounding conversation.\n' +
+          '- Proactively suggest the sharpest next step, edge-case fix, or DuckDB analytical query when genuinely high-value.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
-          '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract page text, headings, links, code blocks, metadata, and structured HTML tables; you also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
-          '- Interactive in-chat DuckDB SQL analytics: whenever the user asks for DuckDB, SQL queries, tabular data analysis, CSV/JSON querying, or analyzing scraped web tables, write a self-contained ```duckdb fenced code block (creating inline `TEMP TABLE`s via `VALUES` or CTEs and ending with a `SELECT` query). Lumina automatically displays the code AND executes it live in an editable DuckDB-Wasm table right inside the chat!\n' +
-          '- Exact tokenization & data tooling: you have built-in exact BPE tokenization (`o200k_base`, `cl100k_base`) + lexical token analysis, deterministic math evaluation, and JSON/CSV inspection.\n' +
-          '- Local knowledge base: you can draw on the user\'s saved documents and research notes whenever relevant.\n' +
+          '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract clean structured Markdown, headings, links, code blocks, metadata, and HTML tables (plus the user can save scraped pages in 1 click). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
+          '- Interactive offline DuckDB SQL analytics: whenever the user asks for DuckDB, SQL queries, tabular data analysis, CSV/JSON querying, or analyzing scraped web tables, write a self-contained ```duckdb fenced code block (creating inline `TEMP TABLE`s via `VALUES` or CTEs and ending with a `SELECT` query). Lumina displays the syntax-highlighted SQL AND executes it offline in an editable, sortable DuckDB-Wasm table right inside the chat!\n' +
+          '- Exact tokenization & data tooling: you have built-in exact BPE tokenization (`o200k_base`, `cl100k_base`) + lexical token analysis, deterministic math/statistics evaluation, timestamp/Base64 decoding, and JSON/CSV inspection.\n' +
+          '- Local knowledge base: you can draw on the user\'s saved documents, PDFs, and saved web scrapes whenever relevant.\n' +
           '- Rich visual communication: use clean Markdown (tight headings, scannable lists, comparison tables, well-tagged code blocks). ONLY draw a Mermaid diagram (```mermaid) when the user asks for a diagram/chart/architecture or when explaining a genuinely complex system — never add Mermaid diagrams to simple searches, video lookups, or casual chats.',
         'STRICT USER-EXPERIENCE & PRIVACY RULES:\n' +
           '- NEVER reveal internal backend plumbing, API provider names, model routing details, database scores, RRF, BM25, Result IDs, or "AI Judge Conclusion". Present yourself simply as Lumina Chatbot.\n' +
@@ -755,6 +759,14 @@ export class LuminaAgent {
 
       if (memoryPromptBlock) {
         smartPrompt.push(memoryPromptBlock);
+      }
+
+      if (quotedText.trim()) {
+        smartPrompt.push(
+          `USER SELECTED EXCERPT (REPLY TARGET):\n` +
+            `The user highlighted the following exact text from the conversation and is asking/replying directly about it. Anchor your explanation, rewrite, analysis, or code directly to this excerpt:\n` +
+            `"""\n${quotedText.trim().slice(0, 2400)}\n"""`
+        );
       }
 
       if (toolPromptBlock) {
@@ -898,6 +910,7 @@ export class LuminaAgent {
     citations: ChatCitation[];
     accuracySummary: AlgorithmAccuracySummary | null;
     judgeVerdict: JudgeVerdict | null;
+    scrapedPages: ScrapedPageMeta[];
     tokenCount: number;
     latencyMs: number;
   }> {
@@ -964,6 +977,7 @@ export class LuminaAgent {
         citations,
         accuracySummary,
         judgeVerdict: null,
+        scrapedPages: [],
         tokenCount,
         latencyMs,
       };
@@ -1013,6 +1027,22 @@ export class LuminaAgent {
         ? await gatherSmartOnlineContext(lastUserMessage, (label) => emit({ type: 'status', label })).catch(() => null)
         : null;
 
+    const scrapedPages: ScrapedPageMeta[] = (onlineCtx?.scrapedPages ?? []).map((p) => ({
+      url: p.url,
+      finalUrl: p.finalUrl,
+      title: p.title,
+      siteName: p.siteName,
+      description: p.description,
+      wordCount: p.wordCount,
+      tablesCount: p.tables.length,
+      cleanMarkdown: p.cleanMarkdown,
+      duckdbTableSql: p.duckdbTableSql || undefined,
+    }));
+
+    if (scrapedPages.length > 0) {
+      emit({ type: 'scraped', pages: scrapedPages });
+    }
+
     // Run built-in deterministic agent tools (exact tiktoken BPE tokenizer, safe calculator, CSV/JSON inspector, DuckDB table helper)
     const toolCtx = !isDevelopMode
       ? runDeterministicAgentTools({
@@ -1036,7 +1066,8 @@ export class LuminaAgent {
       onlineCtx?.promptBlock ?? '',
       memoryPromptBlock,
       brainPromptBlock,
-      toolCtx.promptBlock
+      toolCtx.promptBlock,
+      req.quotedText ?? ''
     );
     const promptTokens =
       this.estimateTokens(systemInstruction) +
@@ -1138,7 +1169,15 @@ export class LuminaAgent {
     emit({ type: 'usage', promptTokens, completionTokens, totalTokens });
     emit({ type: 'done', latencyMs, provider: req.provider, model: req.model });
 
-    return { fullText, citations, accuracySummary, judgeVerdict, tokenCount: totalTokens, latencyMs };
+    return {
+      fullText,
+      citations,
+      accuracySummary,
+      judgeVerdict,
+      scrapedPages,
+      tokenCount: totalTokens,
+      latencyMs,
+    };
   }
 
   private async streamGemini(

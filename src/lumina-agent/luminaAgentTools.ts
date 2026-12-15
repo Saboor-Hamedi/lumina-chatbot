@@ -12,26 +12,27 @@ export interface AgentToolExecutionResult {
 }
 
 const DUCKDB_INTENT_RE =
-  /\b(duckdb|duck\s*db|sql\s+(?:query|analysis|table|analytics)|run\s+sql|query\s+(?:this|the)\s+(?:csv|json|data|table)|group\s+by|window\s+function|parquet)\b/i;
+  /\b(duckdb|duck\s*db|sql\s+(?:query|analysis|table|analytics)|run\s+sql|query\s+(?:this|the)\s+(?:csv|json|data|table)|group\s+by|window\s+function|parquet|sql\s+table)\b/i;
 
 const MATH_INTENT_RE =
-  /\b(calculate|compute|evaluate|solve|what\s+is)\b[\s\S]*(?:[0-9)][\s]*[+\-*/%^][\s]*[0-9(a-zA-Z]|(?:sqrt|abs|round|floor|ceil|log|ln|sin|cos)\s*\()/i;
+  /\b(calculate|compute|evaluate|solve|what\s+is)\b[\s\S]*(?:[0-9)][\s]*[+\-*/%^][\s]*[0-9(a-zA-Z]|(?:sqrt|abs|round|floor|ceil|log|ln|sin|cos|pow|sum|avg|mean|median|min|max)\s*\()/i;
 
 const PURE_MATH_EXPR_RE =
-  /^\s*(?:calculate|compute|eval(?:uate)?|what\s+is)?\s*[:=]?\s*([0-9+\-*/%^().,\s]+|[\w\s().,+\-*/%^]*(?:sqrt|abs|round|floor|ceil|log|ln|sin|cos|pi)\s*\([\s\S]*\))\s*\??\s*$/i;
+  /^\s*(?:calculate|compute|eval(?:uate)?|what\s+is)?\s*[:=]?\s*([0-9+\-*/%^().,\s]+|[\w\s().,+\-*/%^]*(?:sqrt|abs|round|floor|ceil|log|ln|sin|cos|pow|sum|avg|mean|median|min|max|pi)\s*\([\s\S]*\))\s*\??\s*$/i;
 
 /**
- * Deterministic recursive-descent math evaluator (no eval / Function).
+ * Deterministic recursive-descent math & statistics evaluator (no eval / Function).
  */
 function safeEvaluateMath(rawInput: string): { expression: string; value: number } | null {
   const expr = rawInput
     .replace(/^(?:calculate|compute|eval(?:uate)?|what\s+is)\s*[:=]?\s*/i, '')
     .replace(/\?+$/, '')
-    .replace(/,/g, '')
     .trim();
 
-  if (!expr || expr.length > 140 || !/[+\-*/%^()]/.test(expr)) return null;
-  if (!/^[0-9a-zA-Z_+\-*/%^().\s]+$/.test(expr)) return null;
+  if (!expr || expr.length > 180 || (!/[+\-*/%^()]/.test(expr) && !/\b(?:sum|avg|mean|median|min|max|pow|sqrt)\b/i.test(expr))) {
+    return null;
+  }
+  if (!/^[0-9a-zA-Z_+\-*/%^(),.\s]+$/.test(expr)) return null;
 
   let pos = 0;
   const skipWs = () => {
@@ -102,6 +103,26 @@ function safeEvaluateMath(rawInput: string): { expression: string; value: number
     return parsePrimary();
   };
 
+  const parseArgList = (): number[] => {
+    const args: number[] = [];
+    skipWs();
+    if (expr[pos] === ')') {
+      pos++;
+      return args;
+    }
+    while (true) {
+      args.push(parseExpr());
+      skipWs();
+      if (expr[pos] === ',') {
+        pos++;
+        continue;
+      }
+      if (expr[pos] !== ')') throw new Error('Missing closing parenthesis');
+      pos++;
+      return args;
+    }
+  };
+
   const parsePrimary = (): number => {
     skipWs();
     if (expr[pos] === '(') {
@@ -129,20 +150,29 @@ function safeEvaluateMath(rawInput: string): { expression: string; value: number
       skipWs();
       if (expr[pos] !== '(') throw new Error(`Unknown symbol ${name}`);
       pos++;
-      const arg = parseExpr();
-      skipWs();
-      if (expr[pos] !== ')') throw new Error(`Missing ) after ${name}`);
-      pos++;
+      const args = parseArgList();
+      if (args.length === 0) throw new Error(`No arguments for ${name}`);
 
-      if (name === 'sqrt') return Math.sqrt(arg);
-      if (name === 'abs') return Math.abs(arg);
-      if (name === 'round') return Math.round(arg);
-      if (name === 'floor') return Math.floor(arg);
-      if (name === 'ceil') return Math.ceil(arg);
-      if (name === 'log' || name === 'log10') return Math.log10(arg);
-      if (name === 'ln') return Math.log(arg);
-      if (name === 'sin') return Math.sin(arg);
-      if (name === 'cos') return Math.cos(arg);
+      const first = args[0];
+      if (name === 'sqrt') return Math.sqrt(first);
+      if (name === 'abs') return Math.abs(first);
+      if (name === 'round') return Math.round(first);
+      if (name === 'floor') return Math.floor(first);
+      if (name === 'ceil') return Math.ceil(first);
+      if (name === 'log' || name === 'log10') return Math.log10(first);
+      if (name === 'ln') return Math.log(first);
+      if (name === 'sin') return Math.sin(first);
+      if (name === 'cos') return Math.cos(first);
+      if (name === 'pow' && args.length >= 2) return Math.pow(args[0], args[1]);
+      if (name === 'sum') return args.reduce((a, b) => a + b, 0);
+      if (name === 'avg' || name === 'mean') return args.reduce((a, b) => a + b, 0) / args.length;
+      if (name === 'min') return Math.min(...args);
+      if (name === 'max') return Math.max(...args);
+      if (name === 'median') {
+        const sorted = [...args].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+      }
       throw new Error(`Unsupported function ${name}`);
     }
 
@@ -160,7 +190,7 @@ function safeEvaluateMath(rawInput: string): { expression: string; value: number
 }
 
 /**
- * Inspect pasted JSON arrays or CSV blocks so the LLM gets exact row/column counts
+ * Inspect pasted JSON arrays/objects or CSV blocks so the LLM gets exact row/column counts
  * and ready-to-run DuckDB SQL without hallucinating values.
  */
 function inspectStructuredInput(prompt: string): string | null {
@@ -218,7 +248,23 @@ function inspectStructuredInput(prompt: string): string | null {
       }
     }
 
-    // 2. Try CSV lines
+    // 2. Try JSON object summary
+    if (snippet.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(snippet) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const entries = Object.entries(parsed).slice(0, 20);
+          const schemaSummary = entries
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? `array(${v.length})` : v === null ? 'null' : typeof v}`)
+            .join(', ');
+          return `DATA INSPECTOR TOOL (JSON Object): ${entries.length} top-level keys (${schemaSummary})`;
+        }
+      } catch {
+        // Not valid JSON object
+      }
+    }
+
+    // 3. Try CSV lines
     const csvLines = snippet
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -256,6 +302,50 @@ function inspectStructuredInput(prompt: string): string | null {
   return null;
 }
 
+/**
+ * Deterministic encoding/timestamp/regex developer helpers when explicitly requested.
+ */
+function runDevUtilityTool(prompt: string): { label: string; output: string } | null {
+  // Unix timestamp -> ISO conversion
+  const tsMatch = prompt.match(/\b(?:unix|epoch|timestamp)\b[^0-9]*(\d{10,13})\b/i);
+  if (tsMatch?.[1]) {
+    const rawNum = Number(tsMatch[1]);
+    const ms = tsMatch[1].length <= 10 ? rawNum * 1000 : rawNum;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      return {
+        label: 'timestamp-converter',
+        output: `TIMESTAMP TOOL: ${tsMatch[1]} -> UTC ISO-8601: ${d.toISOString()}`,
+      };
+    }
+  }
+
+  // Base64 decode/encode
+  const b64Decode = prompt.match(/\bdecode\s+base64\b[:\s]+"?([A-Za-z0-9+/=]{4,240})"?/i);
+  if (b64Decode?.[1]) {
+    try {
+      const decoded = Buffer.from(b64Decode[1], 'base64').toString('utf8');
+      return {
+        label: 'base64-decoder',
+        output: `BASE64 DECODER TOOL: "${b64Decode[1]}" -> "${decoded.slice(0, 300)}"`,
+      };
+    } catch {
+      // Ignore invalid base64
+    }
+  }
+
+  const b64Encode = prompt.match(/\bencode\s+(?:to\s+)?base64\b[:\s]+"([^"]{1,240})"/i);
+  if (b64Encode?.[1]) {
+    const encoded = Buffer.from(b64Encode[1], 'utf8').toString('base64');
+    return {
+      label: 'base64-encoder',
+      output: `BASE64 ENCODER TOOL: "${b64Encode[1]}" -> "${encoded}"`,
+    };
+  }
+
+  return null;
+}
+
 export function runDeterministicAgentTools(params: {
   prompt: string;
   recentMessages: Array<{ role: string; content: string }>;
@@ -277,7 +367,7 @@ export function runDeterministicAgentTools(params: {
     }
   }
 
-  // 2. Safe Deterministic Math Calculator
+  // 2. Safe Deterministic Math & Statistics Calculator
   if (MATH_INTENT_RE.test(prompt) || PURE_MATH_EXPR_RE.test(prompt)) {
     const mathResult = safeEvaluateMath(prompt);
     if (mathResult) {
@@ -288,7 +378,14 @@ export function runDeterministicAgentTools(params: {
     }
   }
 
-  // 3. Inline CSV / JSON Dataset Inspector
+  // 3. Developer Utility Tools (Timestamps, Base64)
+  const devUtil = runDevUtilityTool(prompt);
+  if (devUtil) {
+    blocks.push(devUtil.output);
+    usedTools.push(devUtil.label);
+  }
+
+  // 4. Inline CSV / JSON Dataset Inspector
   const structuredInspection = inspectStructuredInput(prompt);
   if (structuredInspection) {
     onStatus?.('Inspecting structured data for DuckDB…');
@@ -296,7 +393,7 @@ export function runDeterministicAgentTools(params: {
     usedTools.push('data-inspector');
   }
 
-  // 4. Scraped Webpage HTML Tables -> DuckDB SQL
+  // 5. Scraped Webpage HTML Tables -> DuckDB SQL
   if (onlineCtx?.duckdbTableSql) {
     blocks.push(
       [
@@ -309,13 +406,13 @@ export function runDeterministicAgentTools(params: {
     usedTools.push('web-table-sql');
   }
 
-  // 5. Interactive DuckDB-Wasm Execution Guidance
+  // 6. Interactive DuckDB-Wasm Execution Guidance
   const wantsDuckDb =
     DUCKDB_INTENT_RE.test(prompt) || Boolean(onlineCtx?.duckdbTableSql) || Boolean(structuredInspection);
   if (wantsDuckDb) {
     blocks.push(
       'INTERACTIVE DUCKDB CODE RUNNER RULE:\n' +
-        '- Lumina Chatbot embeds a live in-browser DuckDB-Wasm SQL engine that renders your SQL code AND automatically executes ```duckdb fenced code blocks into an interactive, editable result table.\n' +
+        '- Lumina Chatbot embeds a live offline DuckDB-Wasm SQL engine that renders your SQL code with syntax highlighting AND automatically executes ```duckdb fenced code blocks into an interactive, sortable, filterable table.\n' +
         '- ALWAYS output a single self-contained, immediately runnable ```duckdb code block (define TEMP TABLEs with `CREATE OR REPLACE TEMP TABLE ...` or `VALUES` / `generate_series` / CTEs first, ending with a clear `SELECT ...` query so the final statement returns rows cleanly).\n' +
         '- Never rely on missing external local file paths; embed scraped/pasted/sample rows inline via `VALUES` or CTEs so the query executes with zero errors.'
     );

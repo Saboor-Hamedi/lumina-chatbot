@@ -41,6 +41,7 @@ import {
 } from './src/services/hybridSearch.ts';
 import {
   createPostgresDatabase,
+  deletePostgresDatabase,
   listPostgresDatabases,
   runConnectAndVerifyMigrations,
 } from './src/services/migrationRunner.ts';
@@ -50,6 +51,7 @@ import type {
   ChatCitation,
   JudgeMode,
   JudgeVerdict,
+  ScrapedPageMeta,
   SearchAlgorithm,
 } from './src/types/lumina.ts';
 
@@ -79,22 +81,26 @@ interface PersistedMessageMeta {
   citations: ChatCitation[];
   accuracySummary?: AlgorithmAccuracySummary | null;
   judgeVerdict?: JudgeVerdict | null;
+  scrapedPages?: ScrapedPageMeta[];
+  quotedText?: string;
 }
 
 function parsePersistedMessageMeta(raw: string | null): PersistedMessageMeta {
-  if (!raw) return { citations: [], accuracySummary: null, judgeVerdict: null };
+  if (!raw) return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [] };
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return { citations: parsed as ChatCitation[], accuracySummary: null, judgeVerdict: null };
+      return { citations: parsed as ChatCitation[], accuracySummary: null, judgeVerdict: null, scrapedPages: [] };
     }
     return {
       citations: Array.isArray(parsed?.citations) ? (parsed.citations as ChatCitation[]) : [],
       accuracySummary: (parsed?.accuracySummary as AlgorithmAccuracySummary | null) ?? null,
       judgeVerdict: (parsed?.judgeVerdict as JudgeVerdict | null) ?? null,
+      scrapedPages: Array.isArray(parsed?.scrapedPages) ? (parsed.scrapedPages as ScrapedPageMeta[]) : [],
+      quotedText: typeof parsed?.quotedText === 'string' ? parsed.quotedText : undefined,
     };
   } catch {
-    return { citations: [], accuracySummary: null, judgeVerdict: null };
+    return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [] };
   }
 }
 
@@ -356,6 +362,8 @@ async function startServer() {
             citations: meta.citations,
             accuracySummary: meta.accuracySummary ?? null,
             judgeVerdict: meta.judgeVerdict ?? null,
+            scrapedPages: meta.scrapedPages ?? [],
+            quotedText: meta.quotedText,
             createdAt: m.createdAt.toISOString(),
           };
         }),
@@ -388,6 +396,8 @@ async function startServer() {
     const topK = Math.min(10, Math.max(1, Math.round(Number(req.body?.topK) || 5)));
     const judgeMode: JudgeMode = req.body?.judgeMode === 'human' ? 'human' : 'ai';
     const localBaseUrl = typeof req.body?.localBaseUrl === 'string' ? req.body.localBaseUrl : undefined;
+    const quotedText =
+      typeof req.body?.quotedText === 'string' ? req.body.quotedText.trim().slice(0, 2500) : '';
 
     let sessionId = Number(req.body?.sessionId);
 
@@ -434,6 +444,7 @@ async function startServer() {
         model,
         searchAlgorithm,
         tokenCount: userTokens,
+        citationsJson: quotedText ? JSON.stringify({ citations: [], quotedText }) : undefined,
       });
 
       // Load recent conversation history (capped to last 8 turns to keep token usage lean)
@@ -471,15 +482,17 @@ async function startServer() {
           judgeMode,
           userId,
           localBaseUrl,
+          quotedText: quotedText || undefined,
         },
         (evt) => writeEvent(evt as unknown as Record<string, unknown>)
       );
 
-      // Persist assistant response with citations, 4-algorithm accuracy winner, and judge verdict
+      // Persist assistant response with citations, 4-algorithm accuracy winner, judge verdict & scraped pages
       const persistedMeta: PersistedMessageMeta = {
         citations: result.citations,
         accuracySummary: result.accuracySummary,
         judgeVerdict: result.judgeVerdict,
+        scrapedPages: result.scrapedPages.length > 0 ? result.scrapedPages : undefined,
       };
       await db.insert(chatMessages).values({
         sessionId,
@@ -1231,6 +1244,33 @@ async function startServer() {
     }
   });
 
+  app.post('/api/db/delete', dbAdmin, async (req, res) => {
+    try {
+      const host = typeof req.body?.host === 'string' ? req.body.host : '127.0.0.1';
+      const port = Number(req.body?.port) || 5432;
+      const user = typeof req.body?.user === 'string' ? req.body.user : 'postgres';
+      const password = typeof req.body?.password === 'string' ? req.body.password : undefined;
+      const databaseName = String(req.body?.databaseName ?? '').trim().slice(0, 64);
+      if (!databaseName) {
+        return res.status(400).json({ error: 'Database name is required.' });
+      }
+      const deleted = await deletePostgresDatabase({ host, port, user, password, databaseName });
+      const databasesPayload = await listPostgresDatabases({
+        host,
+        port,
+        user,
+        password,
+        databaseName,
+      });
+      res.json({ deleted: deleted.deleted, databaseName: deleted.databaseName, databasesPayload });
+    } catch (error) {
+      logError('Delete database failed:', error);
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to delete PostgreSQL database.',
+      });
+    }
+  });
+
   app.post('/api/db/reindex', dbAdmin, async (_req, res) => {
     try {
       const result = await reembedAllDocumentsWithFastLocal();
@@ -1238,6 +1278,74 @@ async function startServer() {
     } catch (error) {
       logError('Fast-local re-embedding failed:', error);
       res.status(500).json({ error: 'Unable to re-embed local corpus.' });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // 1-Click Save Scraped Web Page into Local PostgreSQL Knowledge Base
+  // ------------------------------------------------------------------
+  app.post('/api/scrape/save', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const url = typeof req.body?.url === 'string' ? req.body.url.trim().slice(0, 1200) : '';
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 240) : 'Scraped Web Page';
+      const cleanMarkdown = typeof req.body?.cleanMarkdown === 'string' ? req.body.cleanMarkdown.trim() : '';
+      const siteName = typeof req.body?.siteName === 'string' ? req.body.siteName.trim().slice(0, 120) : '';
+      const messageId = Number(req.body?.messageId);
+
+      if (cleanMarkdown.length < 20) {
+        return res.status(400).json({ error: 'Scraped content is too short to store.' });
+      }
+
+      const fullContent = [
+        `# ${title}`,
+        url ? `Source URL: ${url}` : '',
+        siteName ? `Site: ${siteName}` : '',
+        '',
+        cleanMarkdown,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const summary = await ingestRawDocumentText({
+        title: title || 'Scraped Web Page',
+        content: fullContent,
+        faculty: 'Web Scrapes',
+        userId: req.dbUser!.id,
+      });
+
+      if (url) {
+        await db.update(papers).set({ pdfUrl: url, authors: siteName || 'Web Scrape' }).where(eq(papers.id, summary.paperId));
+      }
+
+      if (Number.isInteger(messageId) && messageId > 0) {
+        const msgRows = await db
+          .select()
+          .from(chatMessages)
+          .where(eq(chatMessages.id, messageId))
+          .limit(1);
+        if (msgRows[0]) {
+          const meta = parsePersistedMessageMeta(msgRows[0].citationsJson);
+          if (meta.scrapedPages?.length) {
+            meta.scrapedPages = meta.scrapedPages.map((p) =>
+              p.url === url || p.finalUrl === url ? { ...p, savedPaperId: summary.paperId } : p
+            );
+            await db
+              .update(chatMessages)
+              .set({ citationsJson: JSON.stringify(meta) })
+              .where(eq(chatMessages.id, messageId));
+          }
+        }
+      }
+
+      res.json({ saved: true, summary });
+    } catch (error) {
+      logError('Save scraped page failed:', error);
+      res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Unable to save scraped page into PostgreSQL.',
+      });
     }
   });
 
@@ -1581,7 +1689,8 @@ async function startServer() {
       res.sendFile(distIndex);
     });
   } else {
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = await import(vitePkg);
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

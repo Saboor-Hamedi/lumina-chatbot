@@ -1,13 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Database,
   Plus,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import { apiJson } from '../../lib/apiClient';
+import { ConfirmModal } from '../ConfirmModal';
+import { LuminaSelect, type LuminaSelectOption } from '../LuminaSelect';
 import type { DatabaseMigrationReport, PostgresDatabasesPayload } from '../../types/lumina';
 
 export interface SettingMigrationProps {
@@ -15,7 +17,9 @@ export interface SettingMigrationProps {
   onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
-/** Settings → Migration & Database: PostgreSQL connection, database existence check, switcher, create & migrate. */
+const PROTECTED_SYSTEM_DBS = new Set(['postgres', 'template0', 'template1']);
+
+/** Settings → Migration & Database: PostgreSQL connection, database dropdown, existence check, create, switch & delete. */
 export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigrationProps) {
   const [pgHost, setPgHost] = useState('127.0.0.1');
   const [pgPort, setPgPort] = useState('5432');
@@ -25,6 +29,8 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
 
   const [migrating, setMigrating] = useState(false);
   const [creatingDb, setCreatingDb] = useState(false);
+  const [deletingDb, setDeletingDb] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [reindexing, setReindexing] = useState(false);
   const [checkingDbs, setCheckingDbs] = useState(false);
 
@@ -52,8 +58,10 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
           }),
         });
         setDbListPayload(res);
+        return res;
       } catch {
         setDbListPayload(null);
+        return null;
       } finally {
         setCheckingDbs(false);
       }
@@ -63,21 +71,31 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
 
   useEffect(() => {
     void (async () => {
+      let initialDb = 'lumina_research';
       try {
         const res = await apiJson<{ report: DatabaseMigrationReport }>('/api/db/status');
         setDbReport(res.report);
         if (res.report.databaseName) {
+          initialDb = res.report.databaseName;
           setDbNameInput(res.report.databaseName);
         }
       } catch {
         // Triggered on Connect
       }
-      await fetchDatabases();
+      const listRes = await fetchDatabases({ databaseName: initialDb });
+      if (listRes?.activeHost && !listRes.activeHost.startsWith('/')) {
+        setPgHost(listRes.activeHost);
+      }
+      if (listRes?.activePort) setPgPort(String(listRes.activePort));
+      if (listRes?.activeUser) setPgUser(listRes.activeUser);
+      if (listRes?.activeDatabase && initialDb === 'lumina_research') {
+        setDbNameInput(listRes.activeDatabase);
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-check database existence when typed database name changes
+  // Re-check database existence when typed database name or host config changes
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void fetchDatabases();
@@ -179,6 +197,55 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
     }
   };
 
+  const handleConfirmDeleteDatabase = async () => {
+    const targetDb = dbNameInput.trim().toLowerCase();
+    if (!targetDb) return;
+    setDeletingDb(true);
+    try {
+      const res = await apiJson<{
+        deleted: boolean;
+        databaseName: string;
+        databasesPayload: PostgresDatabasesPayload;
+      }>('/api/db/delete', {
+        method: 'POST',
+        body: JSON.stringify({
+          host: pgHost.trim() || '127.0.0.1',
+          port: Number(pgPort) || 5432,
+          user: pgUser.trim() || 'postgres',
+          password: pgPassword || undefined,
+          databaseName: targetDb,
+        }),
+      });
+
+      setShowDeleteConfirm(false);
+      setDbListPayload(res.databasesPayload);
+
+      // Update active report & selected input to remaining/active database
+      const fallbackDb =
+        res.databasesPayload.activeDatabase ||
+        res.databasesPayload.databases.find((d) => d.name !== res.databaseName)?.name ||
+        'postgres';
+      if (dbReport?.databaseName.toLowerCase() === res.databaseName.toLowerCase()) {
+        setDbReport(null);
+      }
+      setDbNameInput(fallbackDb);
+      onCorpusChanged();
+      onNotify(
+        'Database Deleted',
+        `Permanently dropped PostgreSQL database "${res.databaseName}".`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        'Delete database failed',
+        err instanceof Error ? err.message : 'Unable to delete PostgreSQL database.',
+        'error'
+      );
+    } finally {
+      setDeletingDb(false);
+    }
+  };
+
   const handleReindexFastLocal = async () => {
     setReindexing(true);
     try {
@@ -206,16 +273,44 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
   const matchingDb = dbListPayload?.databases.find((d) => d.name.toLowerCase() === normalizedTyped);
   const dbExists = Boolean(matchingDb || dbListPayload?.exists);
   const serverReachable = Boolean(dbListPayload?.reachable);
+  const activeDbName = dbListPayload?.activeDatabase || dbReport?.databaseName || null;
+  const isProtectedDb = PROTECTED_SYSTEM_DBS.has(normalizedTyped);
+  const canDeleteSelectedDb = serverReachable && dbExists && Boolean(normalizedTyped) && !isProtectedDb;
+
+  const databaseDropdownOptions: LuminaSelectOption<string>[] = useMemo(() => {
+    const list = dbListPayload?.databases ?? [];
+    return list.map((dbItem) => ({
+      value: dbItem.name,
+      label: dbItem.name,
+      meta: dbItem.name === activeDbName ? `Active · ${dbItem.sizeLabel}` : dbItem.sizeLabel,
+    }));
+  }, [dbListPayload?.databases, activeDbName]);
+
+  const dropdownValue = matchingDb ? matchingDb.name : activeDbName && dbListPayload?.databases.some((d) => d.name === activeDbName) ? activeDbName : '';
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
-          PostgreSQL Connection &amp; Database Manager
-        </h2>
-        <p className="text-xs text-[#6B7280] dark:text-[#8E95A5] leading-relaxed">
-          Connect to your local PostgreSQL server, check or create a database by name, switch between databases, and run <code className="font-mono">migration/</code> scripts.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
+            PostgreSQL Connection &amp; Database Manager
+          </h2>
+          <p className="text-xs text-[#6B7280] dark:text-[#8E95A5] leading-relaxed">
+            Connect to PostgreSQL, pick an existing database from the dropdown or enter a new database name to create, switch, migrate, or delete it.
+          </p>
+        </div>
+
+        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-black/[0.08] dark:border-white/[0.08] bg-[#F8F9FB] dark:bg-[#101218] text-[11.5px]">
+          <span
+            className={`w-2 h-2 rounded-full ${
+              activeDbName ? 'bg-emerald-500' : 'bg-amber-500'
+            }`}
+          />
+          <span className="text-[#6B7280] dark:text-[#8E95A5]">Current DB:</span>
+          <span className="font-mono font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+            {activeDbName || 'Not connected'}
+          </span>
+        </div>
       </div>
 
       <form
@@ -235,7 +330,7 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              disabled={migrating || creatingDb || (serverReachable && !dbExists)}
+              disabled={migrating || creatingDb || deletingDb || (serverReachable && !dbExists)}
               data-lumina-tooltip={
                 serverReachable && !dbExists
                   ? 'Database does not exist yet — click Create & Connect'
@@ -260,10 +355,29 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
               {reindexing && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
               <span>Re-Embed</span>
             </button>
+
+            <button
+              type="button"
+              disabled={!canDeleteSelectedDb || deletingDb || migrating}
+              onClick={() => setShowDeleteConfirm(true)}
+              data-lumina-tooltip={
+                isProtectedDb
+                  ? 'System PostgreSQL databases cannot be deleted'
+                  : !serverReachable
+                    ? 'Connect to PostgreSQL first to delete a database'
+                    : !dbExists
+                      ? 'Selected database does not exist on server'
+                      : `Delete database "${normalizedTyped}"`
+              }
+              className="px-3 py-2 rounded-lg border border-rose-500/30 bg-rose-500/[0.07] hover:bg-rose-500/[0.14] text-rose-700 dark:text-rose-300 text-xs font-medium disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Database</span>
+            </button>
           </div>
         </div>
 
-        {/* Direct Connection Fields (always visible, no dropdown) */}
+        {/* Direct Connection Fields (always visible, no collapse dropdown) */}
         <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <label className="space-y-1">
             <span className="block text-[11px] font-medium text-[#6B7280] dark:text-[#8E95A5]">
@@ -331,123 +445,94 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
           </label>
         </div>
 
-        {/* Existence Check & Create Action */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex items-center gap-2 text-[11.5px]">
-            {checkingDbs ? (
-              <span className="inline-flex items-center gap-1.5 text-[#6B7280] dark:text-[#8E95A5]">
-                <RefreshCw className="w-3 h-3 animate-spin" />
-                Checking PostgreSQL databases…
-              </span>
-            ) : serverReachable ? (
-              dbExists ? (
-                <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    Database <code className="font-mono font-semibold">{normalizedTyped}</code> exists on server — ready to connect
-                  </span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    Database <code className="font-mono font-semibold">{normalizedTyped || '(empty)'}</code> does not exist yet
-                  </span>
-                </span>
-              )
-            ) : (
-              <span className="text-[#6B7280] dark:text-[#8E95A5]">
-                {dbListPayload?.error || 'PostgreSQL server not reachable yet — enter credentials and click Refresh or Connect.'}
-              </span>
-            )}
+        {/* Database Dropdown Selector + Live Existence Status */}
+        <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.06] grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
+          <div className="space-y-1">
+            <span className="block text-[11px] font-medium text-[#6B7280] dark:text-[#8E95A5]">
+              Databases on PostgreSQL server ({databaseDropdownOptions.length})
+            </span>
+            <LuminaSelect
+              ariaLabel="Select PostgreSQL database"
+              value={dropdownValue}
+              options={databaseDropdownOptions}
+              searchable={databaseDropdownOptions.length > 6}
+              placeholder={
+                checkingDbs
+                  ? 'Loading databases…'
+                  : serverReachable
+                    ? 'Select a database to switch & migrate'
+                    : 'PostgreSQL unreachable'
+              }
+              onChange={(nextDb) => {
+                setDbNameInput(nextDb);
+                void connectAndMigrateDatabase(nextDb, false);
+              }}
+              className="w-full"
+              menuClassName="w-80"
+            />
           </div>
 
-          <div className="flex items-center gap-2">
-            {serverReachable && !dbExists && normalizedTyped && (
+          <div className="flex flex-wrap items-center justify-between gap-2 min-h-8">
+            <div className="flex items-center gap-2 text-[11.5px]">
+              {checkingDbs ? (
+                <span className="inline-flex items-center gap-1.5 text-[#6B7280] dark:text-[#8E95A5]">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  Checking databases…
+                </span>
+              ) : serverReachable ? (
+                dbExists ? (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      <code className="font-mono font-semibold">{normalizedTyped}</code> exists on server
+                      {matchingDb?.sizeLabel ? ` (${matchingDb.sizeLabel})` : ''}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      <code className="font-mono font-semibold">{normalizedTyped || '(empty)'}</code> does not exist yet
+                    </span>
+                  </span>
+                )
+              ) : (
+                <span className="text-[#6B7280] dark:text-[#8E95A5]">
+                  {dbListPayload?.error || 'PostgreSQL server not reachable — check host/port/user.'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {serverReachable && !dbExists && normalizedTyped && (
+                <button
+                  type="button"
+                  disabled={creatingDb || migrating}
+                  onClick={() => void handleCreateDatabase()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-medium disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {creatingDb ? (
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Plus className="w-3 h-3" />
+                  )}
+                  <span>Create &amp; Connect</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                disabled={creatingDb || migrating}
-                onClick={() => void handleCreateDatabase()}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-medium disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+                disabled={checkingDbs}
+                onClick={() => void fetchDatabases()}
+                data-lumina-tooltip="Refresh database list from PostgreSQL"
+                className="px-2.5 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {creatingDb ? (
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                ) : (
-                  <Plus className="w-3 h-3" />
-                )}
-                <span>Create &amp; Connect</span>
+                <RefreshCw className={`w-3 h-3 ${checkingDbs ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
               </button>
-            )}
-
-            <button
-              type="button"
-              disabled={checkingDbs}
-              onClick={() => void fetchDatabases()}
-              data-lumina-tooltip="Refresh database list from PostgreSQL"
-              className="px-2.5 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${checkingDbs ? 'animate-spin' : ''}`} />
-              <span>Refresh List</span>
-            </button>
+            </div>
           </div>
         </div>
-
-        {/* Switchable Database List from PostgreSQL */}
-        {serverReachable && dbListPayload && dbListPayload.databases.length > 0 && (
-          <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.06] space-y-2">
-            <div className="flex items-center justify-between text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
-              <span className="font-medium">
-                Databases on {dbListPayload.hostLabel} (click any database to switch, connect &amp; migrate)
-              </span>
-              <span className="font-mono tabular-nums">{dbListPayload.databases.length} found</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {dbListPayload.databases.map((dbItem) => {
-                const isActive = dbListPayload.activeDatabase === dbItem.name;
-                const isSelected = normalizedTyped === dbItem.name.toLowerCase();
-                return (
-                  <button
-                    key={dbItem.name}
-                    type="button"
-                    disabled={migrating || creatingDb}
-                    onClick={() => {
-                      setDbNameInput(dbItem.name);
-                      void connectAndMigrateDatabase(dbItem.name, false);
-                    }}
-                    className={`px-3 py-2 rounded-lg border text-left transition-colors flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 ${
-                      isActive
-                        ? 'border-emerald-500/50 bg-emerald-500/[0.08] text-[#181B20] dark:text-[#ECEFF4]'
-                        : isSelected
-                          ? 'border-[#2563EB]/60 bg-[#2563EB]/[0.08] text-[#181B20] dark:text-[#ECEFF4]'
-                          : 'border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#1D2027] hover:border-[#2563EB]/50 text-[#181B20] dark:text-[#ECEFF4]'
-                    }`}
-                  >
-                    <div className="min-w-0 flex items-center gap-2">
-                      <Database
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          isActive
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-[#6B7280] dark:text-[#8E95A5]'
-                        }`}
-                      />
-                      <span className="text-xs font-mono font-medium truncate">{dbItem.name}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[10px] font-mono text-[#8E95A5]">{dbItem.sizeLabel}</span>
-                      {isActive && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                          <Check className="w-2.5 h-2.5" />
-                          Active
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </form>
 
       {dbReport && (
@@ -511,6 +596,25 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={showDeleteConfirm}
+        title={`Delete database "${normalizedTyped}"?`}
+        description={
+          <>
+            This permanently executes <code className="font-mono">DROP DATABASE</code> on{' '}
+            <code className="font-mono font-semibold">{pgHost}:{pgPort}</code> and erases every table, paper, embedding, and chat thread inside{' '}
+            <strong className="text-[#181B20] dark:text-[#ECEFF4]">{normalizedTyped}</strong>. This action cannot be undone.
+          </>
+        }
+        confirmLabel="Delete Whole Database"
+        cancelLabel="Cancel"
+        variant="danger"
+        requireMatchText={normalizedTyped}
+        busy={deletingDb}
+        onConfirm={handleConfirmDeleteDatabase}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </div>
   );
 }

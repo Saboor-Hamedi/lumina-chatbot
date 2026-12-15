@@ -1,14 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUp,
   BarChart2,
   BookmarkCheck,
   Bot,
   Check,
+  CornerDownRight,
+  Quote,
   RefreshCw,
   Settings,
   Square,
   User,
+  X,
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
 import { useIslandResize } from '../hooks/useIslandResize';
@@ -16,6 +20,7 @@ import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
 import { useShortcuts } from '../contexts/ShortcutsContext';
 import { RightSidebar } from './rightsidebar/RightSidebar';
 import { RichMarkdown } from './RichMarkdown';
+import { ScrapedPagesBar } from './ScrapedPagesBar';
 import { VoiceInputButton } from './VoiceInputButton';
 import type {
   AIProviderId,
@@ -25,6 +30,7 @@ import type {
   ChatSessionRecord,
   JudgeMode,
   JudgeVerdict,
+  ScrapedPageMeta,
   SearchAlgorithm,
 } from '../types/lumina';
 
@@ -36,6 +42,7 @@ interface ChatWorkspaceProps {
   streamingCitations: ChatCitation[];
   streamingAccuracy: AlgorithmAccuracySummary | null;
   streamingJudgeVerdict: JudgeVerdict | null;
+  streamingScrapedPages?: ScrapedPageMeta[];
   memoryBadge?: { action: 'saved' | 'updated' | 'deleted'; summary: string } | null;
   isStreaming: boolean;
   selectedProvider: AIProviderId;
@@ -53,9 +60,15 @@ interface ChatWorkspaceProps {
   onChangeJudgeMode: (mode: JudgeMode) => void;
   onSaveMessageJudge: (messageId: number, verdict: JudgeVerdict) => Promise<void>;
   onOpenSettings: () => void;
-  onSendPrompt: (prompt: string) => void;
+  onSendPrompt: (prompt: string, quotedText?: string) => void;
   onStopStreaming: () => void;
   onOpenCitationPaper: (arxivId: string) => void;
+  onScrapedPageSaved?: (messageId: number | undefined, url: string, paperId: number) => void;
+  onNotify?: (
+    title: string,
+    description: string,
+    variant?: 'info' | 'success' | 'warning' | 'error'
+  ) => void;
   /** Controlled right-sidebar (Retrieval Analytics) visibility; falls back to internal state when omitted. */
   showAnalytics?: boolean;
   onShowAnalyticsChange?: (show: boolean) => void;
@@ -82,6 +95,7 @@ export function ChatWorkspace({
   streamingCitations,
   streamingAccuracy,
   streamingJudgeVerdict,
+  streamingScrapedPages = [],
   memoryBadge = null,
   isStreaming,
   selectedProvider,
@@ -102,11 +116,19 @@ export function ChatWorkspace({
   onSendPrompt,
   onStopStreaming,
   onOpenCitationPaper,
+  onScrapedPageSaved,
+  onNotify,
   showAnalytics: controlledShowAnalytics,
   onShowAnalyticsChange,
 }: ChatWorkspaceProps) {
   const { getShortcutLabel } = useShortcuts();
   const [input, setInput] = useState('');
+  const [quotedSelection, setQuotedSelection] = useState('');
+  const [selectionReplyAnchor, setSelectionReplyAnchor] = useState<{
+    text: string;
+    top: number;
+    left: number;
+  } | null>(null);
   const focusShortcut = getShortcutLabel('focusComposer');
   const [internalShowAnalytics, setInternalShowAnalytics] = useState(false);
   const showAnalytics = controlledShowAnalytics ?? internalShowAnalytics;
@@ -140,12 +162,70 @@ export function ChatWorkspace({
   });
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const threadFeedRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const onFocusComposer = () => composerRef.current?.focus();
     window.addEventListener('lumina:focus-composer', onFocusComposer);
     return () => window.removeEventListener('lumina:focus-composer', onFocusComposer);
+  }, []);
+
+  // Detect highlighted words/paragraphs inside the conversation thread and offer floating Reply button
+  useEffect(() => {
+    const updateSelectionAnchor = () => {
+      const feed = threadFeedRef.current;
+      if (!feed) {
+        setSelectionReplyAnchor(null);
+        return;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionReplyAnchor(null);
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+        setSelectionReplyAnchor(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      if (!feed.contains(range.commonAncestorContainer)) {
+        setSelectionReplyAnchor(null);
+        return;
+      }
+      const rawText = sel.toString().replace(/\s+/g, ' ').trim();
+      if (rawText.length < 2 || rawText.length > 2400) {
+        setSelectionReplyAnchor(null);
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      const targetRect = rect.width === 0 && rect.height === 0 ? range.getClientRects()[0] : rect;
+      if (!targetRect) {
+        setSelectionReplyAnchor(null);
+        return;
+      }
+      const top = Math.max(48, targetRect.top - 40);
+      const left = Math.min(
+        Math.max(16, targetRect.left + targetRect.width / 2 - 58),
+        window.innerWidth - 140
+      );
+      setSelectionReplyAnchor({ text: rawText, top, left });
+    };
+
+    const handleClearOnScroll = () => setSelectionReplyAnchor(null);
+    const scroller = scrollContainerRef.current;
+
+    document.addEventListener('mouseup', updateSelectionAnchor);
+    document.addEventListener('keyup', updateSelectionAnchor);
+    document.addEventListener('selectionchange', updateSelectionAnchor);
+    scroller?.addEventListener('scroll', handleClearOnScroll, { passive: true });
+    return () => {
+      document.removeEventListener('mouseup', updateSelectionAnchor);
+      document.removeEventListener('keyup', updateSelectionAnchor);
+      document.removeEventListener('selectionchange', updateSelectionAnchor);
+      scroller?.removeEventListener('scroll', handleClearOnScroll);
+    };
   }, []);
 
   useEffect(() => {
@@ -296,9 +376,12 @@ export function ChatWorkspace({
     e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isStreaming) return;
+    const quoteToSend = quotedSelection.trim() || undefined;
     setInput('');
+    setQuotedSelection('');
+    setSelectionReplyAnchor(null);
     setAnalyticsQuery(trimmed);
-    onSendPrompt(trimmed);
+    onSendPrompt(trimmed, quoteToSend);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -601,12 +684,21 @@ export function ChatWorkspace({
                 </div>
               </div>
             ) : (
-              <div className="space-y-8 pb-6">
+              <div ref={threadFeedRef} className="space-y-8 pb-6">
                 {messages.map((msg, idx) => {
                   const isUser = msg.role === 'user';
                   if (isUser) {
                     return (
-                      <div key={msg.id} className="flex justify-end">
+                      <div key={msg.id} className="flex flex-col items-end gap-1.5">
+                        {msg.quotedText && (
+                          <div className="max-w-[82%] px-3 py-1.5 rounded-[5px] border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-[#F8F9FB] dark:bg-[#161922] text-[12px] text-[#525A69] dark:text-[#9CA3B4] line-clamp-3">
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] mr-1.5">
+                              <CornerDownRight className="w-3 h-3" />
+                              Quoted
+                            </span>
+                            “{msg.quotedText}”
+                          </div>
+                        )}
                         <div className="max-w-[82%] rounded-[5px] bg-[#F3F4F7] dark:bg-[#23262F] px-4 py-2.5 text-sm text-[#181B20] dark:text-[#ECEFF4] leading-relaxed">
                           {msg.content}
                         </div>
@@ -620,6 +712,15 @@ export function ChatWorkspace({
                   return (
                     <article key={msg.id} className="space-y-2.5">
                       <RichMarkdown content={msg.content} />
+
+                      {msg.scrapedPages && msg.scrapedPages.length > 0 && (
+                        <ScrapedPagesBar
+                          pages={msg.scrapedPages}
+                          messageId={msg.id}
+                          onSaved={(url, paperId) => onScrapedPageSaved?.(msg.id, url, paperId)}
+                          onNotify={onNotify}
+                        />
+                      )}
 
                       {!isStreaming &&
                         memoryBadge &&
@@ -679,6 +780,14 @@ export function ChatWorkspace({
                       </div>
                     )}
 
+                    {streamingScrapedPages.length > 0 && (
+                      <ScrapedPagesBar
+                        pages={streamingScrapedPages}
+                        onSaved={(url, paperId) => onScrapedPageSaved?.(undefined, url, paperId)}
+                        onNotify={onNotify}
+                      />
+                    )}
+
                     {developMode &&
                       renderRetrievedResultsBlock({
                         promptText:
@@ -696,12 +805,64 @@ export function ChatWorkspace({
           </div>
         </div>
 
+        {/* Floating Reply pill when user highlights text in conversation */}
+        {selectionReplyAnchor &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              style={{
+                position: 'fixed',
+                top: selectionReplyAnchor.top,
+                left: selectionReplyAnchor.left,
+                zIndex: 9998,
+              }}
+            >
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setQuotedSelection(selectionReplyAnchor.text);
+                  setSelectionReplyAnchor(null);
+                  window.getSelection()?.removeAllRanges();
+                  window.requestAnimationFrame(() => composerRef.current?.focus());
+                }}
+                className="h-8 px-3 rounded-lg bg-[#181B20] dark:bg-white text-white dark:text-[#111318] text-xs font-medium shadow-lg border border-black/15 dark:border-black/10 inline-flex items-center gap-1.5 hover:bg-[#2563EB] dark:hover:bg-[#DBEAFE] transition-colors cursor-pointer"
+              >
+                <Quote className="w-3.5 h-3.5" />
+                <span>Reply</span>
+              </button>
+            </div>,
+            document.body
+          )}
+
         {/* Clean Borderless Composer */}
         <div className="px-6 pb-4 pt-2 shrink-0">
           <form
             onSubmit={handleSubmit}
             className="max-w-[740px] mx-auto rounded-2xl bg-[#F3F5F9] dark:bg-[#1A1D26] shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_18px_-6px_rgba(0,0,0,0.45)] px-3.5 py-2.5 transition-colors"
           >
+            {quotedSelection && (
+              <div className="mb-2 px-3 py-2 rounded-xl border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-white/80 dark:bg-[#12151D] flex items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-1 text-[10.5px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                    <CornerDownRight className="w-3 h-3 shrink-0" />
+                    <span>Replying to selection</span>
+                  </div>
+                  <p className="text-xs text-[#374151] dark:text-[#C5CBD8] line-clamp-2 leading-snug">
+                    “{quotedSelection}”
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuotedSelection('')}
+                  aria-label="Clear quoted selection"
+                  className="w-5 h-5 rounded-md text-[#6B7280] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             <textarea
               ref={composerRef}
               rows={2}
@@ -709,9 +870,11 @@ export function ChatWorkspace({
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={
-                focusShortcut
-                  ? `Ask Lumina Chatbot anything… (${focusShortcut})`
-                  : 'Ask Lumina Chatbot anything…'
+                quotedSelection
+                  ? 'Ask or reply based on the selected text…'
+                  : focusShortcut
+                    ? `Ask Lumina Chatbot anything… (${focusShortcut})`
+                    : 'Ask Lumina Chatbot anything…'
               }
               className="w-full resize-none bg-transparent px-1 py-1 text-sm text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none max-h-40 overflow-y-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
             />

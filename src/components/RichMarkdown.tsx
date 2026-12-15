@@ -9,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   Film,
+  Globe,
   Image as ImageIcon,
   Maximize2,
   Play,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
 import { useTheme } from '../contexts/ThemeContext';
+import { CodeBlockWrapper } from './CodeBlockWrapper';
 import { DuckDbCodeBlock } from './DuckDbCodeBlock';
 
 interface ExtractedMediaItem {
@@ -574,41 +576,6 @@ const MermaidDiagram = memo(function MermaidDiagram({
   );
 });
 
-const CodeFence = memo(function CodeFence({
-  language,
-  code,
-}: {
-  language: string;
-  code: string;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(code).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
-  };
-
-  return (
-    <div className="my-3.5 rounded-xl border border-black/[0.09] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#0F131C] overflow-hidden shadow-xs">
-      <div className="px-3.5 py-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F1F5F9] dark:bg-[#161B26] flex items-center justify-between text-[11px] font-mono text-[#475569] dark:text-[#94A3B8]">
-        <span className="font-semibold lowercase tracking-tight">{language || 'code'}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.07] text-[#334155] dark:text-[#CBD5E1] transition-colors cursor-pointer"
-        >
-          {copied ? <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
-          <span>{copied ? 'Copied' : 'Copy code'}</span>
-        </button>
-      </div>
-      <pre className="p-4 text-[13px] font-mono text-[#0F172A] dark:text-[#E2E8F0] overflow-x-auto leading-relaxed m-0 bg-transparent">
-        <code>{code}</code>
-      </pre>
-    </div>
-  );
-});
-
 function ResilientMediaTile({
   item,
   onExpandImage,
@@ -744,57 +711,13 @@ function ResilientMediaTile({
   );
 }
 
-function getGitHubOgThumbnail(url: string): string | null {
-  const ghMatch = url.match(/^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)/i);
-  if (
-    ghMatch?.[1] &&
-    ghMatch?.[2] &&
-    !['topics', 'search', 'explore', 'orgs', 'settings'].includes(ghMatch[1].toLowerCase())
-  ) {
-    return `https://opengraph.githubassets.com/1/${ghMatch[1]}/${ghMatch[2]}`;
-  }
-  return null;
-}
-
 function RichLinkPreviewCard({ lnk }: { lnk: ExtractedLinkItem }) {
-  const [thumbFailed, setThumbFailed] = useState(false);
-  const [faviconFailed, setFaviconFailed] = useState(false);
-  const ghThumb = useMemo(() => getGitHubOgThumbnail(lnk.url), [lnk.url]);
-  const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(lnk.host)}&sz=64`;
-
   const handleOpen = () => {
     void apiJson('/api/system/open-url', {
       method: 'POST',
       body: JSON.stringify({ url: lnk.url }),
-    }).catch(() => window.open(lnk.url, '_blank', 'noopener,noreferrer'));
+    }).catch(() => {});
   };
-
-  if (ghThumb && !thumbFailed) {
-    return (
-      <button
-        type="button"
-        onClick={handleOpen}
-        className="group text-left rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#141720] hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60 transition-all overflow-hidden flex flex-col min-w-0 shadow-xs cursor-pointer"
-      >
-        <div className="aspect-[2/1] w-full relative bg-[#0D1117] overflow-hidden">
-          <img
-            src={ghThumb}
-            alt={lnk.title}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            onError={() => setThumbFailed(true)}
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-          />
-        </div>
-        <div className="px-3 py-2 flex items-center justify-between gap-2 min-w-0">
-          <span className="text-xs font-medium text-[#111318] dark:text-[#ECEFF4] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] truncate">
-            {lnk.title}
-          </span>
-          <ExternalLink className="w-3 h-3 shrink-0 text-[#64748B]" />
-        </div>
-      </button>
-    );
-  }
 
   return (
     <button
@@ -802,25 +725,16 @@ function RichLinkPreviewCard({ lnk }: { lnk: ExtractedLinkItem }) {
       onClick={handleOpen}
       className="group text-left p-2.5 rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#141720] hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60 transition-all flex items-start gap-2.5 min-w-0 cursor-pointer"
     >
-      <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#1E2330] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5">
-        {!faviconFailed ? (
-          <img
-            src={faviconUrl}
-            alt={lnk.host}
-            referrerPolicy="no-referrer"
-            onError={() => setFaviconFailed(true)}
-            className="w-4 h-4 rounded-xs"
-          />
-        ) : (
-          <ExternalLink className="w-3.5 h-3.5 text-[#64748B]" />
-        )}
+      <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#1E2330] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5 text-[#525A69] dark:text-[#94A3B8] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] transition-colors">
+        <Globe className="w-3.5 h-3.5" />
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-xs font-medium text-[#111318] dark:text-[#ECEFF4] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] line-clamp-2 leading-snug">
           {lnk.title}
         </p>
-        <p className="text-[10.5px] font-mono text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
-          {lnk.host}
+        <p className="text-[10.5px] font-mono text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5 flex items-center gap-1">
+          <span className="truncate">{lnk.host}</span>
+          <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-60" />
         </p>
       </div>
     </button>
@@ -887,7 +801,7 @@ export const RichMarkdown = memo(function RichMarkdown({
               }
 
               if (isBlock) {
-                return <CodeFence language={match?.[1] || 'text'} code={text} />;
+                return <CodeBlockWrapper language={match?.[1] || 'text'} code={text} />;
               }
 
               return (

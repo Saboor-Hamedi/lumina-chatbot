@@ -23,6 +23,8 @@ export interface ScrapedPageResult {
   links: Array<{ text: string; url: string }>;
   jsonLdTypes: string[];
   markdownSummary: string;
+  cleanMarkdown: string;
+  wordCount: number;
   duckdbTableSql: string;
 }
 
@@ -167,18 +169,21 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
         links: [],
         jsonLdTypes: [],
         markdownSummary: `JSON response from ${finalUrl} (${rawBody.length} chars)`,
+        cleanMarkdown: `# ${new URL(finalUrl).hostname}\n\nSource: ${finalUrl}\n\n\`\`\`json\n${pretty}\n\`\`\``,
+        wordCount: pretty.split(/\s+/).filter(Boolean).length,
         duckdbTableSql: '',
       };
     }
 
     // Plain text / CSV / Markdown
     if (!contentType.includes('html') && !contentType.includes('xml')) {
-      const textExcerpt = rawBody.replace(/\r\n/g, '\n').trim().slice(0, 3800);
+      const textExcerpt = rawBody.replace(/\r\n/g, '\n').trim().slice(0, 6000);
+      const docTitle = new URL(finalUrl).pathname.split('/').pop() || new URL(finalUrl).hostname;
       return {
         url: validUrl.href,
         finalUrl,
         contentType,
-        title: new URL(finalUrl).pathname.split('/').pop() || new URL(finalUrl).hostname,
+        title: docTitle,
         description: contentType,
         siteName: new URL(finalUrl).hostname,
         headings: [],
@@ -188,6 +193,8 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
         links: [],
         jsonLdTypes: [],
         markdownSummary: `Plain document (${contentType || 'text'}) from ${finalUrl}`,
+        cleanMarkdown: `# ${docTitle}\n\nSource: ${finalUrl}\n\n${textExcerpt}`,
+        wordCount: textExcerpt.split(/\s+/).filter(Boolean).length,
         duckdbTableSql: '',
       };
     }
@@ -228,8 +235,10 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
       $('meta[property="og:site_name"]').attr('content')?.trim() ||
       new URL(finalUrl).hostname.replace(/^www\./, '');
 
-    // Remove visual/script boilerplate before DOM text extraction
-    $('script, style, noscript, svg, template, iframe, nav, footer').remove();
+    // Remove visual/script/ad/cookie boilerplate before DOM extraction
+    $(
+      'script, style, noscript, svg, template, iframe, nav, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], .cookie-banner, #cookie-banner, [class*="cookie-"], [class*="advertisement"], [class*="share-bar"]'
+    ).remove();
 
     const headings: string[] = [];
     $('h1, h2, h3').each((_, el) => {
@@ -345,12 +354,55 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
           ? $('[role="main"]').first()
           : $('body');
 
+    // Structured Markdown extraction preserving headings, paragraphs, bullets, blockquotes, and code blocks
+    const mdLines: string[] = [`# ${title}`, `Source: ${finalUrl}`];
+    if (description) mdLines.push(`> ${description}`);
+
+    const seenBlocks = new Set<string>();
+    mainEl.find('h1, h2, h3, h4, p, li, blockquote, pre').each((_, el) => {
+      const tag = (el as { tagName?: string }).tagName?.toLowerCase() || '';
+      if (tag === 'pre') {
+        const codeText = $(el).text().trim();
+        if (codeText.length >= 10 && !seenBlocks.has(codeText)) {
+          seenBlocks.add(codeText);
+          const cls = $(el).find('code').attr('class') || $(el).attr('class') || '';
+          const langMatch = cls.match(/language-([\w-]+)/i);
+          mdLines.push(`\`\`\`${langMatch?.[1] || ''}\n${codeText.slice(0, 1200)}\n\`\`\``);
+        }
+        return;
+      }
+      // Skip elements nested inside pre or already handled list/paragraph duplicates
+      if ($(el).closest('pre').length > 0) return;
+      if (tag === 'p' && $(el).closest('li, blockquote').length > 0) return;
+
+      const text = $(el).text().replace(/\s+/g, ' ').trim();
+      if (!text || text.length < 3 || seenBlocks.has(text)) return;
+      seenBlocks.add(text);
+
+      if (tag === 'h1') mdLines.push(`# ${text}`);
+      else if (tag === 'h2') mdLines.push(`## ${text}`);
+      else if (tag === 'h3') mdLines.push(`### ${text}`);
+      else if (tag === 'h4') mdLines.push(`#### ${text}`);
+      else if (tag === 'blockquote') mdLines.push(`> ${text}`);
+      else if (tag === 'li') mdLines.push(`- ${text}`);
+      else mdLines.push(text);
+    });
+
+    if (tables.length > 0) {
+      mdLines.push('## Extracted Tables');
+      for (const tbl of tables) {
+        mdLines.push(`### ${tbl.tableName}\n\n${tbl.markdown}`);
+      }
+    }
+
+    const cleanMarkdown = mdLines.join('\n\n').slice(0, 18000);
     const textExcerpt = mainEl
       .text()
       .replace(/[ \t]+/g, ' ')
       .replace(/\n\s*\n+/g, '\n')
       .trim()
-      .slice(0, 3800);
+      .slice(0, 4200);
+    const wordCount = textExcerpt ? textExcerpt.split(/\s+/).filter(Boolean).length : 0;
 
     const duckdbTableSql = tables
       .map((t) => t.duckdbSql)
@@ -391,6 +443,8 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
       links,
       jsonLdTypes: [...new Set(jsonLdTypes)],
       markdownSummary: parts.filter(Boolean).join('\n\n'),
+      cleanMarkdown,
+      wordCount,
       duckdbTableSql,
     };
   } catch {

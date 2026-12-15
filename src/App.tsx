@@ -29,6 +29,7 @@ import type {
   LocalEngineConfig,
   LocalModelSpec,
   ProviderStatusInfo,
+  ScrapedPageMeta,
   SearchAlgorithm,
 } from './types/lumina';
 
@@ -154,6 +155,7 @@ function LuminaWorkspace() {
   const [streamingCitations, setStreamingCitations] = useState<ChatCitation[]>([]);
   const [streamingAccuracy, setStreamingAccuracy] = useState<AlgorithmAccuracySummary | null>(null);
   const [streamingJudgeVerdict, setStreamingJudgeVerdict] = useState<JudgeVerdict | null>(null);
+  const [streamingScrapedPages, setStreamingScrapedPages] = useState<ScrapedPageMeta[]>([]);
   const [memoryBadge, setMemoryBadge] = useState<{
     action: 'saved' | 'updated' | 'deleted';
     summary: string;
@@ -472,6 +474,7 @@ function LuminaWorkspace() {
     setStreamingCitations([]);
     setStreamingAccuracy(null);
     setStreamingJudgeVerdict(null);
+    setStreamingScrapedPages([]);
     setMemoryBadge(null);
   };
 
@@ -504,7 +507,7 @@ function LuminaWorkspace() {
     }
   };
 
-  const handleSendPrompt = async (prompt: string) => {
+  const handleSendPrompt = async (prompt: string, quotedText?: string) => {
     // Only require a configured AI provider key when RAG (AI generation) is ON.
     // When RAG is OFF, Lumina queries your local PostgreSQL database directly with zero AI.
     let activeProv = providers.find((p) => p.id === selectedProvider);
@@ -528,6 +531,7 @@ function LuminaWorkspace() {
       sessionId: activeSessionId ?? 0,
       role: 'user',
       content: prompt,
+      quotedText: quotedText || undefined,
       provider: selectedProvider,
       model: selectedModel,
       searchAlgorithm,
@@ -544,6 +548,7 @@ function LuminaWorkspace() {
     setStreamingCitations([]);
     setStreamingAccuracy(null);
     setStreamingJudgeVerdict(null);
+    setStreamingScrapedPages([]);
     setMemoryBadge(null);
 
     const controller = new AbortController();
@@ -556,6 +561,7 @@ function LuminaWorkspace() {
         {
           sessionId: activeSessionId,
           prompt,
+          quotedText: quotedText || undefined,
           provider: selectedProvider,
           model: selectedModel,
           searchAlgorithm,
@@ -576,6 +582,9 @@ function LuminaWorkspace() {
           },
           onStatus: (label) => {
             setStreamingStatus(label);
+          },
+          onScraped: (pages) => {
+            setStreamingScrapedPages(pages);
           },
           onDelta: (delta) => {
             setStreamingText((prev) => prev + delta);
@@ -621,9 +630,31 @@ function LuminaWorkspace() {
       setStreamingCitations([]);
       setStreamingAccuracy(null);
       setStreamingJudgeVerdict(null);
+      setStreamingScrapedPages([]);
       abortRef.current = null;
     }
   };
+
+  const handleScrapedPageSaved = useCallback(
+    (messageId: number | undefined, url: string, paperId: number) => {
+      if (messageId) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId && m.scrapedPages?.length
+              ? {
+                  ...m,
+                  scrapedPages: m.scrapedPages.map((p) =>
+                    p.url === url || p.finalUrl === url ? { ...p, savedPaperId: paperId } : p
+                  ),
+                }
+              : m
+          )
+        );
+      }
+      void loadBootstrap();
+    },
+    [loadBootstrap]
+  );
 
   const handleSaveMessageJudgeVerdict = async (messageId: number, verdict: JudgeVerdict) => {
     setMessages((prev) =>
@@ -775,6 +806,7 @@ function LuminaWorkspace() {
               streamingCitations={streamingCitations}
               streamingAccuracy={streamingAccuracy}
               streamingJudgeVerdict={streamingJudgeVerdict}
+              streamingScrapedPages={streamingScrapedPages}
               memoryBadge={memoryBadge}
               isStreaming={isStreaming}
               selectedProvider={selectedProvider}
@@ -795,6 +827,8 @@ function LuminaWorkspace() {
               onSendPrompt={handleSendPrompt}
               onStopStreaming={handleStopStreaming}
               onOpenCitationPaper={handleOpenPaperPdf}
+              onScrapedPageSaved={handleScrapedPageSaved}
+              onNotify={notify}
               showAnalytics={showRightSidebar}
               onShowAnalyticsChange={setShowRightSidebar}
             />

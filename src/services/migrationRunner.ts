@@ -168,6 +168,9 @@ export async function listPostgresDatabases(params?: {
     return {
       reachable: true,
       hostLabel: `${safeHost}:${safePort}`,
+      activeHost: safeHost,
+      activePort: safePort,
+      activeUser: safeUser,
       activeDatabase,
       requestedDatabase,
       exists: databases.some((d) => d.name === requestedDatabase),
@@ -178,6 +181,9 @@ export async function listPostgresDatabases(params?: {
     return {
       reachable: false,
       hostLabel: `${safeHost}:${safePort}`,
+      activeHost: safeHost,
+      activePort: safePort,
+      activeUser: safeUser,
       activeDatabase,
       requestedDatabase,
       exists: false,
@@ -221,6 +227,86 @@ export async function createPostgresDatabase(params: {
       created = true;
     }
     return { created, databaseName: safeDb };
+  } finally {
+    await adminPool.end().catch(() => {});
+  }
+}
+
+const PROTECTED_DATABASES = new Set(['postgres', 'template0', 'template1']);
+
+/**
+ * Permanently deletes an entire non-system PostgreSQL database after terminating active connections.
+ */
+export async function deletePostgresDatabase(params: {
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  databaseName: string;
+}): Promise<{ deleted: boolean; databaseName: string }> {
+  const safeHost = validateLocalHost(params.host || process.env.SQL_HOST || '127.0.0.1');
+  const safePort = Math.min(65535, Math.max(1, Number(params.port || process.env.SQL_PORT || 5432)));
+  const safeUser = (params.user || process.env.SQL_USER || 'postgres').trim().slice(0, 64) || 'postgres';
+  const resolvedPassword = params.password || process.env.SQL_PASSWORD || undefined;
+  const safeDb = validateDatabaseIdentifier(params.databaseName);
+
+  if (PROTECTED_DATABASES.has(safeDb)) {
+    throw new Error(`Cannot delete protected PostgreSQL system database "${safeDb}".`);
+  }
+
+  // If our active pool is currently pointed at the database being deleted, detach it first
+  try {
+    const activeRes = await getActivePool().query<{ db_name: string }>('SELECT current_database() AS db_name');
+    const activeDb = String(activeRes.rows[0]?.db_name || '').toLowerCase();
+    if (activeDb === safeDb) {
+      await switchActiveLocalPool({
+        host: safeHost,
+        port: safePort,
+        user: safeUser,
+        password: resolvedPassword,
+        database: 'postgres',
+      });
+    }
+  } catch {
+    // Active pool not connected; proceed with admin DROP
+  }
+
+  const adminPool = new Pool({
+    host: safeHost,
+    port: safePort,
+    user: safeUser,
+    password: resolvedPassword,
+    database: 'postgres',
+    max: 2,
+    connectionTimeoutMillis: 4000,
+  });
+
+  try {
+    const checkRes = await adminPool.query('SELECT 1 FROM pg_database WHERE datname = $1', [safeDb]);
+    if (checkRes.rowCount === 0) {
+      throw new Error(`Database "${safeDb}" does not exist on ${safeHost}:${safePort}.`);
+    }
+
+    await adminPool.query(
+      `SELECT pg_terminate_backend(pid)
+       FROM pg_stat_activity
+       WHERE datname = $1 AND pid <> pg_backend_pid()`,
+      [safeDb]
+    );
+    await adminPool.query(`DROP DATABASE "${safeDb}"`);
+
+    if ((process.env.SQL_DB_NAME || '').toLowerCase() === safeDb) {
+      process.env.SQL_DB_NAME = 'postgres';
+      persistDbEnv({
+        host: safeHost,
+        port: safePort,
+        user: safeUser,
+        password: resolvedPassword,
+        database: 'postgres',
+      });
+    }
+
+    return { deleted: true, databaseName: safeDb };
   } finally {
     await adminPool.end().catch(() => {});
   }
@@ -295,6 +381,12 @@ export async function runConnectAndVerifyMigrations(params?: {
           console.warn(`Migration ${file} notice:`, migErr instanceof Error ? migErr.message : migErr);
         }
       }
+      process.env.SQL_HOST = safeHost;
+      process.env.SQL_PORT = String(safePort);
+      process.env.SQL_USER = safeUser;
+      process.env.SQL_DB_NAME = safeDb;
+      if (resolvedPassword) process.env.SQL_PASSWORD = resolvedPassword;
+
       persistDbEnv({
         host: safeHost,
         port: safePort,

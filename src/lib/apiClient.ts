@@ -5,6 +5,7 @@ import type {
   ChatCitation,
   JudgeMode,
   JudgeVerdict,
+  ScrapedPageMeta,
   SearchAlgorithm,
 } from '../types/lumina';
 
@@ -64,6 +65,7 @@ export interface StreamChatCallbacks {
   ) => void;
   onDelta?: (text: string) => void;
   onStatus?: (label: string) => void;
+  onScraped?: (pages: ScrapedPageMeta[]) => void;
   onJudge?: (verdict: JudgeVerdict) => void;
   onMemory?: (event: { action: 'saved' | 'updated' | 'deleted'; summary: string }) => void;
   onUsage?: (usage: { promptTokens: number; completionTokens: number; totalTokens: number }) => void;
@@ -75,6 +77,7 @@ export async function streamChatMessage(
   payload: {
     sessionId?: number | null;
     prompt: string;
+    quotedText?: string;
     provider: AIProviderId;
     model: string;
     searchAlgorithm: SearchAlgorithm;
@@ -139,6 +142,7 @@ export async function streamChatMessage(
           );
         } else if (evt.type === 'delta') callbacks.onDelta?.(evt.text);
         else if (evt.type === 'status') callbacks.onStatus?.(evt.label);
+        else if (evt.type === 'scraped') callbacks.onScraped?.(evt.pages ?? []);
         else if (evt.type === 'judge') callbacks.onJudge?.(evt.verdict);
         else if (evt.type === 'memory') callbacks.onMemory?.({ action: evt.action, summary: evt.summary });
         else if (evt.type === 'usage') callbacks.onUsage?.(evt);
