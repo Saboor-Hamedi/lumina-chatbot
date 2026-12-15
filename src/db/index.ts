@@ -19,7 +19,7 @@ declare global {
  * This lets a password-protected local PostgreSQL work without an
  * SQL_PASSWORD in .env, exactly like psql does.
  */
-function lookupPgpassPassword(host: string, port: number, database: string, user: string): string | undefined {
+export function lookupPgpassPassword(host: string, port: number, database: string, user: string): string | undefined {
   const pgpassPath =
     process.env.PGPASSFILE ||
     (process.platform === 'win32'
@@ -122,14 +122,19 @@ export async function switchActiveLocalPool(config: {
   password?: string;
   database: string;
 }) {
+  const resolvedPassword =
+    config.password ||
+    lookupPgpassPassword(config.host, config.port, config.database, config.user) ||
+    undefined;
+
   const nextPool = new Pool({
     host: config.host,
     port: config.port,
     user: config.user,
-    password: config.password,
+    password: resolvedPassword,
     database: config.database,
     max: 10,
-    connectionTimeoutMillis: 5000,
+    connectionTimeoutMillis: 4000,
   });
   nextPool.on('error', () => {});
 
@@ -140,8 +145,9 @@ export async function switchActiveLocalPool(config: {
   const previousPool = global._postgresPool;
   global._postgresPool = nextPool;
   global._postgresDb = drizzle(nextPool, { schema });
-  global._postgresMode = 'local-postgres';
-  global._postgresHostLabel = `${config.host}:${config.port}`;
+  const isSocket = config.host.startsWith('/');
+  global._postgresMode = isSocket ? 'sandbox-postgres' : 'local-postgres';
+  global._postgresHostLabel = isSocket ? 'Local PostgreSQL (Workspace Socket)' : `${config.host}:${config.port}`;
 
   if (previousPool && previousPool !== nextPool) {
     previousPool.end().catch(() => {});

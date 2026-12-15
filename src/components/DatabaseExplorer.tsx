@@ -47,12 +47,14 @@ interface DbDocumentsResponse {
   items: DbChunkRow[];
   nextCursor: number | null;
   hasMore: boolean;
-  stats: DbStats;
+  stats: DbStats | null;
   latencyMs?: number;
   mode: 'browse' | 'search' | 'id';
 }
 
 interface DatabaseExplorerProps {
+  activeDatabaseName?: string | null;
+  refreshToken?: number;
   onCorpusChanged: () => void;
   onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -82,7 +84,12 @@ function formatTimestamp(iso: string | null): string {
   }
 }
 
-export function DatabaseExplorer({ onCorpusChanged, onNotify }: DatabaseExplorerProps) {
+export function DatabaseExplorer({
+  activeDatabaseName,
+  refreshToken = 0,
+  onCorpusChanged,
+  onNotify,
+}: DatabaseExplorerProps) {
   const [items, setItems] = useState<DbChunkRow[]>([]);
   const [stats, setStats] = useState<DbStats>({
     totalChunks: 0,
@@ -124,7 +131,7 @@ export function DatabaseExplorer({ onCorpusChanged, onNotify }: DatabaseExplorer
         if (opts.cursor) params.set('cursor', String(opts.cursor));
 
         const data = await apiJson<DbDocumentsResponse>(`/api/db/documents?${params.toString()}`);
-        setStats(data.stats);
+        if (data.stats) setStats(data.stats);
         setNextCursor(data.nextCursor);
         setHasMore(data.hasMore);
         setLatencyMs(typeof data.latencyMs === 'number' ? data.latencyMs : null);
@@ -143,10 +150,31 @@ export function DatabaseExplorer({ onCorpusChanged, onNotify }: DatabaseExplorer
     [onNotify]
   );
 
+  const prevRefreshRef = useRef(refreshToken);
+  const prevDbNameRef = useRef(activeDatabaseName);
+
   useEffect(() => {
     void fetchPage({ q: '', alg: algorithm });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const dbSwitched = prevDbNameRef.current !== activeDatabaseName;
+    const corpusBumped = prevRefreshRef.current !== refreshToken;
+    prevDbNameRef.current = activeDatabaseName;
+    prevRefreshRef.current = refreshToken;
+    if (!dbSwitched && !corpusBumped) return;
+
+    if (dbSwitched) {
+      setQuery('');
+      setActiveQuery('');
+      setNextCursor(null);
+      setHasMore(false);
+      void fetchPage({ q: '', alg: algorithm });
+    } else {
+      void fetchPage({ q: activeQuery, alg: algorithm });
+    }
+  }, [activeDatabaseName, refreshToken, activeQuery, algorithm, fetchPage]);
 
   const rowVirtualizer = useVirtualizer({
     count: items.length,
@@ -293,6 +321,11 @@ export function DatabaseExplorer({ onCorpusChanged, onNotify }: DatabaseExplorer
           <h1 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
             Database Explorer
           </h1>
+          {activeDatabaseName && (
+            <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.16] text-[#2563EB] dark:text-[#60A5FA] font-mono text-[11px] font-medium truncate max-w-[160px]">
+              {activeDatabaseName}
+            </span>
+          )}
           <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
             <span className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
               {stats.approx ? '~' : ''}

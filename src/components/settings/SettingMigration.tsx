@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -19,13 +19,24 @@ export interface SettingMigrationProps {
 
 const PROTECTED_SYSTEM_DBS = new Set(['postgres', 'template0', 'template1']);
 
+// Module-level cache so closing and reopening Settings shows database status & list instantly
+// without hitting PostgreSQL again on every open.
+let cachedMigrationState: {
+  pgHost: string;
+  pgPort: string;
+  pgUser: string;
+  dbNameInput: string;
+  dbReport: DatabaseMigrationReport | null;
+  dbListPayload: PostgresDatabasesPayload | null;
+} | null = null;
+
 /** Settings → Migration & Database: PostgreSQL connection, database dropdown, existence check, create, switch & delete. */
 export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigrationProps) {
-  const [pgHost, setPgHost] = useState('127.0.0.1');
-  const [pgPort, setPgPort] = useState('5432');
-  const [pgUser, setPgUser] = useState('postgres');
+  const [pgHost, setPgHost] = useState(() => cachedMigrationState?.pgHost ?? '127.0.0.1');
+  const [pgPort, setPgPort] = useState(() => cachedMigrationState?.pgPort ?? '5432');
+  const [pgUser, setPgUser] = useState(() => cachedMigrationState?.pgUser ?? 'postgres');
   const [pgPassword, setPgPassword] = useState('');
-  const [dbNameInput, setDbNameInput] = useState('lumina_research');
+  const [dbNameInput, setDbNameInput] = useState(() => cachedMigrationState?.dbNameInput ?? 'lumina_research');
 
   const [migrating, setMigrating] = useState(false);
   const [creatingDb, setCreatingDb] = useState(false);
@@ -34,8 +45,25 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
   const [reindexing, setReindexing] = useState(false);
   const [checkingDbs, setCheckingDbs] = useState(false);
 
-  const [dbReport, setDbReport] = useState<DatabaseMigrationReport | null>(null);
-  const [dbListPayload, setDbListPayload] = useState<PostgresDatabasesPayload | null>(null);
+  const [dbReport, setDbReport] = useState<DatabaseMigrationReport | null>(
+    () => cachedMigrationState?.dbReport ?? null
+  );
+  const [dbListPayload, setDbListPayload] = useState<PostgresDatabasesPayload | null>(
+    () => cachedMigrationState?.dbListPayload ?? null
+  );
+
+  const skipDebounceRef = useRef(true);
+
+  useEffect(() => {
+    cachedMigrationState = {
+      pgHost,
+      pgPort,
+      pgUser,
+      dbNameInput,
+      dbReport,
+      dbListPayload,
+    };
+  }, [pgHost, pgPort, pgUser, dbNameInput, dbReport, dbListPayload]);
 
   const fetchDatabases = useCallback(
     async (opts?: {
@@ -70,8 +98,11 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
   );
 
   useEffect(() => {
+    if (cachedMigrationState?.dbReport && cachedMigrationState?.dbListPayload) {
+      return;
+    }
     void (async () => {
-      let initialDb = 'lumina_research';
+      let initialDb = dbNameInput || 'lumina_research';
       try {
         const res = await apiJson<{ report: DatabaseMigrationReport }>('/api/db/status');
         setDbReport(res.report);
@@ -95,8 +126,12 @@ export function SettingMigration({ onCorpusChanged, onNotify }: SettingMigration
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-check database existence when typed database name or host config changes
+  // Re-check database existence only when the user edits connection/database fields
   useEffect(() => {
+    if (skipDebounceRef.current) {
+      skipDebounceRef.current = false;
+      return;
+    }
     const timer = window.setTimeout(() => {
       void fetchDatabases();
     }, 350);

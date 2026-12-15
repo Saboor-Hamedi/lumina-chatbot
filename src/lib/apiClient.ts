@@ -66,6 +66,7 @@ export function keepalivePostJson(url: string, payload: unknown): Promise<Respon
 
 export interface StreamChatCallbacks {
   onSession?: (sessionId: number | null) => void;
+  onSessionTitle?: (sessionId: number, title: string) => void;
   onCitations?: (
     citations: ChatCitation[],
     latencyMs: number,
@@ -101,16 +102,51 @@ export async function streamChatMessage(
   signal?: AbortSignal
 ): Promise<void> {
   const headers = buildHeaders();
-  const response = await fetch(apiUrl('/api/chat/stream'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-    signal,
-  });
+  const target = apiUrl('/api/chat/stream');
+  const body = JSON.stringify(payload);
+
+  let response: Response | null = null;
+  let lastFetchError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      response = await fetch(target, {
+        method: 'POST',
+        headers,
+        body,
+        signal,
+      });
+      if ((response.status === 502 || response.status === 503) && attempt === 0 && !signal?.aborted) {
+        await new Promise((r) => setTimeout(r, 550));
+        continue;
+      }
+      break;
+    } catch (err) {
+      lastFetchError = err;
+      const isTransientNetwork = err instanceof TypeError && !signal?.aborted;
+      if (!isTransientNetwork || attempt === 1) throw err;
+      await new Promise((r) => setTimeout(r, 550));
+    }
+  }
+
+  if (!response) {
+    throw lastFetchError instanceof Error ? lastFetchError : new Error('Unable to reach chat stream server.');
+  }
 
   if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    const msg = (errData as { error?: string }).error || `Stream failed (${response.status})`;
+    let msg = '';
+    const rawText = await response.text().catch(() => '');
+    try {
+      const parsed = JSON.parse(rawText) as { error?: string };
+      if (parsed?.error) msg = parsed.error;
+    } catch {
+      // Upstream reverse proxy or Vite returned non-JSON (e.g. HTML 502)
+    }
+    if (!msg) {
+      msg =
+        response.status === 502 || response.status === 503
+          ? `Server connection interrupted (${response.status}). Please retry in a moment.`
+          : `Stream failed (${response.status})`;
+    }
     callbacks.onError?.(msg);
     throw new Error(msg);
   }
@@ -143,7 +179,9 @@ export async function streamChatMessage(
       try {
         const evt = JSON.parse(jsonStr);
         if (evt.type === 'session') callbacks.onSession?.(evt.sessionId);
-        else if (evt.type === 'citations') {
+        else if (evt.type === 'sessionTitle' && typeof evt.sessionId === 'number' && typeof evt.title === 'string') {
+          callbacks.onSessionTitle?.(evt.sessionId, evt.title);
+        } else if (evt.type === 'citations') {
           callbacks.onCitations?.(
             evt.citations,
             evt.latencyMs,
