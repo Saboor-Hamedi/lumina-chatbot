@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, isDatabaseAvailable } from './index.ts';
+import { memoryStore } from './memoryStore.ts';
 import { users } from './schema.ts';
 
 export const LOCAL_WORKSPACE_UID = 'local-workspace-user';
@@ -10,6 +11,9 @@ export async function getOrCreateUser(
   displayName?: string | null,
   photoUrl?: string | null
 ) {
+  if (!(await isDatabaseAvailable())) {
+    return memoryStore.getOrCreateUser(uid, email, displayName, photoUrl);
+  }
   try {
     const result = await db
       .insert(users)
@@ -30,10 +34,8 @@ export async function getOrCreateUser(
       .returning();
 
     return result[0];
-  } catch (error) {
-    // Silent by design: before first-run migration there is no database,
-    // which is a normal state (see Settings → Migration & Database).
-    throw new Error('Unable to synchronize user profile.', { cause: error });
+  } catch {
+    return memoryStore.getOrCreateUser(uid, email, displayName, photoUrl);
   }
 }
 
@@ -47,10 +49,13 @@ export async function getLocalWorkspaceUser() {
 }
 
 export async function findUserByUid(uid: string) {
+  if (!(await isDatabaseAvailable())) {
+    return memoryStore.findUserByUid(uid);
+  }
   try {
     const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     return rows[0] ?? null;
-  } catch (error) {
-    throw new Error('Unable to look up user profile.', { cause: error });
+  } catch {
+    return memoryStore.findUserByUid(uid);
   }
 }

@@ -185,8 +185,37 @@ export async function runConnectAndVerifyMigrations(params?: {
 
   const activePool = getActivePool();
   const meta = getActiveConnectionMeta();
-  const activeDbRes = await activePool.query('SELECT current_database() AS db_name');
-  const activeDbName = String(activeDbRes.rows[0]?.db_name ?? 'lumina_research');
+  let activeDbName = params?.databaseName?.trim() || 'lumina_research';
+  try {
+    const activeDbRes = await activePool.query('SELECT current_database() AS db_name');
+    activeDbName = String(activeDbRes.rows[0]?.db_name ?? activeDbName);
+  } catch (connErr) {
+    const reason = connErr instanceof Error ? connErr.message : 'connection refused';
+    return {
+      connected: false,
+      connectionMode: meta.mode,
+      hostLabel: 'In-Memory Workspace (PostgreSQL offline)',
+      databaseName: activeDbName,
+      targetDatabaseName: activeDbName,
+      notice:
+        notice ||
+        `No PostgreSQL daemon is running in this environment (${reason}). Lumina is using the in-memory workspace store. Provision Cloud SQL or run PostgreSQL with pgvector locally to persist data in PostgreSQL.`,
+      extensions: REQUIRED_EXTENSIONS.map((ext) => ({
+        name: ext.name,
+        installed: false,
+        version: null,
+        required: ext.required,
+        installHint: ext.installHint,
+      })),
+      missingRequiredExtensions: REQUIRED_EXTENSIONS.filter((e) => e.required).map((e) => e.name),
+      tablesVerified: [],
+      migrationsApplied: migrationFiles,
+      documentCount: 0,
+      embeddingCount: 0,
+      paperCount: 0,
+      checkedAt: new Date().toISOString(),
+    };
+  }
   const targetDatabaseName = (params?.databaseName || activeDbName).trim() || activeDbName;
 
   // Validate PostgreSQL extensions

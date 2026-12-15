@@ -1,4 +1,5 @@
-import { pool, db } from '../db/index.ts';
+import { pool, db, isDatabaseAvailable } from '../db/index.ts';
+import { memoryStore } from '../db/memoryStore.ts';
 import { searchLogs } from '../db/schema.ts';
 import { bm25Engine } from './bm25Engine.ts';
 import {
@@ -53,6 +54,13 @@ function extractMatchedTerms(query: string, content: string): string[] {
   return qTokens.filter((t) => normDoc.includes(t)).slice(0, 8);
 }
 
+function cosineSimilarity(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  let dot = 0;
+  for (let i = 0; i < len; i++) dot += a[i] * b[i];
+  return Math.max(0, Math.min(1, dot));
+}
+
 /**
  * Algorithm 1: Dense Vector Semantic Search (pgvector cosine similarity with fast-local-384)
  */
@@ -78,7 +86,36 @@ async function runDenseVectorSearch(
   engine: EmbeddingEngineKind;
 }> {
   const { vectors, engine } = await generateEmbeddings384([query], useCloudGeminiEmbedding);
-  const vecStr = formatPgVector(vectors[0]);
+  const queryVec = vectors[0];
+
+  if (!(await isDatabaseAvailable())) {
+    const paperMap = new Map(memoryStore.papers.map((p) => [p.id, p]));
+    const scored = memoryStore.documents
+      .map((d) => {
+        const vec = memoryStore.embeddings.get(d.id);
+        const similarity = vec ? cosineSimilarity(queryVec, vec) : 0;
+        const paper = d.paperId ? paperMap.get(d.paperId) : undefined;
+        return {
+          docId: d.id,
+          paperId: d.paperId,
+          paperTitle: paper?.title ?? null,
+          arxivId: paper?.arxivId ?? null,
+          content: d.content,
+          rawContent: d.rawContent ?? d.content,
+          similarity,
+          language: d.language,
+          chunkIndex: d.chunkIndex,
+          pageNumber: d.pageNumber,
+          createdAt: d.createdAt.toISOString(),
+        };
+      })
+      .filter((r) => r.similarity >= threshold)
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, Math.max(topK * 3, 18));
+    return { rows: scored, engine };
+  }
+
+  const vecStr = formatPgVector(queryVec);
 
   const sql = `
     SELECT
@@ -127,6 +164,37 @@ async function runPostgresFtsSearch(query: string, topK: number) {
   const meaningful = extractMeaningfulTokens(query);
   const cleanedQuery = meaningful.length > 0 ? meaningful.join(' ') : cleanSearchQuery(query);
   if (!cleanedQuery) return [];
+
+  if (!(await isDatabaseAvailable())) {
+    const terms = Array.from(new Set(meaningful.length > 0 ? meaningful : cleanedQuery.split(/\s+/)));
+    const paperMap = new Map(memoryStore.papers.map((p) => [p.id, p]));
+    return memoryStore.documents
+      .map((d) => {
+        const norm = normalizeContent(d.content);
+        let hits = 0;
+        for (const t of terms) {
+          if (norm.includes(t)) hits++;
+        }
+        const score = terms.length > 0 ? hits / terms.length : 0;
+        const paper = d.paperId ? paperMap.get(d.paperId) : undefined;
+        return {
+          docId: d.id,
+          paperId: d.paperId,
+          paperTitle: paper?.title ?? null,
+          arxivId: paper?.arxivId ?? null,
+          content: d.content,
+          rawContent: d.rawContent ?? d.content,
+          score,
+          language: d.language,
+          chunkIndex: d.chunkIndex,
+          pageNumber: d.pageNumber,
+          createdAt: d.createdAt.toISOString(),
+        };
+      })
+      .filter((r) => r.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.max(topK * 3, 18));
+  }
 
   const sql = `
     SELECT
@@ -488,15 +556,27 @@ export async function executeHybridSearch(params: {
 
   if (params.logQuery !== false) {
     try {
-      await db.insert(searchLogs).values({
-        userId: params.userId ?? null,
-        query,
-        searchType: algorithm,
-        topK,
-        resultsCount: filteredAndSorted.length,
-        latencyMs,
-        alpha,
-      });
+      if (!(await isDatabaseAvailable())) {
+        memoryStore.addSearchLog({
+          userId: params.userId ?? null,
+          query,
+          searchType: algorithm,
+          topK,
+          resultsCount: filteredAndSorted.length,
+          latencyMs,
+          alpha,
+        });
+      } else {
+        await db.insert(searchLogs).values({
+          userId: params.userId ?? null,
+          query,
+          searchType: algorithm,
+          topK,
+          resultsCount: filteredAndSorted.length,
+          latencyMs,
+          alpha,
+        });
+      }
     } catch (logErr) {
       console.warn('Search log persistence skipped:', logErr);
     }
@@ -529,6 +609,26 @@ export async function reembedAllDocumentsWithFastLocal(): Promise<{
   elapsedMs: number;
 }> {
   const start = performance.now();
+
+  if (!(await isDatabaseAvailable())) {
+    let updated = 0;
+    for (const doc of memoryStore.documents) {
+      const cleaned = cleanText(String(doc.rawContent ?? doc.content ?? ''), true);
+      const normalized = normalizeContent(cleaned) || normalizeContent(String(doc.rawContent ?? doc.content ?? ''));
+      const vec = computeFastLocalEmbedding384(normalized);
+      doc.content = normalized;
+      doc.rawContent = cleaned || doc.rawContent;
+      memoryStore.embeddings.set(doc.id, vec);
+      updated++;
+    }
+    clearEmbeddingCache();
+    bm25Engine.markDirty();
+    return {
+      reembedded: updated,
+      elapsedMs: Number((performance.now() - start).toFixed(2)),
+    };
+  }
+
   const rows = await pool.query(`SELECT id, COALESCE(raw_content, content) AS raw_text FROM document ORDER BY id ASC`);
   let updated = 0;
 

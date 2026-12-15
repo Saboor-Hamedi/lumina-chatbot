@@ -15,14 +15,11 @@ export default defineConfig({
     },
   },
   server: {
-    host: '127.0.0.1',
-    port: 5173,
-    strictPort: true,
+    host: '0.0.0.0',
+    port: 3000,
+    allowedHosts: true,
     watch: {
       ignored: ['**/src-tauri/**', '**/.env', '**/.env.*'],
-    },
-    proxy: {
-      '/api': 'http://127.0.0.1:3000',
     },
   },
 });

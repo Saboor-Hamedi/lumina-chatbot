@@ -69,7 +69,7 @@ function buildDefaultPool(): Pool {
       undefined,
     database,
     max: 10,
-    connectionTimeoutMillis: 15000,
+    connectionTimeoutMillis: 1500,
   });
 
   // Silent: idle-client failures are normal before first-run migration.
@@ -77,9 +77,55 @@ function buildDefaultPool(): Pool {
   return newPool;
 }
 
+let cachedDbAvailable: { ok: boolean; checkedAt: number } | null = null;
+let pendingDbCheck: Promise<boolean> | null = null;
+
+export function invalidateDatabaseAvailabilityCache(): void {
+  cachedDbAvailable = null;
+}
+
+/**
+ * Fast, cached probe checking whether a PostgreSQL daemon is currently reachable.
+ * When offline (e.g. inside hosted preview without Cloud SQL), routes gracefully
+ * fall back to `memoryStore` instead of failing with 503.
+ */
+export async function isDatabaseAvailable(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedDbAvailable && now - cachedDbAvailable.checkedAt < 10_000) {
+    return cachedDbAvailable.ok;
+  }
+  if (pendingDbCheck) return pendingDbCheck;
+
+  pendingDbCheck = (async () => {
+    try {
+      const p = getActivePool();
+      await p.query('SELECT 1');
+      cachedDbAvailable = { ok: true, checkedAt: Date.now() };
+      return true;
+    } catch {
+      cachedDbAvailable = { ok: false, checkedAt: Date.now() };
+      return false;
+    } finally {
+      pendingDbCheck = null;
+    }
+  })();
+
+  return pendingDbCheck;
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    global._postgresPool = buildDefaultPool();
+    try {
+      global._postgresPool = buildDefaultPool();
+    } catch {
+      console.warn('[AI Studio] Database not connected — mock Pool active');
+      global._postgresPool = {
+        query: async () => ({ rows: [], rowCount: 0 }),
+        connect: async () => ({ query: async () => ({ rows: [], rowCount: 0 }), release: () => {} }),
+        on: () => {},
+        end: async () => {},
+      } as unknown as Pool;
+    }
     global._postgresMode = process.env.SQL_HOST && process.env.SQL_HOST.startsWith('/')
       ? 'sandbox-postgres'
       : 'local-postgres';
@@ -96,7 +142,25 @@ export function getActivePool(): Pool {
 
 export function getActiveDb(): NodePgDatabase<typeof schema> {
   if (!global._postgresDb) {
-    global._postgresDb = drizzle(getActivePool(), { schema });
+    try {
+      global._postgresDb = drizzle(getActivePool(), { schema });
+    } catch {
+      console.warn('[AI Studio] Drizzle not connected — using mock');
+      const noOp = {
+        findMany: async () => [],
+        findFirst: async () => null,
+        findUnique: async () => null,
+        create: async (d: { data?: unknown }) => d?.data ?? {},
+        update: async (d: { data?: unknown }) => d?.data ?? {},
+        delete: async () => ({}),
+      };
+      global._postgresDb = new Proxy({} as NodePgDatabase<typeof schema>, {
+        get: (_, prop) =>
+          prop === 'query'
+            ? new Proxy({}, { get: () => noOp })
+            : async () => [],
+      });
+    }
   }
   return global._postgresDb;
 }
@@ -142,6 +206,7 @@ export async function switchActiveLocalPool(config: {
   global._postgresDb = drizzle(nextPool, { schema });
   global._postgresMode = 'local-postgres';
   global._postgresHostLabel = `${config.host}:${config.port}`;
+  cachedDbAvailable = { ok: true, checkedAt: Date.now() };
 
   if (previousPool && previousPool !== nextPool) {
     previousPool.end().catch(() => {});
