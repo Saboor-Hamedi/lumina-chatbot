@@ -1,8 +1,17 @@
-import { buildConnectorPoints, findBindTarget, getPerimeterPoint, syncBoundConnectors } from '../geometry/arrows';
 import {
+  buildConnectorPoints,
+  findBindTarget,
+  getPerimeterPoint,
+  getShapeAnchorNormal,
+  projectCurvePointAcrossChord,
+  syncBoundConnectors,
+} from '../geometry/arrows';
+import {
+  getElementCenter,
   normalizeRect,
   randomSeed,
   resizeBoundsByHandle,
+  rotatePoint,
   snapValue,
   uid,
 } from '../geometry/math';
@@ -70,6 +79,49 @@ export function applyResizeTransform(
 ): DrawElement[] {
   const sx = snapValue(scenePt.x, snapToGrid);
   const sy = snapValue(scenePt.y, snapToGrid);
+  const changedSet = new Set(targetIds);
+
+  // Single rotated shape resize: operate in element's local unrotated frame
+  if (origMap.size === 1) {
+    const singleOrig = origMap.get(targetIds[0]);
+    if (singleOrig && singleOrig.angle !== 0) {
+      const center = { x: origBox.x + origBox.width / 2, y: origBox.y + origBox.height / 2 };
+      const localPt = rotatePoint({ x: sx, y: sy }, center, -singleOrig.angle);
+      let ldx = 0;
+      let ldy = 0;
+      if (handle.includes('w')) ldx = localPt.x - origBox.x;
+      if (handle.includes('e')) ldx = localPt.x - (origBox.x + origBox.width);
+      if (handle.includes('n')) ldy = localPt.y - origBox.y;
+      if (handle.includes('s')) ldy = localPt.y - (origBox.y + origBox.height);
+
+      const nextLocal = resizeBoundsByHandle(origBox, handle, ldx, ldy, keepRatio);
+      const localNewCenter = {
+        x: nextLocal.x + nextLocal.width / 2,
+        y: nextLocal.y + nextLocal.height / 2,
+      };
+      const worldNewCenter = rotatePoint(localNewCenter, center, singleOrig.angle);
+      const scaleX = nextLocal.width / Math.max(1, origBox.width);
+      const scaleY = nextLocal.height / Math.max(1, origBox.height);
+
+      const resizedSingle = elements.map((el) => {
+        if (el.id !== singleOrig.id) return el;
+        return {
+          ...singleOrig,
+          x: worldNewCenter.x - nextLocal.width / 2,
+          y: worldNewCenter.y - nextLocal.height / 2,
+          width: Math.max(8, nextLocal.width),
+          height: Math.max(8, nextLocal.height),
+          points: singleOrig.points?.map((p) => ({ x: p.x * scaleX, y: p.y * scaleY })),
+          curvePoint: singleOrig.curvePoint
+            ? { x: singleOrig.curvePoint.x * scaleX, y: singleOrig.curvePoint.y * scaleY }
+            : null,
+          updatedAt: Date.now(),
+        };
+      });
+      return syncBoundConnectors(resizedSingle, changedSet);
+    }
+  }
+
   let dx = 0;
   let dy = 0;
   if (handle.includes('w')) dx = sx - origBox.x;
@@ -80,7 +132,6 @@ export function applyResizeTransform(
   const nextBox = resizeBoundsByHandle(origBox, handle, dx, dy, keepRatio);
   const scaleX = nextBox.width / Math.max(1, origBox.width);
   const scaleY = nextBox.height / Math.max(1, origBox.height);
-  const changedSet = new Set(targetIds);
 
   const resized = elements.map((el) => {
     const origEl = origMap.get(el.id);
@@ -109,9 +160,19 @@ export function applyEndpointTransform(
   elementId: string,
   endKey: 'start' | 'end',
   scenePt: Point,
-  snapToGrid: boolean
-): { nextElements: DrawElement[]; bindTarget: DrawElement | null } {
-  const bind = findBindTarget(scenePt, elements, new Set([elementId]));
+  snapToGrid: boolean,
+  zoom = 1
+): { nextElements: DrawElement[]; bindTarget: DrawElement | null; bindPoint: Point | null } {
+  const maxGap = 18 / Math.max(0.25, zoom);
+  const byId = new Map(elements.map((e) => [e.id, e]));
+  const current = byId.get(elementId);
+  const otherBoundId =
+    endKey === 'start' ? current?.endBinding?.elementId : current?.startBinding?.elementId;
+  const exclude = new Set([elementId]);
+  const bind = findBindTarget(scenePt, elements, exclude, maxGap);
+  const effectiveBind = bind && bind.element.id === otherBoundId ? null : bind;
+  let bindPoint: Point | null = null;
+
   const nextElements = elements.map((el) => {
     if (el.id !== elementId || !el.points || el.points.length < 2) return el;
     const currStart = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
@@ -119,25 +180,75 @@ export function applyEndpointTransform(
       x: el.x + el.points[el.points.length - 1].x,
       y: el.y + el.points[el.points.length - 1].y,
     };
-    const snappedPt = bind
-      ? getPerimeterPoint(bind.element, endKey === 'start' ? currEnd : currStart, 6)
-      : { x: snapValue(scenePt.x, snapToGrid), y: snapValue(scenePt.y, snapToGrid) };
 
-    const nextStart = endKey === 'start' ? snappedPt : currStart;
-    const nextEnd = endKey === 'end' ? snappedPt : currEnd;
-    const routed = buildConnectorPoints(nextStart, nextEnd, Boolean(el.elbowed));
+    const startTarget =
+      endKey === 'start'
+        ? effectiveBind?.element
+        : el.startBinding
+          ? byId.get(el.startBinding.elementId)
+          : undefined;
+    const endTarget =
+      endKey === 'end'
+        ? effectiveBind?.element
+        : el.endBinding
+          ? byId.get(el.endBinding.elementId)
+          : undefined;
+
+    const rawPt = { x: snapValue(scenePt.x, snapToGrid), y: snapValue(scenePt.y, snapToGrid) };
+    const nextStart = startTarget
+      ? getPerimeterPoint(
+          startTarget,
+          endTarget ? getElementCenter(endTarget) : endKey === 'start' ? currEnd : rawPt,
+          6
+        )
+      : endKey === 'start'
+        ? rawPt
+        : currStart;
+    const nextEnd = endTarget
+      ? getPerimeterPoint(
+          endTarget,
+          startTarget ? getElementCenter(startTarget) : endKey === 'end' ? currStart : rawPt,
+          6
+        )
+      : endKey === 'end'
+        ? rawPt
+        : currEnd;
+
+    if (effectiveBind) {
+      bindPoint = endKey === 'start' ? nextStart : nextEnd;
+    }
+
+    const nextCurve =
+      el.curvePoint && !el.elbowed
+        ? projectCurvePointAcrossChord(
+            el.curvePoint,
+            { x: el.x, y: el.y },
+            currStart,
+            currEnd,
+            nextStart,
+            nextEnd
+          )
+        : null;
+
+    const routed = buildConnectorPoints(nextStart, nextEnd, Boolean(el.elbowed), {
+      startNormal: startTarget ? getShapeAnchorNormal(startTarget, nextStart) : null,
+      endNormal: endTarget ? getShapeAnchorNormal(endTarget, nextEnd) : null,
+      prevPoints: el.points,
+    });
+
     return {
       ...el,
       x: routed.x,
       y: routed.y,
       points: routed.points,
-      startBinding: endKey === 'start' ? bind?.binding ?? null : el.startBinding,
-      endBinding: endKey === 'end' ? bind?.binding ?? null : el.endBinding,
+      curvePoint: nextCurve,
+      startBinding: endKey === 'start' ? effectiveBind?.binding ?? null : el.startBinding,
+      endBinding: endKey === 'end' ? effectiveBind?.binding ?? null : el.endBinding,
       updatedAt: Date.now(),
     };
   });
 
-  return { nextElements, bindTarget: bind?.element ?? null };
+  return { nextElements, bindTarget: effectiveBind?.element ?? null, bindPoint };
 }
 
 /** Adjust quadratic Bezier control point so curve midpoint passes directly under `scenePt`. */
@@ -169,9 +280,13 @@ export function applyCreateDragTransform(
   snapToGrid: boolean,
   shiftKey: boolean,
   rawPressure: number,
-  pointerType: string
-): { nextElements: DrawElement[]; bindTarget: DrawElement | null } {
+  pointerType: string,
+  zoom = 1
+): { nextElements: DrawElement[]; bindTarget: DrawElement | null; bindPoint: Point | null } {
   let bindTarget: DrawElement | null = null;
+  let bindPoint: Point | null = null;
+  const maxGap = 18 / Math.max(0.25, zoom);
+  const byId = new Map(elements.map((e) => [e.id, e]));
 
   const nextElements = elements.map((el) => {
     if (el.id !== elementId) return el;
@@ -190,21 +305,49 @@ export function applyCreateDragTransform(
     }
 
     if (el.type === 'arrow' || el.type === 'line') {
-      const bind = shiftKey ? null : findBindTarget(scenePt, elements, new Set([el.id]));
+      const exclude = new Set([el.id]);
+      if (el.startBinding) exclude.add(el.startBinding.elementId);
+      const bind = shiftKey ? null : findBindTarget(scenePt, elements, exclude, maxGap);
       bindTarget = bind?.element ?? null;
+
+      const startTarget = el.startBinding ? byId.get(el.startBinding.elementId) : undefined;
       let endPt = { x: snapValue(scenePt.x, snapToGrid), y: snapValue(scenePt.y, snapToGrid) };
+
+      const startAbs = startTarget
+        ? getPerimeterPoint(
+            startTarget,
+            bind ? getElementCenter(bind.element) : endPt,
+            el.startBinding?.gap ?? 6,
+            el.startBinding?.focus ?? 0
+          )
+        : startScene;
+
       if (shiftKey) {
-        const dx = endPt.x - el.x;
-        const dy = endPt.y - el.y;
+        const dx = endPt.x - startAbs.x;
+        const dy = endPt.y - startAbs.y;
         const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
         const len = Math.hypot(dx, dy);
-        endPt = { x: el.x + Math.cos(ang) * len, y: el.y + Math.sin(ang) * len };
+        endPt = { x: startAbs.x + Math.cos(ang) * len, y: startAbs.y + Math.sin(ang) * len };
       } else if (bind) {
-        endPt = getPerimeterPoint(bind.element, { x: el.x, y: el.y }, 6);
+        endPt = getPerimeterPoint(
+          bind.element,
+          startTarget ? getElementCenter(startTarget) : startAbs,
+          bind.binding.gap,
+          bind.binding.focus
+        );
+        bindPoint = endPt;
       }
-      const routed = buildConnectorPoints({ x: el.x, y: el.y }, endPt, Boolean(el.elbowed));
+
+      const routed = buildConnectorPoints(startAbs, endPt, Boolean(el.elbowed), {
+        startNormal: startTarget ? getShapeAnchorNormal(startTarget, startAbs) : null,
+        endNormal: bind ? getShapeAnchorNormal(bind.element, endPt) : null,
+        prevPoints: el.points,
+      });
+
       return {
         ...el,
+        x: routed.x,
+        y: routed.y,
         points: routed.points,
         endBinding: bind?.binding ?? null,
       };
@@ -229,5 +372,5 @@ export function applyCreateDragTransform(
     };
   });
 
-  return { nextElements, bindTarget };
+  return { nextElements, bindTarget, bindPoint };
 }

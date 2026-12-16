@@ -137,10 +137,14 @@ export function useDrawHistory() {
 
   const setLiveElements = useCallback(
     (updater: DrawElement[] | ((prev: DrawElement[]) => DrawElement[])) => {
+      if (typeof updater !== 'function') {
+        elementsRef.current = updater;
+      }
       setBoards((prevBoards) =>
         prevBoards.map((b) => {
           if (b.id !== activeBoardId) return b;
           const nextEls = typeof updater === 'function' ? updater(b.elements) : updater;
+          elementsRef.current = nextEls;
           return { ...b, elements: nextEls, updatedAt: Date.now() };
         })
       );

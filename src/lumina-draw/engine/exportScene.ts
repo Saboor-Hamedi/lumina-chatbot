@@ -1,5 +1,7 @@
 import { DEFAULT_STYLE, resolveBgForTheme, resolveStrokeForTheme } from '../constants/defaults';
+import { getConnectorLabelCenter } from '../geometry/arrows';
 import { getSelectionBounds, randomSeed, uid } from '../geometry/math';
+import { measureTextBlock } from '../geometry/textMetrics';
 import { renderDrawElement, wrapTextLines } from './roughRenderer';
 import type { DrawElement, DrawScene, FontFamilyType, Point } from '../types/draw';
 
@@ -235,22 +237,36 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
     }
 
     if (el.text) {
-      const isShape = el.type !== 'text';
-      const fSize = isShape ? Math.min(el.fontSize, 22) : el.fontSize;
-      const lh = fSize * 1.28;
-      let lines = el.text.split('\n');
-      if (measureCtx && isShape) {
-        measureCtx.font = `500 ${fSize}px sans-serif`;
-        lines = wrapTextLines(measureCtx, el.text, Math.max(24, el.width - 20));
-      }
-      const totalH = lines.length * lh;
-      const startY = (isShape ? el.y + (el.height - totalH) / 2 : el.y) + fSize * 0.85;
-      const tx = isShape ? cx : el.textAlign === 'center' ? cx : el.textAlign === 'right' ? el.x + el.width : el.x;
-      const anchor = isShape || el.textAlign === 'center' ? 'middle' : el.textAlign === 'right' ? 'end' : 'start';
       const ff = el.fontFamily === 'mono' ? 'JetBrains Mono, monospace' : el.fontFamily === 'sans' ? 'Plus Jakarta Sans, sans-serif' : 'Comic Sans MS, cursive, sans-serif';
-      lines.forEach((ln, idx) => {
-        body.push(`<text x="${tx.toFixed(1)}" y="${(startY + idx * lh).toFixed(1)}" fill="${stroke}" font-size="${fSize}" font-family="${ff}" text-anchor="${anchor}">${escapeXml(ln)}</text>`);
-      });
+      if (el.type === 'arrow' || el.type === 'line') {
+        const mid = getConnectorLabelCenter(el);
+        const fSize = Math.min(el.fontSize, 20);
+        const measured = measureTextBlock(el.text, el.fontFamily, fSize, 220);
+        const bgHex = isDark ? '#12151c' : '#fcfcfd';
+        const boxW = measured.width + 14;
+        const boxH = measured.height + 6;
+        body.push(`<rect x="${(mid.x - boxW / 2).toFixed(1)}" y="${(mid.y - boxH / 2).toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="6" fill="${bgHex}" fill-opacity="0.94" />`);
+        const startY = mid.y - measured.height / 2 + fSize * 0.85;
+        measured.lines.forEach((ln, idx) => {
+          body.push(`<text x="${mid.x.toFixed(1)}" y="${(startY + idx * measured.lineHeight).toFixed(1)}" fill="${stroke}" font-size="${fSize}" font-family="${ff}" text-anchor="middle">${escapeXml(ln)}</text>`);
+        });
+      } else {
+        const isShape = el.type !== 'text';
+        const fSize = isShape ? Math.min(el.fontSize, 22) : el.fontSize;
+        const lh = fSize * 1.28;
+        let lines = el.text.split('\n');
+        if (measureCtx && isShape) {
+          measureCtx.font = `500 ${fSize}px sans-serif`;
+          lines = wrapTextLines(measureCtx, el.text, Math.max(24, el.width - 20));
+        }
+        const totalH = lines.length * lh;
+        const startY = (isShape ? el.y + (el.height - totalH) / 2 : el.y) + fSize * 0.85;
+        const tx = isShape ? cx : el.textAlign === 'center' ? cx : el.textAlign === 'right' ? el.x + el.width : el.x;
+        const anchor = isShape || el.textAlign === 'center' ? 'middle' : el.textAlign === 'right' ? 'end' : 'start';
+        lines.forEach((ln, idx) => {
+          body.push(`<text x="${tx.toFixed(1)}" y="${(startY + idx * lh).toFixed(1)}" fill="${stroke}" font-size="${fSize}" font-family="${ff}" text-anchor="${anchor}">${escapeXml(ln)}</text>`);
+        });
+      }
     }
     body.push('</g>');
   }
@@ -281,7 +297,9 @@ export function buildDiagramChatSummary(elements: DrawElement[], boardName: stri
     const src = conn.startBinding?.elementId ? idToAlias.get(conn.startBinding.elementId) : undefined;
     const dst = conn.endBinding?.elementId ? idToAlias.get(conn.endBinding.elementId) : undefined;
     if (src && dst) {
-      edgeLines.push(`  ${src} ${conn.type === 'arrow' ? '-->' : '---'} ${dst}`);
+      const edgeText = conn.text?.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim();
+      const op = conn.type === 'arrow' ? '-->' : '---';
+      edgeLines.push(edgeText ? `  ${src} ${op}|"${edgeText}"| ${dst}` : `  ${src} ${op} ${dst}`);
     }
   });
 

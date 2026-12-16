@@ -166,77 +166,12 @@ export function distToSegment(p: Point, a: Point, b: Point): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): boolean {
-  const bounds = getElementBounds(el);
-  const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-  const local = rotatePoint(scenePt, center, -el.angle);
-
-  if (el.type === 'freedraw' || el.type === 'line' || el.type === 'arrow') {
-    const pts = el.type === 'freedraw'
-      ? (el.points ?? []).map((p) => ({ x: el.x + p.x, y: el.y + p.y }))
-      : getConnectorCurvePoints(el);
-    if (pts.length === 0) return false;
-    if (pts.length === 1) return Math.hypot(local.x - pts[0].x, local.y - pts[0].y) <= tolerance;
-    const hitTol = Math.max(tolerance, el.strokeWidth + 5);
-    for (let i = 0; i < pts.length - 1; i += 1) {
-      if (distToSegment(local, pts[i], pts[i + 1]) <= hitTol) return true;
-    }
-    return false;
-  }
-
-  const filled = el.backgroundColor !== 'transparent' || Boolean(el.text) || el.type === 'image';
-
-  if (el.type === 'text' || el.type === 'image') {
-    return (
-      local.x >= bounds.x - tolerance &&
-      local.x <= bounds.x + bounds.width + tolerance &&
-      local.y >= bounds.y - tolerance &&
-      local.y <= bounds.y + bounds.height + tolerance
-    );
-  }
-
-  if (el.type === 'rectangle') {
-    const inside =
-      local.x >= bounds.x - tolerance &&
-      local.x <= bounds.x + bounds.width + tolerance &&
-      local.y >= bounds.y - tolerance &&
-      local.y <= bounds.y + bounds.height + tolerance;
-    if (!inside) return false;
-    if (filled) return true;
-    const inner =
-      local.x > bounds.x + tolerance &&
-      local.x < bounds.x + bounds.width - tolerance &&
-      local.y > bounds.y + tolerance &&
-      local.y < bounds.y + bounds.height - tolerance;
-    return !inner;
-  }
-
-  if (el.type === 'ellipse') {
-    const rx = Math.max(1, bounds.width / 2);
-    const ry = Math.max(1, bounds.height / 2);
-    const nx = (local.x - center.x) / (rx + tolerance);
-    const ny = (local.y - center.y) / (ry + tolerance);
-    if (nx * nx + ny * ny > 1) return false;
-    if (filled) return true;
-    if (rx <= tolerance || ry <= tolerance) return true;
-    const ix = (local.x - center.x) / (rx - tolerance);
-    const iy = (local.y - center.y) / (ry - tolerance);
-    return ix * ix + iy * iy >= 1;
-  }
-
-  if (el.type === 'diamond') {
-    const rx = Math.max(1, bounds.width / 2);
-    const ry = Math.max(1, bounds.height / 2);
-    const dOuter = Math.abs(local.x - center.x) / (rx + tolerance) + Math.abs(local.y - center.y) / (ry + tolerance);
-    if (dOuter > 1) return false;
-    if (filled) return true;
-    if (rx <= tolerance || ry <= tolerance) return true;
-    const dInner = Math.abs(local.x - center.x) / (rx - tolerance) + Math.abs(local.y - center.y) / (ry - tolerance);
-    return dInner >= 1;
-  }
-
-  return false;
-}
+export {
+  elementIntersectsRect,
+  hitTestElement,
+  isPointInsideShape,
+  pickElementAtPoint,
+} from './hitTest';
 
 export interface HandlePosition {
   id: HandleId;

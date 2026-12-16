@@ -61,6 +61,46 @@ export function getCachedHatchSegments(
   return segs;
 }
 
+function seededSignedUnit(seed: number, salt: number): number {
+  let t = (seed ^ Math.imul(salt + 1, 0x9e3779b1)) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+}
+
+/**
+ * Connector segments keep exact start/end coordinates so arrowheads and
+ * shape bindings never tremble or detach while moving connected shapes.
+ */
+export function buildConnectorSegmentCoords(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  roughness: RoughnessLevel,
+  seed: number,
+  segIndex: number,
+  pass: number
+): { mx: number; my: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 2 || roughness === 0) {
+    return { mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
+  }
+  const nx = -dy / len;
+  const ny = dx / len;
+  const maxBow = Math.min(roughness * 1.25, len * 0.015);
+  const bow = seededSignedUnit(seed, segIndex * 31 + pass * 17) * maxBow;
+  const along = seededSignedUnit(seed, segIndex * 37 + pass * 23) * Math.min(len * 0.04, 6);
+  const ux = dx / len;
+  const uy = dy / len;
+  return {
+    mx: (x1 + x2) / 2 + nx * bow + ux * along,
+    my: (y1 + y2) / 2 + ny * bow + uy * along,
+  };
+}
+
 export function buildRoughSegmentCoords(
   x1: number,
   y1: number,
@@ -70,14 +110,14 @@ export function buildRoughSegmentCoords(
   rng: () => number
 ): { mx: number; my: number; sx: number; sy: number; ex: number; ey: number } {
   const len = Math.hypot(x2 - x1, y2 - y1);
-  const maxOffset = Math.min(roughness * 1.9, Math.max(0.4, len * 0.018));
+  const maxOffset = Math.min(roughness * 1.7, Math.max(0.35, len * 0.016));
   const j = (scale = 1) => (rng() - 0.5) * 2 * maxOffset * scale;
   return {
-    sx: x1 + j(0.45),
-    sy: y1 + j(0.45),
-    mx: (x1 + x2) / 2 + j(1.1),
-    my: (y1 + y2) / 2 + j(1.1),
-    ex: x2 + j(0.45),
-    ey: y2 + j(0.45),
+    sx: x1 + j(0.25),
+    sy: y1 + j(0.25),
+    mx: (x1 + x2) / 2 + j(1.05),
+    my: (y1 + y2) / 2 + j(1.05),
+    ex: x2 + j(0.25),
+    ey: y2 + j(0.25),
   };
 }

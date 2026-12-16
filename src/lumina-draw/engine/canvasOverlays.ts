@@ -1,6 +1,6 @@
 import { GRID_SIZE } from '../constants/defaults';
 import { getElementBounds, getSelectionBounds, getSelectionHandles, rotatePoint } from '../geometry/math';
-import type { AlignmentGuide, Bounds, Camera, DrawElement, LaserPoint } from '../types/draw';
+import type { AlignmentGuide, Bounds, Camera, DrawElement, LaserPoint, Point } from '../types/draw';
 
 export function renderBackgroundAndGrid(
   ctx: CanvasRenderingContext2D,
@@ -8,9 +8,10 @@ export function renderBackgroundAndGrid(
   height: number,
   camera: Camera,
   isDark: boolean,
-  gridEnabled: boolean
+  gridEnabled: boolean,
+  gridStyle: 'dots' | 'lines' = 'dots'
 ) {
-  ctx.fillStyle = isDark ? '#12151c' : '#fcfcfd';
+  ctx.fillStyle = isDark ? '#10131a' : '#f8fafc';
   ctx.fillRect(0, 0, width, height);
 
   if (!gridEnabled) return;
@@ -27,22 +28,34 @@ export function renderBackgroundAndGrid(
   const startY = Math.floor(topScene / step) * step;
 
   ctx.save();
-  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(15, 23, 42, 0.06)';
-  ctx.lineWidth = 1;
+  if (gridStyle === 'dots') {
+    ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(100, 116, 139, 0.26)';
+    const dotRadius = camera.zoom < 0.7 ? 0.9 : 1.15;
+    for (let gx = startX; gx <= rightScene; gx += step) {
+      const sx = Math.round(gx * camera.zoom + camera.x);
+      for (let gy = startY; gy <= bottomScene; gy += step) {
+        const sy = Math.round(gy * camera.zoom + camera.y);
+        ctx.fillRect(sx - dotRadius * 0.5, sy - dotRadius * 0.5, dotRadius * 1.4, dotRadius * 1.4);
+      }
+    }
+  } else {
+    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.055)';
+    ctx.lineWidth = 1;
 
-  for (let gx = startX; gx <= rightScene; gx += step) {
-    const sx = Math.round(gx * camera.zoom + camera.x) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, height);
-    ctx.stroke();
-  }
-  for (let gy = startY; gy <= bottomScene; gy += step) {
-    const sy = Math.round(gy * camera.zoom + camera.y) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(0, sy);
-    ctx.lineTo(width, sy);
-    ctx.stroke();
+    for (let gx = startX; gx <= rightScene; gx += step) {
+      const sx = Math.round(gx * camera.zoom + camera.x) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, height);
+      ctx.stroke();
+    }
+    for (let gy = startY; gy <= bottomScene; gy += step) {
+      const sy = Math.round(gy * camera.zoom + camera.y) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(width, sy);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -81,6 +94,56 @@ export function renderAlignmentGuides(
   ctx.restore();
 }
 
+function renderHoverHighlight(ctx: CanvasRenderingContext2D, el: DrawElement, zoom: number, isDark: boolean) {
+  const b = getElementBounds(el);
+  const center = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  const pad = 4 / zoom;
+
+  ctx.save();
+  if (el.angle) {
+    ctx.translate(center.x, center.y);
+    ctx.rotate(el.angle);
+    ctx.translate(-center.x, -center.y);
+  }
+  ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.55)' : 'rgba(37, 99, 235, 0.5)';
+  ctx.lineWidth = 1.25 / zoom;
+  ctx.setLineDash([4 / zoom, 3 / zoom]);
+  ctx.strokeRect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2);
+  ctx.restore();
+}
+
+function renderTransformHud(
+  ctx: CanvasRenderingContext2D,
+  hud: { text: string; x: number; y: number },
+  zoom: number,
+  isDark: boolean
+) {
+  ctx.save();
+  ctx.font = `500 ${11 / zoom}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  const metrics = ctx.measureText(hud.text);
+  const padX = 6 / zoom;
+  const padY = 4 / zoom;
+  const w = metrics.width + padX * 2;
+  const h = 16 / zoom + padY;
+  const rx = hud.x - w / 2;
+  const ry = hud.y + 10 / zoom;
+
+  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(15, 23, 42, 0.88)';
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(rx, ry, w, h, 4 / zoom);
+  } else {
+    ctx.rect(rx, ry, w, h);
+  }
+  ctx.fill();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillText(hud.text, hud.x, ry + h / 2);
+  ctx.restore();
+}
+
 export function renderSelectionAndGuides(
   ctx: CanvasRenderingContext2D,
   selectedElements: DrawElement[],
@@ -88,9 +151,16 @@ export function renderSelectionAndGuides(
   snapBindTarget: DrawElement | null,
   alignmentGuides: AlignmentGuide[],
   zoom: number,
-  isDark: boolean
+  isDark: boolean,
+  hoveredElement?: DrawElement | null,
+  snapBindPoint?: Point | null,
+  transformHud?: { text: string; x: number; y: number } | null
 ) {
   renderAlignmentGuides(ctx, alignmentGuides, zoom);
+
+  if (hoveredElement) {
+    renderHoverHighlight(ctx, hoveredElement, zoom, isDark);
+  }
 
   const anyLocked = selectedElements.some((el) => el.isLocked);
   const accent = anyLocked ? (isDark ? '#94a3b8' : '#64748b') : isDark ? '#60a5fa' : '#2563eb';
@@ -120,6 +190,18 @@ export function renderSelectionAndGuides(
     ctx.restore();
   }
 
+  if (snapBindPoint) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(snapBindPoint.x, snapBindPoint.y, 5.5 / zoom, 0, Math.PI * 2);
+    ctx.fillStyle = isDark ? '#60a5fa' : '#2563eb';
+    ctx.fill();
+    ctx.lineWidth = 2 / zoom;
+    ctx.strokeStyle = fillBg;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   if (marqueeBox) {
     ctx.save();
     ctx.fillStyle = isDark ? 'rgba(96, 165, 250, 0.14)' : 'rgba(37, 99, 235, 0.09)';
@@ -130,87 +212,102 @@ export function renderSelectionAndGuides(
     ctx.restore();
   }
 
-  if (selectedElements.length === 0) return;
+  if (selectedElements.length > 0) {
+    const single = selectedElements.length === 1 ? selectedElements[0] : null;
+    const bounds = single ? getElementBounds(single) : getSelectionBounds(selectedElements);
+    if (bounds) {
+      const isSingleConnector =
+        single && (single.type === 'arrow' || single.type === 'line') && (single.points?.length ?? 0) >= 2;
+      const angle = single ? single.angle : 0;
+      const handles = anyLocked
+        ? []
+        : getSelectionHandles(bounds, zoom, angle, isSingleConnector ? single : null);
 
-  const single = selectedElements.length === 1 ? selectedElements[0] : null;
-  const bounds = single ? getElementBounds(single) : getSelectionBounds(selectedElements);
-  if (!bounds) return;
-
-  const isSingleConnector =
-    single && (single.type === 'arrow' || single.type === 'line') && (single.points?.length ?? 0) >= 2;
-  const angle = single ? single.angle : 0;
-  const handles = anyLocked
-    ? []
-    : getSelectionHandles(bounds, zoom, angle, isSingleConnector ? single : null);
-
-  ctx.save();
-
-  if (!isSingleConnector) {
-    const pad = 6 / zoom;
-    const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-
-    ctx.save();
-    if (angle) {
-      ctx.translate(center.x, center.y);
-      ctx.rotate(angle);
-      ctx.translate(-center.x, -center.y);
-    }
-
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.25 / zoom;
-    ctx.setLineDash(selectedElements.length > 1 || anyLocked ? [5 / zoom, 4 / zoom] : []);
-    ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
-    ctx.setLineDash([]);
-
-    if (!anyLocked) {
-      const topMid = { x: bounds.x + bounds.width / 2, y: bounds.y - pad };
-      const rotPos = { x: topMid.x, y: topMid.y - 24 / zoom };
-      ctx.beginPath();
-      ctx.moveTo(topMid.x, topMid.y);
-      ctx.lineTo(rotPos.x, rotPos.y);
-      ctx.stroke();
-    }
-    ctx.restore();
-  } else if (single && single.points && single.points.length >= 2) {
-    ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.35)' : 'rgba(37, 99, 235, 0.32)';
-    ctx.lineWidth = 1 / zoom;
-    ctx.setLineDash([4 / zoom, 4 / zoom]);
-    ctx.strokeRect(bounds.x - 4 / zoom, bounds.y - 4 / zoom, bounds.width + 8 / zoom, bounds.height + 8 / zoom);
-    ctx.setLineDash([]);
-  }
-
-  const hs = 8 / zoom;
-  for (const h of handles) {
-    if (h.id === 'rotate' || h.id === 'start' || h.id === 'end' || h.id === 'curve') {
-      ctx.beginPath();
-      const radius = h.id === 'curve' ? hs * 0.48 : hs * 0.56;
-      ctx.arc(h.x, h.y, radius, 0, Math.PI * 2);
-      ctx.fillStyle = h.id === 'start' || h.id === 'end' ? accent : h.id === 'curve' ? '#f59e0b' : fillBg;
-      ctx.fill();
-      ctx.strokeStyle = h.id === 'curve' ? '#b45309' : accent;
-      ctx.lineWidth = 1.4 / zoom;
-      ctx.stroke();
-    } else {
-      const boxCenter = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-      const p = angle ? rotatePoint({ x: h.x, y: h.y }, boxCenter, -angle) : { x: h.x, y: h.y };
       ctx.save();
-      if (angle) {
-        ctx.translate(boxCenter.x, boxCenter.y);
-        ctx.rotate(angle);
-        ctx.translate(-boxCenter.x, -boxCenter.y);
+
+      if (!isSingleConnector) {
+        const pad = 6 / zoom;
+        const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+
+        ctx.save();
+        if (angle) {
+          ctx.translate(center.x, center.y);
+          ctx.rotate(angle);
+          ctx.translate(-center.x, -center.y);
+        }
+
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.25 / zoom;
+        ctx.setLineDash(selectedElements.length > 1 || anyLocked ? [5 / zoom, 4 / zoom] : []);
+        ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
+        ctx.setLineDash([]);
+
+        if (!anyLocked) {
+          const topMid = { x: bounds.x + bounds.width / 2, y: bounds.y - pad };
+          const rotPos = { x: topMid.x, y: topMid.y - 24 / zoom };
+          ctx.beginPath();
+          ctx.moveTo(topMid.x, topMid.y);
+          ctx.lineTo(rotPos.x, rotPos.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (single && single.points && single.points.length >= 2) {
+        ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.32)' : 'rgba(37, 99, 235, 0.28)';
+        ctx.lineWidth = 1 / zoom;
+        ctx.setLineDash([4 / zoom, 4 / zoom]);
+        ctx.strokeRect(bounds.x - 4 / zoom, bounds.y - 4 / zoom, bounds.width + 8 / zoom, bounds.height + 8 / zoom);
+        ctx.setLineDash([]);
       }
-      ctx.beginPath();
-      ctx.rect(p.x - hs / 2, p.y - hs / 2, hs, hs);
-      ctx.fillStyle = fillBg;
-      ctx.fill();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.4 / zoom;
-      ctx.stroke();
+
+      const hs = 8 / zoom;
+      for (const h of handles) {
+        if (h.id === 'rotate' || h.id === 'start' || h.id === 'end' || h.id === 'curve') {
+          const isBoundEnd =
+            single &&
+            ((h.id === 'start' && Boolean(single.startBinding)) ||
+              (h.id === 'end' && Boolean(single.endBinding)));
+          ctx.beginPath();
+          const radius = h.id === 'curve' ? hs * 0.48 : hs * 0.56;
+          ctx.arc(h.x, h.y, radius, 0, Math.PI * 2);
+          ctx.fillStyle =
+            h.id === 'start' || h.id === 'end'
+              ? isBoundEnd
+                ? accent
+                : fillBg
+              : h.id === 'curve'
+                ? '#f59e0b'
+                : fillBg;
+          ctx.fill();
+          ctx.strokeStyle = h.id === 'curve' ? '#b45309' : accent;
+          ctx.lineWidth = 1.5 / zoom;
+          ctx.stroke();
+        } else {
+          const boxCenter = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+          const p = angle ? rotatePoint({ x: h.x, y: h.y }, boxCenter, -angle) : { x: h.x, y: h.y };
+          ctx.save();
+          if (angle) {
+            ctx.translate(boxCenter.x, boxCenter.y);
+            ctx.rotate(angle);
+            ctx.translate(-boxCenter.x, -boxCenter.y);
+          }
+          ctx.beginPath();
+          ctx.rect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+          ctx.fillStyle = fillBg;
+          ctx.fill();
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1.4 / zoom;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       ctx.restore();
     }
   }
 
-  ctx.restore();
+  if (transformHud) {
+    renderTransformHud(ctx, transformHud, zoom, isDark);
+  }
 }
 
 export function renderLaserTrail(ctx: CanvasRenderingContext2D, points: LaserPoint[], now: number, zoom: number) {

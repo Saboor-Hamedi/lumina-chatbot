@@ -16,6 +16,7 @@ import {
   LockOpen,
   Trash2,
   Ungroup,
+  X,
 } from 'lucide-react';
 import { FILL_SWATCHES, STROKE_SWATCHES } from '../constants/defaults';
 import type {
@@ -28,11 +29,14 @@ import type {
   StrokeStyle,
   StyleConfig,
   TextAlignType,
+  ToolId,
 } from '../types/draw';
 
 interface DrawPropertiesPanelProps {
+  activeTool: ToolId;
   styleConfig: StyleConfig;
   selectedElements: DrawElement[];
+  onClose?: () => void;
   onChangeStyle: (patch: Partial<StyleConfig> & { curved?: boolean }) => void;
   onAlign: (mode: AlignMode) => void;
   onGroup: () => void;
@@ -61,8 +65,10 @@ function SegButton({ active, onClick, label, title }: { active: boolean; onClick
 }
 
 export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
+  activeTool,
   styleConfig,
   selectedElements,
+  onClose,
   onChangeStyle,
   onAlign,
   onGroup,
@@ -95,13 +101,41 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   const isCurved = Boolean(first?.curvePoint && !first?.elbowed);
   const anyLocked = selectedElements.some((el) => el.isLocked);
   const anyGrouped = selectedElements.some((el) => (el.groupIds?.length ?? 0) > 0);
-  const hasShapes =
-    selectedElements.length === 0 ||
-    selectedElements.some((e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse');
-  const hasConnectors = selectedElements.some((e) => e.type === 'arrow' || e.type === 'line');
-  const hasTextOrShape =
-    selectedElements.length === 0 ||
-    selectedElements.some((e) => e.type === 'text' || e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse');
+  const hasSelection = selectedElements.length > 0;
+  const isShapeTool = activeTool === 'rectangle' || activeTool === 'diamond' || activeTool === 'ellipse';
+  const isConnectorTool = activeTool === 'arrow' || activeTool === 'line';
+  const isTextTool = activeTool === 'text';
+
+  const hasShapes = hasSelection
+    ? selectedElements.some((e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse')
+    : isShapeTool;
+  const hasConnectors = hasSelection
+    ? selectedElements.some((e) => e.type === 'arrow' || e.type === 'line')
+    : isConnectorTool;
+  const hasStrokeControls = hasSelection
+    ? selectedElements.some((e) => e.type !== 'text' && e.type !== 'image')
+    : !isTextTool;
+  const hasTextOrShape = hasSelection
+    ? selectedElements.some(
+        (e) =>
+          e.type === 'text' ||
+          e.type === 'rectangle' ||
+          e.type === 'diamond' ||
+          e.type === 'ellipse' ||
+          e.type === 'arrow' ||
+          e.type === 'line'
+      )
+    : isShapeTool || isConnectorTool || isTextTool;
+
+  const panelTitle = hasSelection
+    ? selectedElements.length === 1
+      ? `${selectedElements[0].type[0].toUpperCase()}${selectedElements[0].type.slice(1)}`
+      : `${selectedElements.length} selected`
+    : activeTool === 'freedraw'
+      ? 'Pencil Ink'
+      : activeTool === 'text'
+        ? 'Typography'
+        : `${activeTool[0].toUpperCase()}${activeTool.slice(1)} Style`;
 
   const iconBtnCls =
     'p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer';
@@ -109,8 +143,24 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   return (
     <aside
       aria-label="Shape properties"
-      className="pointer-events-auto w-[224px] max-h-[calc(100%-84px)] overflow-y-auto rounded-xl bg-white/95 dark:bg-[#191d26]/95 border border-black/[0.09] dark:border-white/[0.1] shadow-md backdrop-blur-sm p-3 space-y-3 select-none"
+      className="pointer-events-auto w-[220px] max-h-full overflow-y-auto rounded-2xl bg-white/92 dark:bg-[#161a23]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md p-3 space-y-3 select-none"
     >
+      <div className="flex items-center justify-between gap-2 pb-1 border-b border-black/[0.06] dark:border-white/[0.07]">
+        <span className="text-[11px] font-display font-semibold tracking-[-0.01em] text-[#181B20] dark:text-[#ECEFF4]">
+          {panelTitle}
+        </span>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close style inspector"
+            className="p-0.5 rounded-md text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
       <div className="space-y-1.5">
         <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke</div>
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -180,43 +230,47 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       )}
 
-      <div className="space-y-1.5">
-        <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke width & style</div>
-        <div className="flex items-center gap-1">
-          {[1.5, 2.5, 4.5].map((w, idx) => (
-            <SegButton
-              key={w}
-              active={Math.abs(current.strokeWidth - w) < 0.6}
-              onClick={() => onChangeStyle({ strokeWidth: w })}
-              label={idx === 0 ? 'Thin' : idx === 1 ? 'Med' : 'Bold'}
-            />
-          ))}
-        </div>
-        <div className="flex items-center gap-1">
-          {(['solid', 'dashed', 'dotted'] as StrokeStyle[]).map((st) => (
-            <SegButton
-              key={st}
-              active={current.strokeStyle === st}
-              onClick={() => onChangeStyle({ strokeStyle: st })}
-              label={st[0].toUpperCase() + st.slice(1)}
-            />
-          ))}
-        </div>
-      </div>
+      {hasStrokeControls && (
+        <>
+          <div className="space-y-1.5">
+            <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke width &amp; style</div>
+            <div className="flex items-center gap-1">
+              {[1.5, 2.5, 4.5].map((w, idx) => (
+                <SegButton
+                  key={w}
+                  active={Math.abs(current.strokeWidth - w) < 0.6}
+                  onClick={() => onChangeStyle({ strokeWidth: w })}
+                  label={idx === 0 ? 'Thin' : idx === 1 ? 'Med' : 'Bold'}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              {(['solid', 'dashed', 'dotted'] as StrokeStyle[]).map((st) => (
+                <SegButton
+                  key={st}
+                  active={current.strokeStyle === st}
+                  onClick={() => onChangeStyle({ strokeStyle: st })}
+                  label={st[0].toUpperCase() + st.slice(1)}
+                />
+              ))}
+            </div>
+          </div>
 
-      <div className="space-y-1.5">
-        <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Sloppiness</div>
-        <div className="flex items-center gap-1">
-          {([0, 1, 2] as RoughnessLevel[]).map((r) => (
-            <SegButton
-              key={r}
-              active={current.roughness === r}
-              onClick={() => onChangeStyle({ roughness: r })}
-              label={r === 0 ? 'Clean' : r === 1 ? 'Sketch' : 'Loose'}
-            />
-          ))}
-        </div>
-      </div>
+          <div className="space-y-1.5">
+            <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Sloppiness</div>
+            <div className="flex items-center gap-1">
+              {([0, 1, 2] as RoughnessLevel[]).map((r) => (
+                <SegButton
+                  key={r}
+                  active={current.roughness === r}
+                  onClick={() => onChangeStyle({ roughness: r })}
+                  label={r === 0 ? 'Clean' : r === 1 ? 'Sketch' : 'Loose'}
+                />
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
       {hasShapes && (
         <div className="space-y-1.5">

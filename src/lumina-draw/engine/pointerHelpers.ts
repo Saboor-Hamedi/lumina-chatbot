@@ -1,14 +1,55 @@
+import { expandGroupSelection } from '../geometry/align';
+import { pickElementAtPoint } from '../geometry/hitTest';
 import {
   getElementBounds,
+  getElementCenter,
   getSelectionBounds,
   getSelectionHandles,
-  hitTestElement,
   randomSeed,
   uid,
 } from '../geometry/math';
-import type { DrawElement, HandleId, Point, ToolId } from '../types/draw';
+import type { Bounds, DrawElement, HandleId, Point, ToolId } from '../types/draw';
 
-export function resolveHoverCursor(
+export type DragSession =
+  | { mode: 'none' }
+  | { mode: 'pan'; lastClientX: number; lastClientY: number }
+  | { mode: 'pinch'; lastDist: number; lastMidX: number; lastMidY: number }
+  | {
+      mode: 'move';
+      snapshot: DrawElement[];
+      startScene: Point;
+      startClientX: number;
+      startClientY: number;
+      didMove: boolean;
+      pendingClickIds?: string[];
+      altClone: boolean;
+      origPositions: Map<string, { x: number; y: number }>;
+      movingIds: Set<string>;
+      origBox: Bounds;
+    }
+  | {
+      mode: 'resize';
+      snapshot: DrawElement[];
+      handle: HandleId;
+      origBox: Bounds;
+      targetIds: string[];
+      origMap: Map<string, DrawElement>;
+    }
+  | {
+      mode: 'rotate';
+      snapshot: DrawElement[];
+      elementId: string;
+      center: Point;
+      startAngleOffset: number;
+    }
+  | { mode: 'endpoint'; snapshot: DrawElement[]; elementId: string; endKey: 'start' | 'end' }
+  | { mode: 'curve'; snapshot: DrawElement[]; elementId: string }
+  | { mode: 'marquee'; startScene: Point; startClientX: number; startClientY: number; additive: boolean; baseSelected: string[] }
+  | { mode: 'create'; snapshot: DrawElement[]; elementId: string; startScene: Point }
+  | { mode: 'erase'; snapshot: DrawElement[]; markedIds: Set<string> }
+  | { mode: 'laser' };
+
+export function resolveHoverState(
   activeTool: ToolId,
   spacePressed: boolean,
   penOnlyDraw: boolean,
@@ -17,12 +58,17 @@ export function resolveHoverCursor(
   selectedIds: string[],
   scenePt: Point,
   zoom: number
-): string {
+): { cursor: string; hoveredId: string | null } {
   if (activeTool === 'hand' || spacePressed || (penOnlyDraw && pointerType === 'touch')) {
-    return 'grab';
+    return { cursor: 'grab', hoveredId: null };
   }
-  if (activeTool === 'eraser') return 'cell';
-  if (activeTool !== 'select') return 'crosshair';
+  if (activeTool === 'eraser') {
+    const hit = pickElementAtPoint(elements, scenePt, 10 / zoom, []);
+    return { cursor: 'cell', hoveredId: hit && !hit.isLocked ? hit.id : null };
+  }
+  if (activeTool !== 'select') {
+    return { cursor: 'crosshair', hoveredId: null };
+  }
 
   const selectedEls = elements.filter((el) => selectedIds.includes(el.id));
   if (selectedEls.length > 0 && !selectedEls.some((el) => el.isLocked)) {
@@ -31,13 +77,17 @@ export function resolveHoverCursor(
     if (bounds) {
       const isConn = single && (single.type === 'arrow' || single.type === 'line');
       const handles = getSelectionHandles(bounds, zoom, single?.angle ?? 0, isConn ? single : null);
-      const hit = handles.find((h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= 10 / zoom);
-      if (hit) return hit.cursor;
+      const hit = handles.find((h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= 11 / zoom);
+      if (hit) return { cursor: hit.cursor, hoveredId: null };
     }
   }
 
-  const hoverAny = elements.some((el) => hitTestElement(el, scenePt, 8 / zoom));
-  return hoverAny ? 'move' : 'default';
+  const hovered = pickElementAtPoint(elements, scenePt, 8 / zoom, selectedIds);
+  if (!hovered) return { cursor: 'default', hoveredId: null };
+  return {
+    cursor: hovered.isLocked ? 'pointer' : 'move',
+    hoveredId: selectedIds.includes(hovered.id) ? null : hovered.id,
+  };
 }
 
 export function hitTestSelectionHandle(
@@ -52,27 +102,172 @@ export function hitTestSelectionHandle(
 
   const isConn = single && (single.type === 'arrow' || single.type === 'line');
   const handles = getSelectionHandles(selBounds, zoom, single?.angle ?? 0, isConn ? single : null);
-  const hit = handles.find((h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= (11 * touchScale) / zoom);
+  const hit = handles.find((h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= (12 * touchScale) / zoom);
   if (!hit) return null;
   return { id: hit.id, single, selBounds };
 }
 
-export function cloneElementsForAltDrag(
+/**
+ * Duplicate a selection while remapping internal connector bindings & group IDs
+ * so cloned connected diagrams keep their live arrows attached cleanly.
+ */
+export function cloneElementsPreserveBindings(
   elements: DrawElement[],
-  selectedObjs: DrawElement[]
-): { nextElements: DrawElement[]; clonedIds: string[] } {
-  const clones = selectedObjs.map((el) => ({
+  selectedObjs: DrawElement[],
+  offsetX = 0,
+  offsetY = 0
+): { nextElements: DrawElement[]; cloned: DrawElement[]; clonedIds: string[] } {
+  const idMap = new Map<string, string>();
+  const groupMap = new Map<string, string>();
+  for (const el of selectedObjs) {
+    idMap.set(el.id, uid());
+    el.groupIds?.forEach((gid) => {
+      if (!groupMap.has(gid)) groupMap.set(gid, `grp_${uid()}`);
+    });
+  }
+
+  const cloned = selectedObjs.map((el) => ({
     ...el,
-    id: uid(),
+    id: idMap.get(el.id) ?? uid(),
+    x: el.x + offsetX,
+    y: el.y + offsetY,
     seed: randomSeed(),
+    isLocked: false,
     points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
-    startBinding: null,
-    endBinding: null,
-    groupIds: undefined,
+    curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
+    startBinding:
+      el.startBinding && idMap.has(el.startBinding.elementId)
+        ? { ...el.startBinding, elementId: idMap.get(el.startBinding.elementId)! }
+        : null,
+    endBinding:
+      el.endBinding && idMap.has(el.endBinding.elementId)
+        ? { ...el.endBinding, elementId: idMap.get(el.endBinding.elementId)! }
+        : null,
+    groupIds: el.groupIds?.map((gid) => groupMap.get(gid) ?? gid),
     updatedAt: Date.now(),
   }));
+
   return {
-    nextElements: [...elements, ...clones],
-    clonedIds: clones.map((c) => c.id),
+    nextElements: [...elements, ...cloned],
+    cloned,
+    clonedIds: cloned.map((c) => c.id),
+  };
+}
+
+export function resolveSelectPointerDown(params: {
+  currentEls: DrawElement[];
+  selectedIds: string[];
+  scenePt: Point;
+  clientX: number;
+  clientY: number;
+  shiftKey: boolean;
+  altKey: boolean;
+  zoom: number;
+  touchScale: number;
+}): {
+  drag: DragSession;
+  nextSelectedIds?: string[];
+  nextLiveElements?: DrawElement[];
+} {
+  const { currentEls, selectedIds, scenePt, clientX, clientY, shiftKey, altKey, zoom, touchScale } = params;
+  const selectedEls = currentEls.filter((el) => selectedIds.includes(el.id));
+
+  if (selectedEls.length > 0 && !selectedEls.some((el) => el.isLocked)) {
+    const hitHandle = hitTestSelectionHandle(selectedEls, scenePt, zoom, touchScale);
+    if (hitHandle) {
+      if (hitHandle.id === 'curve' && hitHandle.single) {
+        return { drag: { mode: 'curve', snapshot: currentEls, elementId: hitHandle.single.id } };
+      }
+      if ((hitHandle.id === 'start' || hitHandle.id === 'end') && hitHandle.single) {
+        return { drag: { mode: 'endpoint', snapshot: currentEls, elementId: hitHandle.single.id, endKey: hitHandle.id } };
+      }
+      if (hitHandle.id === 'rotate' && hitHandle.single) {
+        const center = getElementCenter(hitHandle.single);
+        return {
+          drag: {
+            mode: 'rotate',
+            snapshot: currentEls,
+            elementId: hitHandle.single.id,
+            center,
+            startAngleOffset: hitHandle.single.angle - Math.atan2(scenePt.y - center.y, scenePt.x - center.x),
+          },
+        };
+      }
+      return {
+        drag: {
+          mode: 'resize',
+          snapshot: currentEls,
+          handle: hitHandle.id,
+          origBox: hitHandle.selBounds,
+          targetIds: selectedEls.map((item) => item.id),
+          origMap: new Map(selectedEls.map((item) => [item.id, item])),
+        },
+      };
+    }
+  }
+
+  const tol = (8 * touchScale) / zoom;
+  const hitEl = pickElementAtPoint(currentEls, scenePt, tol, selectedIds);
+
+  if (hitEl) {
+    const hitGroupIds = expandGroupSelection(currentEls, [hitEl.id]);
+    const alreadyInSel = selectedIds.includes(hitEl.id);
+    const nextSel = shiftKey
+      ? alreadyInSel
+        ? selectedIds.filter((id) => !hitGroupIds.includes(id))
+        : Array.from(new Set([...selectedIds, ...hitGroupIds]))
+      : alreadyInSel
+        ? expandGroupSelection(currentEls, selectedIds)
+        : hitGroupIds;
+
+    const pendingClickIds =
+      !shiftKey && alreadyInSel && nextSel.length > hitGroupIds.length ? hitGroupIds : undefined;
+
+    const selObjs = currentEls.filter((el) => nextSel.includes(el.id));
+    if (selObjs.length > 0 && !selObjs.some((el) => el.isLocked)) {
+      let workingEls = currentEls;
+      let workingSel = nextSel;
+      if (altKey) {
+        const cloned = cloneElementsPreserveBindings(workingEls, selObjs);
+        workingEls = cloned.nextElements;
+        workingSel = cloned.clonedIds;
+      }
+
+      const origPositions = new Map<string, { x: number; y: number }>();
+      const movedTargets = workingEls.filter((el) => workingSel.includes(el.id));
+      movedTargets.forEach((el) => origPositions.set(el.id, { x: el.x, y: el.y }));
+
+      return {
+        nextSelectedIds: workingSel,
+        nextLiveElements: altKey ? workingEls : undefined,
+        drag: {
+          mode: 'move',
+          snapshot: currentEls,
+          startScene: scenePt,
+          startClientX: clientX,
+          startClientY: clientY,
+          didMove: false,
+          pendingClickIds,
+          altClone: altKey,
+          origPositions,
+          movingIds: new Set(workingSel),
+          origBox: getSelectionBounds(movedTargets) ?? { x: 0, y: 0, width: 1, height: 1 },
+        },
+      };
+    }
+
+    return { drag: { mode: 'none' }, nextSelectedIds: nextSel };
+  }
+
+  return {
+    nextSelectedIds: shiftKey ? undefined : [],
+    drag: {
+      mode: 'marquee',
+      startScene: scenePt,
+      startClientX: clientX,
+      startClientY: clientY,
+      additive: shiftKey,
+      baseSelected: shiftKey ? selectedIds : [],
+    },
   };
 }

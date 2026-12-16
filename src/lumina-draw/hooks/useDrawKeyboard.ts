@@ -22,6 +22,7 @@ interface UseDrawKeyboardArgs {
   onGroup: () => void;
   onUngroup: () => void;
   onToggleLockElements: () => void;
+  onEditSelectedText?: () => void;
   applyChange: (updater: (prev: DrawElement[]) => DrawElement[]) => void;
   resetZoom: (w: number, h: number) => void;
   zoomToFit: (elements: DrawElement[], w: number, h: number) => void;
@@ -47,6 +48,7 @@ export function useDrawKeyboard({
   onGroup,
   onUngroup,
   onToggleLockElements,
+  onEditSelectedText,
   applyChange,
   resetZoom,
   zoomToFit,
@@ -101,7 +103,11 @@ export function useDrawKeyboard({
       if (mod && key === 'c') {
         if (selectedElements.length > 0) {
           e.preventDefault();
-          clipboardRef.current = selectedElements.map((el) => ({ ...el }));
+          clipboardRef.current = selectedElements.map((el) => ({
+            ...el,
+            points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+            curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
+          }));
           onNotify?.('Copied', `${selectedElements.length} element(s) copied`, 'info');
         }
         return;
@@ -147,6 +153,11 @@ export function useDrawKeyboard({
       if (e.key === 'Escape') {
         setSelectedIds([]);
         setActiveTool('select');
+        return;
+      }
+      if (e.key === 'Enter' && selectedElements.length === 1 && !selectedElements[0].isLocked && onEditSelectedText) {
+        e.preventDefault();
+        onEditSelectedText();
         return;
       }
       if (e.key === ']') {
@@ -201,6 +212,7 @@ export function useDrawKeyboard({
     duplicateSelection,
     elementsRef,
     enabled,
+    onEditSelectedText,
     onGroup,
     onNotify,
     onToggleLockElements,
