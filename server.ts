@@ -67,7 +67,22 @@ if (process.env.LUMINA_DATA_DIR) {
   dotenv.config({ path: path.join(process.env.LUMINA_DATA_DIR, '.env'), override: false, quiet: true });
 }
 
-const PORT = Number(process.env.PORT) || 3000;
+function getCliFlag(name: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === name && args[i + 1] && !args[i + 1].startsWith('-')) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`${name}=`)) {
+      return arg.slice(name.length + 1);
+    }
+  }
+  return undefined;
+}
+
+const PORT = Number(getCliFlag('--port') || process.env.PORT) || 3000;
+const HOST = getCliFlag('--host') || process.env.HOST || '0.0.0.0';
 
 /**
  * Route errors stay off the console by default: a fresh install has no
@@ -1897,25 +1912,32 @@ async function startServer() {
   // ------------------------------------------------------------------
   // Frontend SPA Middleware (Vite dev middleware in dev, dist/ in prod)
   // ------------------------------------------------------------------
+  const apiOnly = process.env.LUMINA_API_ONLY === '1';
   const distDir = path.resolve(process.cwd(), 'dist');
   const distIndex = path.join(distDir, 'index.html');
-  if (process.env.NODE_ENV === 'production' && fs.existsSync(distIndex)) {
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(distIndex);
-    });
-  } else {
-    const vitePkg = 'vite';
-    const { createServer: createViteServer } = await import(vitePkg);
-    const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+  if (!apiOnly) {
+    if (process.env.NODE_ENV === 'production' && fs.existsSync(distIndex)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(distIndex);
+      });
+    } else if (process.env.NODE_ENV !== 'production') {
+      try {
+        const vitePkg = 'vite';
+        const { createServer: createViteServer } = await import(vitePkg);
+        const vite = await createViteServer({
+          server: { middlewareMode: true, hmr: false },
+          appType: 'spa',
+        });
+        app.use(vite.middlewares);
+      } catch (err) {
+        logError('Vite dev middleware unavailable; continuing in API-only mode:', err);
+      }
+    }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`lumina-chatbot server running on http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`lumina-chatbot server running on http://${HOST}:${PORT}`);
   });
 }
 

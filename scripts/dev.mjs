@@ -26,8 +26,11 @@ function shutdown(code = 0) {
   process.exit(code);
 }
 
-function run(label, args) {
-  const child = spawn(process.execPath, args, { stdio: 'inherit' });
+function run(label, args, extraEnv = {}) {
+  const child = spawn(process.execPath, args, {
+    stdio: 'inherit',
+    env: { ...process.env, ...extraEnv },
+  });
   children.push(child);
   child.on('error', (err) => {
     console.error(`[dev] failed to start ${label}: ${err.message}`);
@@ -77,7 +80,7 @@ console.log('[dev]   API      : http://127.0.0.1:3000 (local sidecar server)');
 console.log('[dev] No database yet? That is fine — open Settings → Migration & Database in the app to create one.');
 
 // Local API server: `node --import tsx server.ts`
-run('api server', ['--import', 'tsx', fromRoot('server.ts')]);
+run('api server', ['--import', 'tsx', fromRoot('server.ts')], { LUMINA_API_ONLY: '1' });
 // Frontend: Vite dev server on 127.0.0.1:5173 (see vite.config.ts)
 run('vite frontend', [fromRoot('node_modules', 'vite', 'bin', 'vite.js'), '--port', '5173', '--strictPort']);
 
