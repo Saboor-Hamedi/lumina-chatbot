@@ -882,7 +882,6 @@ function LuminaWorkspace() {
               onSelectTab={selectTab}
               sessions={sessions}
               activeSessionId={activeSessionId}
-              activeDatabaseName={activeDatabaseName}
               developMode={developMode}
               width={leftResize.width}
               isDragging={leftResize.isDragging}

@@ -1,0 +1,727 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  CornerDownRight,
+  FileCode2,
+  FileText,
+  Square,
+  X,
+} from 'lucide-react';
+import { useShortcuts } from '../contexts/ShortcutsContext';
+import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
+import { VoiceInputButton } from './VoiceInputButton';
+import type { AIProviderId, SearchAlgorithm } from '../types/lumina';
+
+export interface ComposerAttachment {
+  id: string;
+  label: string;
+  content: string;
+  kind: 'paste' | 'file';
+  lang?: string;
+  lineCount: number;
+  charCount: number;
+}
+
+interface ThreadDraft {
+  input: string;
+  attachments: ComposerAttachment[];
+}
+
+interface ChatComposerProps {
+  threadKey: string;
+  sentHistory: string[];
+  isStreaming: boolean;
+  selectedProvider: AIProviderId;
+  searchAlgorithm: SearchAlgorithm;
+  algorithmOptions: LuminaSelectOption<SearchAlgorithm>[];
+  useRag: boolean;
+  developMode?: boolean;
+  quotedSelection: string;
+  onClearQuotedSelection: () => void;
+  onChangeAlgorithm: (alg: SearchAlgorithm) => void;
+  onToggleRag: (enabled: boolean) => void;
+  onSendPrompt: (prompt: string, quotedText?: string) => void;
+  onStopStreaming: () => void;
+  onNotify?: (
+    title: string,
+    description: string,
+    variant?: 'info' | 'success' | 'warning' | 'error'
+  ) => void;
+  composerRef?: React.RefObject<HTMLTextAreaElement | null>;
+}
+
+const LARGE_PASTE_CHARS = 1100;
+const LARGE_PASTE_LINES = 14;
+const MAX_ATTACHMENTS = 4;
+const MAX_FILE_BYTES = 250 * 1024;
+const TEXT_FILE_EXT_RE =
+  /\.(txt|md|markdown|csv|tsv|json|jsonl|sql|py|ts|tsx|js|jsx|mjs|cjs|rs|toml|yaml|yml|xml|html|css|scss|sh|bash|zsh|log|tex|bib|env|ini|cfg)$/i;
+
+function detectSnippetLanguage(text: string, fileName?: string): { lang: string; label: string } {
+  if (fileName) {
+    const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+    if (ext === 'sql') return { lang: 'sql', label: 'SQL' };
+    if (ext === 'csv' || ext === 'tsv') return { lang: ext, label: ext.toUpperCase() };
+    if (ext === 'json' || ext === 'jsonl') return { lang: 'json', label: 'JSON' };
+    if (ext === 'py') return { lang: 'python', label: 'Python' };
+    if (ext === 'ts' || ext === 'tsx') return { lang: 'typescript', label: 'TypeScript' };
+    if (ext === 'js' || ext === 'jsx') return { lang: 'javascript', label: 'JavaScript' };
+    if (ext === 'rs') return { lang: 'rust', label: 'Rust' };
+    if (ext === 'md' || ext === 'markdown') return { lang: 'markdown', label: 'Markdown' };
+    return { lang: '', label: 'Text' };
+  }
+
+  const trimmed = text.trim();
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try {
+      JSON.parse(trimmed);
+      return { lang: 'json', label: 'JSON' };
+    } catch {
+      // Not valid JSON
+    }
+  }
+  if (/^\s*(SELECT|WITH|INSERT|UPDATE|DELETE|CREATE|ALTER|EXPLAIN)\b/i.test(trimmed)) {
+    return { lang: 'sql', label: 'SQL' };
+  }
+  const lines = trimmed.split('\n');
+  if (lines.length >= 3 && lines[0].includes(',') && lines[1].includes(',')) {
+    const c0 = lines[0].split(',').length;
+    const c1 = lines[1].split(',').length;
+    if (c0 >= 2 && c0 === c1) return { lang: 'csv', label: 'CSV' };
+  }
+  if (
+    /^(import\s+|export\s+|const\s+|let\s+|function\s+|def\s+|class\s+|fn\s+|pub\s+)/m.test(trimmed)
+  ) {
+    return { lang: '', label: 'Code' };
+  }
+  return { lang: '', label: 'Text' };
+}
+
+function formatByteEstimate(chars: number): string {
+  if (chars < 1000) return `${chars} chars`;
+  return `${(chars / 1000).toFixed(1)}k chars`;
+}
+
+function isInsideOpenCodeFence(textBeforeCursor: string): boolean {
+  const matches = textBeforeCursor.match(/```/g);
+  return Boolean(matches && matches.length % 2 === 1);
+}
+
+export function ChatComposer({
+  threadKey,
+  sentHistory,
+  isStreaming,
+  selectedProvider,
+  searchAlgorithm,
+  algorithmOptions,
+  useRag,
+  developMode = false,
+  quotedSelection,
+  onClearQuotedSelection,
+  onChangeAlgorithm,
+  onToggleRag,
+  onSendPrompt,
+  onStopStreaming,
+  onNotify,
+  composerRef: externalComposerRef,
+}: ChatComposerProps) {
+  const { getShortcutLabel } = useShortcuts();
+  const focusShortcut = getShortcutLabel('focusComposer');
+
+  const internalRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaRef = externalComposerRef ?? internalRef;
+
+  const draftsRef = useRef<Map<string, ThreadDraft>>(new Map());
+  const prevThreadKeyRef = useRef<string>(threadKey);
+
+  const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [expandedAttachmentId, setExpandedAttachmentId] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  // Prompt history navigation via ArrowUp / ArrowDown
+  const historyIdxRef = useRef<number>(-1);
+  const draftBeforeHistoryRef = useRef<string>('');
+  const isComposingRef = useRef(false);
+
+  // Preserve per-thread drafts when switching between threads or tabs
+  useEffect(() => {
+    const prevKey = prevThreadKeyRef.current;
+    if (prevKey !== threadKey) {
+      draftsRef.current.set(prevKey, { input, attachments });
+      const restored = draftsRef.current.get(threadKey);
+      setInput(restored?.input ?? '');
+      setAttachments(restored?.attachments ?? []);
+      setExpandedAttachmentId(null);
+      historyIdxRef.current = -1;
+      draftBeforeHistoryRef.current = '';
+      prevThreadKeyRef.current = threadKey;
+    }
+  }, [threadKey, input, attachments]);
+
+  useEffect(() => {
+    draftsRef.current.set(threadKey, { input, attachments });
+  }, [threadKey, input, attachments]);
+
+  const adjustTextareaHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 44), 240);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 240 ? 'auto' : 'hidden';
+  }, [textareaRef]);
+
+  useLayoutEffect(() => {
+    adjustTextareaHeight();
+  }, [input, attachments.length, quotedSelection, adjustTextareaHeight]);
+
+  useEffect(() => {
+    window.addEventListener('resize', adjustTextareaHeight);
+    return () => window.removeEventListener('resize', adjustTextareaHeight);
+  }, [adjustTextareaHeight]);
+
+  const addAttachment = useCallback(
+    (att: Omit<ComposerAttachment, 'id' | 'lineCount' | 'charCount'>) => {
+      const normalized = att.content.replace(/\r\n/g, '\n');
+      const lineCount = normalized.split('\n').length;
+      const charCount = normalized.length;
+      setAttachments((prev) => {
+        if (prev.length >= MAX_ATTACHMENTS) {
+          onNotify?.(
+            'Attachment limit reached',
+            `You can attach up to ${MAX_ATTACHMENTS} snippets or text files per message.`,
+            'warning'
+          );
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            ...att,
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            content: normalized,
+            lineCount,
+            charCount,
+          },
+        ];
+      });
+    },
+    [onNotify]
+  );
+
+  const ingestTextFiles = useCallback(
+    async (files: FileList | File[]) => {
+      for (const file of Array.from(files)) {
+        const isText =
+          file.type.startsWith('text/') ||
+          file.type === 'application/json' ||
+          file.type === 'application/sql' ||
+          file.type === 'application/xml' ||
+          TEXT_FILE_EXT_RE.test(file.name);
+
+        if (!isText) {
+          onNotify?.(
+            'Unsupported file type',
+            `"${file.name}" is not a plain-text, code, Markdown, JSON, SQL, or CSV file.`,
+            'warning'
+          );
+          continue;
+        }
+        if (file.size > MAX_FILE_BYTES) {
+          onNotify?.(
+            'File too large',
+            `"${file.name}" exceeds 250 KB. Paste the relevant section or ingest it in arXiv & PDFs.`,
+            'warning'
+          );
+          continue;
+        }
+        try {
+          const text = await file.text();
+          if (!text.trim()) continue;
+          const { lang } = detectSnippetLanguage(text, file.name);
+          addAttachment({
+            label: file.name,
+            content: text,
+            kind: 'file',
+            lang,
+          });
+        } catch {
+          onNotify?.('Unable to read file', `Could not read "${file.name}".`, 'error');
+        }
+      }
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [addAttachment, onNotify, textareaRef]
+  );
+
+  const buildCombinedPrompt = (): string => {
+    const typed = input.trim();
+    if (attachments.length === 0) return typed;
+
+    const blocks = attachments.map((att) => {
+      const header = att.kind === 'file' ? `File: ${att.label}` : `Pasted ${att.label} (${att.lineCount} lines)`;
+      const fence = att.lang ? att.lang : att.kind === 'file' ? 'text' : '';
+      if (fence || att.kind === 'file') {
+        return `${header}:\n\`\`\`${fence}\n${att.content.trim()}\n\`\`\``;
+      }
+      return `${header}:\n"""\n${att.content.trim()}\n"""`;
+    });
+
+    if (!typed) {
+      return attachments.length === 1 && attachments[0].kind === 'paste'
+        ? attachments[0].content.trim()
+        : blocks.join('\n\n');
+    }
+    return `${typed}\n\n${blocks.join('\n\n')}`;
+  };
+
+  const canSubmit = Boolean(input.trim() || attachments.length > 0);
+
+  const handleSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!canSubmit || isStreaming) return;
+    const finalPrompt = buildCombinedPrompt();
+    if (!finalPrompt) return;
+
+    const quoteToSend = quotedSelection.trim() || undefined;
+    setInput('');
+    setAttachments([]);
+    setExpandedAttachmentId(null);
+    historyIdxRef.current = -1;
+    draftBeforeHistoryRef.current = '';
+    draftsRef.current.delete(threadKey);
+    onClearQuotedSelection();
+    onSendPrompt(finalPrompt, quoteToSend);
+  };
+
+  const insertAtSelection = (insertText: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setInput((prev) => `${prev}${insertText}`);
+      return;
+    }
+    const start = el.selectionStart ?? input.length;
+    const end = el.selectionEnd ?? input.length;
+    const nextValue = `${input.slice(0, start)}${insertText}${input.slice(end)}`;
+    const nextCaret = start + insertText.length;
+    setInput(nextValue);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+      adjustTextareaHeight();
+    });
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+
+    if (clipboard.files && clipboard.files.length > 0) {
+      e.preventDefault();
+      void ingestTextFiles(clipboard.files);
+      return;
+    }
+
+    const raw = clipboard.getData('text/plain');
+    if (!raw) return;
+
+    const normalized = raw.replace(/\r\n/g, '\n');
+    const lineCount = normalized.split('\n').length;
+
+    // Large multi-line pastes become neat removable attachment chips so the composer stays clean
+    if (normalized.length >= LARGE_PASTE_CHARS || lineCount >= LARGE_PASTE_LINES) {
+      e.preventDefault();
+      const { lang, label } = detectSnippetLanguage(normalized);
+      addAttachment({
+        label,
+        content: normalized,
+        kind: 'paste',
+        lang,
+      });
+      return;
+    }
+
+    // Normalize Windows CRLF on inline pastes cleanly
+    if (raw.includes('\r\n')) {
+      e.preventDefault();
+      insertAtSelection(normalized);
+    }
+  };
+
+  const handleMoveAttachmentInline = (att: ComposerAttachment) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+    setExpandedAttachmentId((curr) => (curr === att.id ? null : curr));
+    const snippet = att.content.trim();
+    const prefix = input.trim().length > 0 && !input.endsWith('\n') ? '\n\n' : '';
+    insertAtSelection(`${prefix}${snippet}`);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Never submit while an IME composition (CJK, accented chars) is active
+    if (
+      isComposingRef.current ||
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229
+    ) {
+      return;
+    }
+
+    if (e.key === 'Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      handleSubmit();
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (expandedAttachmentId) {
+        e.preventDefault();
+        setExpandedAttachmentId(null);
+      } else if (quotedSelection) {
+        e.preventDefault();
+        onClearQuotedSelection();
+      }
+      return;
+    }
+
+    const el = e.currentTarget;
+    const selStart = el.selectionStart ?? 0;
+    const selEnd = el.selectionEnd ?? 0;
+
+    // Indent inside open ``` code fences without stealing Tab navigation elsewhere
+    if (e.key === 'Tab' && !e.shiftKey && isInsideOpenCodeFence(input.slice(0, selStart))) {
+      e.preventDefault();
+      insertAtSelection('  ');
+      return;
+    }
+
+    // Terminal-style prompt history recall when cursor is at start and input is empty or browsing history
+    if (
+      e.key === 'ArrowUp' &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      selStart === 0 &&
+      selEnd === 0 &&
+      sentHistory.length > 0 &&
+      (input === '' || historyIdxRef.current >= 0)
+    ) {
+      e.preventDefault();
+      if (historyIdxRef.current === -1) {
+        draftBeforeHistoryRef.current = input;
+      }
+      const nextIdx = Math.min(historyIdxRef.current + 1, sentHistory.length - 1);
+      historyIdxRef.current = nextIdx;
+      const recalled = sentHistory[sentHistory.length - 1 - nextIdx] ?? '';
+      setInput(recalled);
+      window.requestAnimationFrame(() => {
+        el.setSelectionRange(0, 0);
+      });
+      return;
+    }
+
+    if (
+      e.key === 'ArrowDown' &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      historyIdxRef.current >= 0 &&
+      selStart === input.length &&
+      selEnd === input.length
+    ) {
+      e.preventDefault();
+      const nextIdx = historyIdxRef.current - 1;
+      historyIdxRef.current = nextIdx;
+      const nextVal =
+        nextIdx < 0
+          ? draftBeforeHistoryRef.current
+          : sentHistory[sentHistory.length - 1 - nextIdx] ?? '';
+      setInput(nextVal);
+      window.requestAnimationFrame(() => {
+        el.setSelectionRange(nextVal.length, nextVal.length);
+      });
+    }
+  };
+
+  const totalChars =
+    input.length + attachments.reduce((sum, att) => sum + att.charCount, 0);
+  const estTokens = Math.max(1, Math.round(totalChars / 4));
+  const showFooterCounter = input.length >= 240 || attachments.length > 0;
+
+  return (
+    <div className="px-6 pb-4 pt-2 shrink-0">
+      <form
+        onSubmit={handleSubmit}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            setIsDragOver(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsDragOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          setIsDragOver(false);
+          if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            void ingestTextFiles(e.dataTransfer.files);
+          }
+        }}
+        className={`max-w-[740px] mx-auto rounded-2xl bg-[#F3F5F9] dark:bg-[#1A1D26] shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_18px_-6px_rgba(0,0,0,0.45)] px-3.5 py-2.5 transition-all border ${
+          isDragOver
+            ? 'border-[#2563EB] dark:border-[#60A5FA] ring-2 ring-[#2563EB]/25'
+            : 'border-transparent focus-within:border-black/[0.08] dark:focus-within:border-white/[0.1]'
+        }`}
+      >
+        {quotedSelection && (
+          <div className="mb-2 px-3 py-2 rounded-xl border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-white/80 dark:bg-[#12151D] flex items-start justify-between gap-2.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-1 text-[10.5px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                <CornerDownRight className="w-3 h-3 shrink-0" />
+                <span>Replying to selection</span>
+              </div>
+              <p className="text-xs text-[#374151] dark:text-[#C5CBD8] line-clamp-2 leading-snug">
+                “{quotedSelection}”
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClearQuotedSelection}
+              aria-label="Clear quoted selection"
+              className="w-5 h-5 rounded-md text-[#6B7280] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Smart Pasted Snippets & Dropped Text Files */}
+        {attachments.length > 0 && (
+          <div className="mb-2 space-y-1.5">
+            <div className="flex flex-wrap gap-1.5">
+              {attachments.map((att) => {
+                const isExpanded = expandedAttachmentId === att.id;
+                return (
+                  <div
+                    key={att.id}
+                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-white/90 dark:bg-[#12151D] border border-black/[0.07] dark:border-white/[0.08] text-[11px] text-[#181B20] dark:text-[#ECEFF4] max-w-full"
+                  >
+                    {att.kind === 'file' ? (
+                      <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                    )}
+                    <span className="font-medium truncate max-w-[160px]">{att.label}</span>
+                    <span className="text-[10px] font-mono text-[#6B7280] dark:text-[#8E95A5] shrink-0">
+                      {att.lineCount}L · {formatByteEstimate(att.charCount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedAttachmentId(isExpanded ? null : att.id)}
+                      title={isExpanded ? 'Hide preview' : 'Preview pasted content'}
+                      className="p-0.5 rounded text-[#6B7280] hover:text-[#181B20] dark:text-[#8E95A5] dark:hover:text-[#ECEFF4] cursor-pointer"
+                    >
+                      {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMoveAttachmentInline(att)}
+                      title="Insert into message box"
+                      className="px-1 py-0.5 rounded text-[10px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 cursor-pointer"
+                    >
+                      Inline
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+                        if (isExpanded) setExpandedAttachmentId(null);
+                      }}
+                      aria-label={`Remove ${att.label}`}
+                      className="p-0.5 rounded text-[#6B7280] hover:text-rose-600 dark:text-[#8E95A5] dark:hover:text-rose-400 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {expandedAttachmentId && (() => {
+              const target = attachments.find((a) => a.id === expandedAttachmentId);
+              if (!target) return null;
+              return (
+                <textarea
+                  rows={6}
+                  value={target.content}
+                  onChange={(e) => {
+                    const updated = e.target.value.replace(/\r\n/g, '\n');
+                    setAttachments((prev) =>
+                      prev.map((item) =>
+                        item.id === target.id
+                          ? {
+                              ...item,
+                              content: updated,
+                              lineCount: updated.split('\n').length,
+                              charCount: updated.length,
+                            }
+                          : item
+                      )
+                    );
+                  }}
+                  aria-label={`Edit ${target.label}`}
+                  className="w-full p-2.5 rounded-xl bg-white/95 dark:bg-[#11131A] border border-black/[0.07] dark:border-white/[0.08] text-[11px] font-mono text-[#374151] dark:text-[#C5CBD8] max-h-40 overflow-auto resize-y leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#2563EB]/40"
+                />
+              );
+            })()}
+          </div>
+        )}
+
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={input}
+          onChange={(e) => {
+            historyIdxRef.current = -1;
+            setInput(e.target.value);
+          }}
+          onPaste={handlePaste}
+          onKeyDown={handleKeyDown}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            isComposingRef.current = false;
+          }}
+          placeholder={
+            isDragOver
+              ? 'Drop text, code, CSV, or Markdown files here…'
+              : quotedSelection
+                ? 'Ask or reply based on the selected text…'
+                : attachments.length > 0
+                  ? 'Add instructions for your pasted content (or press Enter to send)…'
+                  : focusShortcut
+                    ? `Ask anything, paste code/text, or drop a file… (${focusShortcut})`
+                    : 'Ask anything, paste code/text, or drop a file…'
+          }
+          className="w-full resize-none bg-transparent px-1 py-1.5 text-sm text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none min-h-[44px] max-h-[240px] leading-relaxed [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
+        />
+
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+          {/* Developer controls (only shown when Develop Mode is ON in Settings) */}
+          <div className="flex flex-wrap items-center gap-2">
+            {developMode && (
+              <>
+                <LuminaSelect
+                  ariaLabel="Search Algorithm"
+                  size="sm"
+                  direction="up"
+                  value={searchAlgorithm}
+                  options={algorithmOptions}
+                  onChange={onChangeAlgorithm}
+                  className="w-[144px]"
+                  menuClassName="w-64"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => onToggleRag(!useRag)}
+                  aria-pressed={useRag}
+                  data-lumina-tooltip={
+                    useRag
+                      ? 'RAG is ON: fetches DB results and evaluates them with AI'
+                      : 'RAG is OFF: fetches matching results directly from PostgreSQL only'
+                  }
+                  data-tooltip-shortcut={getShortcutLabel('toggleRag')}
+                  className={`h-8 px-2.5 rounded-full text-[11px] font-medium border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    useRag
+                      ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] border-[#2563EB]/45 dark:border-[#60A5FA]/45 text-[#1D4ED8] dark:text-[#93C5FD]'
+                      : 'bg-white dark:bg-[#1D2027] border-black/[0.09] dark:border-white/[0.1] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      useRag ? 'bg-[#2563EB] dark:bg-[#60A5FA]' : 'bg-[#9CA3AF] dark:bg-[#6B7280]'
+                    }`}
+                  />
+                  <span>RAG {useRag ? 'ON' : 'OFF'}</span>
+                </button>
+              </>
+            )}
+
+            {showFooterCounter && (
+              <div className="inline-flex items-center gap-2 text-[10.5px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+                <span>
+                  {formatByteEstimate(totalChars)} · ~{estTokens} tok
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInput('');
+                    setAttachments([]);
+                    setExpandedAttachmentId(null);
+                    draftsRef.current.delete(threadKey);
+                    window.requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                  className="text-[#6B7280] hover:text-[#181B20] dark:text-[#8E95A5] dark:hover:text-[#ECEFF4] underline underline-offset-2 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {!isStreaming && (
+              <VoiceInputButton
+                provider={selectedProvider}
+                disabled={isStreaming}
+                onTranscribed={(polished) => {
+                  setInput((prev) => (prev.trim() ? `${prev.trim()} ${polished}` : polished));
+                  window.requestAnimationFrame(() => {
+                    const el = textareaRef.current;
+                    if (el) {
+                      el.focus();
+                      const len = el.value.length;
+                      el.setSelectionRange(len, len);
+                    }
+                  });
+                }}
+              />
+            )}
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={onStopStreaming}
+                data-lumina-tooltip="Stop generating"
+                data-tooltip-shortcut={getShortcutLabel('stopGeneration')}
+                aria-label="Stop generating"
+                className="w-8 h-8 rounded-full bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!canSubmit}
+                data-lumina-tooltip="Send message"
+                data-tooltip-shortcut="Enter"
+                aria-label="Send message"
+                className="w-8 h-8 rounded-full bg-[#181B20] dark:bg-white hover:bg-[#2563EB] dark:hover:bg-[#60A5FA] text-white dark:text-[#0F1218] disabled:opacity-25 disabled:cursor-not-allowed inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
+              </button>
+            )}
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
