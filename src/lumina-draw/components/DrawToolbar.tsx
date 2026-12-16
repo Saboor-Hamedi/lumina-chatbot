@@ -1,9 +1,11 @@
-import { memo, type ReactNode } from 'react';
+import { Fragment, memo, type ReactNode } from 'react';
 import {
   ArrowRight,
+  BookMarked,
   Circle,
   Diamond,
   Eraser,
+  Frame,
   Hand,
   ImagePlus,
   Lock,
@@ -14,6 +16,7 @@ import {
   PenTool,
   Sparkles,
   Square,
+  StickyNote,
   Type,
 } from 'lucide-react';
 import { TOOL_LIST } from '../constants/defaults';
@@ -27,6 +30,9 @@ const TOOL_ICONS: Record<ToolId, ReactNode> = {
   ellipse: <Circle className="w-4 h-4" strokeWidth={1.8} />,
   arrow: <ArrowRight className="w-4 h-4" strokeWidth={1.8} />,
   line: <Minus className="w-4 h-4" strokeWidth={1.8} />,
+  frame: <Frame className="w-4 h-4" strokeWidth={1.8} />,
+  sticky: <StickyNote className="w-4 h-4" strokeWidth={1.8} />,
+  card: <BookMarked className="w-4 h-4" strokeWidth={1.8} />,
   freedraw: <Pencil className="w-4 h-4" strokeWidth={1.8} />,
   text: <Type className="w-4 h-4" strokeWidth={1.8} />,
   eraser: <Eraser className="w-4 h-4" strokeWidth={1.8} />,
@@ -54,7 +60,7 @@ export const DrawToolbar = memo(function DrawToolbar({
 }: DrawToolbarProps) {
   return (
     <div
-      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/92 dark:bg-[#161a23]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none]"
+      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none]"
       role="toolbar"
       aria-label="Drawing tools"
     >
@@ -75,31 +81,39 @@ export const DrawToolbar = memo(function DrawToolbar({
 
       <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
 
-      {TOOL_LIST.map((tool) => {
+      {TOOL_LIST.map((tool, idx) => {
         const isActive = activeTool === tool.id;
+        const prevGroup = idx > 0 ? TOOL_LIST[idx - 1].group : tool.group;
+        const showDivider = idx > 0 && prevGroup !== tool.group && (tool.group === 'lumina' || prevGroup === 'lumina');
         return (
-          <button
-            key={tool.id}
-            type="button"
-            onClick={() => onSelectTool(tool.id)}
-            data-lumina-tooltip={`${tool.label} (${tool.numericKey ? `${tool.numericKey} or ${tool.shortcut}` : tool.shortcut})`}
-            aria-label={tool.label}
-            aria-pressed={isActive}
-            className={`relative w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-xs'
-                : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
-            }`}
-          >
-            {TOOL_ICONS[tool.id]}
-            <span
-              className={`absolute bottom-0.5 right-0.5 text-[8.5px] leading-none font-mono ${
-                isActive ? 'text-white/80' : 'text-[#94A3B8] dark:text-[#64748B]'
+          <Fragment key={tool.id}>
+            {showDivider && (
+              <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectTool(tool.id)}
+              data-lumina-tooltip={`${tool.label} (${tool.numericKey ? `${tool.numericKey} or ${tool.shortcut}` : tool.shortcut})`}
+              aria-label={tool.label}
+              aria-pressed={isActive}
+              className={`relative w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-xs'
+                  : tool.group === 'lumina'
+                    ? 'text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/[0.08] dark:hover:bg-[#60A5FA]/[0.12]'
+                    : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
               }`}
             >
-              {tool.numericKey ?? tool.shortcut}
-            </span>
-          </button>
+              {TOOL_ICONS[tool.id]}
+              <span
+                className={`absolute bottom-0.5 right-0.5 text-[8.5px] leading-none font-mono ${
+                  isActive ? 'text-white/80' : 'text-[#94A3B8] dark:text-[#64748B]'
+                }`}
+              >
+                {tool.numericKey ?? tool.shortcut}
+              </span>
+            </button>
+          </Fragment>
         );
       })}
 

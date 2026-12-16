@@ -1,17 +1,36 @@
-import { DEFAULT_STYLE, resolveBgForTheme, resolveStrokeForTheme } from '../constants/defaults';
+import {
+  DEFAULT_STYLE,
+  RESEARCH_CARD_META,
+  resolveBgForTheme,
+  resolveStrokeForTheme,
+} from '../constants/defaults';
 import { getConnectorLabelCenter } from '../geometry/arrows';
 import { getSelectionBounds, randomSeed, uid } from '../geometry/math';
 import { measureTextBlock } from '../geometry/textMetrics';
 import { renderDrawElement, wrapTextLines } from './roughRenderer';
-import type { DrawElement, DrawScene, FontFamilyType, Point } from '../types/draw';
+import type {
+  AskLuminaMode,
+  DrawElement,
+  DrawScene,
+  FontFamilyType,
+  GridStyleMode,
+  Point,
+  ResearchCardKind,
+} from '../types/draw';
 
-export function serializeScene(elements: DrawElement[], gridEnabled: boolean, snapToGrid: boolean): string {
+export function serializeScene(
+  elements: DrawElement[],
+  gridEnabled: boolean,
+  snapToGrid: boolean,
+  gridStyle: GridStyleMode = 'dots'
+): string {
   const payload: DrawScene = {
     type: 'lumina-draw',
-    version: 1,
+    version: 2,
     elements,
     gridEnabled,
     snapToGrid,
+    gridStyle,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -19,13 +38,17 @@ export function serializeScene(elements: DrawElement[], gridEnabled: boolean, sn
 function mapFontFromExcalidraw(family: unknown): FontFamilyType {
   if (family === 2 || family === 'sans') return 'sans';
   if (family === 3 || family === 'mono') return 'mono';
-  return 'hand';
+  if (family === 'hand' || family === 1) return 'hand';
+  return 'sans';
 }
+
+const VALID_CARD_KINDS = new Set<ResearchCardKind>(['paper', 'claim', 'query', 'metric', 'code']);
 
 export function parseSceneJson(rawText: string): {
   elements: DrawElement[];
   gridEnabled?: boolean;
   snapToGrid?: boolean;
+  gridStyle?: GridStyleMode;
 } {
   const parsed = JSON.parse(rawText) as Record<string, unknown>;
   const rawElements = Array.isArray(parsed?.elements) ? parsed.elements : null;
@@ -37,6 +60,9 @@ export function parseSceneJson(rawText: string): {
     'rectangle',
     'diamond',
     'ellipse',
+    'frame',
+    'sticky',
+    'card',
     'arrow',
     'line',
     'freedraw',
@@ -65,6 +91,12 @@ export function parseSceneJson(rawText: string): {
       })
       .filter((p): p is Point => p !== null);
 
+    const rawFill = r.fillStyle;
+    const fillStyle =
+      rawFill === 'solid' || rawFill === 'cross-hatch' || rawFill === 'hachure' || rawFill === 'tint'
+        ? rawFill
+        : 'tint';
+
     elements.push({
       id: typeof r.id === 'string' && r.id ? r.id : uid(),
       type: type as DrawElement['type'],
@@ -76,22 +108,28 @@ export function parseSceneJson(rawText: string): {
       seed: Number(r.seed) || randomSeed(),
       strokeColor: typeof r.strokeColor === 'string' ? r.strokeColor : DEFAULT_STYLE.strokeColor,
       backgroundColor: typeof r.backgroundColor === 'string' ? r.backgroundColor : 'transparent',
-      fillStyle: r.fillStyle === 'solid' || r.fillStyle === 'cross-hatch' ? r.fillStyle : 'hachure',
+      fillStyle,
       strokeWidth: Number(r.strokeWidth) || 2,
       strokeStyle: r.strokeStyle === 'dashed' || r.strokeStyle === 'dotted' ? r.strokeStyle : 'solid',
-      roughness: r.roughness === 0 || r.roughness === 2 ? r.roughness : 1,
+      roughness: r.roughness === 0 || r.roughness === 1 || r.roughness === 2 ? r.roughness : 0,
       roundness: r.roundness === 'sharp' || r.roundness === null ? 'sharp' : 'round',
       opacity: typeof r.opacity === 'number' ? Math.max(10, Math.min(100, r.opacity)) : 100,
       points,
       pressures: Array.isArray(r.pressures) ? r.pressures.map(Number) : undefined,
-      curvePoint:
-        r.curvePoint && typeof r.curvePoint === 'object' ? (r.curvePoint as Point) : null,
+      curvePoint: r.curvePoint && typeof r.curvePoint === 'object' ? (r.curvePoint as Point) : null,
       imageDataUrl: typeof r.imageDataUrl === 'string' ? r.imageDataUrl : undefined,
       naturalWidth: typeof r.naturalWidth === 'number' ? r.naturalWidth : undefined,
       naturalHeight: typeof r.naturalHeight === 'number' ? r.naturalHeight : undefined,
       text: typeof r.text === 'string' ? r.text : undefined,
+      cardTitle: typeof r.cardTitle === 'string' ? r.cardTitle : undefined,
+      cardKind:
+        typeof r.cardKind === 'string' && VALID_CARD_KINDS.has(r.cardKind as ResearchCardKind)
+          ? (r.cardKind as ResearchCardKind)
+          : undefined,
+      cardSource: typeof r.cardSource === 'string' ? r.cardSource : undefined,
+      cardRefId: typeof r.cardRefId === 'string' ? r.cardRefId : undefined,
       fontFamily: mapFontFromExcalidraw(r.fontFamily),
-      fontSize: Number(r.fontSize) || 20,
+      fontSize: Number(r.fontSize) || 18,
       textAlign: r.textAlign === 'left' || r.textAlign === 'right' ? r.textAlign : 'center',
       startArrowhead: typeof r.startArrowhead === 'string' ? (r.startArrowhead as DrawElement['startArrowhead']) : 'none',
       endArrowhead:
@@ -111,17 +149,19 @@ export function parseSceneJson(rawText: string): {
     });
   }
 
+  const gs = parsed.gridStyle;
   return {
     elements,
     gridEnabled: typeof parsed.gridEnabled === 'boolean' ? parsed.gridEnabled : undefined,
     snapToGrid: typeof parsed.snapToGrid === 'boolean' ? parsed.snapToGrid : undefined,
+    gridStyle: gs === 'dots' || gs === 'lines' || gs === 'blueprint' ? gs : undefined,
   };
 }
 
 export function exportToPngBlob(elements: DrawElement[], isDark: boolean, includeBackground = true): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const bounds = getSelectionBounds(elements) ?? { x: 0, y: 0, width: 800, height: 500 };
-    const pad = 28;
+    const pad = 32;
     const scale = 2;
     const width = Math.max(120, Math.ceil(bounds.width + pad * 2));
     const height = Math.max(120, Math.ceil(bounds.height + pad * 2));
@@ -138,7 +178,7 @@ export function exportToPngBlob(elements: DrawElement[], isDark: boolean, includ
 
     ctx.scale(scale, scale);
     if (includeBackground) {
-      ctx.fillStyle = isDark ? '#12151c' : '#fcfcfd';
+      ctx.fillStyle = isDark ? '#10131a' : '#f8fafc';
       ctx.fillRect(0, 0, width, height);
     }
 
@@ -162,21 +202,22 @@ function escapeXml(value: string): string {
 
 export function exportToSvgString(elements: DrawElement[], isDark: boolean, includeBackground = true): string {
   const bounds = getSelectionBounds(elements) ?? { x: 0, y: 0, width: 800, height: 500 };
-  const pad = 28;
+  const pad = 32;
   const vx = bounds.x - pad;
   const vy = bounds.y - pad;
   const vw = Math.max(120, Math.ceil(bounds.width + pad * 2));
   const vh = Math.max(120, Math.ceil(bounds.height + pad * 2));
 
-  const measureCtx = document.createElement('canvas').getContext('2d');
+  const measureCtx = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null;
   const body: string[] = [];
   if (includeBackground) {
-    body.push(`<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${isDark ? '#12151c' : '#fcfcfd'}" />`);
+    body.push(`<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${isDark ? '#10131a' : '#f8fafc'}" />`);
   }
 
   for (const el of elements) {
     const stroke = resolveStrokeForTheme(el.strokeColor, isDark);
     const fill = resolveBgForTheme(el.backgroundColor, isDark);
+    const fillOp = el.fillStyle === 'tint' ? ` fill-opacity="${isDark ? '0.56' : '0.72'}"` : '';
     const dashAttr =
       el.strokeStyle === 'dashed'
         ? ` stroke-dasharray="${Math.max(8, el.strokeWidth * 4)} ${Math.max(6, el.strokeWidth * 3)}"`
@@ -188,23 +229,70 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
     const rot = el.angle ? ` transform="rotate(${((el.angle * 180) / Math.PI).toFixed(2)} ${cx} ${cy})"` : '';
     const op = ` opacity="${(el.opacity / 100).toFixed(2)}"`;
 
+    if (el.type === 'frame') {
+      const frameBg = fill === 'transparent' ? (isDark ? '#94a3b8' : '#0f172a') : fill;
+      const frameOp = fill === 'transparent' ? '0.05' : isDark ? '0.22' : '0.3';
+      body.push(
+        `<g${op}${rot}><rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="12" fill="${frameBg}" fill-opacity="${frameOp}" stroke="${stroke}" stroke-opacity="0.5" stroke-width="1.5" stroke-dasharray="8 6" />`
+      );
+      body.push(
+        `<line x1="${el.x + 12}" y1="${el.y + 30}" x2="${el.x + el.width - 12}" y2="${el.y + 30}" stroke="${stroke}" stroke-opacity="0.16" stroke-width="1" />`
+      );
+      body.push(
+        `<text x="${el.x + 14}" y="${el.y + 19}" fill="${stroke}" font-size="13" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${escapeXml(el.text || 'Section Frame')}</text></g>`
+      );
+      continue;
+    }
+
+    if (el.type === 'sticky') {
+      const noteBg = fill === 'transparent' ? (isDark ? '#3f3518' : '#fef3c7') : fill;
+      const fold = Math.min(20, Math.min(el.width, el.height) * 0.16);
+      const pts = `${el.x},${el.y} ${el.x + el.width},${el.y} ${el.x + el.width},${el.y + el.height - fold} ${el.x + el.width - fold},${el.y + el.height} ${el.x},${el.y + el.height}`;
+      body.push(`<g${op}${rot}><polygon points="${pts}" fill="${noteBg}" stroke="${isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.12)'}" stroke-width="1" />`);
+      if (el.text) {
+        const lines = el.text.split('\n');
+        const fSize = Math.min(el.fontSize, 20);
+        lines.forEach((ln, idx) => {
+          body.push(
+            `<text x="${el.x + 16}" y="${el.y + 16 + fSize + idx * fSize * 1.34}" fill="${isDark ? '#f8fafc' : '#1e293b'}" font-size="${fSize}" font-family="Plus Jakarta Sans, sans-serif">${escapeXml(ln)}</text>`
+          );
+        });
+      }
+      body.push('</g>');
+      continue;
+    }
+
+    if (el.type === 'card') {
+      const meta = RESEARCH_CARD_META[el.cardKind ?? 'paper'];
+      const accent = isDark ? meta.accentDark : meta.accentLight;
+      const tint = isDark ? meta.tintDark : meta.tintLight;
+      const surface = isDark ? '#181c26' : '#ffffff';
+      const title = el.cardTitle?.trim() || (el.text?.split('\n')[0] ?? 'Knowledge Card');
+      const sourceText = `${meta.label}${el.cardSource ? ` · ${el.cardSource}` : ''}`;
+      body.push(`<g${op}${rot}><rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="10" fill="${surface}" stroke="${accent}" stroke-opacity="0.4" stroke-width="1.5" />`);
+      body.push(`<rect x="${el.x + 1}" y="${el.y + 1}" width="${Math.max(1, el.width - 2)}" height="27" rx="9" fill="${tint}" />`);
+      body.push(`<text x="${el.x + 12}" y="${el.y + 18}" fill="${accent}" font-size="10.5" font-weight="600" font-family="JetBrains Mono, monospace">${escapeXml(sourceText)}</text>`);
+      body.push(`<text x="${el.x + 12}" y="${el.y + 50}" fill="${isDark ? '#f1f5f9' : '#0f172a'}" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${escapeXml(title)}</text></g>`);
+      continue;
+    }
+
     if (el.type === 'image' && el.imageDataUrl) {
       body.push(
         `<g${op}${rot}><image x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" href="${escapeXml(el.imageDataUrl)}" preserveAspectRatio="none" />`
       );
     } else if (el.type === 'rectangle') {
-      const rx = el.roundness === 'round' ? Math.min(20, Math.min(el.width, el.height) * 0.22) : 0;
+      const rx = el.roundness === 'round' ? Math.min(18, Math.min(el.width, el.height) * 0.2) : 0;
       body.push(
-        `<g${op}${rot}><rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="${rx}" fill="${fill === 'transparent' ? 'none' : fill}" stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
+        `<g${op}${rot}><rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="${rx}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
       );
     } else if (el.type === 'ellipse') {
       body.push(
-        `<g${op}${rot}><ellipse cx="${cx}" cy="${cy}" rx="${el.width / 2}" ry="${el.height / 2}" fill="${fill === 'transparent' ? 'none' : fill}" stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
+        `<g${op}${rot}><ellipse cx="${cx}" cy="${cy}" rx="${el.width / 2}" ry="${el.height / 2}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
       );
     } else if (el.type === 'diamond') {
       const pts = `${cx},${el.y} ${el.x + el.width},${cy} ${cx},${el.y + el.height} ${el.x},${cy}`;
       body.push(
-        `<g${op}${rot}><polygon points="${pts}" fill="${fill === 'transparent' ? 'none' : fill}" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
+        `<g${op}${rot}><polygon points="${pts}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
       );
     } else if ((el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') && el.points && el.points.length >= 2) {
       let d: string;
@@ -221,7 +309,7 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
       }
 
       body.push(`<g${op}${rot}><path d="${d}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr} />`);
-      if (el.type === 'arrow') {
+      if (el.type === 'arrow' && (el.endArrowhead ?? 'arrow') !== 'none') {
         const ang = Math.atan2(pLast.y - prevForHead.y, pLast.x - prevForHead.x);
         const sz = Math.max(11, el.strokeWidth * 4.2);
         const p1x = pLast.x - sz * Math.cos(ang - Math.PI / 6);
@@ -237,12 +325,12 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
     }
 
     if (el.text) {
-      const ff = el.fontFamily === 'mono' ? 'JetBrains Mono, monospace' : el.fontFamily === 'sans' ? 'Plus Jakarta Sans, sans-serif' : 'Comic Sans MS, cursive, sans-serif';
+      const ff = el.fontFamily === 'mono' ? 'JetBrains Mono, monospace' : el.fontFamily === 'sans' ? 'Plus Jakarta Sans, sans-serif' : 'Segoe Print, cursive, sans-serif';
       if (el.type === 'arrow' || el.type === 'line') {
         const mid = getConnectorLabelCenter(el);
-        const fSize = Math.min(el.fontSize, 20);
+        const fSize = Math.min(el.fontSize, 18);
         const measured = measureTextBlock(el.text, el.fontFamily, fSize, 220);
-        const bgHex = isDark ? '#12151c' : '#fcfcfd';
+        const bgHex = isDark ? '#10131a' : '#f8fafc';
         const boxW = measured.width + 14;
         const boxH = measured.height + 6;
         body.push(`<rect x="${(mid.x - boxW / 2).toFixed(1)}" y="${(mid.y - boxH / 2).toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="6" fill="${bgHex}" fill-opacity="0.94" />`);
@@ -274,11 +362,30 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}">\n${body.join('\n')}\n</svg>`;
 }
 
-/** Generate clean structured Mermaid + node inventory for sending a whiteboard to Chat. */
+export function getAskLuminaPromptHint(mode: AskLuminaMode): string {
+  switch (mode) {
+    case 'implement':
+      return 'Turn this Lumina Canvas architecture into clean, runnable code (or SQL/pipeline steps) matching each stage:';
+    case 'papers':
+      return 'Search our knowledge corpus and suggest relevant research papers, methods, or citations for the concepts in this board:';
+    case 'analyze':
+    default:
+      return 'Analyze, critique, and suggest improvements for this diagram:';
+  }
+}
+
+/** Generate clean structured Mermaid + Lumina Research Card/Note inventory for sending a canvas to Chat. */
 export function buildDiagramChatSummary(elements: DrawElement[], boardName: string): string {
   const nodes = elements.filter(
-    (e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse' || e.type === 'text'
+    (e) =>
+      e.type === 'rectangle' ||
+      e.type === 'diamond' ||
+      e.type === 'ellipse' ||
+      e.type === 'card' ||
+      e.type === 'sticky' ||
+      e.type === 'text'
   );
+  const frames = elements.filter((e) => e.type === 'frame');
   const arrows = elements.filter((e) => e.type === 'arrow' || e.type === 'line');
   const idToAlias = new Map<string, string>();
   const nodeLines: string[] = [];
@@ -286,7 +393,11 @@ export function buildDiagramChatSummary(elements: DrawElement[], boardName: stri
   nodes.forEach((node, idx) => {
     const alias = `N${idx + 1}`;
     idToAlias.set(node.id, alias);
-    const label = (node.text || `${node.type} ${idx + 1}`).replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim();
+    const rawLabel =
+      node.type === 'card'
+        ? [node.cardTitle, node.cardSource ? `(${node.cardSource})` : '', node.text].filter(Boolean).join(' — ')
+        : node.text || `${node.type} ${idx + 1}`;
+    const label = rawLabel.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim().slice(0, 140);
     if (node.type === 'diamond') nodeLines.push(`  ${alias}{"${label}"}`);
     else if (node.type === 'ellipse') nodeLines.push(`  ${alias}(("${label}"))`);
     else nodeLines.push(`  ${alias}["${label}"]`);
@@ -298,12 +409,16 @@ export function buildDiagramChatSummary(elements: DrawElement[], boardName: stri
     const dst = conn.endBinding?.elementId ? idToAlias.get(conn.endBinding.elementId) : undefined;
     if (src && dst) {
       const edgeText = conn.text?.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim();
-      const op = conn.type === 'arrow' ? '-->' : '---';
+      const op = conn.type === 'arrow' ? (conn.strokeStyle === 'dashed' ? '-.->' : '-->') : '---';
       edgeLines.push(edgeText ? `  ${src} ${op}|"${edgeText}"| ${dst}` : `  ${src} ${op} ${dst}`);
     }
   });
 
-  const stats = `Board "${boardName}" (${elements.length} elements: ${nodes.length} nodes/labels, ${arrows.length} connectors, ${elements.filter((e) => e.type === 'freedraw').length} freehand strokes, ${elements.filter((e) => e.type === 'image').length} images)`;
+  const sectionsNote =
+    frames.length > 0
+      ? `\nSections: ${frames.map((f) => f.text?.trim() || 'Untitled Frame').join(', ')}`
+      : '';
+  const stats = `Lumina Canvas "${boardName}" (${elements.length} elements: ${nodes.length} nodes/cards/notes, ${frames.length} sections, ${arrows.length} connectors)${sectionsNote}`;
   if (nodeLines.length > 0) {
     return `${stats}\n\n\`\`\`mermaid\nflowchart LR\n${nodeLines.join('\n')}${edgeLines.length ? `\n${edgeLines.join('\n')}` : ''}\n\`\`\``;
   }

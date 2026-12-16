@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { uid } from '../geometry/math';
-import type { DrawBoard, DrawElement } from '../types/draw';
+import type { DrawBoard, DrawElement, GridStyleMode } from '../types/draw';
 
 const DB_NAME = 'lumina_draw_db';
 const LEGACY_STORE = 'scenes';
@@ -14,13 +14,14 @@ interface PersistedWorkspace {
   activeBoardId: string;
 }
 
-function makeDefaultBoard(name = 'Board 1', elements: DrawElement[] = []): DrawBoard {
+function makeDefaultBoard(name = 'Research Board 1', elements: DrawElement[] = []): DrawBoard {
   return {
     id: `brd_${uid()}`,
     name,
     elements,
     gridEnabled: true,
     snapToGrid: false,
+    gridStyle: 'dots',
     updatedAt: Date.now(),
   };
 }
@@ -205,6 +206,22 @@ export function useDrawHistory() {
     [activeBoardId]
   );
 
+  const setGridStyle = useCallback(
+    (val: GridStyleMode | ((prev: GridStyleMode) => GridStyleMode)) => {
+      setBoards((prevBoards) =>
+        prevBoards.map((b) =>
+          b.id === activeBoardId
+            ? {
+                ...b,
+                gridStyle: typeof val === 'function' ? val(b.gridStyle ?? 'dots') : val,
+              }
+            : b
+        )
+      );
+    },
+    [activeBoardId]
+  );
+
   const setSnapToGrid = useCallback(
     (val: boolean | ((prev: boolean) => boolean)) => {
       setBoards((prevBoards) =>
@@ -291,6 +308,8 @@ export function useDrawHistory() {
     elementsRef,
     gridEnabled: activeBoard.gridEnabled,
     setGridEnabled,
+    gridStyle: activeBoard.gridStyle ?? 'dots',
+    setGridStyle,
     snapToGrid: activeBoard.snapToGrid,
     setSnapToGrid,
     canUndo: pastRef.current.length > 0,

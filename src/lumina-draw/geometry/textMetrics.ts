@@ -104,8 +104,14 @@ export function resolveCommittedTextElements(
   }
 
   const prevTarget = currentEls.find((el) => el.id === targetId);
-  if (!isNewText && prevTarget && (prevTarget.text ?? '') === rawText) {
-    return { changed: false, prevSnapshot: currentEls, nextElements: currentEls, clearedSelection: false };
+  if (!isNewText && prevTarget) {
+    const prevCombined =
+      prevTarget.type === 'card'
+        ? [prevTarget.cardTitle, prevTarget.text].filter(Boolean).join('\n')
+        : prevTarget.text ?? '';
+    if (prevCombined === rawText) {
+      return { changed: false, prevSnapshot: currentEls, nextElements: currentEls, clearedSelection: false };
+    }
   }
   if (!isNewText && prevTarget?.type === 'text' && !rawText.trim()) {
     return {
@@ -122,6 +128,12 @@ export function resolveCommittedTextElements(
       const measured = measureTextBlock(rawText, el.fontFamily, el.fontSize);
       return { ...el, text: rawText, width: measured.width, height: measured.height, updatedAt: Date.now() };
     }
+    if (el.type === 'card') {
+      const lines = rawText.split('\n');
+      const title = (lines[0] ?? '').trim() || 'Knowledge Card';
+      const body = lines.slice(1).join('\n').trim();
+      return { ...el, cardTitle: title, text: body, updatedAt: Date.now() };
+    }
     return { ...el, text: rawText, updatedAt: Date.now() };
   });
 
@@ -136,7 +148,7 @@ export function resolveCommittedTextElements(
 export function applyStylePatchToElements(
   elements: DrawElement[],
   selectedIds: string[],
-  patch: Partial<StyleConfig> & { curved?: boolean }
+  patch: Partial<StyleConfig> & { curved?: boolean; cardSource?: string }
 ): DrawElement[] {
   const { curved, ...stylePatch } = patch;
   const selSet = new Set(selectedIds);

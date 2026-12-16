@@ -181,11 +181,18 @@ export function useDrawInteraction({
             hit.type === 'rectangle' ||
             hit.type === 'diamond' ||
             hit.type === 'ellipse' ||
+            hit.type === 'frame' ||
+            hit.type === 'sticky' ||
+            hit.type === 'card' ||
             hit.type === 'arrow' ||
             hit.type === 'line')
         ) {
           setSelectedIds([hit.id]);
-          onStartEditText({ elementId: hit.id, initialText: hit.text ?? '', isNewTextElement: false });
+          const initialText =
+            hit.type === 'card'
+              ? [hit.cardTitle, hit.text].filter(Boolean).join('\n')
+              : hit.text ?? '';
+          onStartEditText({ elementId: hit.id, initialText, isNewTextElement: false });
           if (!toolLocked) setActiveTool('select');
           return;
         }
@@ -246,7 +253,8 @@ export function useDrawInteraction({
         setSnapBindPoint(bind ? startAnchor : null);
       }
 
-      setLiveElements([...snapshot, newEl]);
+      // Place new Section Frames behind existing elements so they frame content naturally
+      setLiveElements(activeTool === 'frame' ? [newEl, ...snapshot] : [...snapshot, newEl]);
       setSelectedIds([]);
       dragRef.current = { mode: 'create', snapshot, elementId: newEl.id, startScene: { x: sx, y: sy } };
     },
@@ -443,7 +451,15 @@ export function useDrawInteraction({
         setSnapBindTarget(res.bindTarget);
         setSnapBindPoint(res.bindPoint);
         const created = res.nextElements.find((el) => el.id === drag.elementId);
-        if (created && (created.type === 'rectangle' || created.type === 'diamond' || created.type === 'ellipse')) {
+        if (
+          created &&
+          (created.type === 'rectangle' ||
+            created.type === 'diamond' ||
+            created.type === 'ellipse' ||
+            created.type === 'frame' ||
+            created.type === 'sticky' ||
+            created.type === 'card')
+        ) {
           setTransformHud({
             text: `${Math.round(created.width)} × ${Math.round(created.height)}`,
             x: created.x + created.width / 2,
@@ -526,7 +542,22 @@ export function useDrawInteraction({
             tooTiny = created.width < 8 && created.height < 8;
           }
         }
-        if (tooTiny || !created) {
+        if (created && (created.type === 'sticky' || created.type === 'card') && tooTiny) {
+          // Single-click convenience: spawn a clean default-sized Research Note or Knowledge Card and open editor
+          const defW = created.type === 'sticky' ? 210 : 256;
+          const defH = created.type === 'sticky' ? 150 : 124;
+          const sized = elementsRef.current.map((item) =>
+            item.id === created.id ? { ...item, width: defW, height: defH } : item
+          );
+          commitSnapshot(drag.snapshot, sized);
+          setSelectedIds([created.id]);
+          if (!toolLocked) setActiveTool('select');
+          onStartEditText({
+            elementId: created.id,
+            initialText: created.type === 'card' ? `${created.cardTitle ?? 'Research Insight'}\n` : '',
+            isNewTextElement: false,
+          });
+        } else if (tooTiny || !created) {
           setLiveElements(drag.snapshot);
           setSelectedIds([]);
         } else {
@@ -571,11 +602,18 @@ export function useDrawInteraction({
           hit.type === 'rectangle' ||
           hit.type === 'diamond' ||
           hit.type === 'ellipse' ||
+          hit.type === 'frame' ||
+          hit.type === 'sticky' ||
+          hit.type === 'card' ||
           hit.type === 'arrow' ||
           hit.type === 'line'
         ) {
           setSelectedIds([hit.id]);
-          onStartEditText({ elementId: hit.id, initialText: hit.text ?? '', isNewTextElement: false });
+          const initialText =
+            hit.type === 'card'
+              ? [hit.cardTitle, hit.text].filter(Boolean).join('\n')
+              : hit.text ?? '';
+          onStartEditText({ elementId: hit.id, initialText, isNewTextElement: false });
         }
         return;
       }

@@ -185,6 +185,7 @@ function LuminaWorkspace() {
   const abortRef = useRef<AbortController | null>(null);
 
   const [pendingPdfArxivId, setPendingPdfArxivId] = useState<string | null>(null);
+  const [pendingMermaidImport, setPendingMermaidImport] = useState<{ code: string; id: number } | null>(null);
   // Global error log (shown as a single small pill on the Statusbar; click to open modal & copy error code).
   const [globalErrors, setGlobalErrors] = useState<GlobalErrorEntry[]>([]);
   const [showErrorModal, setShowErrorModal] = useState(false);
@@ -216,6 +217,7 @@ function LuminaWorkspace() {
   }, []);
   const closeSettings = useCallback(() => setShowSettings(false), []);
   const clearPendingPdf = useCallback(() => setPendingPdfArxivId(null), []);
+  const clearPendingMermaid = useCallback(() => setPendingMermaidImport(null), []);
   const openShortcutsSettings = useCallback(() => {
     setSettingsInitialSection('shortcuts');
     setShowSettings(true);
@@ -293,13 +295,22 @@ function LuminaWorkspace() {
     window.addEventListener('unhandledrejection', onUnhandledRejection);
     document.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('wheel', onWheel, { passive: false });
+    const onOpenMermaidInCanvas = (event: Event) => {
+      const code = (event as CustomEvent<{ code?: string }>).detail?.code;
+      if (!code || !code.trim()) return;
+      setShowSettings(false);
+      setPendingMermaidImport({ code, id: Date.now() });
+      selectTab('draw');
+    };
+    window.addEventListener('lumina:open-mermaid-in-canvas', onOpenMermaidInCanvas);
     return () => {
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       document.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('lumina:open-mermaid-in-canvas', onOpenMermaidInCanvas);
     };
-  }, [notify]);
+  }, [notify, selectTab]);
 
   const persistSettingsPatch = useCallback((patch: Record<string, unknown>) => {
     void apiJson('/api/settings', {
@@ -863,7 +874,7 @@ function LuminaWorkspace() {
     search: 'Search Lab',
     library: 'arXiv & PDFs',
     database: 'Database Explorer',
-    draw: 'Whiteboard',
+    draw: 'Lumina Canvas',
   };
 
   // Island window shell: unified atmospheric gradient canvas behind
@@ -1005,16 +1016,18 @@ function LuminaWorkspace() {
             >
               <LuminaDrawWorkspace
                 isActive={activeTab === 'draw' && !showSettings && !showErrorModal}
-                onSendToChat={({ boardName, summary }) => {
+                pendingMermaidImport={pendingMermaidImport}
+                onClearPendingMermaid={clearPendingMermaid}
+                onSendToChat={({ boardName, summary, promptHint }) => {
                   setShowSettings(false);
                   selectTab('chat');
                   window.setTimeout(() => {
                     window.dispatchEvent(
                       new CustomEvent('lumina:attach-diagram', {
                         detail: {
-                          label: `Whiteboard: ${boardName}`,
+                          label: `Lumina Canvas: ${boardName}`,
                           content: summary,
-                          promptHint: 'Explain or review this diagram:',
+                          promptHint: promptHint ?? 'Explain or review this diagram:',
                         },
                       })
                     );

@@ -25,6 +25,18 @@ export function createElementFromStyle(
   style: StyleConfig
 ): DrawElement {
   const isLinear = type === 'line' || type === 'arrow' || type === 'freedraw';
+  const defaultBg = isLinear
+    ? 'transparent'
+    : type === 'sticky'
+      ? style.backgroundColor === 'transparent'
+        ? '#fef3c7'
+        : style.backgroundColor
+      : type === 'frame'
+        ? style.backgroundColor === 'transparent'
+          ? '#dbeafe'
+          : style.backgroundColor
+        : style.backgroundColor;
+
   return {
     id: uid(),
     type,
@@ -34,17 +46,21 @@ export function createElementFromStyle(
     height: 1,
     angle: 0,
     seed: randomSeed(),
-    strokeColor: style.strokeColor,
-    backgroundColor: isLinear ? 'transparent' : style.backgroundColor,
+    strokeColor: type === 'frame' ? '#2563eb' : style.strokeColor,
+    backgroundColor: defaultBg,
     fillStyle: style.fillStyle,
-    strokeWidth: style.strokeWidth,
-    strokeStyle: style.strokeStyle,
-    roughness: style.roughness,
+    strokeWidth: type === 'frame' ? 1.5 : style.strokeWidth,
+    strokeStyle: type === 'frame' ? 'dashed' : style.strokeStyle,
+    roughness: type === 'frame' || type === 'sticky' || type === 'card' ? 0 : style.roughness,
     roundness: style.roundness,
     opacity: style.opacity,
+    text: type === 'frame' ? 'Section Frame' : undefined,
+    cardKind: type === 'card' ? style.cardKind : undefined,
+    cardTitle: type === 'card' ? 'Research Insight' : undefined,
+    cardSource: type === 'card' ? 'Lumina Workspace' : undefined,
     fontFamily: style.fontFamily,
-    fontSize: style.fontSize,
-    textAlign: style.textAlign,
+    fontSize: type === 'sticky' ? 15 : type === 'card' ? 16 : style.fontSize,
+    textAlign: type === 'sticky' || type === 'frame' || type === 'card' ? 'left' : style.textAlign,
     startArrowhead: type === 'arrow' ? style.startArrowhead : 'none',
     endArrowhead: type === 'arrow' ? style.endArrowhead : 'none',
     elbowed: type === 'arrow' || type === 'line' ? style.elbowed : false,

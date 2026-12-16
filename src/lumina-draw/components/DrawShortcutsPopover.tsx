@@ -21,7 +21,8 @@ const CANVAS_ACTIONS: { label: string; keys: string }[] = [
   { label: 'Delete selection', keys: 'Del / Backspace' },
   { label: 'Keep tool locked', keys: 'Q' },
   { label: 'Lock square / 15° snap', keys: 'Hold Shift' },
-  { label: 'Edit shape / node text', keys: 'Double-click' },
+  { label: 'Find node, frame, or card', keys: 'Ctrl + F' },
+  { label: 'Edit shape / card / frame text', keys: 'Double-click / Enter' },
   { label: 'Bring forward / Send back', keys: '] / [' },
 ];
 

@@ -84,6 +84,14 @@ export function useCanvasViewport() {
     });
   }, []);
 
+  const centerOnPoint = useCallback((sceneX: number, sceneY: number, viewW: number, viewH: number) => {
+    setCamera((prev) => ({
+      ...prev,
+      x: viewW / 2 - sceneX * prev.zoom,
+      y: viewH / 2 - sceneY * prev.zoom,
+    }));
+  }, []);
+
   return {
     camera,
     cameraRef,
@@ -91,6 +99,7 @@ export function useCanvasViewport() {
     screenToScene,
     sceneToScreen,
     panBy,
+    centerOnPoint,
     zoomAtPoint,
     zoomByFactor,
     resetZoom,

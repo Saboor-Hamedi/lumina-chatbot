@@ -12,6 +12,7 @@ import {
   Globe,
   Image as ImageIcon,
   Maximize2,
+  PenSquare,
   Play,
   X,
   ZoomIn,
@@ -406,7 +407,20 @@ const MermaidDiagram = memo(function MermaidDiagram({
     <div className="my-3.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] bg-[#F8F9FB] dark:bg-[#11141A] overflow-hidden">
       <div className="px-3 py-1.5 border-b border-[#E3E7EE] dark:border-[#222732] flex items-center justify-between text-[11px] font-mono text-[#525A69] dark:text-[#8B94A7]">
         <span>mermaid diagram</span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
+          {!isStreaming && (
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('lumina:open-mermaid-in-canvas', { detail: { code } }))
+              }
+              className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#60A5FA] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] cursor-pointer"
+              title="Open as an editable diagram in Lumina Canvas"
+            >
+              <PenSquare className="w-3 h-3" />
+              <span>Edit in Canvas</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}

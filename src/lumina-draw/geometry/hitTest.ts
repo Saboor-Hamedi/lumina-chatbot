@@ -131,15 +131,37 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
     return false;
   }
 
-  const filled = el.backgroundColor !== 'transparent' || Boolean(el.text) || el.type === 'image';
+  const filled =
+    el.backgroundColor !== 'transparent' ||
+    Boolean(el.text) ||
+    el.type === 'image' ||
+    el.type === 'sticky' ||
+    el.type === 'card';
 
-  if (el.type === 'text' || el.type === 'image') {
+  if (el.type === 'text' || el.type === 'image' || el.type === 'sticky' || el.type === 'card') {
     return (
       local.x >= bounds.x - tolerance &&
       local.x <= bounds.x + bounds.width + tolerance &&
       local.y >= bounds.y - tolerance &&
       local.y <= bounds.y + bounds.height + tolerance
     );
+  }
+
+  if (el.type === 'frame') {
+    const inside =
+      local.x >= bounds.x - tolerance &&
+      local.x <= bounds.x + bounds.width + tolerance &&
+      local.y >= bounds.y - tolerance &&
+      local.y <= bounds.y + bounds.height + tolerance;
+    if (!inside) return false;
+    // Allow dragging/selecting a frame via its 32px header bar or perimeter border without blocking inner shapes
+    if (local.y <= bounds.y + 32) return true;
+    const inner =
+      local.x > bounds.x + tolerance &&
+      local.x < bounds.x + bounds.width - tolerance &&
+      local.y > bounds.y + 32 &&
+      local.y < bounds.y + bounds.height - tolerance;
+    return !inner;
   }
 
   if (el.type === 'rectangle') {

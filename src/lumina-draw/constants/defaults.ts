@@ -1,9 +1,9 @@
-import type { StyleConfig, ToolId } from '../types/draw';
+import type { ResearchCardKind, StyleConfig, ToolId } from '../types/draw';
 
 export const GRID_SIZE = 20;
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 5;
-export const DEFAULT_INK_LIGHT = '#1e1e1e';
+export const DEFAULT_INK_LIGHT = '#181b20';
 export const DEFAULT_INK_DARK = '#eceff4';
 
 export interface ToolMeta {
@@ -11,60 +11,106 @@ export interface ToolMeta {
   label: string;
   shortcut: string;
   numericKey?: string;
+  group: 'nav' | 'shape' | 'lumina' | 'draw';
 }
 
 export const TOOL_LIST: ToolMeta[] = [
-  { id: 'hand', label: 'Hand (Pan)', shortcut: 'H' },
-  { id: 'select', label: 'Selection', shortcut: 'V', numericKey: '1' },
-  { id: 'rectangle', label: 'Rectangle', shortcut: 'R', numericKey: '2' },
-  { id: 'diamond', label: 'Diamond', shortcut: 'D', numericKey: '3' },
-  { id: 'ellipse', label: 'Ellipse', shortcut: 'O', numericKey: '4' },
-  { id: 'arrow', label: 'Arrow', shortcut: 'A', numericKey: '5' },
-  { id: 'line', label: 'Line', shortcut: 'L', numericKey: '6' },
-  { id: 'freedraw', label: 'Draw', shortcut: 'P', numericKey: '7' },
-  { id: 'text', label: 'Text', shortcut: 'T', numericKey: '8' },
-  { id: 'eraser', label: 'Eraser', shortcut: 'E', numericKey: '9' },
-  { id: 'laser', label: 'Laser Pointer', shortcut: 'K', numericKey: '0' },
+  { id: 'hand', label: 'Hand (Pan)', shortcut: 'H', group: 'nav' },
+  { id: 'select', label: 'Selection', shortcut: 'V', numericKey: '1', group: 'nav' },
+  { id: 'rectangle', label: 'Rectangle', shortcut: 'R', numericKey: '2', group: 'shape' },
+  { id: 'diamond', label: 'Diamond', shortcut: 'D', numericKey: '3', group: 'shape' },
+  { id: 'ellipse', label: 'Ellipse', shortcut: 'O', numericKey: '4', group: 'shape' },
+  { id: 'arrow', label: 'Arrow', shortcut: 'A', numericKey: '5', group: 'shape' },
+  { id: 'line', label: 'Line', shortcut: 'L', numericKey: '6', group: 'shape' },
+  { id: 'frame', label: 'Section Frame', shortcut: 'F', group: 'lumina' },
+  { id: 'sticky', label: 'Research Note', shortcut: 'N', group: 'lumina' },
+  { id: 'card', label: 'Knowledge Card', shortcut: 'C', group: 'lumina' },
+  { id: 'freedraw', label: 'Calligraphy Ink', shortcut: 'P', numericKey: '7', group: 'draw' },
+  { id: 'text', label: 'Text', shortcut: 'T', numericKey: '8', group: 'draw' },
+  { id: 'eraser', label: 'Eraser', shortcut: 'E', numericKey: '9', group: 'draw' },
+  { id: 'laser', label: 'Laser Pointer', shortcut: 'K', numericKey: '0', group: 'draw' },
 ];
 
 export const STROKE_SWATCHES: { value: string; label: string }[] = [
-  { value: DEFAULT_INK_LIGHT, label: 'Ink' },
-  { value: '#e03131', label: 'Crimson' },
-  { value: '#2f9e44', label: 'Emerald' },
-  { value: '#1971c2', label: 'Cobalt' },
-  { value: '#f08c00', label: 'Amber' },
-  { value: '#6741d9', label: 'Violet' },
+  { value: DEFAULT_INK_LIGHT, label: 'Obsidian Ink' },
+  { value: '#2563eb', label: 'Lumina Cobalt' },
+  { value: '#0f766e', label: 'Deep Teal' },
+  { value: '#d97706', label: 'Warm Amber' },
+  { value: '#dc2626', label: 'Crimson' },
+  { value: '#6d28d9', label: 'Indigo Violet' },
 ];
 
 export const FILL_SWATCHES: { value: string; label: string }[] = [
   { value: 'transparent', label: 'Transparent' },
-  { value: '#ffc9c9', label: 'Soft Rose' },
-  { value: '#b2f2bb', label: 'Mint' },
-  { value: '#a5d8ff', label: 'Sky' },
-  { value: '#ffec99', label: 'Sand' },
-  { value: '#d0bfff', label: 'Lavender' },
+  { value: '#dbeafe', label: 'Cobalt Mist' },
+  { value: '#ccfbf1', label: 'Mint Glass' },
+  { value: '#fef3c7', label: 'Research Paper' },
+  { value: '#ffe4e6', label: 'Soft Rose' },
+  { value: '#ede9fe', label: 'Iris Wash' },
 ];
+
+export const RESEARCH_CARD_META: Record<
+  ResearchCardKind,
+  { label: string; accentLight: string; accentDark: string; tintLight: string; tintDark: string }
+> = {
+  paper: {
+    label: 'Paper',
+    accentLight: '#2563eb',
+    accentDark: '#60a5fa',
+    tintLight: '#eff6ff',
+    tintDark: '#17233a',
+  },
+  claim: {
+    label: 'Hypothesis',
+    accentLight: '#6d28d9',
+    accentDark: '#a78bfa',
+    tintLight: '#f5f3ff',
+    tintDark: '#231c3a',
+  },
+  query: {
+    label: 'Search Query',
+    accentLight: '#0f766e',
+    accentDark: '#2dd4bf',
+    tintLight: '#f0fdfa',
+    tintDark: '#132a2c',
+  },
+  metric: {
+    label: 'Evaluation',
+    accentLight: '#b45309',
+    accentDark: '#fbbf24',
+    tintLight: '#fffbeb',
+    tintDark: '#2f2414',
+  },
+  code: {
+    label: 'Pipeline',
+    accentLight: '#334155',
+    accentDark: '#94a3b8',
+    tintLight: '#f8fafc',
+    tintDark: '#1b212e',
+  },
+};
 
 export const DEFAULT_STYLE: StyleConfig = {
   strokeColor: DEFAULT_INK_LIGHT,
   backgroundColor: 'transparent',
-  fillStyle: 'hachure',
+  fillStyle: 'tint',
   strokeWidth: 2,
   strokeStyle: 'solid',
-  roughness: 1,
+  roughness: 0,
   roundness: 'round',
   opacity: 100,
-  fontFamily: 'hand',
-  fontSize: 20,
+  fontFamily: 'sans',
+  fontSize: 18,
   textAlign: 'center',
   startArrowhead: 'none',
   endArrowhead: 'arrow',
   elbowed: false,
+  cardKind: 'paper',
 };
 
 /**
  * Resolve stored ink color dynamically for light or dark canvas surfaces so
- * default black strokes automatically read brightly in dark mode (and vice versa).
+ * default obsidian strokes automatically read crisply in dark mode (and vice versa).
  */
 export function resolveStrokeForTheme(color: string, isDark: boolean): string {
   const normalized = color.trim().toLowerCase();
@@ -78,11 +124,16 @@ export function resolveStrokeForTheme(color: string, isDark: boolean): string {
 }
 
 const DARK_FILL_MAP: Record<string, string> = {
-  '#ffc9c9': '#5c262b',
-  '#b2f2bb': '#1f4d2e',
-  '#a5d8ff': '#1d3b5c',
-  '#ffec99': '#544318',
-  '#d0bfff': '#3d2c66',
+  '#ffc9c9': '#4a2126',
+  '#ffe4e6': '#441f27',
+  '#b2f2bb': '#1a3f29',
+  '#ccfbf1': '#143837',
+  '#a5d8ff': '#193554',
+  '#dbeafe': '#1a3154',
+  '#ffec99': '#473915',
+  '#fef3c7': '#423516',
+  '#d0bfff': '#332559',
+  '#ede9fe': '#2d224f',
 };
 
 export function resolveBgForTheme(color: string, isDark: boolean): string {
@@ -91,14 +142,14 @@ export function resolveBgForTheme(color: string, isDark: boolean): string {
   return DARK_FILL_MAP[color.toLowerCase()] ?? color;
 }
 
-export function getFontCss(family: StyleConfig['fontFamily'], fontSize: number): string {
+export function getFontCss(family: StyleConfig['fontFamily'], fontSize: number, weight = 500): string {
   switch (family) {
     case 'hand':
-      return `500 ${fontSize}px "Comic Sans MS", "Segoe Print", "Bradley Hand", "DM Sans", cursive, sans-serif`;
+      return `${weight} ${fontSize}px "Segoe Print", "Bradley Hand", "Comic Sans MS", "DM Sans", cursive, sans-serif`;
     case 'mono':
-      return `500 ${fontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`;
+      return `${weight} ${fontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`;
     case 'sans':
     default:
-      return `500 ${fontSize}px "Plus Jakarta Sans", "DM Sans", -apple-system, sans-serif`;
+      return `${weight} ${fontSize}px "Plus Jakarta Sans", "DM Sans", -apple-system, sans-serif`;
   }
 }

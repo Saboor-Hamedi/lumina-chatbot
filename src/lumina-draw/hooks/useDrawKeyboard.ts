@@ -23,6 +23,7 @@ interface UseDrawKeyboardArgs {
   onUngroup: () => void;
   onToggleLockElements: () => void;
   onEditSelectedText?: () => void;
+  onOpenSearch?: () => void;
   applyChange: (updater: (prev: DrawElement[]) => DrawElement[]) => void;
   resetZoom: (w: number, h: number) => void;
   zoomToFit: (elements: DrawElement[], w: number, h: number) => void;
@@ -49,6 +50,7 @@ export function useDrawKeyboard({
   onUngroup,
   onToggleLockElements,
   onEditSelectedText,
+  onOpenSearch,
   applyChange,
   resetZoom,
   zoomToFit,
@@ -123,6 +125,13 @@ export function useDrawKeyboard({
         if (selectedElements.length > 0) {
           e.preventDefault();
           duplicateSelection();
+        }
+        return;
+      }
+      if (mod && key === 'f') {
+        if (onOpenSearch) {
+          e.preventDefault();
+          onOpenSearch();
         }
         return;
       }
@@ -215,6 +224,7 @@ export function useDrawKeyboard({
     onEditSelectedText,
     onGroup,
     onNotify,
+    onOpenSearch,
     onToggleLockElements,
     onUngroup,
     redo,

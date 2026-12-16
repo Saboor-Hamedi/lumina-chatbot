@@ -16,14 +16,17 @@ import {
   LockOpen,
   Trash2,
   Ungroup,
+  Workflow,
   X,
 } from 'lucide-react';
-import { FILL_SWATCHES, STROKE_SWATCHES } from '../constants/defaults';
+import { FILL_SWATCHES, RESEARCH_CARD_META, STROKE_SWATCHES } from '../constants/defaults';
 import type {
   AlignMode,
+  ArrowheadType,
   DrawElement,
   FillStyle,
   FontFamilyType,
+  ResearchCardKind,
   RoughnessLevel,
   RoundnessType,
   StrokeStyle,
@@ -37,8 +40,9 @@ interface DrawPropertiesPanelProps {
   styleConfig: StyleConfig;
   selectedElements: DrawElement[];
   onClose?: () => void;
-  onChangeStyle: (patch: Partial<StyleConfig> & { curved?: boolean }) => void;
+  onChangeStyle: (patch: Partial<StyleConfig> & { curved?: boolean; cardSource?: string }) => void;
   onAlign: (mode: AlignMode) => void;
+  onAutoLayout?: (direction: 'LR' | 'TB') => void;
   onGroup: () => void;
   onUngroup: () => void;
   onToggleLock: () => void;
@@ -47,7 +51,17 @@ interface DrawPropertiesPanelProps {
   onReorder: (direction: 'front' | 'forward' | 'backward' | 'back') => void;
 }
 
-function SegButton({ active, onClick, label, title }: { active: boolean; onClick: () => void; label: string; title?: string }) {
+function SegButton({
+  active,
+  onClick,
+  label,
+  title,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  title?: string;
+}) {
   return (
     <button
       type="button"
@@ -64,6 +78,15 @@ function SegButton({ active, onClick, label, title }: { active: boolean; onClick
   );
 }
 
+const ARROWHEAD_OPTIONS: { value: ArrowheadType; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'arrow', label: 'Open' },
+  { value: 'triangle', label: 'Solid' },
+  { value: 'dot', label: 'Dot' },
+];
+
+const CARD_KINDS: ResearchCardKind[] = ['paper', 'claim', 'query', 'metric', 'code'];
+
 export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   activeTool,
   styleConfig,
@@ -71,6 +94,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   onClose,
   onChangeStyle,
   onAlign,
+  onAutoLayout,
   onGroup,
   onUngroup,
   onToggleLock,
@@ -93,8 +117,9 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         fontSize: first.fontSize,
         textAlign: first.textAlign,
         startArrowhead: first.startArrowhead ?? 'none',
-        endArrowhead: first.endArrowhead ?? 'arrow',
+        endArrowhead: first.endArrowhead ?? (first.type === 'arrow' ? 'arrow' : 'none'),
         elbowed: Boolean(first.elbowed),
+        cardKind: first.cardKind ?? 'paper',
       }
     : styleConfig;
 
@@ -105,7 +130,16 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   const isShapeTool = activeTool === 'rectangle' || activeTool === 'diamond' || activeTool === 'ellipse';
   const isConnectorTool = activeTool === 'arrow' || activeTool === 'line';
   const isTextTool = activeTool === 'text';
+  const isCardTool = activeTool === 'card';
+  const isStickyTool = activeTool === 'sticky';
+  const isFrameTool = activeTool === 'frame';
 
+  const hasCards = hasSelection ? selectedElements.some((e) => e.type === 'card') : isCardTool;
+  const hasFillBg = hasSelection
+    ? selectedElements.some(
+        (e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse' || e.type === 'sticky' || e.type === 'frame'
+      )
+    : isShapeTool || isStickyTool || isFrameTool;
   const hasShapes = hasSelection
     ? selectedElements.some((e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse')
     : isShapeTool;
@@ -113,8 +147,8 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
     ? selectedElements.some((e) => e.type === 'arrow' || e.type === 'line')
     : isConnectorTool;
   const hasStrokeControls = hasSelection
-    ? selectedElements.some((e) => e.type !== 'text' && e.type !== 'image')
-    : !isTextTool;
+    ? selectedElements.some((e) => e.type !== 'text' && e.type !== 'image' && e.type !== 'sticky')
+    : !isTextTool && !isStickyTool;
   const hasTextOrShape = hasSelection
     ? selectedElements.some(
         (e) =>
@@ -122,20 +156,28 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
           e.type === 'rectangle' ||
           e.type === 'diamond' ||
           e.type === 'ellipse' ||
+          e.type === 'sticky' ||
+          e.type === 'card' ||
+          e.type === 'frame' ||
           e.type === 'arrow' ||
           e.type === 'line'
       )
-    : isShapeTool || isConnectorTool || isTextTool;
+    : isShapeTool || isConnectorTool || isTextTool || isStickyTool || isCardTool || isFrameTool;
+
+  const typeLabelMap: Record<string, string> = {
+    card: 'Knowledge Card',
+    sticky: 'Research Note',
+    frame: 'Section Frame',
+    freedraw: 'Calligraphy Ink',
+    text: 'Typography',
+  };
 
   const panelTitle = hasSelection
     ? selectedElements.length === 1
-      ? `${selectedElements[0].type[0].toUpperCase()}${selectedElements[0].type.slice(1)}`
+      ? typeLabelMap[selectedElements[0].type] ??
+        `${selectedElements[0].type[0].toUpperCase()}${selectedElements[0].type.slice(1)}`
       : `${selectedElements.length} selected`
-    : activeTool === 'freedraw'
-      ? 'Pencil Ink'
-      : activeTool === 'text'
-        ? 'Typography'
-        : `${activeTool[0].toUpperCase()}${activeTool.slice(1)} Style`;
+    : typeLabelMap[activeTool] ?? `${activeTool[0].toUpperCase()}${activeTool.slice(1)} Style`;
 
   const iconBtnCls =
     'p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer';
@@ -143,7 +185,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   return (
     <aside
       aria-label="Shape properties"
-      className="pointer-events-auto w-[220px] max-h-full overflow-y-auto rounded-2xl bg-white/92 dark:bg-[#161a23]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md p-3 space-y-3 select-none"
+      className="pointer-events-auto w-[230px] max-h-full overflow-y-auto rounded-2xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md p-3 space-y-3 select-none"
     >
       <div className="flex items-center justify-between gap-2 pb-1 border-b border-black/[0.06] dark:border-white/[0.07]">
         <span className="text-[11px] font-display font-semibold tracking-[-0.01em] text-[#181B20] dark:text-[#ECEFF4]">
@@ -161,37 +203,70 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         )}
       </div>
 
-      <div className="space-y-1.5">
-        <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke</div>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {STROKE_SWATCHES.map((s) => (
-            <button
-              key={s.value}
-              type="button"
-              onClick={() => onChangeStyle({ strokeColor: s.value })}
-              title={s.label}
-              aria-label={`Stroke ${s.label}`}
-              className={`w-5 h-5 rounded-md border cursor-pointer transition-transform ${
-                current.strokeColor.toLowerCase() === s.value.toLowerCase()
-                  ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#191d26] scale-105'
-                  : 'border-black/15 dark:border-white/15 hover:scale-105'
-              }`}
-              style={{ backgroundColor: s.value }}
-            />
-          ))}
-          <input
-            type="color"
-            aria-label="Custom stroke color"
-            value={current.strokeColor.startsWith('#') ? current.strokeColor : '#1e1e1e'}
-            onChange={(e) => onChangeStyle({ strokeColor: e.target.value })}
-            className="w-5 h-5 rounded-md border border-black/15 dark:border-white/15 p-0 bg-transparent cursor-pointer"
-          />
-        </div>
-      </div>
-
-      {hasShapes && (
+      {hasCards && (
         <div className="space-y-1.5">
-          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Background</div>
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Card type</div>
+          <div className="flex items-center gap-1 flex-wrap">
+            {CARD_KINDS.map((kind) => (
+              <SegButton
+                key={kind}
+                active={current.cardKind === kind}
+                onClick={() => onChangeStyle({ cardKind: kind })}
+                label={RESEARCH_CARD_META[kind].label}
+              />
+            ))}
+          </div>
+          {first?.type === 'card' && (
+            <div className="pt-0.5">
+              <input
+                type="text"
+                value={first.cardSource ?? ''}
+                onChange={(e) => onChangeStyle({ cardSource: e.target.value })}
+                placeholder="Source tag (e.g. arXiv:2501.01234)"
+                className="w-full h-7 px-2 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-black/[0.025] dark:bg-white/[0.04] text-[11px] font-mono text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB] dark:focus:border-[#60A5FA]"
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {!isStickyTool && !(hasSelection && selectedElements.every((e) => e.type === 'sticky')) && (
+        <div className="space-y-1.5">
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke</div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {STROKE_SWATCHES.map((s) => (
+              <button
+                key={s.value}
+                type="button"
+                onClick={() => onChangeStyle({ strokeColor: s.value })}
+                title={s.label}
+                aria-label={`Stroke ${s.label}`}
+                className={`w-5 h-5 rounded-md border cursor-pointer transition-transform ${
+                  current.strokeColor.toLowerCase() === s.value.toLowerCase()
+                    ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#191d26] scale-105'
+                    : 'border-black/15 dark:border-white/15 hover:scale-105'
+                }`}
+                style={{ backgroundColor: s.value }}
+              />
+            ))}
+            <input
+              type="color"
+              aria-label="Custom stroke color"
+              value={current.strokeColor.startsWith('#') ? current.strokeColor : '#181b20'}
+              onChange={(e) => onChangeStyle({ strokeColor: e.target.value })}
+              className="w-5 h-5 rounded-md border border-black/15 dark:border-white/15 p-0 bg-transparent cursor-pointer"
+            />
+          </div>
+        </div>
+      )}
+
+      {hasFillBg && (
+        <div className="space-y-1.5">
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            {isStickyTool || (hasSelection && selectedElements.every((e) => e.type === 'sticky'))
+              ? 'Paper tint'
+              : 'Background'}
+          </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {FILL_SWATCHES.map((s) => (
               <button
@@ -215,14 +290,22 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
             ))}
           </div>
 
-          {current.backgroundColor !== 'transparent' && (
-            <div className="flex items-center gap-1 pt-0.5">
-              {(['hachure', 'cross-hatch', 'solid'] as FillStyle[]).map((fill) => (
+          {hasShapes && current.backgroundColor !== 'transparent' && (
+            <div className="flex items-center gap-1 flex-wrap pt-0.5">
+              {(['tint', 'solid', 'hachure', 'cross-hatch'] as FillStyle[]).map((fill) => (
                 <SegButton
                   key={fill}
                   active={current.fillStyle === fill}
                   onClick={() => onChangeStyle({ fillStyle: fill })}
-                  label={fill === 'cross-hatch' ? 'Cross' : fill === 'hachure' ? 'Hatch' : 'Solid'}
+                  label={
+                    fill === 'tint'
+                      ? 'Glass'
+                      : fill === 'cross-hatch'
+                        ? 'Cross'
+                        : fill === 'hachure'
+                          ? 'Hatch'
+                          : 'Solid'
+                  }
                 />
               ))}
             </div>
@@ -230,7 +313,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       )}
 
-      {hasStrokeControls && (
+      {hasStrokeControls && !hasCards && (
         <>
           <div className="space-y-1.5">
             <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke width &amp; style</div>
@@ -256,19 +339,21 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Sloppiness</div>
-            <div className="flex items-center gap-1">
-              {([0, 1, 2] as RoughnessLevel[]).map((r) => (
-                <SegButton
-                  key={r}
-                  active={current.roughness === r}
-                  onClick={() => onChangeStyle({ roughness: r })}
-                  label={r === 0 ? 'Clean' : r === 1 ? 'Sketch' : 'Loose'}
-                />
-              ))}
+          {(hasShapes || hasConnectors || activeTool === 'freedraw') && (
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Finish</div>
+              <div className="flex items-center gap-1">
+                {([0, 1, 2] as RoughnessLevel[]).map((r) => (
+                  <SegButton
+                    key={r}
+                    active={current.roughness === r}
+                    onClick={() => onChangeStyle({ roughness: r })}
+                    label={r === 0 ? 'Crisp' : r === 1 ? 'Sketch' : 'Loose'}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
 
@@ -289,24 +374,52 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
       )}
 
       {hasConnectors && (
-        <div className="space-y-1.5">
-          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Arrow curve</div>
-          <div className="flex items-center gap-1">
-            <SegButton
-              active={!current.elbowed && !isCurved}
-              onClick={() => onChangeStyle({ elbowed: false, curved: false })}
-              label="Direct"
-            />
-            <SegButton
-              active={isCurved}
-              onClick={() => onChangeStyle({ elbowed: false, curved: true })}
-              label="Curved"
-            />
-            <SegButton
-              active={current.elbowed}
-              onClick={() => onChangeStyle({ elbowed: true, curved: false })}
-              label="Elbow"
-            />
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Routing</div>
+            <div className="flex items-center gap-1">
+              <SegButton
+                active={!current.elbowed && !isCurved}
+                onClick={() => onChangeStyle({ elbowed: false, curved: false })}
+                label="Direct"
+              />
+              <SegButton
+                active={isCurved}
+                onClick={() => onChangeStyle({ elbowed: false, curved: true })}
+                label="Curved"
+              />
+              <SegButton
+                active={current.elbowed}
+                onClick={() => onChangeStyle({ elbowed: true, curved: false })}
+                label="Elbow"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Start / End head</div>
+            <div className="flex items-center gap-1 flex-wrap">
+              {ARROWHEAD_OPTIONS.map((opt) => (
+                <SegButton
+                  key={`end-${opt.value}`}
+                  active={current.endArrowhead === opt.value}
+                  onClick={() => onChangeStyle({ endArrowhead: opt.value })}
+                  label={opt.label}
+                  title={`End arrowhead: ${opt.label}`}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-1 flex-wrap">
+              {ARROWHEAD_OPTIONS.map((opt) => (
+                <SegButton
+                  key={`start-${opt.value}`}
+                  active={current.startArrowhead === opt.value}
+                  onClick={() => onChangeStyle({ startArrowhead: opt.value })}
+                  label={opt.value === 'none' ? 'Start: —' : `← ${opt.label}`}
+                  title={`Start arrowhead: ${opt.label}`}
+                />
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -315,7 +428,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         <div className="space-y-1.5">
           <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Typography</div>
           <div className="flex items-center gap-1">
-            {(['hand', 'sans', 'mono'] as FontFamilyType[]).map((ff) => (
+            {(['sans', 'hand', 'mono'] as FontFamilyType[]).map((ff) => (
               <SegButton
                 key={ff}
                 active={current.fontFamily === ff}
@@ -325,7 +438,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
             ))}
           </div>
           <div className="flex items-center gap-1">
-            {[15, 20, 28, 36].map((sz, idx) => (
+            {[14, 18, 26, 34].map((sz, idx) => (
               <SegButton
                 key={sz}
                 active={Math.abs(current.fontSize - sz) <= 2}
@@ -368,7 +481,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
 
       {selectedElements.length >= 2 && (
         <div className="pt-2 border-t border-black/[0.07] dark:border-white/[0.08] space-y-1.5">
-          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Align</div>
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Align &amp; tidy</div>
           <div className="grid grid-cols-6 gap-1">
             <button type="button" onClick={() => onAlign('left')} title="Align left" className={iconBtnCls}>
               <AlignStartVertical className="w-3.5 h-3.5" />
@@ -389,18 +502,42 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
               <AlignEndHorizontal className="w-3.5 h-3.5" />
             </button>
           </div>
-          {selectedElements.length >= 3 && (
-            <div className="flex items-center gap-1">
-              <SegButton active={false} onClick={() => onAlign('distH')} label="Distribute H" />
-              <SegButton active={false} onClick={() => onAlign('distV')} label="Distribute V" />
-            </div>
-          )}
+          <div className="flex items-center gap-1 flex-wrap">
+            {selectedElements.length >= 3 && (
+              <>
+                <SegButton active={false} onClick={() => onAlign('distH')} label="Dist H" />
+                <SegButton active={false} onClick={() => onAlign('distV')} label="Dist V" />
+              </>
+            )}
+            {onAutoLayout && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onAutoLayout('LR')}
+                  title="Auto-arrange flow left to right"
+                  className={`${iconBtnCls} inline-flex items-center gap-1 text-[11px] px-2 py-1`}
+                >
+                  <Workflow className="w-3 h-3" />
+                  <span>Flow LR</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAutoLayout('TB')}
+                  title="Auto-arrange flow top to bottom"
+                  className={`${iconBtnCls} inline-flex items-center gap-1 text-[11px] px-2 py-1`}
+                >
+                  <Workflow className="w-3 h-3 rotate-90" />
+                  <span>Flow TB</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
       {selectedElements.length > 0 && (
         <div className="pt-2 border-t border-black/[0.07] dark:border-white/[0.08] space-y-1.5">
-          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Layers, group & lock</div>
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Layers, group &amp; lock</div>
           <div className="flex items-center justify-between gap-1">
             <button type="button" onClick={() => onReorder('back')} title="Send to back" className={iconBtnCls}>
               <ArrowDownToLine className="w-3.5 h-3.5" />
@@ -429,13 +566,23 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
           </div>
           <div className="flex items-center gap-1 pt-0.5">
             {selectedElements.length >= 2 && (
-              <button type="button" onClick={onGroup} title="Group (Ctrl+G)" className={`${iconBtnCls} flex-1 inline-flex items-center justify-center gap-1 text-[11px]`}>
+              <button
+                type="button"
+                onClick={onGroup}
+                title="Group (Ctrl+G)"
+                className={`${iconBtnCls} flex-1 inline-flex items-center justify-center gap-1 text-[11px]`}
+              >
                 <Group className="w-3 h-3" />
                 <span>Group</span>
               </button>
             )}
             {anyGrouped && (
-              <button type="button" onClick={onUngroup} title="Ungroup (Ctrl+Shift+G)" className={`${iconBtnCls} flex-1 inline-flex items-center justify-center gap-1 text-[11px]`}>
+              <button
+                type="button"
+                onClick={onUngroup}
+                title="Ungroup (Ctrl+Shift+G)"
+                className={`${iconBtnCls} flex-1 inline-flex items-center justify-center gap-1 text-[11px]`}
+              >
                 <Ungroup className="w-3 h-3" />
                 <span>Ungroup</span>
               </button>

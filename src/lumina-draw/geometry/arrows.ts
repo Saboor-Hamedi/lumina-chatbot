@@ -2,7 +2,16 @@ import type { BindingRef, DrawElement, Point } from '../types/draw';
 import { isPointInsideShape } from './hitTest';
 import { clamp, evalQuadratic, getElementBounds, getElementCenter, hitTestElement, rotatePoint } from './math';
 
-const BINDABLE_TYPES = new Set<DrawElement['type']>(['rectangle', 'diamond', 'ellipse', 'text', 'image']);
+const BINDABLE_TYPES = new Set<DrawElement['type']>([
+  'rectangle',
+  'diamond',
+  'ellipse',
+  'sticky',
+  'card',
+  'frame',
+  'text',
+  'image',
+]);
 
 export interface ConnectorRoutingHints {
   startNormal?: Point | null;

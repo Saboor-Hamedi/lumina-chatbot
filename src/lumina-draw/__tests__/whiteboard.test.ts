@@ -12,9 +12,11 @@ import {
 import { computeAlignmentSnap } from '../geometry/guides.ts';
 import { elementIntersectsRect, pickElementAtPoint } from '../geometry/hitTest.ts';
 import { getElementBounds, hitTestElement, resizeBoundsByHandle } from '../geometry/math.ts';
-import { measureTextBlock } from '../geometry/textMetrics.ts';
+import { measureTextBlock, resolveCommittedTextElements } from '../geometry/textMetrics.ts';
+import { autoLayoutElements } from '../geometry/autoLayout.ts';
 import { applyCreateDragTransform } from '../engine/dragTransforms.ts';
 import { buildDiagramChatSummary, parseSceneJson, serializeScene } from '../engine/exportScene.ts';
+import { parseDiagramTextToElements } from '../engine/mermaidImport.ts';
 import { buildConnectorSegmentCoords } from '../engine/pathCache.ts';
 import { cloneElementsPreserveBindings } from '../engine/pointerHelpers.ts';
 import type { DrawElement } from '../types/draw.ts';
@@ -250,3 +252,100 @@ test('connector labels anchor at midpoint, hit-test cleanly, and export in Merma
   const summary = buildDiagramChatSummary([a, b, arrow], 'Architecture');
   assert.ok(summary.includes('-->|"HTTPS"|'));
 });
+
+test('Lumina frames hit-test header and perimeter without trapping interior shapes', () => {
+  const frame: DrawElement = {
+    ...makeRect('fr1', 50, 50, 400, 260, { text: 'Retrieval Layer' }),
+    type: 'frame',
+  };
+  const innerCard: DrawElement = {
+    ...makeRect('c1', 120, 120, 220, 110, {
+      cardKind: 'paper',
+      cardTitle: 'Dense Passage Retrieval',
+      cardSource: 'arXiv:2004.04906',
+      text: 'Dual encoder retrieval benchmark',
+    }),
+    type: 'card',
+  };
+
+  // Frame header bar hits frame
+  assert.equal(hitTestElement(frame, { x: 140, y: 64 }), true);
+  // Frame empty interior does NOT trap pointer
+  assert.equal(hitTestElement(frame, { x: 240, y: 240 }), false);
+  // Inner Knowledge Card is picked cleanly inside frame
+  assert.equal(pickElementAtPoint([frame, innerCard], { x: 200, y: 160 })?.id, 'c1');
+});
+
+test('Knowledge Card text commit splits title/body and v2 JSON round-trip preserves Lumina metadata', () => {
+  const card: DrawElement = {
+    ...makeRect('card1', 10, 20, 250, 120, {
+      fillStyle: 'tint',
+      cardKind: 'claim',
+      cardTitle: 'Initial',
+      cardSource: 'arXiv:2401.12345',
+      text: 'Old body',
+    }),
+    type: 'card',
+  };
+
+  const committed = resolveCommittedTextElements([card], 'card1', 'Hybrid RRF improves recall\n+14% nDCG@10 on SciFact', false);
+  assert.equal(committed.changed, true);
+  const updatedCard = committed.nextElements[0];
+  assert.equal(updatedCard.cardTitle, 'Hybrid RRF improves recall');
+  assert.equal(updatedCard.text, '+14% nDCG@10 on SciFact');
+
+  const json = serializeScene([updatedCard], true, true, 'blueprint');
+  const parsed = parseSceneJson(json);
+  assert.equal(parsed.gridStyle, 'blueprint');
+  assert.equal(parsed.elements[0].type, 'card');
+  assert.equal(parsed.elements[0].fillStyle, 'tint');
+  assert.equal(parsed.elements[0].cardKind, 'claim');
+  assert.equal(parsed.elements[0].cardSource, 'arXiv:2401.12345');
+
+  const summary = buildDiagramChatSummary([updatedCard], 'Research Map');
+  assert.ok(summary.includes('Lumina Canvas "Research Map"'));
+  assert.ok(summary.includes('Hybrid RRF improves recall'));
+  assert.ok(summary.includes('arXiv:2401.12345'));
+});
+
+test('parseDiagramTextToElements converts Mermaid flowcharts with subgraphs and quick-flow shorthand', () => {
+  const mermaidSrc = `flowchart LR
+    subgraph Retrieval["Local Hybrid Retrieval"]
+      Q(("User Query")) --> B["BM25"]
+      Q --> V["pgvector"]
+      B --> R{"RRF Fusion"}
+      V --> R
+    end
+    R -->|"Top-K"| L["LLM Reply"]`;
+  const parsed = parseDiagramTextToElements(mermaidSrc, 80, 80);
+  assert.equal(parsed.nodeCount, 5);
+  assert.equal(parsed.edgeCount, 5);
+  assert.ok(parsed.elements.some((el) => el.type === 'frame' && el.text === 'Local Hybrid Retrieval'));
+  assert.ok(parsed.elements.some((el) => el.type === 'arrow' && el.text === 'Top-K'));
+
+  const quick = parseDiagramTextToElements('Query -> Hybrid Search -> Grounded Answer', 40, 40);
+  assert.equal(quick.nodeCount, 3);
+  assert.equal(quick.edgeCount, 2);
+});
+
+test('autoLayoutElements arranges connected graphs topologically and syncs bound connectors', () => {
+  const n1 = makeRect('n1', 500, 400, 140, 64, { text: 'Start' });
+  const n2 = makeRect('n2', 40, 40, 140, 64, { text: 'End' });
+  const edge: DrawElement = {
+    ...makeRect('e1', 500, 400, 1, 1),
+    type: 'arrow',
+    points: [{ x: 0, y: 0 }, { x: -300, y: -300 }],
+    startBinding: { elementId: 'n1', focus: 0, gap: 6 },
+    endBinding: { elementId: 'n2', focus: 0, gap: 6 },
+  };
+
+  const laidOut = autoLayoutElements([n1, n2, edge], [], 'LR');
+  const outN1 = laidOut.find((el) => el.id === 'n1')!;
+  const outN2 = laidOut.find((el) => el.id === 'n2')!;
+  const outEdge = laidOut.find((el) => el.id === 'e1')!;
+  assert.ok(outN1.x < outN2.x, 'Upstream node should be placed to the left of downstream node in LR layout');
+  assert.ok(outEdge.points && outEdge.points.length >= 2);
+  const startAbsX = outEdge.x + outEdge.points[0].x;
+  assert.ok(Math.abs(startAbsX - (outN1.x + outN1.width + 6)) < 2);
+});
+

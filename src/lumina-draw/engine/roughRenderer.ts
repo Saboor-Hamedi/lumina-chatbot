@@ -1,9 +1,19 @@
-import { getFontCss, resolveBgForTheme, resolveStrokeForTheme } from '../constants/defaults';
+import {
+  getFontCss,
+  RESEARCH_CARD_META,
+  resolveBgForTheme,
+  resolveStrokeForTheme,
+} from '../constants/defaults';
 import { getConnectorLabelCenter } from '../geometry/arrows';
 import { createRng, getElementBounds } from '../geometry/math';
 import { measureTextBlock, wrapTextWithCtx } from '../geometry/textMetrics';
 import { getCachedImage } from './imageCache';
-import { buildConnectorSegmentCoords, buildRoughSegmentCoords, getCachedHatchSegments, getCachedInkData } from './pathCache';
+import {
+  buildConnectorSegmentCoords,
+  buildRoughSegmentCoords,
+  getCachedHatchSegments,
+  getCachedInkData,
+} from './pathCache';
 import type { ArrowheadType, DrawElement, Point, RoughnessLevel, StrokeStyle } from '../types/draw';
 
 function applyStrokeDash(ctx: CanvasRenderingContext2D, style: StrokeStyle, width: number) {
@@ -64,7 +74,7 @@ function traceShapePath(ctx: CanvasRenderingContext2D, el: DrawElement) {
     return;
   }
 
-  const radius = el.roundness === 'round' ? Math.min(20, Math.min(w, h) * 0.22) : 0;
+  const radius = el.roundness === 'round' ? Math.min(18, Math.min(w, h) * 0.2) : 0;
   if (radius > 0 && typeof ctx.roundRect === 'function') {
     ctx.roundRect(x, y, w, h, radius);
   } else {
@@ -72,12 +82,22 @@ function traceShapePath(ctx: CanvasRenderingContext2D, el: DrawElement) {
   }
 }
 
-function drawFillPattern(ctx: CanvasRenderingContext2D, el: DrawElement, bgColor: string) {
+function drawFillPattern(ctx: CanvasRenderingContext2D, el: DrawElement, bgColor: string, isDark: boolean) {
   if (!bgColor || bgColor === 'transparent') return;
 
   if (el.fillStyle === 'solid') {
     ctx.save();
     traceShapePath(ctx, el);
+    ctx.fillStyle = bgColor;
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  if (el.fillStyle === 'tint') {
+    ctx.save();
+    traceShapePath(ctx, el);
+    ctx.globalAlpha *= isDark ? 0.56 : 0.72;
     ctx.fillStyle = bgColor;
     ctx.fill();
     ctx.restore();
@@ -105,7 +125,7 @@ function drawFillPattern(ctx: CanvasRenderingContext2D, el: DrawElement, bgColor
 
 function drawRoughRectangle(ctx: CanvasRenderingContext2D, el: DrawElement, rng: () => number) {
   const { x, y, width: w, height: h } = el;
-  const r = el.roundness === 'round' ? Math.min(20, Math.min(w, h) * 0.22) : 0;
+  const r = el.roundness === 'round' ? Math.min(18, Math.min(w, h) * 0.2) : 0;
 
   if (el.roughness === 0 || r > 0) {
     const passes = el.roughness === 0 ? 1 : 2;
@@ -163,6 +183,264 @@ function drawRoughEllipse(ctx: CanvasRenderingContext2D, el: DrawElement, rng: (
     }
     ctx.stroke();
   }
+}
+
+/** Lumina Section Frame: architectural stage container with crisp top title header. */
+function drawFrame(
+  ctx: CanvasRenderingContext2D,
+  el: DrawElement,
+  stroke: string,
+  bg: string,
+  isDark: boolean,
+  hideText: boolean
+) {
+  const { x, y, width: w, height: h } = el;
+  const r = 12;
+
+  ctx.save();
+  // Subtle translucent fill
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+
+  ctx.save();
+  if (bg && bg !== 'transparent') {
+    ctx.globalAlpha *= isDark ? 0.24 : 0.32;
+    ctx.fillStyle = bg;
+  } else {
+    ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.05)' : 'rgba(15, 23, 42, 0.025)';
+  }
+  ctx.fill();
+  ctx.restore();
+
+  // Outer hairline / dashed architectural border
+  applyStrokeDash(ctx, el.strokeStyle === 'solid' ? 'dashed' : el.strokeStyle, Math.max(1.2, el.strokeWidth * 0.8));
+  ctx.strokeStyle = stroke;
+  ctx.globalAlpha *= isDark ? 0.58 : 0.45;
+  ctx.lineWidth = Math.max(1.25, el.strokeWidth * 0.8);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Top header bar separator + editorial title
+  const headerH = 30;
+  ctx.save();
+  ctx.strokeStyle = stroke;
+  ctx.globalAlpha *= isDark ? 0.18 : 0.14;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + 12, y + headerH);
+  ctx.lineTo(x + w - 12, y + headerH);
+  ctx.stroke();
+  ctx.restore();
+
+  if (!hideText) {
+    const label = el.text?.trim() || 'Section Frame';
+    ctx.save();
+    ctx.font = getFontCss(el.fontFamily === 'hand' ? 'sans' : el.fontFamily, Math.min(15, Math.max(12, el.fontSize - 3)), 600);
+    ctx.fillStyle = stroke;
+    ctx.globalAlpha *= el.text?.trim() ? 0.92 : 0.48;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.beginPath();
+    ctx.rect(x + 12, y, Math.max(20, w - 24), headerH);
+    ctx.clip();
+    ctx.fillText(label, x + 14, y + headerH / 2 + 1);
+    ctx.restore();
+  }
+}
+
+/** Lumina Research Note (Sticky): tactile paper note with subtle dog-ear fold & soft shadow. */
+function drawStickyNote(
+  ctx: CanvasRenderingContext2D,
+  el: DrawElement,
+  stroke: string,
+  bg: string,
+  isDark: boolean,
+  hideText: boolean
+) {
+  const { x, y, width: w, height: h } = el;
+  const fold = Math.min(20, Math.min(w, h) * 0.16);
+  const paperBg =
+    bg && bg !== 'transparent'
+      ? bg
+      : isDark
+        ? '#3f3518'
+        : '#fef3c7';
+
+  ctx.save();
+  // Soft elevation shadow
+  ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.12)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 5;
+
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h - fold);
+  ctx.lineTo(x + w - fold, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.fillStyle = paperBg;
+  ctx.fill();
+  ctx.restore();
+
+  // Crisp hairline perimeter
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h - fold);
+  ctx.lineTo(x + w - fold, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Folded dog-ear corner triangle
+  ctx.beginPath();
+  ctx.moveTo(x + w - fold, y + h);
+  ctx.lineTo(x + w - fold, y + h - fold);
+  ctx.lineTo(x + w, y + h - fold);
+  ctx.closePath();
+  ctx.fillStyle = isDark ? 'rgba(0, 0, 0, 0.28)' : 'rgba(15, 23, 42, 0.08)';
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  if (!hideText && el.text) {
+    ctx.save();
+    const fontSize = Math.min(el.fontSize, 20);
+    ctx.font = getFontCss(el.fontFamily, fontSize, 500);
+    ctx.fillStyle = isDark ? '#f8fafc' : '#1e293b';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    const pad = 16;
+    const lineHeight = fontSize * 1.34;
+    const lines = wrapTextWithCtx(ctx, el.text, Math.max(24, w - pad * 2));
+    ctx.beginPath();
+    ctx.rect(x + pad, y + pad, Math.max(20, w - pad * 2), Math.max(20, h - pad * 2 - 4));
+    ctx.clip();
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, x + pad, y + pad + idx * lineHeight);
+    });
+    ctx.restore();
+  } else if (!hideText) {
+    ctx.save();
+    ctx.font = getFontCss('sans', 13, 500);
+    ctx.fillStyle = isDark ? 'rgba(248,250,252,0.36)' : 'rgba(30,41,59,0.35)';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText('Double-click to write note…', x + 16, y + 16);
+    ctx.restore();
+  }
+}
+
+/** Lumina Knowledge Card: structured research entity (Paper, Hypothesis, Query, Evaluation, Pipeline). */
+function drawResearchCard(
+  ctx: CanvasRenderingContext2D,
+  el: DrawElement,
+  stroke: string,
+  isDark: boolean,
+  hideText: boolean
+) {
+  const { x, y, width: w, height: h } = el;
+  const kind = el.cardKind ?? 'paper';
+  const meta = RESEARCH_CARD_META[kind];
+  const accent = isDark ? meta.accentDark : meta.accentLight;
+  const headerTint = isDark ? meta.tintDark : meta.tintLight;
+  const r = 10;
+  const headerH = 28;
+
+  // Card surface
+  ctx.save();
+  ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.08)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 4;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.fillStyle = isDark ? '#181c26' : '#ffffff';
+  ctx.fill();
+  ctx.restore();
+
+  // Tinted header strip clipped inside rounded card
+  ctx.save();
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.clip();
+
+  ctx.fillStyle = headerTint;
+  ctx.fillRect(x, y, w, headerH);
+
+  // Subtle horizontal divider below header
+  ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, y + headerH);
+  ctx.lineTo(x + w, y + headerH);
+  ctx.stroke();
+
+  // Header metadata text (clean unboxed typographic separator: Kind · Source)
+  ctx.font = getFontCss('mono', 10.5, 600);
+  ctx.fillStyle = accent;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const sourceSuffix = el.cardSource?.trim() ? ` · ${el.cardSource.trim()}` : '';
+  ctx.fillText(`${meta.label}${sourceSuffix}`, x + 12, y + headerH / 2 + 0.5);
+
+  if (!hideText) {
+    const padX = 12;
+    let cursorY = y + headerH + 10;
+    const maxW = Math.max(40, w - padX * 2);
+
+    const rawText = el.text?.trim() ?? '';
+    const linesAll = rawText ? rawText.split('\n') : [];
+    const title = el.cardTitle?.trim() || linesAll[0] || 'Knowledge Card';
+    const bodyText = el.cardTitle?.trim()
+      ? rawText
+      : linesAll.slice(1).join('\n').trim();
+
+    // Card title
+    const titleSize = Math.min(16, Math.max(13, el.fontSize - 2));
+    ctx.font = getFontCss('sans', titleSize, 600);
+    ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a';
+    ctx.textBaseline = 'top';
+    const titleLines = wrapTextWithCtx(ctx, title, maxW).slice(0, 2);
+    for (const ln of titleLines) {
+      ctx.fillText(ln, x + padX, cursorY);
+      cursorY += titleSize * 1.28;
+    }
+
+    // Body summary
+    if (bodyText && cursorY < y + h - 12) {
+      cursorY += 4;
+      const bodySize = Math.max(11.5, titleSize - 2.5);
+      ctx.font = getFontCss(el.fontFamily === 'mono' ? 'mono' : 'sans', bodySize, 400);
+      ctx.fillStyle = isDark ? '#94a3b8' : '#475569';
+      const bodyLines = wrapTextWithCtx(ctx, bodyText, maxW);
+      const bodyLH = bodySize * 1.38;
+      for (const ln of bodyLines) {
+        if (cursorY + bodyLH > y + h - 8) break;
+        ctx.fillText(ln, x + padX, cursorY);
+        cursorY += bodyLH;
+      }
+    }
+  }
+  ctx.restore();
+
+  // Outer card hairline border
+  ctx.save();
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.strokeStyle = stroke !== '#181b20' && stroke !== '#eceff4' ? stroke : accent;
+  ctx.globalAlpha *= isDark ? 0.45 : 0.34;
+  ctx.lineWidth = Math.max(1.25, el.strokeWidth * 0.75);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawArrowhead(
@@ -268,9 +546,9 @@ function drawConnector(ctx: CanvasRenderingContext2D, el: DrawElement) {
     }
   }
 
-  if (el.type === 'arrow') {
+  if (el.type === 'arrow' || el.startArrowhead !== 'none' || el.endArrowhead !== 'none') {
     const startHead = el.startArrowhead ?? 'none';
-    const endHead = el.endArrowhead ?? 'arrow';
+    const endHead = el.endArrowhead ?? (el.type === 'arrow' ? 'arrow' : 'none');
     drawArrowhead(ctx, p0, startTangentFrom, startHead, el.strokeWidth);
     drawArrowhead(ctx, pLast, endTangentFrom, endHead, el.strokeWidth);
   }
@@ -349,7 +627,7 @@ function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeC
 function drawConnectorLabel(ctx: CanvasRenderingContext2D, el: DrawElement, strokeColor: string, isDark: boolean) {
   if (!el.text) return;
   const mid = getConnectorLabelCenter(el);
-  const fontSize = Math.min(el.fontSize, 20);
+  const fontSize = Math.min(el.fontSize, 18);
   const measured = measureTextBlock(el.text, el.fontFamily, fontSize, 220);
 
   ctx.save();
@@ -357,7 +635,7 @@ function drawConnectorLabel(ctx: CanvasRenderingContext2D, el: DrawElement, stro
   const padY = 3;
   const boxW = measured.width + padX * 2;
   const boxH = measured.height + padY * 2;
-  ctx.fillStyle = isDark ? 'rgba(18, 21, 28, 0.94)' : 'rgba(252, 252, 253, 0.94)';
+  ctx.fillStyle = isDark ? 'rgba(16, 19, 26, 0.94)' : 'rgba(248, 250, 252, 0.95)';
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
     ctx.roundRect(mid.x - boxW / 2, mid.y - boxH / 2, boxW, boxH, 6);
@@ -406,8 +684,14 @@ export function renderDrawElement(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse') {
-    drawFillPattern(ctx, el, bg);
+  if (el.type === 'frame') {
+    drawFrame(ctx, el, stroke, bg, isDark, hideText);
+  } else if (el.type === 'sticky') {
+    drawStickyNote(ctx, el, stroke, bg, isDark, hideText);
+  } else if (el.type === 'card') {
+    drawResearchCard(ctx, el, stroke, isDark, hideText);
+  } else if (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse') {
+    drawFillPattern(ctx, el, bg, isDark);
     applyStrokeDash(ctx, el.strokeStyle, el.strokeWidth);
     if (el.type === 'rectangle') drawRoughRectangle(ctx, el, rng);
     else if (el.type === 'diamond') drawRoughDiamond(ctx, el, rng);

@@ -1,6 +1,6 @@
 import { GRID_SIZE } from '../constants/defaults';
 import { getElementBounds, getSelectionBounds, getSelectionHandles, rotatePoint } from '../geometry/math';
-import type { AlignmentGuide, Bounds, Camera, DrawElement, LaserPoint, Point } from '../types/draw';
+import type { AlignmentGuide, Bounds, Camera, DrawElement, GridStyleMode, LaserPoint, Point } from '../types/draw';
 
 export function renderBackgroundAndGrid(
   ctx: CanvasRenderingContext2D,
@@ -9,9 +9,13 @@ export function renderBackgroundAndGrid(
   camera: Camera,
   isDark: boolean,
   gridEnabled: boolean,
-  gridStyle: 'dots' | 'lines' = 'dots'
+  gridStyle: GridStyleMode = 'dots'
 ) {
-  ctx.fillStyle = isDark ? '#10131a' : '#f8fafc';
+  if (gridEnabled && gridStyle === 'blueprint') {
+    ctx.fillStyle = isDark ? '#0d1424' : '#f1f6fd';
+  } else {
+    ctx.fillStyle = isDark ? '#10131a' : '#f8fafc';
+  }
   ctx.fillRect(0, 0, width, height);
 
   if (!gridEnabled) return;
@@ -29,7 +33,7 @@ export function renderBackgroundAndGrid(
 
   ctx.save();
   if (gridStyle === 'dots') {
-    ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(100, 116, 139, 0.26)';
+    ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(100, 116, 139, 0.25)';
     const dotRadius = camera.zoom < 0.7 ? 0.9 : 1.15;
     for (let gx = startX; gx <= rightScene; gx += step) {
       const sx = Math.round(gx * camera.zoom + camera.x);
@@ -37,6 +41,28 @@ export function renderBackgroundAndGrid(
         const sy = Math.round(gy * camera.zoom + camera.y);
         ctx.fillRect(sx - dotRadius * 0.5, sy - dotRadius * 0.5, dotRadius * 1.4, dotRadius * 1.4);
       }
+    }
+  } else if (gridStyle === 'blueprint') {
+    const majorEvery = step * 5;
+    const minorColor = isDark ? 'rgba(56, 189, 248, 0.08)' : 'rgba(37, 99, 235, 0.065)';
+    const majorColor = isDark ? 'rgba(96, 165, 250, 0.19)' : 'rgba(37, 99, 235, 0.145)';
+    ctx.lineWidth = 1;
+
+    for (let gx = startX; gx <= rightScene; gx += step) {
+      const sx = Math.round(gx * camera.zoom + camera.x) + 0.5;
+      ctx.strokeStyle = Math.abs(gx % majorEvery) < 1e-4 ? majorColor : minorColor;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, height);
+      ctx.stroke();
+    }
+    for (let gy = startY; gy <= bottomScene; gy += step) {
+      const sy = Math.round(gy * camera.zoom + camera.y) + 0.5;
+      ctx.strokeStyle = Math.abs(gy % majorEvery) < 1e-4 ? majorColor : minorColor;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(width, sy);
+      ctx.stroke();
     }
   } else {
     ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.055)';

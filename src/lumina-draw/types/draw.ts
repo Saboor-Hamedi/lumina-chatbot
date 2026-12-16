@@ -16,6 +16,9 @@ export type ToolId =
   | 'rectangle'
   | 'diamond'
   | 'ellipse'
+  | 'frame'
+  | 'sticky'
+  | 'card'
   | 'arrow'
   | 'line'
   | 'freedraw'
@@ -27,6 +30,9 @@ export type ElementType =
   | 'rectangle'
   | 'diamond'
   | 'ellipse'
+  | 'frame'
+  | 'sticky'
+  | 'card'
   | 'arrow'
   | 'line'
   | 'freedraw'
@@ -34,12 +40,15 @@ export type ElementType =
   | 'image';
 
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
-export type FillStyle = 'hachure' | 'cross-hatch' | 'solid';
+export type FillStyle = 'hachure' | 'cross-hatch' | 'solid' | 'tint';
 export type RoughnessLevel = 0 | 1 | 2;
 export type RoundnessType = 'sharp' | 'round';
 export type ArrowheadType = 'none' | 'arrow' | 'triangle' | 'dot';
 export type FontFamilyType = 'hand' | 'sans' | 'mono';
 export type TextAlignType = 'left' | 'center' | 'right';
+export type GridStyleMode = 'dots' | 'lines' | 'blueprint';
+export type ResearchCardKind = 'paper' | 'claim' | 'query' | 'metric' | 'code';
+
 export type AlignMode =
   | 'left'
   | 'centerX'
@@ -71,6 +80,7 @@ export interface StyleConfig {
   startArrowhead: ArrowheadType;
   endArrowhead: ArrowheadType;
   elbowed: boolean;
+  cardKind: ResearchCardKind;
 }
 
 export interface DrawElement {
@@ -100,8 +110,13 @@ export interface DrawElement {
   imageDataUrl?: string;
   naturalWidth?: number;
   naturalHeight?: number;
-  /** Text content for standalone text or centered label inside shapes. */
+  /** Text content for standalone text, shape labels, sticky notes, frame titles, or card body. */
   text?: string;
+  /** Structured header & source metadata for Lumina Research Cards (`type === 'card'`). */
+  cardTitle?: string;
+  cardKind?: ResearchCardKind;
+  cardSource?: string;
+  cardRefId?: string;
   fontFamily: FontFamilyType;
   fontSize: number;
   textAlign: TextAlignType;
@@ -154,15 +169,17 @@ export interface DrawBoard {
   elements: DrawElement[];
   gridEnabled: boolean;
   snapToGrid: boolean;
+  gridStyle?: GridStyleMode;
   updatedAt: number;
 }
 
 export interface DrawScene {
   type: 'lumina-draw';
-  version: 1;
+  version: 2;
   elements: DrawElement[];
   gridEnabled: boolean;
   snapToGrid: boolean;
+  gridStyle?: GridStyleMode;
 }
 
 export interface EditingTextState {
@@ -170,3 +187,5 @@ export interface EditingTextState {
   initialText: string;
   isNewTextElement: boolean;
 }
+
+export type AskLuminaMode = 'analyze' | 'implement' | 'papers';

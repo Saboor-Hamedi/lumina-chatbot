@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useTheme } from '../contexts/ThemeContext';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
+import { DrawLuminaImportModal } from './components/DrawLuminaImportModal';
+import { DrawMinimap } from './components/DrawMinimap';
 import { DrawPropertiesPanel } from './components/DrawPropertiesPanel';
+import { DrawSearchOverlay } from './components/DrawSearchOverlay';
 import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
 import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
 import { DrawToolbar } from './components/DrawToolbar';
@@ -12,29 +15,41 @@ import {
   buildDiagramChatSummary,
   exportToPngBlob,
   exportToSvgString,
+  getAskLuminaPromptHint,
   parseSceneJson,
   serializeScene,
   triggerFileDownload,
 } from './engine/exportScene';
 import { createImageElementFromBlob } from './engine/imageCache';
+import { parseDiagramTextToElements } from './engine/mermaidImport';
 import { cloneElementsPreserveBindings } from './engine/pointerHelpers';
 import { renderDrawElement } from './engine/roughRenderer';
 import { alignElements, groupElements, ungroupElements } from './geometry/align';
+import { autoLayoutElements } from './geometry/autoLayout';
+import { getElementCenter, getSelectionBounds } from './geometry/math';
 import { applyStylePatchToElements, resolveCommittedTextElements } from './geometry/textMetrics';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useDrawHistory } from './hooks/useDrawHistory';
 import { useDrawInteraction } from './hooks/useDrawInteraction';
 import { useDrawKeyboard } from './hooks/useDrawKeyboard';
 import { type DiagramTemplate } from './templates/starterDiagrams';
-import type { AlignMode, DrawElement, EditingTextState, StyleConfig, ToolId } from './types/draw';
+import type { AlignMode, AskLuminaMode, DrawElement, EditingTextState, StyleConfig, ToolId } from './types/draw';
 
 export interface LuminaDrawWorkspaceProps {
   isActive?: boolean;
-  onSendToChat?: (payload: { boardName: string; summary: string }) => void;
+  onSendToChat?: (payload: { boardName: string; summary: string; promptHint?: string }) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
+  pendingMermaidImport?: { code: string; id: number } | null;
+  onClearPendingMermaid?: () => void;
 }
 
-export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }: LuminaDrawWorkspaceProps) {
+export function LuminaDrawWorkspace({
+  isActive = true,
+  onSendToChat,
+  onNotify,
+  pendingMermaidImport,
+  onClearPendingMermaid,
+}: LuminaDrawWorkspaceProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
 
@@ -48,7 +63,6 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [toolLocked, setToolLocked] = useState(false);
   const [penOnlyDraw, setPenOnlyDraw] = useState(false);
-  const [gridStyle, setGridStyle] = useState<'dots' | 'lines'>('dots');
   const [compactPropsOpen, setCompactPropsOpen] = useState(false);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -57,6 +71,10 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
   const [draftText, setDraftText] = useState('');
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importModalTab, setImportModalTab] = useState<'mermaid' | 'papers'>('mermaid');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [minimapOpen, setMinimapOpen] = useState(true);
   const [imageTick, setImageTick] = useState(0);
 
   const handleSelectTool = useCallback((tool: ToolId) => {
@@ -73,6 +91,8 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     elementsRef,
     gridEnabled,
     setGridEnabled,
+    gridStyle,
+    setGridStyle,
     snapToGrid,
     setSnapToGrid,
     canUndo,
@@ -95,6 +115,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     screenToScene,
     sceneToScreen,
     panBy,
+    centerOnPoint,
     zoomAtPoint,
     zoomByFactor,
     resetZoom,
@@ -290,9 +311,11 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
   );
 
   const handleStyleChange = useCallback(
-    (patch: Partial<StyleConfig> & { curved?: boolean }) => {
-      const { curved: _curved, ...stylePatch } = patch;
-      setStyleConfig((prev) => ({ ...prev, ...stylePatch }));
+    (patch: Partial<StyleConfig> & { curved?: boolean; cardSource?: string }) => {
+      const { curved: _curved, cardSource: _cardSource, ...stylePatch } = patch;
+      if (Object.keys(stylePatch).length > 0) {
+        setStyleConfig((prev) => ({ ...prev, ...stylePatch }));
+      }
       if (selectedIds.length === 0) return;
       applyChange((prev) => applyStylePatchToElements(prev, selectedIds, patch));
     },
@@ -357,8 +380,69 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     applyChange((prev) => prev.map((el) => (selSet.has(el.id) ? { ...el, isLocked: shouldLock, updatedAt: Date.now() } : el)));
   }, [applyChange, selectedElements, selectedIds]);
 
+  const handleAutoLayout = useCallback(
+    (direction: 'LR' | 'TB') => {
+      if (elementsRef.current.length < 2) return;
+      const next = autoLayoutElements(elementsRef.current, selectedIds, direction);
+      commitSnapshot(elementsRef.current, next);
+      zoomToFit(next, viewportSize.width, viewportSize.height);
+      onNotify?.(
+        direction === 'LR' ? 'Arranged left-to-right' : 'Arranged top-to-bottom',
+        selectedIds.length >= 2 ? 'Tidied selected nodes and synced arrows' : 'Tidied board layout and synced arrows',
+        'info'
+      );
+    },
+    [commitSnapshot, elementsRef, onNotify, selectedIds, viewportSize.height, viewportSize.width, zoomToFit]
+  );
+
+  const handleInsertImportedElements = useCallback(
+    (incoming: DrawElement[], label: string) => {
+      if (incoming.length === 0) return;
+      const existing = elementsRef.current;
+      let shifted = incoming;
+
+      if (existing.length > 0) {
+        const existingBounds = getSelectionBounds(existing);
+        const incomingBounds = getSelectionBounds(incoming);
+        if (existingBounds && incomingBounds) {
+          const dx = Math.round(existingBounds.x + existingBounds.width + 72 - incomingBounds.x);
+          const dy = Math.round(existingBounds.y - incomingBounds.y);
+          shifted = incoming.map((el) => ({ ...el, x: el.x + dx, y: el.y + dy }));
+        }
+      }
+
+      const incomingFrames = shifted.filter((el) => el.type === 'frame');
+      const incomingOther = shifted.filter((el) => el.type !== 'frame');
+      const combined = [...incomingFrames, ...existing, ...incomingOther];
+      commitSnapshot(existing, combined);
+      setSelectedIds(shifted.map((el) => el.id));
+      setActiveTool('select');
+      zoomToFit(shifted, viewportSize.width, viewportSize.height);
+      onNotify?.('Inserted onto canvas', label, 'info');
+    },
+    [commitSnapshot, elementsRef, onNotify, viewportSize.height, viewportSize.width, zoomToFit]
+  );
+
+  const handledMermaidIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pendingMermaidImport) return;
+    if (handledMermaidIdRef.current === pendingMermaidImport.id) return;
+    handledMermaidIdRef.current = pendingMermaidImport.id;
+
+    const parsed = parseDiagramTextToElements(pendingMermaidImport.code, 100, 90);
+    if (parsed.elements.length > 0) {
+      handleInsertImportedElements(
+        parsed.elements,
+        `${parsed.nodeCount} node${parsed.nodeCount === 1 ? '' : 's'} & ${parsed.edgeCount} edge${parsed.edgeCount === 1 ? '' : 's'} from Chat`
+      );
+    } else {
+      onNotify?.('Unable to parse Mermaid diagram', 'Open Build -> Mermaid to paste or adjust the flowchart syntax.', 'warning');
+    }
+    onClearPendingMermaid?.();
+  }, [handleInsertImportedElements, onClearPendingMermaid, onNotify, pendingMermaidImport]);
+
   useDrawKeyboard({
-    enabled: isActive && !editingText && !shortcutsOpen && !confirmClearOpen,
+    enabled: isActive && !editingText && !shortcutsOpen && !confirmClearOpen && !importModalOpen && !searchOpen,
     elementsRef,
     selectedIds,
     selectedElements,
@@ -376,6 +460,9 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     onGroup: handleGroup,
     onUngroup: handleUngroup,
     onToggleLockElements: handleToggleLockElements,
+    onOpenSearch: () => {
+      if (elementsRef.current.length > 0) setSearchOpen(true);
+    },
     onEditSelectedText: () => {
       const target = selectedElements[0];
       if (!target || target.isLocked) return;
@@ -385,9 +472,16 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
         target.type === 'diamond' ||
         target.type === 'ellipse' ||
         target.type === 'arrow' ||
-        target.type === 'line'
+        target.type === 'line' ||
+        target.type === 'frame' ||
+        target.type === 'sticky' ||
+        target.type === 'card'
       ) {
-        startEditText({ elementId: target.id, initialText: target.text ?? '', isNewTextElement: false });
+        const initialText =
+          target.type === 'card'
+            ? [target.cardTitle, target.text].filter(Boolean).join('\n')
+            : target.text ?? '';
+        startEditText({ elementId: target.id, initialText, isNewTextElement: false });
       }
     },
     applyChange,
@@ -414,7 +508,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
   useEffect(() => {
     if (!isActive) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (editingText) return;
+      if (editingText || importModalOpen || searchOpen) return;
       const imgItem = Array.from(e.clipboardData?.items ?? []).find((item) => item.type.startsWith('image/'));
       const blob = imgItem?.getAsFile();
       if (!blob) return;
@@ -423,7 +517,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [editingText, insertImageFileAt, isActive, viewportSize.height, viewportSize.width]);
+  }, [editingText, importModalOpen, insertImageFileAt, isActive, searchOpen, viewportSize.height, viewportSize.width]);
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -455,6 +549,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
       const parsed = parseSceneJson(await file.text());
       commitSnapshot(elementsRef.current, parsed.elements);
       if (typeof parsed.gridEnabled === 'boolean') setGridEnabled(parsed.gridEnabled);
+      if (parsed.gridStyle) setGridStyle(parsed.gridStyle);
       if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
       setSelectedIds([]);
       zoomToFit(parsed.elements, viewportSize.width, viewportSize.height);
@@ -490,10 +585,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
 
   const handleInsertTemplate = (tpl: DiagramTemplate) => {
     const nextEls = tpl.createElements();
-    const combined = [...elementsRef.current, ...nextEls];
-    commitSnapshot(elementsRef.current, combined);
-    setSelectedIds(nextEls.map((el) => el.id));
-    zoomToFit(combined, viewportSize.width, viewportSize.height);
+    handleInsertImportedElements(nextEls, `Template: ${tpl.label}`);
   };
 
   const handleCycleGridMode = useCallback(() => {
@@ -502,10 +594,39 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
       setGridEnabled(true);
     } else if (gridStyle === 'dots') {
       setGridStyle('lines');
+    } else if (gridStyle === 'lines') {
+      setGridStyle('blueprint');
     } else {
       setGridEnabled(false);
     }
-  }, [gridEnabled, gridStyle, setGridEnabled]);
+  }, [gridEnabled, gridStyle, setGridEnabled, setGridStyle]);
+
+  const handleOpenImportModal = useCallback((tab: 'mermaid' | 'papers') => {
+    setImportModalTab(tab);
+    setImportModalOpen(true);
+  }, []);
+
+  const handleSendToChatMode = useCallback(
+    (mode: AskLuminaMode) => {
+      if (!onSendToChat || elementsRef.current.length === 0) return;
+      onSendToChat({
+        boardName: activeBoard.name,
+        summary: buildDiagramChatSummary(elementsRef.current, activeBoard.name),
+        promptHint: getAskLuminaPromptHint(mode),
+      });
+    },
+    [activeBoard.name, elementsRef, onSendToChat]
+  );
+
+  const handleFocusElement = useCallback(
+    (el: DrawElement) => {
+      setSelectedIds([el.id]);
+      setActiveTool('select');
+      const center = getElementCenter(el);
+      centerOnPoint(center.x, center.y, viewportSize.width, viewportSize.height);
+    },
+    [centerOnPoint, viewportSize.height, viewportSize.width]
+  );
 
   const editingElement = editingText ? elements.find((el) => el.id === editingText.elementId) ?? null : null;
   const hasStyleContext =
@@ -556,7 +677,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
         onToggleSnap={() => setSnapToGrid((v) => !v)}
         onOpenFile={() => fileInputRef.current?.click()}
         onSaveJson={() => {
-          const json = serializeScene(elements, gridEnabled, snapToGrid);
+          const json = serializeScene(elements, gridEnabled, snapToGrid, gridStyle);
           triggerFileDownload(new Blob([json], { type: 'application/json' }), `${activeBoard.name}.lumina-draw.json`);
           onNotify?.('Scene saved', 'Downloaded .lumina-draw.json file', 'info');
         }}
@@ -567,15 +688,9 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
           triggerFileDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${activeBoard.name}.svg`);
           onNotify?.('SVG exported', 'Downloaded clean vector SVG', 'info');
         }}
-        onSendToChat={
-          onSendToChat
-            ? () => {
-                if (elements.length > 0) {
-                  onSendToChat({ boardName: activeBoard.name, summary: buildDiagramChatSummary(elements, activeBoard.name) });
-                }
-              }
-            : undefined
-        }
+        onOpenImportModal={handleOpenImportModal}
+        onAutoLayoutBoard={handleAutoLayout}
+        onSendToChat={onSendToChat ? handleSendToChatMode : undefined}
         onInsertTemplate={handleInsertTemplate}
         onRequestClear={() => setConfirmClearOpen(true)}
       />
@@ -594,7 +709,11 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
         />
 
         {elements.length === 0 && !editingText && (
-          <DrawEmptyState boardName={activeBoard.name} onInsertTemplate={handleInsertTemplate} />
+          <DrawEmptyState
+            boardName={activeBoard.name}
+            onInsertTemplate={handleInsertTemplate}
+            onOpenImportModal={handleOpenImportModal}
+          />
         )}
 
         {editingElement && (
@@ -639,6 +758,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
               onClose={isCompactViewport ? () => setCompactPropsOpen(false) : undefined}
               onChangeStyle={handleStyleChange}
               onAlign={(mode: AlignMode) => applyChange((prev) => alignElements(prev, selectedIds, mode))}
+              onAutoLayout={handleAutoLayout}
               onGroup={handleGroup}
               onUngroup={handleUngroup}
               onToggleLock={handleToggleLockElements}
@@ -649,12 +769,35 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
           </div>
         )}
 
+        <DrawSearchOverlay
+          open={searchOpen}
+          elements={elements}
+          onClose={() => setSearchOpen(false)}
+          onFocusElement={handleFocusElement}
+        />
+
+        {minimapOpen && elements.length > 0 && viewportSize.width >= 560 && (
+          <div className="pointer-events-none absolute bottom-14 right-3 z-20">
+            <DrawMinimap
+              elements={elements}
+              camera={camera}
+              viewportWidth={viewportSize.width}
+              viewportHeight={viewportSize.height}
+              isDark={isDark}
+              onNavigateToScene={(sx, sy) => centerOnPoint(sx, sy, viewportSize.width, viewportSize.height)}
+            />
+          </div>
+        )}
+
         <DrawBottomBar
           zoom={camera.zoom}
           canUndo={canUndo}
           canRedo={canRedo}
           elementCount={elements.length}
           containerWidth={viewportSize.width}
+          minimapOpen={minimapOpen}
+          onToggleMinimap={() => setMinimapOpen((v) => !v)}
+          onOpenSearch={() => setSearchOpen((v) => !v)}
           onUndo={() => undo()}
           onRedo={() => redo()}
           onZoomIn={() => zoomByFactor(1.15, viewportSize.width, viewportSize.height)}
@@ -690,6 +833,13 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
           setConfirmClearOpen(false);
         }}
         onCancel={() => setConfirmClearOpen(false)}
+      />
+
+      <DrawLuminaImportModal
+        open={importModalOpen}
+        initialTab={importModalTab}
+        onClose={() => setImportModalOpen(false)}
+        onInsertElements={handleInsertImportedElements}
       />
 
       <DrawShortcutsPopover open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
