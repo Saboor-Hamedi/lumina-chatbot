@@ -42,6 +42,10 @@ import { createArchIconElement, getArchIconPreset } from '../constants/archIcons
 import { parseDiagramTextToElements } from '../engine/mermaidImport.ts';
 import { buildConnectorSegmentCoords } from '../engine/pathCache.ts';
 import {
+  parseDrawClipboardText,
+  serializeDrawClipboardText,
+} from '../hooks/useDrawKeyboard.ts';
+import {
   cloneElementsPreserveBindings,
   resolveSelectPointerDown,
 } from '../engine/pointerHelpers.ts';
@@ -326,9 +330,9 @@ test('Knowledge Card text commit splits title/body and v2 JSON round-trip preser
   assert.equal(updatedCard.cardTitle, 'Hybrid RRF improves recall');
   assert.equal(updatedCard.text, '+14% nDCG@10 on SciFact');
 
-  const json = serializeScene([updatedCard], true, true, 'blueprint');
+  const json = serializeScene([updatedCard], true, true, 'lines');
   const parsed = parseSceneJson(json);
-  assert.equal(parsed.gridStyle, 'blueprint');
+  assert.equal(parsed.gridStyle, 'lines');
   assert.equal(parsed.elements[0].type, 'card');
   assert.equal(parsed.elements[0].fillStyle, 'tint');
   assert.equal(parsed.elements[0].cardKind, 'claim');
@@ -694,6 +698,61 @@ test('collectScopedDiagramElements extracts only selected subgraph and internal 
   const expandHint = getAskLuminaPromptHint('expand', true);
   assert.ok(expandHint.includes('```mermaid'));
   assert.ok(expandHint.toLowerCase().includes('selected'));
+});
+
+test('exportToSvgString matches canvas parity for rounded diamonds, rounded elbows, start/end arrowheads, and ink ribbons', () => {
+  const diamond: DrawElement = {
+    ...makeRect('d1', 10, 10, 120, 80, { roundness: 'round' }),
+    type: 'diamond',
+  };
+  const elbow: DrawElement = {
+    ...makeRect('e1', 0, 0, 100, 100, { roundness: 'round', text: 'Route' }),
+    type: 'arrow',
+    elbowed: true,
+    startArrowhead: 'dot',
+    endArrowhead: 'triangle',
+    points: [
+      { x: 0, y: 0 },
+      { x: 60, y: 0 },
+      { x: 60, y: 80 },
+      { x: 120, y: 80 },
+    ],
+  };
+  const ink: DrawElement = {
+    ...makeRect('f1', 20, 20, 40, 20),
+    type: 'freedraw',
+    points: [
+      { x: 0, y: 0 },
+      { x: 15, y: 6 },
+      { x: 35, y: 12 },
+    ],
+    pressures: [0.4, 0.7, 0.5],
+  };
+
+  const svg = exportToSvgString([diamond, elbow, ink], true);
+  assert.ok(svg.includes(' Q '), 'Rounded diamond, elbow bends, and ink ribbon should emit quadratic SVG curves');
+  assert.ok(svg.includes('<circle '), 'Start dot arrowhead should emit an SVG circle');
+  assert.ok(svg.includes('<polygon '), 'End triangle arrowhead should emit a filled SVG polygon');
+  assert.ok(svg.includes('Route'), 'Connector label should be present in SVG');
+});
+
+test('Cross-vault clipboard payload round-trips elements and preserves legacy blueprint grid mapping', () => {
+  const node = makeRect('clip1', 40, 50, 140, 70, { text: 'Vault Node' });
+  const serialized = serializeDrawClipboardText([node]);
+  const parsed = parseDrawClipboardText(serialized);
+  assert.ok(parsed && parsed.length === 1);
+  assert.equal(parsed[0].text, 'Vault Node');
+  assert.equal(parseDrawClipboardText('regular plain text'), null);
+
+  const legacyBlueprintJson = JSON.stringify({
+    type: 'lumina-draw',
+    version: 2,
+    elements: [node],
+    gridEnabled: true,
+    gridStyle: 'blueprint',
+  });
+  const migrated = parseSceneJson(legacyBlueprintJson);
+  assert.equal(migrated.gridStyle, 'lines');
 });
 
 

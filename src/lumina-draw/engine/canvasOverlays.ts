@@ -13,11 +13,7 @@ export function renderBackgroundAndGrid(
   gridEnabled: boolean,
   gridStyle: GridStyleMode = 'dots'
 ) {
-  if (gridEnabled && gridStyle === 'blueprint') {
-    ctx.fillStyle = isDark ? '#0d1424' : '#f1f6fd';
-  } else {
-    ctx.fillStyle = isDark ? '#10131a' : '#f8fafc';
-  }
+  ctx.fillStyle = isDark ? '#0f1219' : '#f9fafc';
   ctx.fillRect(0, 0, width, height);
 
   if (!gridEnabled) return;
@@ -81,31 +77,6 @@ export function renderBackgroundAndGrid(
     }
     ctx.fillStyle = majorColor;
     ctx.fill();
-  } else if (gridStyle === 'blueprint') {
-    const minorColor = isDark
-      ? `rgba(56, 189, 248, ${(0.08 * densityFade).toFixed(3)})`
-      : `rgba(37, 99, 235, ${(0.065 * densityFade).toFixed(3)})`;
-    const majorColor = isDark
-      ? `rgba(96, 165, 250, ${(0.19 * densityFade).toFixed(3)})`
-      : `rgba(37, 99, 235, ${(0.15 * densityFade).toFixed(3)})`;
-    ctx.lineWidth = 1;
-
-    for (let gx = startX; gx <= rightScene; gx += step) {
-      const sx = Math.round(gx * camera.zoom + camera.x) + 0.5;
-      ctx.strokeStyle = Math.abs(gx % majorEvery) < 1e-4 ? majorColor : minorColor;
-      ctx.beginPath();
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, height);
-      ctx.stroke();
-    }
-    for (let gy = startY; gy <= bottomScene; gy += step) {
-      const sy = Math.round(gy * camera.zoom + camera.y) + 0.5;
-      ctx.strokeStyle = Math.abs(gy % majorEvery) < 1e-4 ? majorColor : minorColor;
-      ctx.beginPath();
-      ctx.moveTo(0, sy);
-      ctx.lineTo(width, sy);
-      ctx.stroke();
-    }
   } else {
     const minorLine = isDark
       ? `rgba(255, 255, 255, ${(0.045 * densityFade).toFixed(3)})`

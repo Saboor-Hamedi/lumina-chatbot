@@ -46,7 +46,7 @@ export type RoundnessType = 'sharp' | 'round';
 export type ArrowheadType = 'none' | 'arrow' | 'triangle' | 'dot';
 export type FontFamilyType = 'hand' | 'sans' | 'mono';
 export type TextAlignType = 'left' | 'center' | 'right';
-export type GridStyleMode = 'dots' | 'lines' | 'blueprint';
+export type GridStyleMode = 'dots' | 'lines';
 export type ResearchCardKind = 'paper' | 'claim' | 'query' | 'metric' | 'code';
 
 export type ArchitectureIconId =

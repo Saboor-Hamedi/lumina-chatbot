@@ -175,9 +175,7 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
       ? 'Clean'
       : gridStyle === 'dots'
         ? 'Dots'
-        : gridStyle === 'lines'
-          ? 'Lines'
-          : 'Blueprint';
+        : 'Lines';
 
     const list: CommandPaletteItem[] = [
       {
@@ -265,7 +263,7 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
         label: `Cycle Canvas Surface (${surfaceLabel})`,
         category: 'View',
         shortcut: "'",
-        keywords: 'dots lines blueprint blank background grid',
+        keywords: 'dots lines clean blank background grid',
         icon: <Grid className="w-3.5 h-3.5" />,
         onRun: onCycleGridMode,
       },

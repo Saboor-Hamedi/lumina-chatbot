@@ -6,6 +6,7 @@ import type { AIProviderId, JudgeMode, SearchAlgorithm, ThemeMode } from '../typ
 import { sanitizeShortcutMap, type ShortcutOverrideMap } from '../shortcuts/shortcutRegistry.ts';
 
 export type CloudProviderKeyId = 'gemini' | 'deepseek' | 'anthropic' | 'openrouter';
+export type DrawGridMode = 'dots' | 'lines' | 'clean';
 
 export interface RecentDrawingRecord {
   absPath: string;
@@ -24,6 +25,7 @@ export interface AppSettingsPayload {
   developMode: boolean;
   resultCount: number;
   judgeMode: JudgeMode;
+  drawGridMode: DrawGridMode;
   shortcuts: ShortcutOverrideMap;
   vaultPath?: string;
   recentVaults?: string[];
@@ -48,6 +50,7 @@ interface StoredSettingsFile {
   developMode: boolean;
   resultCount: number;
   judgeMode: JudgeMode;
+  drawGridMode?: DrawGridMode;
   shortcuts?: ShortcutOverrideMap;
   vaultPath?: string;
   recentVaults?: string[];
@@ -146,6 +149,7 @@ const DEFAULT_STORED: StoredSettingsFile = {
   developMode: false,
   resultCount: 5,
   judgeMode: 'ai',
+  drawGridMode: 'dots',
   shortcuts: {},
   encryptedKeys: {},
 };
@@ -202,6 +206,10 @@ export function getAppSettings(): AppSettingsPayload {
     developMode: Boolean(raw.developMode),
     resultCount: raw.resultCount,
     judgeMode: raw.judgeMode,
+    drawGridMode:
+      raw.drawGridMode === 'dots' || raw.drawGridMode === 'lines' || raw.drawGridMode === 'clean'
+        ? raw.drawGridMode
+        : 'dots',
     shortcuts: sanitizeShortcutMap(raw.shortcuts),
     vaultPath: typeof raw.vaultPath === 'string' && raw.vaultPath.trim() ? raw.vaultPath.trim() : undefined,
     recentVaults: Array.isArray(raw.recentVaults)
@@ -282,6 +290,13 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   }
   if (patch.judgeMode === 'ai' || patch.judgeMode === 'human') {
     raw.judgeMode = patch.judgeMode;
+  }
+  if (
+    patch.drawGridMode === 'dots' ||
+    patch.drawGridMode === 'lines' ||
+    patch.drawGridMode === 'clean'
+  ) {
+    raw.drawGridMode = patch.drawGridMode;
   }
   if (patch.shortcuts !== undefined) {
     raw.shortcuts = sanitizeShortcutMap(patch.shortcuts);

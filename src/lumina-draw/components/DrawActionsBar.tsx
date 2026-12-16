@@ -205,9 +205,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
     ? 'Clean'
     : gridStyle === 'dots'
       ? 'Dots'
-      : gridStyle === 'lines'
-        ? 'Lines'
-        : 'Blueprint';
+      : 'Lines';
 
   return (
     <header className="relative z-30 shrink-0 h-11 px-3 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/86 dark:bg-[#151923]/88 backdrop-blur-md select-none">

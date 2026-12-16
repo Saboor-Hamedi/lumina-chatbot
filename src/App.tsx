@@ -292,36 +292,50 @@ function LuminaWorkspace() {
   );
   const vault = useDrawingVault(handleVaultError);
   const [vaultDialog, setVaultDialog] = useState<VaultDialogState>({ open: false });
+  const flushVaultSaveRef = useRef<(() => Promise<void>) | null>(null);
+
+  const flushPendingVaultEdit = useCallback(async () => {
+    if (flushVaultSaveRef.current) {
+      try {
+        await flushVaultSaveRef.current();
+      } catch {
+        // Non-blocking flush safeguard
+      }
+    }
+  }, []);
 
   const handleOpenVaultFileFromUi = useCallback(
     (target: { relativePath?: string; absPath?: string }) => {
       setShowSettings(false);
       selectTab('draw');
-      void vault.openFile(target);
+      void flushPendingVaultEdit().then(() => vault.openFile(target));
     },
-    [selectTab, vault]
+    [flushPendingVaultEdit, selectTab, vault]
   );
 
   const handleCreateVaultDrawingFromUi = useCallback(
     (folder = '') => {
       setShowSettings(false);
       selectTab('draw');
-      void vault.createNewDrawing('Untitled Diagram', folder).then((res) => {
-        if (res) {
-          notify('Created drawing', `${res.file.displayName} saved in vault`, 'info');
-        }
-      });
+      void flushPendingVaultEdit()
+        .then(() => vault.createNewDrawing('Untitled Diagram', folder))
+        .then((res) => {
+          if (res) {
+            notify('Created drawing', `${res.file.displayName} saved in vault`, 'info');
+          }
+        });
     },
-    [notify, selectTab, vault]
+    [flushPendingVaultEdit, notify, selectTab, vault]
   );
 
   const handleImportExcalidrawFromUi = useCallback(
     async (fileName: string, rawContent: string, folder = '') => {
       setShowSettings(false);
       selectTab('draw');
+      await flushPendingVaultEdit();
       await vault.importExcalidrawContent(fileName, rawContent, folder);
     },
-    [selectTab, vault]
+    [flushPendingVaultEdit, selectTab, vault]
   );
 
   const handleSaveCanvasToVault = useCallback(
@@ -1059,18 +1073,22 @@ function LuminaWorkspace() {
   // islands separated by 8px smooth-resize gaps.
   return (
     <div className="lumina-shell h-screen w-screen overflow-hidden flex flex-col text-[#181B20] dark:text-[#ECEFF4]">
-      <Titlebar
-        title={tabTitles[activeTab]}
-        vaultTree={vault.vaultTree}
-        onSwitchVaultRoot={(dir) => {
-          void vault.switchVaultRoot(dir).then((tree) => {
-            if (tree) notify('Vault directory switched', tree.displayRoot, 'info');
-          });
-        }}
-        onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
-        onOpenVaultFile={handleOpenVaultFileFromUi}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-      />
+      {!zenMode && (
+        <Titlebar
+          title={tabTitles[activeTab]}
+          vaultTree={vault.vaultTree}
+          onSwitchVaultRoot={(dir) => {
+            void flushPendingVaultEdit()
+              .then(() => vault.switchVaultRoot(dir))
+              .then((tree) => {
+                if (tree) notify('Vault directory switched', tree.displayRoot, 'info');
+              });
+          }}
+          onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
+          onOpenVaultFile={handleOpenVaultFileFromUi}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
+      )}
 
       <div className={`flex-1 min-h-0 flex ${zenMode ? 'px-0 pb-0' : 'px-1 pb-0.5'}`}>
         {!zenMode && (
@@ -1281,6 +1299,7 @@ function LuminaWorkspace() {
                 onMarkVaultDirty={vault.markDirty}
                 onOpenVaultFile={handleOpenVaultFileFromUi}
                 onSaveToVault={handleSaveCanvasToVault}
+                flushVaultSaveRef={flushVaultSaveRef}
                 onCreateVaultDrawing={() => handleCreateVaultDrawingFromUi('')}
                 onCreateVaultFolder={(folderPath) => {
                   void vault.createFolder(folderPath).then((rel) => {
@@ -1294,9 +1313,11 @@ function LuminaWorkspace() {
                 }}
                 onRequestMoveVaultFile={(file) => setVaultDialog({ open: true, mode: 'move', file })}
                 onSwitchVaultRoot={(dir) => {
-                  void vault.switchVaultRoot(dir).then((tree) => {
-                    if (tree) notify('Vault directory changed', tree.displayRoot, 'info');
-                  });
+                  void flushPendingVaultEdit()
+                    .then(() => vault.switchVaultRoot(dir))
+                    .then((tree) => {
+                      if (tree) notify('Vault directory changed', tree.displayRoot, 'info');
+                    });
                 }}
                 onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
                 onImportExcalidrawToVault={handleImportExcalidrawFromUi}
@@ -1364,6 +1385,7 @@ function LuminaWorkspace() {
           return true;
         }}
         onSwitchVaultRoot={async (dirPath) => {
+          await flushPendingVaultEdit();
           const tree = await vault.switchVaultRoot(dirPath, true);
           if (!tree) return false;
           notify('Vault directory switched', tree.displayRoot, 'info');

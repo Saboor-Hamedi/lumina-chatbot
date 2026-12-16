@@ -4,6 +4,57 @@ import { getContainedFrameElementIds } from '../geometry/align';
 import { syncBoundConnectors } from '../geometry/arrows';
 import type { DrawElement, ToolId } from '../types/draw';
 
+export const DRAW_CLIPBOARD_PREFIX = '__LUMINA_DRAW_CLIPBOARD_V1__:';
+
+let sharedDrawClipboard: DrawElement[] = [];
+
+function deepCloneClipboardElements(list: DrawElement[]): DrawElement[] {
+  return list.map((el) => ({
+    ...el,
+    points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+    waypoints: el.waypoints ? el.waypoints.map((p) => ({ ...p })) : undefined,
+    pressures: el.pressures ? [...el.pressures] : undefined,
+    curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
+    startBinding: el.startBinding ? { ...el.startBinding } : el.startBinding,
+    endBinding: el.endBinding ? { ...el.endBinding } : el.endBinding,
+    groupIds: el.groupIds ? [...el.groupIds] : undefined,
+  }));
+}
+
+export function setSharedDrawClipboard(list: DrawElement[]): void {
+  sharedDrawClipboard = deepCloneClipboardElements(list);
+}
+
+export function getSharedDrawClipboard(): DrawElement[] {
+  return deepCloneClipboardElements(sharedDrawClipboard);
+}
+
+export function serializeDrawClipboardText(list: DrawElement[]): string {
+  return `${DRAW_CLIPBOARD_PREFIX}${JSON.stringify({
+    type: 'lumina-draw-clipboard',
+    version: 1,
+    elements: deepCloneClipboardElements(list),
+  })}`;
+}
+
+export function parseDrawClipboardText(raw: string): DrawElement[] | null {
+  if (!raw || !raw.startsWith(DRAW_CLIPBOARD_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(raw.slice(DRAW_CLIPBOARD_PREFIX.length)) as {
+      type?: string;
+      elements?: unknown;
+    };
+    if (parsed?.type !== 'lumina-draw-clipboard' || !Array.isArray(parsed.elements)) return null;
+    const valid = parsed.elements.filter(
+      (item): item is DrawElement =>
+        Boolean(item) && typeof item === 'object' && typeof (item as DrawElement).id === 'string'
+    );
+    return valid.length > 0 ? deepCloneClipboardElements(valid) : null;
+  } catch {
+    return null;
+  }
+}
+
 interface UseDrawKeyboardArgs {
   enabled: boolean;
   elementsRef: React.MutableRefObject<DrawElement[]>;
@@ -46,7 +97,6 @@ interface UseDrawKeyboardArgs {
 }
 
 export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
-  const clipboardRef = useRef<DrawElement[]>([]);
   const argsRef = useRef(args);
   argsRef.current = args;
 
@@ -129,20 +179,18 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
       if (mod && key === 'c') {
         if (a.selectedElements.length > 0) {
           e.preventDefault();
-          clipboardRef.current = a.selectedElements.map((el) => ({
-            ...el,
-            points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
-            curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
-          }));
+          setSharedDrawClipboard(a.selectedElements);
+          const payload = serializeDrawClipboardText(a.selectedElements);
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(payload).catch(() => {});
+          }
           a.onNotify?.('Copied', `${a.selectedElements.length} element(s) copied`, 'info');
         }
         return;
       }
       if (mod && key === 'v') {
-        if (clipboardRef.current.length > 0) {
-          e.preventDefault();
-          a.duplicateSelection(clipboardRef.current);
-        }
+        // Let the native `paste` event in LuminaDrawWorkspace handle images and serialized
+        // Lumina Draw clipboard payloads first so screenshots from outside apps still paste.
         return;
       }
       if (mod && key === 'd') {

@@ -8,9 +8,11 @@ import { buildArchIconSvgMarkup, getArchIconPreset } from '../constants/archIcon
 import { getConnectorLabelCenter } from '../geometry/arrows';
 import { getSelectionBounds, randomSeed, uid } from '../geometry/math';
 import { measureTextBlock } from '../geometry/textMetrics';
+import { buildInkRibbonOutline } from './inkSmoothing';
 import { renderDrawElement, wrapTextLines } from './roughRenderer';
 import type {
   ArchitectureIconId,
+  ArrowheadType,
   AskLuminaMode,
   DrawElement,
   DrawScene,
@@ -306,7 +308,7 @@ export function parseSceneJson(rawText: string): {
     groupNames: rawGroupNames,
     gridEnabled: typeof parsed.gridEnabled === 'boolean' ? parsed.gridEnabled : undefined,
     snapToGrid: typeof parsed.snapToGrid === 'boolean' ? parsed.snapToGrid : undefined,
-    gridStyle: gs === 'dots' || gs === 'lines' || gs === 'blueprint' ? gs : undefined,
+    gridStyle: gs === 'dots' || gs === 'lines' ? gs : gs === 'blueprint' ? 'lines' : undefined,
     sourceFormat: isExcalidraw ? 'excalidraw' : 'lumina',
   };
 }
@@ -478,7 +480,7 @@ export function exportToPngBlob(elements: DrawElement[], isDark: boolean, includ
 
     ctx.scale(scale, scale);
     if (includeBackground) {
-      ctx.fillStyle = isDark ? '#10131a' : '#f8fafc';
+      ctx.fillStyle = isDark ? '#0f1219' : '#f9fafc';
       ctx.fillRect(0, 0, width, height);
     }
 
@@ -512,8 +514,72 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
   const measureCtx = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null;
   const body: string[] = [];
   if (includeBackground) {
-    body.push(`<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${isDark ? '#10131a' : '#f8fafc'}" />`);
+    body.push(`<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${isDark ? '#0f1219' : '#f9fafc'}" />`);
   }
+
+  const pullBack = (tip: Point, from: Point, amount: number): Point => {
+    const dx = tip.x - from.x;
+    const dy = tip.y - from.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= amount + 1) return tip;
+    return { x: tip.x - (dx / dist) * amount, y: tip.y - (dy / dist) * amount };
+  };
+
+  const buildRoundedPolylinePath = (pts: Point[], maxRadius: number): string => {
+    if (pts.length < 2) return '';
+    if (pts.length === 2 || maxRadius <= 0) {
+      return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    }
+    const cmds: string[] = [`M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`];
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const prev = pts[i - 1];
+      const curr = pts[i];
+      const next = pts[i + 1];
+      const dx1 = curr.x - prev.x;
+      const dy1 = curr.y - prev.y;
+      const dx2 = next.x - curr.x;
+      const dy2 = next.y - curr.y;
+      const len1 = Math.hypot(dx1, dy1);
+      const len2 = Math.hypot(dx2, dy2);
+      const r = Math.min(maxRadius, len1 * 0.42, len2 * 0.42);
+      if (r < 1.5) {
+        cmds.push(`L ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`);
+        continue;
+      }
+      const inX = curr.x - (dx1 / len1) * r;
+      const inY = curr.y - (dy1 / len1) * r;
+      const outX = curr.x + (dx2 / len2) * r;
+      const outY = curr.y + (dy2 / len2) * r;
+      cmds.push(`L ${inX.toFixed(1)} ${inY.toFixed(1)} Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${outX.toFixed(1)} ${outY.toFixed(1)}`);
+    }
+    const last = pts[pts.length - 1];
+    cmds.push(`L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`);
+    return cmds.join(' ');
+  };
+
+  const buildSvgArrowhead = (
+    tip: Point,
+    from: Point,
+    type: ArrowheadType,
+    strokeColor: string,
+    strokeWidth: number
+  ): string => {
+    if (type === 'none') return '';
+    if (type === 'dot') {
+      const r = Math.max(4, strokeWidth * 2);
+      return `<circle cx="${tip.x.toFixed(1)}" cy="${tip.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${strokeColor}" />`;
+    }
+    const ang = Math.atan2(tip.y - from.y, tip.x - from.x);
+    const sz = Math.max(11, strokeWidth * 4.2);
+    const p1x = tip.x - sz * Math.cos(ang - Math.PI / 6);
+    const p1y = tip.y - sz * Math.sin(ang - Math.PI / 6);
+    const p2x = tip.x - sz * Math.cos(ang + Math.PI / 6);
+    const p2y = tip.y - sz * Math.sin(ang + Math.PI / 6);
+    if (type === 'triangle') {
+      return `<polygon points="${tip.x.toFixed(1)},${tip.y.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}" fill="${strokeColor}" />`;
+    }
+    return `<path d="M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${tip.x.toFixed(1)} ${tip.y.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}" fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />`;
+  };
 
   for (const el of visible) {
     const stroke = resolveStrokeForTheme(el.strokeColor, isDark);
@@ -591,35 +657,86 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
         `<g${op}${rot}><ellipse cx="${cx}" cy="${cy}" rx="${el.width / 2}" ry="${el.height / 2}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
       );
     } else if (el.type === 'diamond') {
-      const pts = `${cx},${el.y} ${el.x + el.width},${cy} ${cx},${el.y + el.height} ${el.x},${cy}`;
-      body.push(
-        `<g${op}${rot}><polygon points="${pts}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
-      );
-    } else if ((el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') && el.points && el.points.length >= 2) {
-      let d: string;
-      const p0 = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
-      const pLast = { x: el.x + el.points[el.points.length - 1].x, y: el.y + el.points[el.points.length - 1].y };
-      let prevForHead = { x: el.x + el.points[el.points.length - 2].x, y: el.y + el.points[el.points.length - 2].y };
-
-      if ((el.type === 'arrow' || el.type === 'line') && el.curvePoint && !el.elbowed) {
-        const ctrl = { x: el.x + el.curvePoint.x, y: el.y + el.curvePoint.y };
-        d = `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${pLast.x.toFixed(1)} ${pLast.y.toFixed(1)}`;
-        prevForHead = ctrl;
+      if (el.roundness === 'round') {
+        const verts: Point[] = [
+          { x: cx, y: el.y },
+          { x: el.x + el.width, y: cy },
+          { x: cx, y: el.y + el.height },
+          { x: el.x, y: cy },
+        ];
+        const frac = 0.14;
+        const cmds: string[] = [];
+        for (let i = 0; i < 4; i += 1) {
+          const prev = verts[(i + 3) % 4];
+          const curr = verts[i];
+          const next = verts[(i + 1) % 4];
+          const pIn = { x: curr.x + (prev.x - curr.x) * frac, y: curr.y + (prev.y - curr.y) * frac };
+          const pOut = { x: curr.x + (next.x - curr.x) * frac, y: curr.y + (next.y - curr.y) * frac };
+          cmds.push(`${i === 0 ? 'M' : 'L'} ${pIn.x.toFixed(1)} ${pIn.y.toFixed(1)} Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${pOut.x.toFixed(1)} ${pOut.y.toFixed(1)}`);
+        }
+        cmds.push('Z');
+        body.push(
+          `<g${op}${rot}><path d="${cmds.join(' ')}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
+        );
       } else {
-        d = el.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${(el.x + p.x).toFixed(1)} ${(el.y + p.y).toFixed(1)}`).join(' ');
+        const pts = `${cx},${el.y} ${el.x + el.width},${cy} ${cx},${el.y + el.height} ${el.x},${cy}`;
+        body.push(
+          `<g${op}${rot}><polygon points="${pts}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
+        );
+      }
+    } else if (el.type === 'freedraw' && el.points && el.points.length >= 1) {
+      const outline = buildInkRibbonOutline(el.points, el.pressures, el.strokeWidth, el.x, el.y);
+      if (outline.length >= 3) {
+        const mid0 = { x: (outline[0].x + outline[1].x) / 2, y: (outline[0].y + outline[1].y) / 2 };
+        const cmds: string[] = [`M ${mid0.x.toFixed(1)} ${mid0.y.toFixed(1)}`];
+        for (let i = 1; i < outline.length; i += 1) {
+          const a = outline[i];
+          const b = outline[(i + 1) % outline.length];
+          cmds.push(`Q ${a.x.toFixed(1)} ${a.y.toFixed(1)} ${((a.x + b.x) / 2).toFixed(1)} ${((a.y + b.y) / 2).toFixed(1)}`);
+        }
+        cmds.push('Z');
+        body.push(`<g${op}${rot}><path d="${cmds.join(' ')}" fill="${stroke}" />`);
+      } else {
+        const d = el.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${(el.x + p.x).toFixed(1)} ${(el.y + p.y).toFixed(1)}`).join(' ');
+        body.push(`<g${op}${rot}><path d="${d}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />`);
+      }
+    } else if ((el.type === 'line' || el.type === 'arrow') && el.points && el.points.length >= 2) {
+      const abs = el.points.map((p) => ({ x: el.x + p.x, y: el.y + p.y }));
+      const p0 = abs[0];
+      const pLast = abs[abs.length - 1];
+      const startHead: ArrowheadType = el.startArrowhead ?? 'none';
+      const endHead: ArrowheadType = el.endArrowhead ?? (el.type === 'arrow' ? 'arrow' : 'none');
+      const startPull = startHead === 'triangle' ? Math.max(4, el.strokeWidth * 1.45) : 0;
+      const endPull = endHead === 'triangle' ? Math.max(4, el.strokeWidth * 1.45) : 0;
+
+      let startTangentFrom = abs[1];
+      let endTangentFrom = abs[abs.length - 2];
+      let d: string;
+
+      if (el.curvePoint && !el.elbowed) {
+        const ctrl = { x: el.x + el.curvePoint.x, y: el.y + el.curvePoint.y };
+        const drawP0 = startPull > 0 ? pullBack(p0, ctrl, startPull) : p0;
+        const drawPLast = endPull > 0 ? pullBack(pLast, ctrl, endPull) : pLast;
+        d = `M ${drawP0.x.toFixed(1)} ${drawP0.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${drawPLast.x.toFixed(1)} ${drawPLast.y.toFixed(1)}`;
+        startTangentFrom = ctrl;
+        endTangentFrom = ctrl;
+      } else {
+        const shaftPts = abs.map((p) => ({ ...p }));
+        if (startPull > 0) shaftPts[0] = pullBack(shaftPts[0], shaftPts[1], startPull);
+        if (endPull > 0) {
+          const lastIdx = shaftPts.length - 1;
+          shaftPts[lastIdx] = pullBack(shaftPts[lastIdx], shaftPts[lastIdx - 1], endPull);
+        }
+        const bendRadius = el.roundness === 'sharp' ? 0 : 14;
+        d = buildRoundedPolylinePath(shaftPts, bendRadius);
       }
 
       body.push(`<g${op}${rot}><path d="${d}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr} />`);
-      if (el.type === 'arrow' && (el.endArrowhead ?? 'arrow') !== 'none') {
-        const ang = Math.atan2(pLast.y - prevForHead.y, pLast.x - prevForHead.x);
-        const sz = Math.max(11, el.strokeWidth * 4.2);
-        const p1x = pLast.x - sz * Math.cos(ang - Math.PI / 6);
-        const p1y = pLast.y - sz * Math.sin(ang - Math.PI / 6);
-        const p2x = pLast.x - sz * Math.cos(ang + Math.PI / 6);
-        const p2y = pLast.y - sz * Math.sin(ang + Math.PI / 6);
-        body.push(
-          `<path d="M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${pLast.x.toFixed(1)} ${pLast.y.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />`
-        );
+      if (startHead !== 'none') {
+        body.push(buildSvgArrowhead(p0, startTangentFrom, startHead, stroke, el.strokeWidth));
+      }
+      if (endHead !== 'none') {
+        body.push(buildSvgArrowhead(pLast, endTangentFrom, endHead, stroke, el.strokeWidth));
       }
     } else {
       body.push(`<g${op}${rot}>`);
@@ -639,10 +756,11 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
         const mid = getConnectorLabelCenter(el);
         const fSize = Math.min(el.fontSize, 18);
         const measured = measureTextBlock(el.text, el.fontFamily, fSize, 220);
-        const bgHex = isDark ? '#10131a' : '#f8fafc';
+        const bgHex = isDark ? '#0f1219' : '#f9fafc';
+        const labelBorder = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.1)';
         const boxW = measured.width + 14;
         const boxH = measured.height + 6;
-        body.push(`<rect x="${(mid.x - boxW / 2).toFixed(1)}" y="${(mid.y - boxH / 2).toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="6" fill="${bgHex}" fill-opacity="0.94" />`);
+        body.push(`<rect x="${(mid.x - boxW / 2).toFixed(1)}" y="${(mid.y - boxH / 2).toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="6" fill="${bgHex}" fill-opacity="0.94" stroke="${labelBorder}" stroke-width="1" />`);
         const startY = mid.y - measured.height / 2 + fSize * 0.85;
         measured.lines.forEach((ln, idx) => {
           body.push(`<text x="${mid.x.toFixed(1)}" y="${(startY + idx * measured.lineHeight).toFixed(1)}" fill="${stroke}" font-size="${fSize}" font-family="${ff}" text-anchor="middle">${escapeXml(ln)}</text>`);

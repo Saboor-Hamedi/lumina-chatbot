@@ -4,6 +4,7 @@ import type { PaperCanvasCardPayload } from '../components/ArxivLibrary';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useShortcuts } from '../contexts/ShortcutsContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { apiJson } from '../lib/apiClient';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
 import { DrawCommandPalette } from './components/DrawCommandPalette';
 import { DrawContextMenu, type CanvasContextMenuState } from './components/DrawContextMenu';
@@ -20,6 +21,7 @@ import { DrawMinimap } from './components/DrawMinimap';
 import { DrawPresentationHud } from './components/DrawPresentationHud';
 import { DrawPropertiesPanel } from './components/DrawPropertiesPanel';
 import { DrawSearchOverlay } from './components/DrawSearchOverlay';
+import { DrawSelectionMiniBar } from './components/DrawSelectionMiniBar';
 import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
 import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
 import { DrawToolbar } from './components/DrawToolbar';
@@ -61,7 +63,11 @@ import { applyStylePatchToElements, resolveCommittedTextElements } from './geome
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useDrawHistory } from './hooks/useDrawHistory';
 import { useDrawInteraction } from './hooks/useDrawInteraction';
-import { useDrawKeyboard } from './hooks/useDrawKeyboard';
+import {
+  getSharedDrawClipboard,
+  parseDrawClipboardText,
+  useDrawKeyboard,
+} from './hooks/useDrawKeyboard';
 import { type DiagramTemplate } from './templates/starterDiagrams';
 import type {
   LoadedVaultScene,
@@ -97,6 +103,7 @@ export interface LuminaDrawWorkspaceProps {
   onMarkVaultDirty?: () => void;
   onOpenVaultFile?: (target: { relativePath?: string; absPath?: string }) => void;
   onSaveToVault?: (content: string, fallbackName?: string) => Promise<void> | void;
+  flushVaultSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onCreateVaultDrawing?: () => void;
   onCreateVaultFolder?: (folderPath: string) => void;
   onRenameActiveVaultFile?: (newName: string) => void;
@@ -137,6 +144,7 @@ export function LuminaDrawWorkspace({
   onMarkVaultDirty,
   onOpenVaultFile,
   onSaveToVault,
+  flushVaultSaveRef,
   onCreateVaultDrawing,
   onCreateVaultFolder,
   onRenameActiveVaultFile,
@@ -267,6 +275,26 @@ export function LuminaDrawWorkspace({
     duplicateBoard,
     deleteBoard,
   } = useDrawHistory();
+
+  // Hydrate saved canvas grid mode (Dots / Lines / Clean) from OS app-data settings.json
+  useEffect(() => {
+    let cancelled = false;
+    void apiJson<{ settings?: { drawGridMode?: 'dots' | 'lines' | 'clean' } }>('/api/settings')
+      .then((res) => {
+        if (cancelled) return;
+        const mode = res.settings?.drawGridMode;
+        if (mode === 'clean') {
+          setGridEnabled(false);
+        } else if (mode === 'dots' || mode === 'lines') {
+          setGridStyle(mode);
+          setGridEnabled(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setGridEnabled, setGridStyle]);
 
   const {
     camera,
@@ -1230,16 +1258,22 @@ export function LuminaDrawWorkspace({
   }, [selectedElements, viewportSize.height, viewportSize.width, zoomToFit]);
 
   const handleCycleGridMode = useCallback(() => {
+    let nextMode: 'dots' | 'lines' | 'clean';
     if (!gridEnabled) {
+      nextMode = 'dots';
       setGridStyle('dots');
       setGridEnabled(true);
     } else if (gridStyle === 'dots') {
+      nextMode = 'lines';
       setGridStyle('lines');
-    } else if (gridStyle === 'lines') {
-      setGridStyle('blueprint');
     } else {
+      nextMode = 'clean';
       setGridEnabled(false);
     }
+    void apiJson('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ drawGridMode: nextMode }),
+    }).catch(() => {});
   }, [gridEnabled, gridStyle, setGridEnabled, setGridStyle]);
 
   useDrawKeyboard({
@@ -1394,23 +1428,81 @@ export function LuminaDrawWorkspace({
 
   useEffect(() => {
     if (!isActive) return;
+    let lastPasteAt = 0;
+
     const onPaste = (e: ClipboardEvent) => {
-      if (editingText || importModalOpen || searchOpen) return;
+      if (editingText || importModalOpen || searchOpen || commandPaletteOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+
+      lastPasteAt = Date.now();
       const imgItem = Array.from(e.clipboardData?.items ?? []).find((item) =>
         item.type.startsWith('image/')
       );
       const blob = imgItem?.getAsFile();
-      if (!blob) return;
-      e.preventDefault();
-      void insertImageFileAt(blob, viewportSize.width / 2, viewportSize.height / 2);
+      if (blob) {
+        e.preventDefault();
+        void insertImageFileAt(blob, viewportSize.width / 2, viewportSize.height / 2);
+        return;
+      }
+
+      const plainText = e.clipboardData?.getData('text/plain') ?? '';
+      const fromSystemClipboard = parseDrawClipboardText(plainText);
+      if (fromSystemClipboard && fromSystemClipboard.length > 0) {
+        e.preventDefault();
+        duplicateSelection(fromSystemClipboard);
+        return;
+      }
+
+      if (!plainText) {
+        const fallback = getSharedDrawClipboard();
+        if (fallback.length > 0) {
+          e.preventDefault();
+          duplicateSelection(fallback);
+        }
+      }
     };
+
+    // Fallback for environments where Ctrl+V on non-editable canvas doesn't dispatch a native paste event
+    const onPasteShortcutFallback = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'v') return;
+      if (editingText || importModalOpen || searchOpen || commandPaletteOpen || presentMode) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      const triggeredAt = Date.now();
+      window.setTimeout(() => {
+        if (lastPasteAt >= triggeredAt - 10) return;
+        const fallback = getSharedDrawClipboard();
+        if (fallback.length > 0) {
+          duplicateSelection(fallback);
+        }
+      }, 45);
+    };
+
     window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
+    window.addEventListener('keydown', onPasteShortcutFallback);
+    return () => {
+      window.removeEventListener('paste', onPaste);
+      window.removeEventListener('keydown', onPasteShortcutFallback);
+    };
   }, [
+    commandPaletteOpen,
+    duplicateSelection,
     editingText,
     importModalOpen,
     insertImageFileAt,
     isActive,
+    presentMode,
     searchOpen,
     viewportSize.height,
     viewportSize.width,
@@ -1447,6 +1539,8 @@ export function LuminaDrawWorkspace({
   // Sync canvas whenever a vault file is loaded from Sidebar or IntelliJ-style Vault Dropdown
   const lastLoadedVaultVersionRef = useRef<number>(0);
   const suppressVaultAutosaveRef = useRef<boolean>(false);
+  const pendingVaultDirtyRef = useRef<boolean>(false);
+  const autosaveTimerRef = useRef<number | null>(null);
   const lastSavedDigestRef = useRef<string>('');
 
   useEffect(() => {
@@ -1458,10 +1552,13 @@ export function LuminaDrawWorkspace({
       clearLayoutResetBaseline();
       const parsed = parseSceneJson(loadedVaultScene.content);
       suppressVaultAutosaveRef.current = true;
+      pendingVaultDirtyRef.current = false;
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
       setLiveElements(parsed.elements);
       if (parsed.groupNames) setBoardGroupNames(parsed.groupNames);
-      if (typeof parsed.gridEnabled === 'boolean') setGridEnabled(parsed.gridEnabled);
-      if (parsed.gridStyle) setGridStyle(parsed.gridStyle);
       if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
       setSelectedIds([]);
       setEditingGroupId(null);
@@ -1484,8 +1581,6 @@ export function LuminaDrawWorkspace({
     loadedVaultScene,
     resetZoom,
     setBoardGroupNames,
-    setGridEnabled,
-    setGridStyle,
     setLiveElements,
     setSnapToGrid,
     viewportSize.height,
@@ -1502,30 +1597,62 @@ export function LuminaDrawWorkspace({
       return;
     }
 
+    pendingVaultDirtyRef.current = true;
     onMarkVaultDirtyRef.current?.();
-    const timer = window.setTimeout(() => {
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+    }
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
+      pendingVaultDirtyRef.current = false;
       const payload = serializeCurrentForVault(activeVaultFile);
       void onSaveToVaultRef.current?.(payload, activeVaultFile.displayName);
     }, 750);
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
   }, [
     activeVaultFile,
     editingText,
     elements,
-    gridEnabled,
-    gridStyle,
     groupNames,
     interaction.isInteracting,
     serializeCurrentForVault,
     snapToGrid,
   ]);
 
-  const handleSaveNowToVault = useCallback(() => {
+  const handleSaveNowToVault = useCallback(async () => {
     if (!onSaveToVaultRef.current) return;
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    pendingVaultDirtyRef.current = false;
     const payload = serializeCurrentForVault(activeVaultFile);
     const fallbackName = activeVaultFile?.displayName || activeBoard.name || 'Untitled Diagram';
-    void onSaveToVaultRef.current(payload, fallbackName);
+    await onSaveToVaultRef.current(payload, fallbackName);
   }, [activeBoard.name, activeVaultFile, serializeCurrentForVault]);
+
+  // Register immediate dirty-flush callback so switching vault files or creating a new drawing never drops edits
+  useEffect(() => {
+    if (!flushVaultSaveRef) return;
+    flushVaultSaveRef.current = async () => {
+      if (!pendingVaultDirtyRef.current || !activeVaultFile || !onSaveToVaultRef.current) return;
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      pendingVaultDirtyRef.current = false;
+      const payload = serializeCurrentForVault(activeVaultFile);
+      await onSaveToVaultRef.current(payload, activeVaultFile.displayName);
+    };
+    return () => {
+      flushVaultSaveRef.current = null;
+    };
+  }, [activeVaultFile, flushVaultSaveRef, serializeCurrentForVault]);
 
   // Ctrl+S / Cmd+S saves directly into the local Drawing Vault (never triggers browser save-page)
   useEffect(() => {
@@ -1564,8 +1691,6 @@ export function LuminaDrawWorkspace({
 
         commitSnapshot(elementsRef.current, parsed.elements);
         if (parsed.groupNames) setBoardGroupNames(parsed.groupNames);
-        if (typeof parsed.gridEnabled === 'boolean') setGridEnabled(parsed.gridEnabled);
-        if (parsed.gridStyle) setGridStyle(parsed.gridStyle);
         if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
         setSelectedIds([]);
         setEditingGroupId(null);
@@ -1588,8 +1713,6 @@ export function LuminaDrawWorkspace({
       commitSnapshot,
       elementsRef,
       setBoardGroupNames,
-      setGridEnabled,
-      setGridStyle,
       setSnapToGrid,
       viewportSize.height,
       viewportSize.width,
@@ -1740,7 +1863,7 @@ export function LuminaDrawWorkspace({
         if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
       }}
       onDrop={handleDropFiles}
-      className="flex flex-col w-full h-full overflow-hidden select-none bg-[#f8fafc] dark:bg-[#10131a]"
+      className="flex flex-col w-full h-full overflow-hidden select-none bg-[#f9fafc] dark:bg-[#0f1219]"
     >
       {!effectiveZen && !presentMode && (
       <DrawStudioHeader
@@ -1876,6 +1999,27 @@ export function LuminaDrawWorkspace({
             onCommit={commitEditingText}
           />
         )}
+
+        {!presentMode &&
+          !editingText &&
+          !interaction.isInteracting &&
+          !contextMenu &&
+          selectedElements.length > 0 && (
+            <DrawSelectionMiniBar
+              selectedElements={selectedElements}
+              viewportWidth={viewportSize.width}
+              viewportHeight={viewportSize.height}
+              isDark={isDark}
+              inspectorOpen={showProperties}
+              sceneToScreen={sceneToScreen}
+              onChangeStyle={handleStyleChange}
+              onDuplicate={() => duplicateSelection()}
+              onBringToFront={() => reorderSelection('front')}
+              onToggleLock={handleToggleLockElements}
+              onDelete={deleteSelection}
+              onToggleInspector={handleToggleInspector}
+            />
+          )}
 
         {!presentMode && (
           <div className="pointer-events-none absolute top-3 inset-x-3 z-20 flex justify-center">
