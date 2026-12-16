@@ -2,7 +2,6 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { eq, sql } from 'drizzle-orm';
-import { extractText } from 'unpdf';
 import { db, pool } from '../db/index.ts';
 import { document, documentEmbedding, papers } from '../db/schema.ts';
 import { bm25Engine } from './bm25Engine.ts';
@@ -10,6 +9,15 @@ import { formatPgVector, generateEmbeddings384 } from './embeddings.ts';
 import { processPagesIntoChunks } from './textPipeline.ts';
 import { isPublicHttpUrl } from '../lumina-agent/luminaAgentScraper.ts';
 import type { ArxivPaper, IngestionSummary } from '../types/lumina.ts';
+
+let unpdfPromise: Promise<typeof import('unpdf')> | null = null;
+async function extractPdfTextPages(data: Uint8Array) {
+  if (!unpdfPromise) {
+    unpdfPromise = import('unpdf');
+  }
+  const { extractText } = await unpdfPromise;
+  return extractText(data, { mergePages: false });
+}
 
 export type AcademicSearchSource = 'all' | 'arxiv' | 'openalex' | 'semanticscholar';
 
@@ -487,7 +495,7 @@ export async function ingestArxivPaper(params: {
     if (!isExternalPaper) {
       const fetched = await fetchAndCacheArxivPdf(safeId);
       localPdfPath = fetched.localPath;
-      const extracted = await extractText(new Uint8Array(fetched.buffer), { mergePages: false });
+      const extracted = await extractPdfTextPages(new Uint8Array(fetched.buffer));
       pages = Array.isArray(extracted.text)
         ? extracted.text.filter((p) => p && p.trim().length > 0)
         : [String(extracted.text ?? '')];
@@ -502,7 +510,7 @@ export async function ingestArxivPaper(params: {
           const cachePath = getSafeCachedPdfPath(safeId);
           fs.writeFileSync(cachePath, buffer);
           localPdfPath = cachePath;
-          const extracted = await extractText(new Uint8Array(buffer), { mergePages: false });
+          const extracted = await extractPdfTextPages(new Uint8Array(buffer));
           pages = Array.isArray(extracted.text)
             ? extracted.text.filter((p) => p && p.trim().length > 0)
             : [String(extracted.text ?? '')];
@@ -782,7 +790,7 @@ export async function ingestLocalUploadedFile(params: {
     categories = 'local.pdf';
 
     try {
-      const extracted = await extractText(new Uint8Array(buffer), { mergePages: false });
+      const extracted = await extractPdfTextPages(new Uint8Array(buffer));
       pages = Array.isArray(extracted.text)
         ? extracted.text.map((p) => String(p ?? '')).filter((p) => p.trim().length > 0)
         : [String(extracted.text ?? '')].filter((p) => p.trim().length > 0);

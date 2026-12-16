@@ -193,10 +193,10 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
     'w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] cursor-pointer text-left transition-colors';
 
   const headerBtnCls =
-    'h-7 px-2 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0';
+    'h-8 px-2.5 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer transition-[background-color,color,transform] duration-150 active:scale-[0.97] whitespace-nowrap shrink-0';
 
   const iconOnlyBtnCls =
-    'h-7 w-7 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0';
+    'h-8 w-8 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer transition-[background-color,color,transform] duration-150 active:scale-[0.95] shrink-0';
 
   const popoverCls =
     'lumina-select-menu rounded-xl bg-white/96 dark:bg-[#161923]/96 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_16px_38px_-8px_rgba(0,0,0,0.65)] p-1 space-y-0.5 z-50';
@@ -210,7 +210,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
         : 'Blueprint';
 
   return (
-    <header className="relative z-30 shrink-0 h-10 px-2.5 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/86 dark:bg-[#151923]/88 backdrop-blur-md select-none">
+    <header className="relative z-30 shrink-0 h-11 px-3 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/86 dark:bg-[#151923]/88 backdrop-blur-md select-none">
       {/* Left: Compact Canvas Menu + Vault/Board Switcher */}
       <div className="flex items-center gap-1.5 min-w-0">
         <div ref={menuRef} className="relative shrink-0">
@@ -233,7 +233,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
 
           {menuOpen && (
-            <div className={`absolute left-0 top-8.5 w-64 ${popoverCls}`}>
+            <div className={`absolute left-0 top-9.5 w-64 ${popoverCls}`}>
               <button
                 type="button"
                 onClick={() => {
@@ -444,7 +444,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             )}
 
             {boardsOpen && (
-              <div className={`absolute left-0 top-8.5 w-64 ${popoverCls} space-y-1`}>
+              <div className={`absolute left-0 top-9.5 w-64 ${popoverCls} space-y-1`}>
                 <div className="px-2 py-1 flex items-center justify-between">
                   <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                     Boards ({boards.length})
@@ -643,7 +643,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
 
           {exportOpen && (
-            <div className={`absolute right-0 top-8.5 w-52 ${popoverCls}`}>
+            <div className={`absolute right-0 top-9.5 w-52 ${popoverCls}`}>
               <button
                 type="button"
                 disabled={elementCount === 0}
@@ -733,7 +733,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   ? `Send ${selectedCount} selected element${selectedCount === 1 ? '' : 's'} to Lumina Chat`
                   : 'Send this diagram to Lumina Chat'
               }
-              className="h-7 pl-2.5 pr-2 rounded-l-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+              className="h-8 pl-2.5 pr-2 rounded-l-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             >
               <MessageSquareShare className="w-3.5 h-3.5" />
               {!isNarrow && <span>{selectedCount > 0 ? `Ask (${selectedCount})` : 'Ask'}</span>}
@@ -749,13 +749,13 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               }}
               aria-label="More Ask Lumina actions"
               aria-expanded={askMenuOpen}
-              className="h-7 px-1 rounded-r-lg border-l border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              className="h-8 px-1.5 rounded-r-lg border-l border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
             >
               <ChevronDown className="w-3 h-3" />
             </button>
 
             {askMenuOpen && (
-              <div className={`absolute right-0 top-8.5 w-64 ${popoverCls}`}>
+              <div className={`absolute right-0 top-9.5 w-64 ${popoverCls}`}>
                 {selectedCount > 0 && (
                   <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] border-b border-black/[0.06] dark:border-white/[0.07]">
                     Scoped to {selectedCount} selected node{selectedCount === 1 ? '' : 's'}
@@ -861,33 +861,50 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   const zenShortcutLabel = getShortcutLabel('toggleZenMode');
   const ultraNarrow = containerWidth < 460;
   const dockCls =
-    'flex items-center gap-0.5 p-1 rounded-xl bg-white/92 dark:bg-[#161a23]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_18px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_22px_-6px_rgba(0,0,0,0.48)] backdrop-blur-md';
+    'flex items-center gap-0.5 p-1 rounded-xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_8px_22px_-6px_rgba(15,23,42,0.13)] dark:shadow-[0_10px_26px_-6px_rgba(0,0,0,0.52)] backdrop-blur-md';
   const btnCls =
-    'w-7 h-7 rounded-lg flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-colors';
+    'w-7 h-7 rounded-lg flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-[background-color,color,transform] duration-150 active:scale-[0.94]';
 
   return (
     <div className="pointer-events-none absolute bottom-3 inset-x-3 z-20 flex items-center justify-between gap-2 select-none">
       {/* Unified Bottom-Left Dock: Undo/Redo + Zoom */}
       <div className={`pointer-events-auto ${dockCls}`}>
-        <button type="button" disabled={!canUndo} onClick={onUndo} data-lumina-tooltip="Undo (Ctrl+Z)" aria-label="Undo" className={btnCls}>
+        <button
+          type="button"
+          disabled={!canUndo}
+          onClick={onUndo}
+          data-lumina-tooltip="Undo"
+          data-tooltip-shortcut="Ctrl + Z"
+          aria-label="Undo"
+          className={btnCls}
+        >
           <Undo2 className="w-3.5 h-3.5" />
         </button>
-        <button type="button" disabled={!canRedo} onClick={onRedo} data-lumina-tooltip="Redo (Ctrl+Y)" aria-label="Redo" className={btnCls}>
+        <button
+          type="button"
+          disabled={!canRedo}
+          onClick={onRedo}
+          data-lumina-tooltip="Redo"
+          data-tooltip-shortcut="Ctrl + Y"
+          aria-label="Redo"
+          className={btnCls}
+        >
           <Redo2 className="w-3.5 h-3.5" />
         </button>
         <div className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
-        <button type="button" onClick={onZoomOut} data-lumina-tooltip="Zoom out" aria-label="Zoom out" className={btnCls}>
+        <button type="button" onClick={onZoomOut} data-lumina-tooltip="Zoom out" data-tooltip-shortcut="-" aria-label="Zoom out" className={btnCls}>
           <Minus className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
           onClick={onResetZoom}
-          data-lumina-tooltip="Reset zoom to 100% (Ctrl+0)"
-          className="min-w-[44px] h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+          data-lumina-tooltip="Reset zoom to 100%"
+          data-tooltip-shortcut="Ctrl + 0"
+          className="min-w-[44px] h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
         >
           {Math.round(zoom * 100)}%
         </button>
-        <button type="button" onClick={onZoomIn} data-lumina-tooltip="Zoom in" aria-label="Zoom in" className={btnCls}>
+        <button type="button" onClick={onZoomIn} data-lumina-tooltip="Zoom in" data-tooltip-shortcut="+" aria-label="Zoom in" className={btnCls}>
           <Plus className="w-3.5 h-3.5" />
         </button>
         {!ultraNarrow && (
@@ -895,7 +912,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
             type="button"
             onClick={onZoomToFit}
             disabled={elementCount === 0}
-            data-lumina-tooltip="Zoom to fit (Shift+1)"
+            data-lumina-tooltip="Zoom to fit"
+            data-tooltip-shortcut="Shift + 1"
             aria-label="Zoom to fit"
             className={btnCls}
           >
@@ -911,7 +929,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
             <button
               type="button"
               onClick={onToggleLayers}
-              data-lumina-tooltip={layersOpen ? 'Hide layers (Ctrl+Shift+O)' : 'Layers & groups (Ctrl+Shift+O)'}
+              data-lumina-tooltip={layersOpen ? 'Hide layers' : 'Layers & groups'}
+              data-tooltip-shortcut="Ctrl + Shift + O"
               aria-label="Toggle layers panel"
               aria-pressed={layersOpen}
               className={`${btnCls} ${
@@ -923,7 +942,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
             <button
               type="button"
               onClick={onToggleMinimap}
-              data-lumina-tooltip={minimapOpen ? 'Hide minimap (Shift+M)' : 'Show minimap (Shift+M)'}
+              data-lumina-tooltip={minimapOpen ? 'Hide minimap' : 'Show minimap'}
+              data-tooltip-shortcut="Shift + M"
               aria-label="Toggle canvas minimap"
               aria-pressed={minimapOpen}
               className={`${btnCls} ${
@@ -950,7 +970,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
         <button
           type="button"
           onClick={onToggleShortcuts}
-          data-lumina-tooltip="Shortcuts (?)"
+          data-lumina-tooltip="Canvas shortcuts"
+          data-tooltip-shortcut="?"
           aria-label="Canvas keyboard shortcuts"
           className={btnCls}
         >

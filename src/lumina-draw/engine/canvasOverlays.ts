@@ -22,8 +22,13 @@ export function renderBackgroundAndGrid(
 
   if (!gridEnabled) return;
 
-  const step = GRID_SIZE;
-  if (step * camera.zoom < 8) return;
+  // Adaptive multi-scale grid pitch so zooming out never leaves an abrupt blank void
+  let step = GRID_SIZE;
+  while (step * camera.zoom < 14) {
+    step *= 2;
+  }
+  const screenStep = step * camera.zoom;
+  const densityFade = Math.min(1, Math.max(0.28, (screenStep - 10) / 14));
 
   const leftScene = -camera.x / camera.zoom;
   const topScene = -camera.y / camera.zoom;
@@ -32,22 +37,57 @@ export function renderBackgroundAndGrid(
 
   const startX = Math.floor(leftScene / step) * step;
   const startY = Math.floor(topScene / step) * step;
+  const majorEvery = step * 5;
 
   ctx.save();
   if (gridStyle === 'dots') {
-    ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(100, 116, 139, 0.25)';
-    const dotRadius = camera.zoom < 0.7 ? 0.9 : 1.15;
+    const minorAlpha = (isDark ? 0.2 : 0.24) * densityFade;
+    const majorAlpha = (isDark ? 0.38 : 0.42) * densityFade;
+    const minorColor = isDark
+      ? `rgba(148, 163, 184, ${minorAlpha.toFixed(3)})`
+      : `rgba(100, 116, 139, ${minorAlpha.toFixed(3)})`;
+    const majorColor = isDark
+      ? `rgba(148, 163, 184, ${majorAlpha.toFixed(3)})`
+      : `rgba(71, 85, 105, ${majorAlpha.toFixed(3)})`;
+
+    const minorR = camera.zoom < 0.7 ? 0.85 : 1.05;
+    const majorR = camera.zoom < 0.7 ? 1.25 : 1.55;
+
+    // Batch minor dots into one path and major intersection dots into another for 60fps smoothness
+    ctx.beginPath();
     for (let gx = startX; gx <= rightScene; gx += step) {
       const sx = Math.round(gx * camera.zoom + camera.x);
+      const isMajorX = Math.abs(gx % majorEvery) < 1e-4;
       for (let gy = startY; gy <= bottomScene; gy += step) {
+        if (isMajorX && Math.abs(gy % majorEvery) < 1e-4) continue;
         const sy = Math.round(gy * camera.zoom + camera.y);
-        ctx.fillRect(sx - dotRadius * 0.5, sy - dotRadius * 0.5, dotRadius * 1.4, dotRadius * 1.4);
+        ctx.moveTo(sx + minorR, sy);
+        ctx.arc(sx, sy, minorR, 0, Math.PI * 2);
       }
     }
+    ctx.fillStyle = minorColor;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let gx = startX; gx <= rightScene; gx += step) {
+      if (Math.abs(gx % majorEvery) >= 1e-4) continue;
+      const sx = Math.round(gx * camera.zoom + camera.x);
+      for (let gy = startY; gy <= bottomScene; gy += step) {
+        if (Math.abs(gy % majorEvery) >= 1e-4) continue;
+        const sy = Math.round(gy * camera.zoom + camera.y);
+        ctx.moveTo(sx + majorR, sy);
+        ctx.arc(sx, sy, majorR, 0, Math.PI * 2);
+      }
+    }
+    ctx.fillStyle = majorColor;
+    ctx.fill();
   } else if (gridStyle === 'blueprint') {
-    const majorEvery = step * 5;
-    const minorColor = isDark ? 'rgba(56, 189, 248, 0.08)' : 'rgba(37, 99, 235, 0.065)';
-    const majorColor = isDark ? 'rgba(96, 165, 250, 0.19)' : 'rgba(37, 99, 235, 0.145)';
+    const minorColor = isDark
+      ? `rgba(56, 189, 248, ${(0.08 * densityFade).toFixed(3)})`
+      : `rgba(37, 99, 235, ${(0.065 * densityFade).toFixed(3)})`;
+    const majorColor = isDark
+      ? `rgba(96, 165, 250, ${(0.19 * densityFade).toFixed(3)})`
+      : `rgba(37, 99, 235, ${(0.15 * densityFade).toFixed(3)})`;
     ctx.lineWidth = 1;
 
     for (let gx = startX; gx <= rightScene; gx += step) {
@@ -67,11 +107,17 @@ export function renderBackgroundAndGrid(
       ctx.stroke();
     }
   } else {
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(15, 23, 42, 0.055)';
+    const minorLine = isDark
+      ? `rgba(255, 255, 255, ${(0.045 * densityFade).toFixed(3)})`
+      : `rgba(15, 23, 42, ${(0.05 * densityFade).toFixed(3)})`;
+    const majorLine = isDark
+      ? `rgba(255, 255, 255, ${(0.095 * densityFade).toFixed(3)})`
+      : `rgba(15, 23, 42, ${(0.095 * densityFade).toFixed(3)})`;
     ctx.lineWidth = 1;
 
     for (let gx = startX; gx <= rightScene; gx += step) {
       const sx = Math.round(gx * camera.zoom + camera.x) + 0.5;
+      ctx.strokeStyle = Math.abs(gx % majorEvery) < 1e-4 ? majorLine : minorLine;
       ctx.beginPath();
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx, height);
@@ -79,11 +125,26 @@ export function renderBackgroundAndGrid(
     }
     for (let gy = startY; gy <= bottomScene; gy += step) {
       const sy = Math.round(gy * camera.zoom + camera.y) + 0.5;
+      ctx.strokeStyle = Math.abs(gy % majorEvery) < 1e-4 ? majorLine : minorLine;
       ctx.beginPath();
       ctx.moveTo(0, sy);
       ctx.lineTo(width, sy);
       ctx.stroke();
     }
+  }
+
+  // Whisper-quiet origin crosshair at scene (0, 0) so users never lose orientation on an infinite canvas
+  const ox = Math.round(camera.x) + 0.5;
+  const oy = Math.round(camera.y) + 0.5;
+  if (ox >= -20 && ox <= width + 20 && oy >= -20 && oy <= height + 20) {
+    ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.24)' : 'rgba(37, 99, 235, 0.2)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ox - 7, oy);
+    ctx.lineTo(ox + 7, oy);
+    ctx.moveTo(ox, oy - 7);
+    ctx.lineTo(ox, oy + 7);
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -163,7 +224,34 @@ function traceElementContour(ctx: CanvasRenderingContext2D, el: DrawElement, inf
   if (el.type === 'diamond') {
     const rx = b.width / 2 + inflate;
     const ry = b.height / 2 + inflate;
+    const verts: Point[] = [
+      { x: cx, y: cy - ry },
+      { x: cx + rx, y: cy },
+      { x: cx, y: cy + ry },
+      { x: cx - rx, y: cy },
+    ];
     ctx.beginPath();
+    if (el.roundness === 'round') {
+      const cornerFrac = 0.14;
+      for (let i = 0; i < 4; i += 1) {
+        const prev = verts[(i + 3) % 4];
+        const curr = verts[i];
+        const next = verts[(i + 1) % 4];
+        const pIn = {
+          x: curr.x + (prev.x - curr.x) * cornerFrac,
+          y: curr.y + (prev.y - curr.y) * cornerFrac,
+        };
+        const pOut = {
+          x: curr.x + (next.x - curr.x) * cornerFrac,
+          y: curr.y + (next.y - curr.y) * cornerFrac,
+        };
+        if (i === 0) ctx.moveTo(pIn.x, pIn.y);
+        else ctx.lineTo(pIn.x, pIn.y);
+        ctx.quadraticCurveTo(curr.x, curr.y, pOut.x, pOut.y);
+      }
+      ctx.closePath();
+      return;
+    }
     ctx.moveTo(cx, cy - ry);
     ctx.lineTo(cx + rx, cy);
     ctx.lineTo(cx, cy + ry);
@@ -280,14 +368,23 @@ function renderTransformHud(
   const rx = hud.x - w / 2;
   const ry = hud.y + 10 / zoom;
 
-  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(15, 23, 42, 0.9)';
+  ctx.save();
+  ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.2)';
+  ctx.shadowBlur = 10 / zoom;
+  ctx.shadowOffsetY = 2 / zoom;
+  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(15, 23, 42, 0.92)';
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
-    ctx.roundRect(rx, ry, w, h, 4 / zoom);
+    ctx.roundRect(rx, ry, w, h, 5 / zoom);
   } else {
     ctx.rect(rx, ry, w, h);
   }
   ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1 / zoom;
+  ctx.stroke();
 
   ctx.fillStyle = '#f8fafc';
   ctx.textBaseline = 'middle';
@@ -509,7 +606,10 @@ export function renderSelectionAndGuides(
       const handles = getSelectionHandles(bounds, zoom, angle, isSingleConnector ? single : null);
 
       ctx.save();
-      const dotR = 4.2 / zoom;
+      ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(15, 23, 42, 0.18)';
+      ctx.shadowBlur = 4 / zoom;
+      ctx.shadowOffsetY = 1 / zoom;
+      const dotR = 4.4 / zoom;
       for (const h of handles) {
         // Only show sleek corner handles (nw, ne, se, sw), rotate knob on single shape, and connector handles.
         // Edge handles (n, e, s, w) remain active for cursor hover/drag without adding visual clutter!
@@ -644,24 +744,41 @@ export function renderLaserTrail(
   zoom: number
 ) {
   if (points.length < 2) return;
-  const maxAge = 650;
+  const maxAge = 680;
 
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
+  // Pass 1: Soft outer crimson aura
   for (let i = 1; i < points.length; i += 1) {
     const p0 = points[i - 1];
     const p1 = points[i];
     const age = now - p1.createdAt;
     if (age > maxAge) continue;
-    const life = 1 - age / maxAge;
+    const life = Math.pow(1 - age / maxAge, 1.15);
 
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
     ctx.lineTo(p1.x, p1.y);
-    ctx.strokeStyle = `rgba(239, 68, 68, ${life * 0.9})`;
-    ctx.lineWidth = (2 + 4 * life) / zoom;
+    ctx.strokeStyle = `rgba(239, 68, 68, ${(life * 0.28).toFixed(3)})`;
+    ctx.lineWidth = (4 + 9 * life) / zoom;
+    ctx.stroke();
+  }
+
+  // Pass 2: Crisp luminous presentation core
+  for (let i = 1; i < points.length; i += 1) {
+    const p0 = points[i - 1];
+    const p1 = points[i];
+    const age = now - p1.createdAt;
+    if (age > maxAge) continue;
+    const life = Math.pow(1 - age / maxAge, 1.1);
+
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.strokeStyle = `rgba(248, 113, 113, ${(life * 0.95).toFixed(3)})`;
+    ctx.lineWidth = (1.6 + 3.2 * life) / zoom;
     ctx.stroke();
   }
 
@@ -670,8 +787,18 @@ export function renderLaserTrail(
   if (headAge < maxAge) {
     const life = 1 - headAge / maxAge;
     ctx.beginPath();
-    ctx.arc(head.x, head.y, (4.5 * life) / zoom, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(248, 113, 113, ${life})`;
+    ctx.arc(head.x, head.y, (8.5 * life) / zoom, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(239, 68, 68, ${(life * 0.28).toFixed(3)})`;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, (4.2 * life) / zoom, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(239, 68, 68, ${life.toFixed(3)})`;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, (1.8 * life) / zoom, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(life * 0.92).toFixed(3)})`;
     ctx.fill();
   }
 

@@ -62,7 +62,7 @@ export const DrawToolbar = memo(function DrawToolbar({
 }: DrawToolbarProps) {
   return (
     <div
-      className={`pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none] transition-opacity duration-200 ${
+      className={`pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/95 dark:bg-[#161a23]/95 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14),0_2px_6px_-1px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.58)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none] transition-opacity duration-200 ${
         zenMode ? 'opacity-30 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
       }`}
       role="toolbar"
@@ -71,10 +71,11 @@ export const DrawToolbar = memo(function DrawToolbar({
       <button
         type="button"
         onClick={onToggleLock}
-        data-lumina-tooltip={toolLocked ? 'Unlock active tool (Q)' : 'Keep selected tool active after drawing (Q)'}
+        data-lumina-tooltip={toolLocked ? 'Unlock active tool' : 'Keep selected tool active after drawing'}
+        data-tooltip-shortcut="Q"
         aria-label="Keep selected tool active"
         aria-pressed={toolLocked}
-        className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+        className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-[background-color,color,transform] duration-150 active:scale-[0.94] cursor-pointer ${
           toolLocked
             ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
             : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
@@ -97,12 +98,13 @@ export const DrawToolbar = memo(function DrawToolbar({
             <button
               type="button"
               onClick={() => onSelectTool(tool.id)}
-              data-lumina-tooltip={`${tool.label} (${tool.numericKey ? `${tool.numericKey} or ${tool.shortcut}` : tool.shortcut})`}
+              data-lumina-tooltip={tool.label}
+              data-tooltip-shortcut={tool.numericKey ? `${tool.numericKey} / ${tool.shortcut}` : tool.shortcut}
               aria-label={tool.label}
               aria-pressed={isActive}
-              className={`relative w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              className={`relative w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-[background-color,color,transform] duration-150 active:scale-[0.94] cursor-pointer ${
                 isActive
-                  ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-xs'
+                  ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-sm ring-1 ring-inset ring-white/20'
                   : tool.group === 'lumina'
                     ? 'text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/[0.08] dark:hover:bg-[#60A5FA]/[0.12]'
                     : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
@@ -111,7 +113,7 @@ export const DrawToolbar = memo(function DrawToolbar({
               {TOOL_ICONS[tool.id]}
               <span
                 className={`absolute bottom-0.5 right-0.5 text-[8.5px] leading-none font-mono ${
-                  isActive ? 'text-white/80' : 'text-[#94A3B8] dark:text-[#64748B]'
+                  isActive ? 'text-white/85' : 'text-[#94A3B8] dark:text-[#64748B]'
                 }`}
               >
                 {tool.numericKey ?? tool.shortcut}
@@ -128,7 +130,7 @@ export const DrawToolbar = memo(function DrawToolbar({
         onClick={onInsertImage}
         data-lumina-tooltip="Insert image (or paste/drop PNG, JPG, SVG)"
         aria-label="Insert image"
-        className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
+        className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-[background-color,color,transform] duration-150 active:scale-[0.94]"
       >
         <ImagePlus className="w-4 h-4" strokeWidth={1.8} />
       </button>
@@ -143,7 +145,7 @@ export const DrawToolbar = memo(function DrawToolbar({
         }
         aria-label="Toggle stylus palm rejection"
         aria-pressed={penOnlyDraw}
-        className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+        className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-[background-color,color,transform] duration-150 active:scale-[0.94] cursor-pointer ${
           penOnlyDraw
             ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
             : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'

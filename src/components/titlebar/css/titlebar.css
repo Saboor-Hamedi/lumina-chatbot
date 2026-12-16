@@ -1,14 +1,14 @@
 /*
- * Titlebar — fixed 38px top bar of the island window shell.
+ * Titlebar — fixed 44px top bar of the island window shell.
  * Shares the exact same transparent chrome as the Activity bars and
  * Statusbar so the unified shell gradient flows seamlessly underneath.
  */
 
 .titlebar {
-  height: 38px;
-  min-height: 38px;
-  max-height: 38px;
-  flex: 0 0 38px;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+  flex: 0 0 44px;
   display: flex;
   align-items: stretch;
   width: 100%;
@@ -48,7 +48,7 @@
 }
 
 .titlebar__logo3d-img {
-  height: 28px;
+  height: 30px;
   width: auto;
   display: block;
   object-fit: contain;
@@ -92,11 +92,11 @@
   margin-left: auto;
 }
 
-/* Minimize / maximize / close: same height as the titlebar (38px). */
+/* Minimize / maximize / close: same height as the titlebar (44px). */
 .titlebar__btn {
-  height: 38px;
-  min-height: 38px;
-  max-height: 38px;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
   width: 46px;
   display: flex;
   align-items: center;
@@ -132,11 +132,11 @@
   color: #ffffff;
 }
 
-/* Update button — same 38px height as the titlebar, sits left of the window controls. */
+/* Update button — same 44px height as the titlebar, sits left of the window controls. */
 .titlebar__updatebtn {
-  height: 38px;
-  min-height: 38px;
-  max-height: 38px;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
   display: flex;
   align-items: center;
   gap: 6px;

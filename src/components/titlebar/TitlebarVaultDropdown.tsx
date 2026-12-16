@@ -84,11 +84,11 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
   const syncPosition = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const width = Math.min(316, window.innerWidth - 16);
+    const width = Math.min(356, window.innerWidth - 16);
     const left = Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - width - 8));
     const next: React.CSSProperties = {
       position: 'fixed',
-      top: Math.round(rect.bottom + 5),
+      top: Math.round(rect.bottom + 6),
       left,
       width,
       zIndex: 9999,
@@ -222,22 +222,30 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={menuId}
-        title={`Vault directory: ${displayRoot}`}
-        className={`h-[26px] pl-1 pr-2 rounded-lg border transition-colors flex items-center gap-1.5 cursor-pointer max-w-[155px] sm:max-w-[210px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 ${
+        data-lumina-tooltip={`Vault directory: ${displayRoot}`}
+        data-tooltip-side="bottom"
+        className={`h-8 pl-1.5 pr-2.5 rounded-lg border transition-colors flex items-center gap-2 cursor-pointer min-w-[132px] max-w-[205px] sm:max-w-[265px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 ${
           open
             ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-[#23272F] text-[#181B20] dark:text-[#ECEFF4]'
-            : 'border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA]/80 dark:bg-[#202329]/80 hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#181B20] dark:text-[#ECEFF4]'
+            : 'border-black/[0.09] dark:border-white/[0.1] bg-[#F7F8FA]/85 dark:bg-[#202329]/85 hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#181B20] dark:text-[#ECEFF4]'
         }`}
       >
         <span
           aria-hidden="true"
-          className={`w-[18px] h-[18px] rounded-[5px] bg-gradient-to-br ${avatar.gradient} text-white text-[9.5px] font-semibold tracking-tight flex items-center justify-center shrink-0 shadow-2xs`}
+          className={`w-[22px] h-[22px] rounded-[6px] bg-gradient-to-br ${avatar.gradient} text-white text-[10.5px] font-semibold tracking-tight flex items-center justify-center shrink-0 shadow-2xs`}
         >
           {avatar.initials}
         </span>
-        <span className="text-[11.5px] font-medium truncate leading-none">{folderName}</span>
+        <span className="text-[13px] font-semibold tracking-[-0.01em] truncate leading-none flex-1 text-left">
+          {folderName}
+        </span>
+        {(vaultTree?.files.length ?? 0) > 0 && (
+          <span className="hidden sm:inline text-[10.5px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5] shrink-0">
+            {vaultTree?.files.length}
+          </span>
+        )}
         <ChevronDown
-          className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
             open
               ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]'
               : 'text-[#6B7280] dark:text-[#8E95A5]'
@@ -309,7 +317,7 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
             </div>
 
             {/* Options List */}
-            <div className="max-h-72 overflow-y-auto island-scroll p-1 space-y-1">
+            <div className="max-h-80 overflow-y-auto island-scroll p-1.5 space-y-1.5">
               <div>
                 <div className="px-2 py-0.5 flex items-center gap-1.5 text-[10px] font-medium text-[#6B7280] dark:text-[#8E95A5]">
                   <FolderOpen className="w-3 h-3" />

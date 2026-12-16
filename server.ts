@@ -186,8 +186,6 @@ async function getActiveDbNameSafe(): Promise<string | null> {
 async function startServer() {
   // Hydrate encrypted API keys from app-data settings.json into process.env on startup
   hydrateEnvFromAppSettings();
-  // Silently index & embed Lumina's self-knowledge brain into %APPDATA%/ai.lumina.chatbot/brain/
-  initLuminaBrainInBackground();
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
@@ -2397,22 +2395,43 @@ async function startServer() {
         res.sendFile(distIndex);
       });
     } else if (process.env.NODE_ENV !== 'production') {
-      try {
-        const vitePkg = 'vite';
-        const { createServer: createViteServer } = await import(vitePkg);
-        const vite = await createViteServer({
-          server: { middlewareMode: true, hmr: false },
-          appType: 'spa',
-        });
-        app.use(vite.middlewares);
-      } catch (err) {
-        logError('Vite dev middleware unavailable; continuing in API-only mode:', err);
-      }
+      // Initialize Vite middleware in the background so Express binds PORT
+      // immediately and passes container readiness checks without cold-start timeouts.
+      const viteReady = (async () => {
+        try {
+          const vitePkg = 'vite';
+          const { createServer: createViteServer } = await import(vitePkg);
+          const vite = await createViteServer({
+            server: { middlewareMode: true, hmr: false, ws: false },
+            appType: 'spa',
+          });
+          return vite.middlewares;
+        } catch (err) {
+          logError('Vite dev middleware unavailable; continuing in API-only mode:', err);
+          return null;
+        }
+      })();
+
+      app.use((req, res, next) => {
+        viteReady
+          .then((middlewares) => {
+            if (middlewares) {
+              middlewares(req, res, next);
+            } else {
+              next();
+            }
+          })
+          .catch(next);
+      });
     }
   }
 
   app.listen(PORT, HOST, () => {
     console.log(`lumina-chatbot server running on http://${HOST}:${PORT}`);
+    // Defer self-knowledge brain indexing until after the server is accepting requests
+    setTimeout(() => {
+      initLuminaBrainInBackground();
+    }, 1500);
   });
 }
 

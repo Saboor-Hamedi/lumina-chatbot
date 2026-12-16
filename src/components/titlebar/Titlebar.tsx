@@ -74,7 +74,7 @@ export const Titlebar = memo(function Titlebar({
           <>
             <span
               aria-hidden="true"
-              className="h-3.5 w-[1px] bg-black/[0.12] dark:bg-white/[0.14] shrink-0"
+              className="h-4 w-[1px] bg-black/[0.12] dark:bg-white/[0.14] shrink-0"
             />
             <TitlebarVaultDropdown
               vaultTree={vaultTree ?? null}
@@ -96,12 +96,14 @@ export const Titlebar = memo(function Titlebar({
             data-tooltip-shortcut={commandPaletteShortcut}
             data-tooltip-side="bottom"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            className="h-6 px-2.5 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[11px] text-[#525A69] dark:text-[#9CA3B4] inline-flex items-center gap-2 transition-colors cursor-pointer max-w-[260px]"
+            className="h-8 px-3.5 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[12px] text-[#525A69] dark:text-[#9CA3B4] inline-flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-[200px] sm:min-w-[260px] max-w-[360px]"
           >
-            <Search className="w-3 h-3 shrink-0 opacity-80" />
-            <span className="truncate">{title || 'Search workspace…'}</span>
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Search className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              <span className="truncate">{title || 'Search workspace…'}</span>
+            </span>
             {commandPaletteBadge && (
-              <kbd className="px-1 py-0.2 rounded bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[9.5px] opacity-80 shrink-0">
+              <kbd className="px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[10px] opacity-85 shrink-0">
                 {commandPaletteBadge}
               </kbd>
             )}

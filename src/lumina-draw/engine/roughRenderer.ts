@@ -67,6 +67,33 @@ function traceShapePath(ctx: CanvasRenderingContext2D, el: DrawElement) {
   if (el.type === 'diamond') {
     const cx = x + w / 2;
     const cy = y + h / 2;
+    const verts: Point[] = [
+      { x: cx, y },
+      { x: x + w, y: cy },
+      { x: cx, y: y + h },
+      { x, y: cy },
+    ];
+    const cornerFrac = el.roundness === 'round' ? 0.14 : 0;
+    if (cornerFrac > 0) {
+      for (let i = 0; i < 4; i += 1) {
+        const prev = verts[(i + 3) % 4];
+        const curr = verts[i];
+        const next = verts[(i + 1) % 4];
+        const pIn = {
+          x: curr.x + (prev.x - curr.x) * cornerFrac,
+          y: curr.y + (prev.y - curr.y) * cornerFrac,
+        };
+        const pOut = {
+          x: curr.x + (next.x - curr.x) * cornerFrac,
+          y: curr.y + (next.y - curr.y) * cornerFrac,
+        };
+        if (i === 0) ctx.moveTo(pIn.x, pIn.y);
+        else ctx.lineTo(pIn.x, pIn.y);
+        ctx.quadraticCurveTo(curr.x, curr.y, pOut.x, pOut.y);
+      }
+      ctx.closePath();
+      return;
+    }
     ctx.moveTo(cx, y);
     ctx.lineTo(x + w, cy);
     ctx.lineTo(cx, y + h);
@@ -88,6 +115,11 @@ function drawFillPattern(ctx: CanvasRenderingContext2D, el: DrawElement, bgColor
 
   if (el.fillStyle === 'solid') {
     ctx.save();
+    if (el.roughness === 0) {
+      ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.3)' : 'rgba(15, 23, 42, 0.065)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 3;
+    }
     traceShapePath(ctx, el);
     ctx.fillStyle = bgColor;
     ctx.fill();
@@ -97,6 +129,11 @@ function drawFillPattern(ctx: CanvasRenderingContext2D, el: DrawElement, bgColor
 
   if (el.fillStyle === 'tint') {
     ctx.save();
+    if (el.roughness === 0) {
+      ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.24)' : 'rgba(15, 23, 42, 0.05)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+    }
     traceShapePath(ctx, el);
     ctx.globalAlpha *= isDark ? 0.56 : 0.72;
     ctx.fillStyle = bgColor;
@@ -150,6 +187,19 @@ function drawRoughRectangle(ctx: CanvasRenderingContext2D, el: DrawElement, rng:
 }
 
 function drawRoughDiamond(ctx: CanvasRenderingContext2D, el: DrawElement, rng: () => number) {
+  if (el.roughness === 0 || el.roundness === 'round') {
+    const passes = el.roughness === 0 ? 1 : 2;
+    for (let pass = 0; pass < passes; pass += 1) {
+      const jx = el.roughness === 0 ? 0 : (rng() - 0.5) * el.roughness * 1.3;
+      const jy = el.roughness === 0 ? 0 : (rng() - 0.5) * el.roughness * 1.1;
+      ctx.save();
+      if (jx || jy) ctx.translate(jx, jy);
+      traceShapePath(ctx, el);
+      ctx.stroke();
+      ctx.restore();
+    }
+    return;
+  }
   const cx = el.x + el.width / 2;
   const cy = el.y + el.height / 2;
   drawRoughSegment(ctx, cx, el.y, el.x + el.width, cy, el.roughness, rng);
@@ -171,16 +221,28 @@ function drawRoughEllipse(ctx: CanvasRenderingContext2D, el: DrawElement, rng: (
     return;
   }
 
-  const steps = 28;
+  // Smooth quadratic spline ellipse with gentle organic hand-drawn overlap
+  const steps = 16;
   for (let pass = 0; pass < 2; pass += 1) {
-    const jScale = el.roughness * 1.35;
-    ctx.beginPath();
+    const jScale = el.roughness * 1.25;
+    const rxPass = rx + (rng() - 0.5) * jScale * 0.9;
+    const ryPass = ry + (rng() - 0.5) * jScale * 0.9;
+    const startAngle = pass === 0 ? -0.15 : 0.35;
+    const pts: Point[] = [];
     for (let i = 0; i <= steps + 1; i += 1) {
-      const t = (i / steps) * Math.PI * 2;
-      const px = cx + (rx + (rng() - 0.5) * jScale * 1.4) * Math.cos(t);
-      const py = cy + (ry + (rng() - 0.5) * jScale * 1.4) * Math.sin(t);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      const t = startAngle + (i / steps) * Math.PI * 2;
+      const radialJitter = 1 + ((rng() - 0.5) * jScale * 1.2) / Math.max(18, Math.min(rx, ry));
+      pts.push({
+        x: cx + rxPass * radialJitter * Math.cos(t),
+        y: cy + ryPass * radialJitter * Math.sin(t),
+      });
+    }
+    ctx.beginPath();
+    const m0 = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    ctx.moveTo(m0.x, m0.y);
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const mid = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mid.x, mid.y);
     }
     ctx.stroke();
   }
@@ -498,6 +560,51 @@ function drawArrowhead(
   ctx.restore();
 }
 
+function pullBackEndpoint(tip: Point, from: Point, amount: number): Point {
+  const dx = tip.x - from.x;
+  const dy = tip.y - from.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= amount + 1) return tip;
+  return {
+    x: tip.x - (dx / dist) * amount,
+    y: tip.y - (dy / dist) * amount,
+  };
+}
+
+function traceRoundedPolyline(ctx: CanvasRenderingContext2D, pts: Point[], maxRadius: number) {
+  if (pts.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  if (pts.length === 2) {
+    ctx.lineTo(pts[1].x, pts[1].y);
+    return;
+  }
+  for (let i = 1; i < pts.length - 1; i += 1) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const next = pts[i + 1];
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    const r = Math.min(maxRadius, len1 * 0.42, len2 * 0.42);
+    if (r < 1.5) {
+      ctx.lineTo(curr.x, curr.y);
+      continue;
+    }
+    const inX = curr.x - (dx1 / len1) * r;
+    const inY = curr.y - (dy1 / len1) * r;
+    const outX = curr.x + (dx2 / len2) * r;
+    const outY = curr.y + (dy2 / len2) * r;
+    ctx.lineTo(inX, inY);
+    ctx.quadraticCurveTo(curr.x, curr.y, outX, outY);
+  }
+  const last = pts[pts.length - 1];
+  ctx.lineTo(last.x, last.y);
+}
+
 function drawConnector(ctx: CanvasRenderingContext2D, el: DrawElement) {
   const pts = el.points ?? [];
   if (pts.length < 2) return;
@@ -505,13 +612,22 @@ function drawConnector(ctx: CanvasRenderingContext2D, el: DrawElement) {
   const p0 = abs[0];
   const pLast = abs[abs.length - 1];
 
+  const startHead = el.startArrowhead ?? 'none';
+  const endHead = el.endArrowhead ?? (el.type === 'arrow' ? 'arrow' : 'none');
+
   let startTangentFrom = abs[1];
   let endTangentFrom = abs[abs.length - 2];
 
+  // Pull back shaft slightly for solid triangle tips so thick round caps never poke past the sharp point
+  const startPull = startHead === 'triangle' ? Math.max(4, el.strokeWidth * 1.45) : 0;
+  const endPull = endHead === 'triangle' ? Math.max(4, el.strokeWidth * 1.45) : 0;
+
   if (el.curvePoint && !el.elbowed) {
     const ctrl = { x: el.x + el.curvePoint.x, y: el.y + el.curvePoint.y };
-    const chordDx = pLast.x - p0.x;
-    const chordDy = pLast.y - p0.y;
+    const drawP0 = startPull > 0 ? pullBackEndpoint(p0, ctrl, startPull) : p0;
+    const drawPLast = endPull > 0 ? pullBackEndpoint(pLast, ctrl, endPull) : pLast;
+    const chordDx = drawPLast.x - drawP0.x;
+    const chordDy = drawPLast.y - drawP0.y;
     const chordLen = Math.max(1, Math.hypot(chordDx, chordDy));
     const nx = -chordDy / chordLen;
     const ny = chordDx / chordLen;
@@ -519,24 +635,39 @@ function drawConnector(ctx: CanvasRenderingContext2D, el: DrawElement) {
     for (let pass = 0; pass < passes; pass += 1) {
       const bow = el.roughness === 0 ? 0 : (pass === 0 ? 0.65 : -0.65) * el.roughness * 0.9;
       ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.quadraticCurveTo(ctrl.x + nx * bow, ctrl.y + ny * bow, pLast.x, pLast.y);
+      ctx.moveTo(drawP0.x, drawP0.y);
+      ctx.quadraticCurveTo(ctrl.x + nx * bow, ctrl.y + ny * bow, drawPLast.x, drawPLast.y);
       ctx.stroke();
     }
     startTangentFrom = ctrl;
     endTangentFrom = ctrl;
   } else {
-    const passes = el.roughness === 0 ? 1 : 2;
-    for (let i = 0; i < abs.length - 1; i += 1) {
-      const a = abs[i];
-      const b = abs[i + 1];
-      if (el.roughness === 0) {
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
+    const shaftPts = abs.map((p) => ({ ...p }));
+    if (startPull > 0) shaftPts[0] = pullBackEndpoint(shaftPts[0], shaftPts[1], startPull);
+    if (endPull > 0) {
+      const lastIdx = shaftPts.length - 1;
+      shaftPts[lastIdx] = pullBackEndpoint(shaftPts[lastIdx], shaftPts[lastIdx - 1], endPull);
+    }
+
+    if (el.roughness === 0) {
+      const bendRadius = el.roundness === 'sharp' ? 0 : 14;
+      traceRoundedPolyline(ctx, shaftPts, bendRadius);
+      ctx.stroke();
+    } else if (shaftPts.length >= 3 && el.elbowed && el.roundness !== 'sharp') {
+      // Smooth dual-pass organic rounded elbow connector
+      for (let pass = 0; pass < 2; pass += 1) {
+        const j = (pass === 0 ? 0.55 : -0.55) * el.roughness * 0.75;
+        ctx.save();
+        ctx.translate(j, -j * 0.7);
+        traceRoundedPolyline(ctx, shaftPts, 12);
         ctx.stroke();
-      } else {
-        for (let pass = 0; pass < passes; pass += 1) {
+        ctx.restore();
+      }
+    } else {
+      for (let i = 0; i < shaftPts.length - 1; i += 1) {
+        const a = shaftPts[i];
+        const b = shaftPts[i + 1];
+        for (let pass = 0; pass < 2; pass += 1) {
           const mid = buildConnectorSegmentCoords(a.x, a.y, b.x, b.y, el.roughness, el.seed, i, pass);
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
@@ -547,9 +678,7 @@ function drawConnector(ctx: CanvasRenderingContext2D, el: DrawElement) {
     }
   }
 
-  if (el.type === 'arrow' || el.startArrowhead !== 'none' || el.endArrowhead !== 'none') {
-    const startHead = el.startArrowhead ?? 'none';
-    const endHead = el.endArrowhead ?? (el.type === 'arrow' ? 'arrow' : 'none');
+  if (el.type === 'arrow' || startHead !== 'none' || endHead !== 'none') {
     drawArrowhead(ctx, p0, startTangentFrom, startHead, el.strokeWidth);
     drawArrowhead(ctx, pLast, endTangentFrom, endHead, el.strokeWidth);
   }
@@ -639,11 +768,15 @@ function drawConnectorLabel(ctx: CanvasRenderingContext2D, el: DrawElement, stro
   const measured = measureTextBlock(el.text, el.fontFamily, fontSize, 220);
 
   ctx.save();
-  const padX = 7;
-  const padY = 3;
+  const padX = 8;
+  const padY = 3.5;
   const boxW = measured.width + padX * 2;
   const boxH = measured.height + padY * 2;
-  ctx.fillStyle = isDark ? 'rgba(16, 19, 26, 0.94)' : 'rgba(248, 250, 252, 0.95)';
+  ctx.save();
+  ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.35)' : 'rgba(15, 23, 42, 0.08)';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = isDark ? 'rgba(18, 22, 31, 0.96)' : 'rgba(255, 255, 255, 0.97)';
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
     ctx.roundRect(mid.x - boxW / 2, mid.y - boxH / 2, boxW, boxH, 6);
@@ -651,6 +784,11 @@ function drawConnectorLabel(ctx: CanvasRenderingContext2D, el: DrawElement, stro
     ctx.rect(mid.x - boxW / 2, mid.y - boxH / 2, boxW, boxH);
   }
   ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.09)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
 
   ctx.font = getFontCss(el.fontFamily, fontSize);
   ctx.fillStyle = strokeColor;
