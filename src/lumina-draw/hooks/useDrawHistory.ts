@@ -7,7 +7,21 @@ const LEGACY_STORE = 'scenes';
 const LEGACY_KEY = 'active_scene_v1';
 const BOARDS_STORE = 'boards_v2';
 const BOARDS_KEY = 'workspace_boards';
-const MAX_HISTORY = 80;
+const MAX_HISTORY = 150;
+const COALESCE_WINDOW_MS = 450;
+
+function cloneDrawElements(list: DrawElement[]): DrawElement[] {
+  return list.map((el) => ({
+    ...el,
+    points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+    waypoints: el.waypoints ? el.waypoints.map((p) => ({ ...p })) : undefined,
+    pressures: el.pressures ? [...el.pressures] : undefined,
+    curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
+    startBinding: el.startBinding ? { ...el.startBinding } : el.startBinding,
+    endBinding: el.endBinding ? { ...el.endBinding } : el.endBinding,
+    groupIds: el.groupIds ? [...el.groupIds] : undefined,
+  }));
+}
 
 interface PersistedWorkspace {
   boards: DrawBoard[];
@@ -103,6 +117,7 @@ export function useDrawHistory() {
 
   const pastRef = useRef<DrawElement[][]>([]);
   const futureRef = useRef<DrawElement[][]>([]);
+  const lastCoalesceRef = useRef<{ key: string; at: number } | null>(null);
   const [, setHistoryTick] = useState(0);
 
   const activeBoard = boards.find((b) => b.id === activeBoardId) ?? boards[0];
@@ -153,42 +168,80 @@ export function useDrawHistory() {
     [activeBoardId]
   );
 
+  const clearHistory = useCallback(() => {
+    pastRef.current = [];
+    futureRef.current = [];
+    lastCoalesceRef.current = null;
+    setHistoryTick((t) => t + 1);
+  }, []);
+
   const commitSnapshot = useCallback(
     (previousElements: DrawElement[], nextElements: DrawElement[]) => {
-      pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), previousElements];
+      lastCoalesceRef.current = null;
+      pastRef.current = [
+        ...pastRef.current.slice(-(MAX_HISTORY - 1)),
+        cloneDrawElements(previousElements),
+      ];
       futureRef.current = [];
-      setLiveElements(nextElements);
+      setLiveElements(cloneDrawElements(nextElements));
       setHistoryTick((t) => t + 1);
     },
     [setLiveElements]
   );
 
   const applyChange = useCallback(
-    (updater: (prev: DrawElement[]) => DrawElement[]) => {
+    (updater: (prev: DrawElement[]) => DrawElement[], coalesceKey?: string) => {
       const prev = elementsRef.current;
       const next = updater(prev);
       if (next === prev) return;
-      commitSnapshot(prev, next);
+      const now = Date.now();
+      if (
+        coalesceKey &&
+        pastRef.current.length > 0 &&
+        lastCoalesceRef.current &&
+        lastCoalesceRef.current.key === coalesceKey &&
+        now - lastCoalesceRef.current.at <= COALESCE_WINDOW_MS
+      ) {
+        // Collapse rapid consecutive edits (nudges, slider drags) into a single clean undo step
+        lastCoalesceRef.current = { key: coalesceKey, at: now };
+        futureRef.current = [];
+        setLiveElements(cloneDrawElements(next));
+        setHistoryTick((t) => t + 1);
+        return;
+      }
+      pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), cloneDrawElements(prev)];
+      futureRef.current = [];
+      lastCoalesceRef.current = coalesceKey ? { key: coalesceKey, at: now } : null;
+      setLiveElements(cloneDrawElements(next));
+      setHistoryTick((t) => t + 1);
     },
-    [commitSnapshot]
+    [setLiveElements]
   );
 
   const undo = useCallback(() => {
     if (pastRef.current.length === 0) return false;
+    lastCoalesceRef.current = null;
     const prev = pastRef.current[pastRef.current.length - 1];
     pastRef.current = pastRef.current.slice(0, -1);
-    futureRef.current = [elementsRef.current, ...futureRef.current.slice(0, MAX_HISTORY - 1)];
-    setLiveElements(prev);
+    futureRef.current = [
+      cloneDrawElements(elementsRef.current),
+      ...futureRef.current.slice(0, MAX_HISTORY - 1),
+    ];
+    setLiveElements(cloneDrawElements(prev));
     setHistoryTick((t) => t + 1);
     return true;
   }, [setLiveElements]);
 
   const redo = useCallback(() => {
     if (futureRef.current.length === 0) return false;
+    lastCoalesceRef.current = null;
     const [next, ...rest] = futureRef.current;
     futureRef.current = rest;
-    pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), elementsRef.current];
-    setLiveElements(next);
+    pastRef.current = [
+      ...pastRef.current.slice(-(MAX_HISTORY - 1)),
+      cloneDrawElements(elementsRef.current),
+    ];
+    setLiveElements(cloneDrawElements(next));
     setHistoryTick((t) => t + 1);
     return true;
   }, [setLiveElements]);
@@ -298,14 +351,12 @@ export function useDrawHistory() {
         id: `brd_${uid()}`,
         name: `${src.name} (Copy)`,
         groupNames: src.groupNames ? { ...src.groupNames } : undefined,
-        elements: src.elements.map((el) => ({
-          ...el,
-          points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
-        })),
+        elements: cloneDrawElements(src.elements),
         updatedAt: Date.now(),
       };
       pastRef.current = [];
       futureRef.current = [];
+      lastCoalesceRef.current = null;
       setBoards((prev) => [...prev, copy]);
       setActiveBoardId(copy.id);
       setHistoryTick((t) => t + 1);
@@ -321,6 +372,7 @@ export function useDrawHistory() {
       if (activeBoardId === boardId) {
         pastRef.current = [];
         futureRef.current = [];
+        lastCoalesceRef.current = null;
         setActiveBoardId(remaining[0].id);
         setHistoryTick((t) => t + 1);
       }
@@ -346,6 +398,7 @@ export function useDrawHistory() {
     canUndo: pastRef.current.length > 0,
     canRedo: futureRef.current.length > 0,
     setLiveElements,
+    clearHistory,
     commitSnapshot,
     applyChange,
     undo,

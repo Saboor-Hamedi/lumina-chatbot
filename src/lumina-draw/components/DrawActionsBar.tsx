@@ -76,6 +76,9 @@ interface DrawStudioHeaderProps {
   onExportPng: () => void;
   onCopyPng: () => void;
   onExportSvg: () => void;
+  onExportSelectionPng?: () => void;
+  onCopySelectionPng?: () => void;
+  onExportSelectionSvg?: () => void;
   onOpenImportModal: (tab: 'mermaid' | 'papers') => void;
   onAutoLayoutBoard: (dir: 'LR' | 'TB') => void;
   canResetLayout?: boolean;
@@ -131,6 +134,9 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   onExportPng,
   onCopyPng,
   onExportSvg,
+  onExportSelectionPng,
+  onCopySelectionPng,
+  onExportSelectionSvg,
   onOpenImportModal,
   onAutoLayoutBoard,
   canResetLayout = false,
@@ -641,7 +647,57 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
 
           {exportOpen && (
-            <div className={`absolute right-0 top-9.5 w-52 ${popoverCls}`}>
+            <div className={`absolute right-0 top-9.5 w-56 ${popoverCls}`}>
+              {selectedCount > 0 && (onExportSelectionPng || onCopySelectionPng || onExportSelectionSvg) && (
+                <>
+                  <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA]">
+                    Selection ({selectedCount})
+                  </div>
+                  {onExportSelectionPng && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportOpen(false);
+                        onExportSelectionPng();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                      <span>Export selection PNG (2x)</span>
+                    </button>
+                  )}
+                  {onCopySelectionPng && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportOpen(false);
+                        onCopySelectionPng();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <ClipboardCopy className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                      <span>Copy selection PNG</span>
+                    </button>
+                  )}
+                  {onExportSelectionSvg && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportOpen(false);
+                        onExportSelectionSvg();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                      <span>Export selection SVG</span>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                  <div className="px-2.5 py-0.5 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    Full board
+                  </div>
+                </>
+              )}
               <button
                 type="button"
                 disabled={elementCount === 0}
@@ -896,7 +952,11 @@ export const DrawBottomBar = memo(function DrawBottomBar({
         <button
           type="button"
           onClick={onResetZoom}
-          data-lumina-tooltip="Reset zoom to 100%"
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (elementCount > 0) onZoomToFit();
+          }}
+          data-lumina-tooltip="Click: 100% · Double-click: Fit all"
           data-tooltip-shortcut="Ctrl + 0"
           className="min-w-[44px] h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
         >

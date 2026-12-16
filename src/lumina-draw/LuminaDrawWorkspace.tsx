@@ -53,7 +53,9 @@ import {
   getOutermostGroupId,
   getParentGroupId,
   groupElements,
+  swapShapeType,
   ungroupElements,
+  type SwappableShapeType,
 } from './geometry/align';
 import { syncBoundConnectors } from './geometry/arrows';
 import { autoLayoutElements } from './geometry/autoLayout';
@@ -265,6 +267,7 @@ export function LuminaDrawWorkspace({
     canUndo,
     canRedo,
     setLiveElements,
+    clearHistory,
     commitSnapshot,
     applyChange,
     undo,
@@ -542,9 +545,24 @@ export function LuminaDrawWorkspace({
         setStyleConfig((prev) => ({ ...prev, ...stylePatch }));
       }
       if (selectedIds.length === 0) return;
-      applyChange((prev) => applyStylePatchToElements(prev, selectedIds, patch));
+      const keys = Object.keys(patch);
+      const coalesceKey =
+        keys.length === 1 &&
+        (keys[0] === 'opacity' || keys[0] === 'strokeWidth' || keys[0] === 'fontSize')
+          ? `style:${keys[0]}`
+          : undefined;
+      applyChange((prev) => applyStylePatchToElements(prev, selectedIds, patch), coalesceKey);
     },
     [applyChange, selectedIds]
+  );
+
+  const handleSwapShapeType = useCallback(
+    (targetType: SwappableShapeType) => {
+      if (selectedIds.length === 0) return;
+      clearLayoutResetBaseline();
+      applyChange((prev) => swapShapeType(prev, selectedIds, targetType));
+    },
+    [applyChange, clearLayoutResetBaseline, selectedIds]
   );
 
   const handleRenameElement = useCallback(
@@ -784,15 +802,28 @@ export function LuminaDrawWorkspace({
     onNotifyRef.current?.('Layout reset', 'Restored elements to their original positions', 'info');
   }, [clearLayoutResetBaseline, commitSnapshot, elementsRef]);
 
+  const pruneSelectionAfterHistoryStep = useCallback(() => {
+    const validIds = new Set(elementsRef.current.map((e) => e.id));
+    setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+    setEditingGroupId((prev) => {
+      if (!prev) return null;
+      return elementsRef.current.some((e) => e.groupIds?.includes(prev)) ? prev : null;
+    });
+  }, [elementsRef]);
+
   const handleUndo = useCallback(() => {
     clearLayoutResetBaseline();
-    return undo();
-  }, [clearLayoutResetBaseline, undo]);
+    const ok = undo();
+    if (ok) pruneSelectionAfterHistoryStep();
+    return ok;
+  }, [clearLayoutResetBaseline, pruneSelectionAfterHistoryStep, undo]);
 
   const handleRedo = useCallback(() => {
     clearLayoutResetBaseline();
-    return redo();
-  }, [clearLayoutResetBaseline, redo]);
+    const ok = redo();
+    if (ok) pruneSelectionAfterHistoryStep();
+    return ok;
+  }, [clearLayoutResetBaseline, pruneSelectionAfterHistoryStep, redo]);
 
   const handleInsertImportedElements = useCallback(
     (incoming: DrawElement[], label: string) => {
@@ -1321,6 +1352,7 @@ export function LuminaDrawWorkspace({
     onOpenSearch: handleOpenSearch,
     onEditSelectedText: handleEditSelectedText,
     applyChange,
+    zoomByFactor,
     resetZoom,
     zoomToFit,
     onNotify: onNotifyRef.current,
@@ -1364,6 +1396,11 @@ export function LuminaDrawWorkspace({
           singleEl.type !== 'freedraw' &&
           singleEl.type !== 'image'
       );
+      const canSwapShape = selEls.some(
+        (el) =>
+          !el.isLocked &&
+          (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse')
+      );
 
       const singleSelectedCard =
         selEls.length === 1 && selEls[0].type === 'card' ? selEls[0] : null;
@@ -1386,6 +1423,7 @@ export function LuminaDrawWorkspace({
         hasSelection: selEls.length > 0,
         selectionCount: selEls.length,
         canEditText,
+        canSwapShape,
         canGroup: selEls.length >= 2 && !singleOuterGroup,
         canUngroup: selEls.some((el) => (el.groupIds?.length ?? 0) > 0),
         canEnterGroup: Boolean(singleOuterGroup && editingGroupId !== singleOuterGroup),
@@ -1514,10 +1552,13 @@ export function LuminaDrawWorkspace({
       if (!rect) return;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
+        const rawDelta = e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY;
+        const clamped = Math.max(-120, Math.min(120, rawDelta));
+        const factor = Math.exp(-clamped * 0.0085);
         zoomAtPoint(
           e.clientX - rect.left,
           e.clientY - rect.top,
-          cameraRef.current.zoom * (e.deltaY < 0 ? 1.1 : 0.91)
+          cameraRef.current.zoom * factor
         );
       } else {
         panBy(-e.deltaX, -e.deltaY);
@@ -1557,6 +1598,7 @@ export function LuminaDrawWorkspace({
         window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
+      clearHistory();
       setLiveElements(parsed.elements);
       if (parsed.groupNames) setBoardGroupNames(parsed.groupNames);
       if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
@@ -1577,6 +1619,7 @@ export function LuminaDrawWorkspace({
       );
     }
   }, [
+    clearHistory,
     clearLayoutResetBaseline,
     loadedVaultScene,
     resetZoom,
@@ -1754,11 +1797,29 @@ export function LuminaDrawWorkspace({
     await importDiagramTextFile(file.name, await file.text(), saveToVaultIfConnected);
   };
 
-  const handleExportPng = async () => {
+  const getExportScope = (selectionOnly: boolean) => {
+    const targetEls = selectionOnly
+      ? collectScopedDiagramElements(elements, selectedIds).elements
+      : elements;
+    const baseName = (activeVaultFile?.displayName || activeBoard.name || 'diagram')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '-');
+    const fileStem = selectionOnly ? `${baseName}-selection` : baseName;
+    return { targetEls, fileStem };
+  };
+
+  const handleExportPng = async (selectionOnly = false) => {
     try {
-      const blob = await exportToPngBlob(elements, isDark, true);
-      triggerFileDownload(blob, `${activeBoard.name.toLowerCase().replace(/\s+/g, '-')}.png`);
-      onNotifyRef.current?.('PNG exported', 'Downloaded 2x high-resolution PNG', 'info');
+      const { targetEls, fileStem } = getExportScope(selectionOnly);
+      if (targetEls.length === 0) return;
+      const blob = await exportToPngBlob(targetEls, isDark, true);
+      triggerFileDownload(blob, `${fileStem}.png`);
+      onNotifyRef.current?.(
+        selectionOnly ? 'Selection PNG exported' : 'PNG exported',
+        'Downloaded 2x high-resolution PNG',
+        'info'
+      );
     } catch (err) {
       onNotifyRef.current?.(
         'Export failed',
@@ -1768,18 +1829,36 @@ export function LuminaDrawWorkspace({
     }
   };
 
-  const handleCopyPng = async () => {
+  const handleCopyPng = async (selectionOnly = false) => {
     try {
-      const blob = await exportToPngBlob(elements, isDark, true);
+      const { targetEls, fileStem } = getExportScope(selectionOnly);
+      if (targetEls.length === 0) return;
+      const blob = await exportToPngBlob(targetEls, isDark, true);
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        onNotifyRef.current?.('Copied PNG', 'Diagram copied to clipboard', 'info');
+        onNotifyRef.current?.(
+          selectionOnly ? 'Copied selection PNG' : 'Copied PNG',
+          selectionOnly ? 'Selected shapes copied to clipboard' : 'Diagram copied to clipboard',
+          'info'
+        );
       } else {
-        triggerFileDownload(blob, `${activeBoard.name}.png`);
+        triggerFileDownload(blob, `${fileStem}.png`);
       }
     } catch {
-      void handleExportPng();
+      void handleExportPng(selectionOnly);
     }
+  };
+
+  const handleExportSvg = (selectionOnly = false) => {
+    const { targetEls, fileStem } = getExportScope(selectionOnly);
+    if (targetEls.length === 0) return;
+    const svg = exportToSvgString(targetEls, isDark, true);
+    triggerFileDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${fileStem}.svg`);
+    onNotifyRef.current?.(
+      selectionOnly ? 'Selection SVG exported' : 'SVG exported',
+      'Downloaded clean vector SVG',
+      'info'
+    );
   };
 
   const handleInsertTemplate = (tpl: DiagramTemplate) => {
@@ -1931,16 +2010,12 @@ export function LuminaDrawWorkspace({
           );
           onNotifyRef.current?.('Excalidraw exported', `Downloaded ${activeDisplayName}.excalidraw`, 'info');
         }}
-        onExportPng={() => void handleExportPng()}
-        onCopyPng={() => void handleCopyPng()}
-        onExportSvg={() => {
-          const svg = exportToSvgString(elements, isDark, true);
-          triggerFileDownload(
-            new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
-            `${activeDisplayName}.svg`
-          );
-          onNotifyRef.current?.('SVG exported', 'Downloaded clean vector SVG', 'info');
-        }}
+        onExportPng={() => void handleExportPng(false)}
+        onCopyPng={() => void handleCopyPng(false)}
+        onExportSvg={() => handleExportSvg(false)}
+        onExportSelectionPng={() => void handleExportPng(true)}
+        onCopySelectionPng={() => void handleCopyPng(true)}
+        onExportSelectionSvg={() => handleExportSvg(true)}
         onOpenImportModal={handleOpenImportModal}
         onAutoLayoutBoard={handleAutoLayout}
         canResetLayout={canResetLayout}
@@ -2013,6 +2088,7 @@ export function LuminaDrawWorkspace({
               inspectorOpen={showProperties}
               sceneToScreen={sceneToScreen}
               onChangeStyle={handleStyleChange}
+              onSwapShapeType={handleSwapShapeType}
               onDuplicate={() => duplicateSelection()}
               onBringToFront={() => reorderSelection('front')}
               onToggleLock={handleToggleLockElements}
@@ -2052,7 +2128,11 @@ export function LuminaDrawWorkspace({
             <button
               type="button"
               onClick={() => resetZoom(viewportSize.width, viewportSize.height)}
-              title="Reset zoom (Ctrl+0)"
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                if (elements.length > 0) zoomToFit(elements, viewportSize.width, viewportSize.height);
+              }}
+              data-lumina-tooltip="Click: 100% · Double-click: Fit all"
               className="h-6 px-1.5 rounded-lg text-[10.5px] font-mono tabular-nums text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
             >
               {Math.round(camera.zoom * 100)}%
@@ -2258,6 +2338,7 @@ export function LuminaDrawWorkspace({
         onClose={closeContextMenu}
         onRename={handleTriggerRename}
         onEditText={handleEditSelectedText}
+        onSwapShapeType={handleSwapShapeType}
         onDuplicate={() => duplicateSelection()}
         onCopyStyle={handleCopyStyle}
         onPasteStyle={handlePasteStyle}
@@ -2281,6 +2362,9 @@ export function LuminaDrawWorkspace({
         onToggleLayers={handleToggleLayers}
         onToggleLibrary={handleToggleLibrary}
         onSaveAsComponent={() => handleSaveSelectionAsComponent()}
+        onExportSelectionPng={() => void handleExportPng(true)}
+        onCopySelectionPng={() => void handleCopyPng(true)}
+        onExportSelectionSvg={() => handleExportSvg(true)}
         onStartPresent={handleStartPresent}
         onSendSelectionToChat={onSendToChat ? handleSendToChatMode : undefined}
         onToggleZenMode={handleToggleZenMode}
@@ -2329,16 +2413,9 @@ export function LuminaDrawWorkspace({
         onInsertTemplate={handleInsertTemplate}
         onOpenImportModal={handleOpenImportModal}
         onImportExcalidraw={() => excalidrawInputRef.current?.click()}
-        onExportPng={() => void handleExportPng()}
-        onCopyPng={() => void handleCopyPng()}
-        onExportSvg={() => {
-          const svg = exportToSvgString(elements, isDark, true);
-          triggerFileDownload(
-            new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
-            `${activeDisplayName}.svg`
-          );
-          onNotifyRef.current?.('SVG exported', 'Downloaded clean vector SVG', 'info');
-        }}
+        onExportPng={() => void handleExportPng(false)}
+        onCopyPng={() => void handleCopyPng(false)}
+        onExportSvg={() => handleExportSvg(false)}
         onRequestClear={() => setConfirmClearOpen(true)}
       />
 

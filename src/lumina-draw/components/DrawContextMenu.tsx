@@ -4,14 +4,19 @@ import {
   ArrowDownToLine,
   ArrowUpToLine,
   Boxes,
+  Circle,
+  ClipboardCopy,
   Copy,
+  Diamond,
   EyeOff,
+  FileCode2,
   FileText,
   FlipHorizontal2,
   FlipVertical2,
   FolderInput,
   FolderOutput,
   Group,
+  Image as ImageIcon,
   Layers,
   Lock,
   LockOpen,
@@ -27,11 +32,13 @@ import {
   Scan,
   Search,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Ungroup,
 } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
+import type { SwappableShapeType } from '../geometry/align';
 import type { AskLuminaMode } from '../types/draw';
 
 export interface CanvasContextMenuState {
@@ -40,6 +47,7 @@ export interface CanvasContextMenuState {
   hasSelection: boolean;
   selectionCount: number;
   canEditText: boolean;
+  canSwapShape?: boolean;
   canGroup: boolean;
   canUngroup: boolean;
   canEnterGroup: boolean;
@@ -75,6 +83,10 @@ interface DrawContextMenuProps {
   onToggleLayers: () => void;
   onToggleLibrary?: () => void;
   onSaveAsComponent?: () => void;
+  onSwapShapeType?: (type: SwappableShapeType) => void;
+  onExportSelectionPng?: () => void;
+  onCopySelectionPng?: () => void;
+  onExportSelectionSvg?: () => void;
   onStartPresent?: () => void;
   onSendSelectionToChat?: (mode: AskLuminaMode) => void;
   onToggleZenMode?: () => void;
@@ -108,6 +120,10 @@ export function DrawContextMenu({
   onToggleLayers,
   onToggleLibrary,
   onSaveAsComponent,
+  onSwapShapeType,
+  onExportSelectionPng,
+  onCopySelectionPng,
+  onExportSelectionSvg,
   onStartPresent,
   onSendSelectionToChat,
   onToggleZenMode,
@@ -265,6 +281,38 @@ export function DrawContextMenu({
             </button>
           )}
 
+          {menu.canSwapShape && onSwapShapeType && (
+            <div className="px-1.5 py-1 flex items-center justify-between gap-1">
+              <span className="text-[11px] text-[#64748B] pl-1">Shape</span>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => run(() => onSwapShapeType('rectangle'))}
+                  title="Morph to Rectangle"
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => run(() => onSwapShapeType('diamond'))}
+                  title="Morph to Diamond"
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
+                >
+                  <Diamond className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => run(() => onSwapShapeType('ellipse'))}
+                  title="Morph to Ellipse"
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
+                >
+                  <Circle className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {onSaveAsComponent && (
             <button type="button" onClick={() => run(onSaveAsComponent)} className={itemCls}>
               <span className="inline-flex items-center gap-2">
@@ -272,6 +320,44 @@ export function DrawContextMenu({
                 <span>Save as reusable stamp</span>
               </span>
             </button>
+          )}
+
+          {(onExportSelectionPng || onCopySelectionPng || onExportSelectionSvg) && (
+            <div className="px-1.5 py-1 flex items-center justify-between gap-1">
+              <span className="text-[11px] text-[#64748B] pl-1">Export</span>
+              <div className="flex items-center gap-1">
+                {onExportSelectionPng && (
+                  <button
+                    type="button"
+                    onClick={() => run(onExportSelectionPng)}
+                    className="px-1.5 py-0.5 rounded-md text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3 h-3" />
+                    <span>PNG</span>
+                  </button>
+                )}
+                {onCopySelectionPng && (
+                  <button
+                    type="button"
+                    onClick={() => run(onCopySelectionPng)}
+                    className="px-1.5 py-0.5 rounded-md text-[11px] font-medium text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ClipboardCopy className="w-3 h-3" />
+                    <span>Copy</span>
+                  </button>
+                )}
+                {onExportSelectionSvg && (
+                  <button
+                    type="button"
+                    onClick={() => run(onExportSelectionSvg)}
+                    className="px-1.5 py-0.5 rounded-md text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <FileCode2 className="w-3 h-3" />
+                    <span>SVG</span>
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           {onSendSelectionToChat && (

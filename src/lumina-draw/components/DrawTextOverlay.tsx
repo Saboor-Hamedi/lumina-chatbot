@@ -245,7 +245,11 @@ export function DrawTextOverlay({
       onMouseDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
+        if (
+          e.key === 'Escape' ||
+          ((e.ctrlKey || e.metaKey) && e.key === 'Enter') ||
+          (isConnector && e.key === 'Enter' && !e.shiftKey)
+        ) {
           e.preventDefault();
           e.stopPropagation();
           onCommit();
@@ -258,9 +262,11 @@ export function DrawTextOverlay({
             ? 'Section title…'
             : isSticky
               ? 'Write research note…'
-              : isConnector || isShape
-                ? 'Label…'
-                : 'Type text…'
+              : isConnector
+                ? 'Arrow label…'
+                : isShape
+                  ? 'Label…'
+                  : 'Type text…'
       }
       rows={Math.max(1, measured.lines.length)}
       style={{
@@ -281,7 +287,7 @@ export function DrawTextOverlay({
       }}
       className={`absolute z-30 outline-none resize-none overflow-hidden p-0 m-0 ${
         isConnector
-          ? 'rounded-md px-1.5 py-0.5 bg-[#f8fafc]/95 dark:bg-[#10131a]/95 ring-1 ring-[#2563EB]/35 dark:ring-[#60A5FA]/35'
+          ? 'rounded-md px-1.5 py-0.5 bg-[#f9fafc]/96 dark:bg-[#0f1219]/96 ring-1 ring-[#2563EB]/45 dark:ring-[#60A5FA]/45 shadow-sm'
           : 'bg-transparent border-0'
       }`}
     />

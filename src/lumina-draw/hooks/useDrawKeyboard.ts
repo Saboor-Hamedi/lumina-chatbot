@@ -90,7 +90,8 @@ interface UseDrawKeyboardArgs {
   onPasteStyle?: () => void;
   onFlipSelection?: (axis: 'h' | 'v') => void;
   onZoomToSelection?: () => void;
-  applyChange: (updater: (prev: DrawElement[]) => DrawElement[]) => void;
+  applyChange: (updater: (prev: DrawElement[]) => DrawElement[], coalesceKey?: string) => void;
+  zoomByFactor?: (factor: number, w: number, h: number) => void;
   resetZoom: (w: number, h: number) => void;
   zoomToFit: (elements: DrawElement[], w: number, h: number) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
@@ -212,6 +213,20 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
         a.resetZoom(a.viewportSize.width, a.viewportSize.height);
         return;
       }
+      if (mod && (e.key === '=' || e.key === '+')) {
+        if (a.zoomByFactor) {
+          e.preventDefault();
+          a.zoomByFactor(1.15, a.viewportSize.width, a.viewportSize.height);
+        }
+        return;
+      }
+      if (mod && (e.key === '-' || e.key === '_')) {
+        if (a.zoomByFactor) {
+          e.preventDefault();
+          a.zoomByFactor(0.87, a.viewportSize.width, a.viewportSize.height);
+        }
+        return;
+      }
       if (mod && e.key === ']') {
         e.preventDefault();
         a.reorderSelection('front');
@@ -235,6 +250,17 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
         return;
       }
       if (mod) return;
+
+      if ((e.key === '=' || e.key === '+') && a.zoomByFactor) {
+        e.preventDefault();
+        a.zoomByFactor(1.15, a.viewportSize.width, a.viewportSize.height);
+        return;
+      }
+      if (e.key === '-' && !e.shiftKey && a.zoomByFactor) {
+        e.preventDefault();
+        a.zoomByFactor(0.87, a.viewportSize.width, a.viewportSize.height);
+        return;
+      }
 
       if (e.key === '/' && !e.shiftKey && a.onOpenCommandPalette) {
         e.preventDefault();
@@ -348,7 +374,7 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
             ),
             moveSet
           );
-        });
+        }, 'nudge');
         return;
       }
 

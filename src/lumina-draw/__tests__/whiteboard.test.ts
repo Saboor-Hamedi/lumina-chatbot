@@ -6,6 +6,7 @@ import {
   getContainedFrameElementIds,
   getElementDisplayName,
   groupElements,
+  swapShapeType,
   ungroupElements,
 } from '../geometry/align.ts';
 import {
@@ -753,6 +754,45 @@ test('Cross-vault clipboard payload round-trips elements and preserves legacy bl
   });
   const migrated = parseSceneJson(legacyBlueprintJson);
   assert.equal(migrated.gridStyle, 'lines');
+});
+
+test('swapShapeType morphs shapes while preserving text/styles and re-anchoring bound arrows, and empty connector labels normalize cleanly', () => {
+  const src = makeRect('s1', 0, 100, 120, 80, {
+    text: 'Decision',
+    strokeColor: '#2563eb',
+    backgroundColor: '#dbeafe',
+    angle: 0.2,
+  });
+  const dst = makeRect('s2', 300, 100, 120, 80, { text: 'Next' });
+  const locked = makeRect('s3', 0, 260, 100, 60, { isLocked: true });
+  const arrow: DrawElement = {
+    ...makeRect('arr1', 126, 140, 1, 1, { text: 'Initial' }),
+    type: 'arrow',
+    points: [{ x: 0, y: 0 }, { x: 168, y: 0 }],
+    startBinding: { elementId: 's1', focus: 0, gap: 6 },
+    endBinding: { elementId: 's2', focus: Math.PI, gap: 6 },
+  };
+
+  const swappedDiamond = swapShapeType([src, dst, locked, arrow], ['s1', 's3'], 'diamond');
+  const d1 = swappedDiamond.find((e) => e.id === 's1')!;
+  const l1 = swappedDiamond.find((e) => e.id === 's3')!;
+  const a1 = swappedDiamond.find((e) => e.id === 'arr1')!;
+  assert.equal(d1.type, 'diamond');
+  assert.equal(d1.text, 'Decision');
+  assert.equal(d1.strokeColor, '#2563eb');
+  assert.equal(d1.backgroundColor, '#dbeafe');
+  assert.equal(d1.angle, 0.2);
+  assert.equal(l1.type, 'rectangle', 'Locked shapes must not be morphed');
+  assert.equal(a1.startBinding?.elementId, 's1');
+  assert.ok(Number.isFinite(a1.x) && Number.isFinite(a1.y));
+
+  const swappedEllipse = swapShapeType(swappedDiamond, ['s1'], 'ellipse');
+  assert.equal(swappedEllipse.find((e) => e.id === 's1')?.type, 'ellipse');
+
+  // Whitespace-only connector label commits cleanly as empty string
+  const clearedLabel = resolveCommittedTextElements([src, dst, arrow], 'arr1', '   \n  ', false);
+  assert.equal(clearedLabel.changed, true);
+  assert.equal(clearedLabel.nextElements.find((e) => e.id === 'arr1')?.text, '');
 });
 
 

@@ -782,7 +782,13 @@ export function useDrawInteraction({
         }
       }
 
-      const hit = pickElementAtPoint(list, scenePt, tol, selectedIds);
+      const standardHit = pickElementAtPoint(list, scenePt, tol, selectedIds);
+      let hit = standardHit;
+      if (!hit) {
+        const connectorTol = Math.max(12, 16 / cameraRef.current.zoom);
+        const connectorsOnly = list.filter((el) => el.type === 'arrow' || el.type === 'line');
+        hit = pickElementAtPoint(connectorsOnly, scenePt, connectorTol, selectedIds);
+      }
       if (hit) {
         if (hit.isLocked) return;
 

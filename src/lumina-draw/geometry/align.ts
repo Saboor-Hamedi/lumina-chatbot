@@ -508,3 +508,43 @@ export function alignElements(
 
   return moveDeltaToElements(elements, deltas);
 }
+
+export type SwappableShapeType = 'rectangle' | 'diamond' | 'ellipse';
+
+/**
+ * Morph unlocked selected geometric shapes (rectangle, diamond, ellipse) into `targetType`
+ * while preserving text, styles, rotation, grouping, and automatically re-anchoring all
+ * bound connectors onto the new shape perimeter.
+ */
+export function swapShapeType(
+  elements: DrawElement[],
+  selectedIds: string[],
+  targetType: SwappableShapeType
+): DrawElement[] {
+  if (selectedIds.length === 0) return elements;
+  const selSet = new Set(selectedIds);
+  const changedIds = new Set<string>();
+  const now = Date.now();
+
+  const next = elements.map((el) => {
+    if (
+      !selSet.has(el.id) ||
+      el.isLocked ||
+      el.isHidden ||
+      (el.type !== 'rectangle' && el.type !== 'diamond' && el.type !== 'ellipse') ||
+      el.type === targetType
+    ) {
+      return el;
+    }
+    changedIds.add(el.id);
+    return {
+      ...el,
+      type: targetType,
+      updatedAt: now,
+    };
+  });
+
+  if (changedIds.size === 0) return elements;
+  return syncBoundConnectors(next, changedIds);
+}
+

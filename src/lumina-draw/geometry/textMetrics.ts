@@ -134,6 +134,10 @@ export function resolveCommittedTextElements(
       const body = lines.slice(1).join('\n').trim();
       return { ...el, cardTitle: title, text: body, updatedAt: Date.now() };
     }
+    if (el.type === 'arrow' || el.type === 'line') {
+      const clean = rawText.trim() ? rawText : '';
+      return { ...el, text: clean, updatedAt: Date.now() };
+    }
     return { ...el, text: rawText, updatedAt: Date.now() };
   });
 
