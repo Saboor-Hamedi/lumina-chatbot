@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "tauri dev",
     "dev:tauri": "tauri dev",
     "build": "vite build",
     "build:sidecar": "node scripts/prepare-sidecar.mjs",
