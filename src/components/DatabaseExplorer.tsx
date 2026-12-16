@@ -8,13 +8,15 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Settings2,
   Sparkles,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
 import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
-import type { SearchAlgorithm } from '../types/lumina';
+import type { DatabaseMigrationReport, SearchAlgorithm } from '../types/lumina';
 
 interface DbChunkRow {
   id: number;
@@ -43,6 +45,8 @@ interface DbStats {
   approx: boolean;
 }
 
+type DbExplorerStatus = 'ready' | 'unconnected' | 'unmigrated' | 'auth_required';
+
 interface DbDocumentsResponse {
   items: DbChunkRow[];
   nextCursor: number | null;
@@ -50,13 +54,22 @@ interface DbDocumentsResponse {
   stats: DbStats | null;
   latencyMs?: number;
   mode: 'browse' | 'search' | 'id';
+  dbStatus?: DbExplorerStatus;
+  dbReason?: string;
+  activeDatabase?: string | null;
 }
 
 interface DatabaseExplorerProps {
   activeDatabaseName?: string | null;
   refreshToken?: number;
   onCorpusChanged: () => void;
-  onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
+  onOpenSettings?: () => void;
+  onNotify: (
+    title: string,
+    description: string,
+    variant: 'info' | 'success' | 'warning' | 'error',
+    action?: { label: string; onClick: () => void; autoOpen?: boolean }
+  ) => void;
 }
 
 const SEARCH_ALGORITHMS: LuminaSelectOption<SearchAlgorithm>[] = [
@@ -88,6 +101,7 @@ export function DatabaseExplorer({
   activeDatabaseName,
   refreshToken = 0,
   onCorpusChanged,
+  onOpenSettings,
   onNotify,
 }: DatabaseExplorerProps) {
   const [items, setItems] = useState<DbChunkRow[]>([]);
@@ -97,6 +111,10 @@ export function DatabaseExplorer({
     totalPapers: 0,
     approx: false,
   });
+  const [dbStatus, setDbStatus] = useState<DbExplorerStatus>('ready');
+  const [dbReason, setDbReason] = useState<string | null>(null);
+  const [migratingNow, setMigratingNow] = useState(false);
+
   const [query, setQuery] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
   const [algorithm, setAlgorithm] = useState<SearchAlgorithm>('hybrid');
@@ -131,24 +149,69 @@ export function DatabaseExplorer({
         if (opts.cursor) params.set('cursor', String(opts.cursor));
 
         const data = await apiJson<DbDocumentsResponse>(`/api/db/documents?${params.toString()}`);
+        const status: DbExplorerStatus = data.dbStatus ?? 'ready';
+        setDbStatus(status);
+        setDbReason(status === 'ready' ? null : (data.dbReason ?? null));
+
         if (data.stats) setStats(data.stats);
         setNextCursor(data.nextCursor);
         setHasMore(data.hasMore);
         setLatencyMs(typeof data.latencyMs === 'number' ? data.latencyMs : null);
         setItems((prev) => (opts.append ? [...prev, ...data.items] : data.items));
       } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to fetch PostgreSQL documents.';
+        setDbStatus('unconnected');
+        setDbReason(message);
         onNotify(
           'Database query failed',
-          err instanceof Error ? err.message : 'Unable to fetch PostgreSQL documents.',
-          'error'
+          message,
+          'error',
+          onOpenSettings ? { label: 'Open Settings', onClick: onOpenSettings } : undefined
         );
       } finally {
         setLoading(false);
         setLoadingMore(false);
       }
     },
-    [onNotify]
+    [onNotify, onOpenSettings]
   );
+
+  const handleQuickMigrate = async () => {
+    setMigratingNow(true);
+    try {
+      const res = await apiJson<{ report: DatabaseMigrationReport }>('/api/db/migrate', {
+        method: 'POST',
+        body: JSON.stringify({
+          databaseName: activeDatabaseName || 'lumina_research',
+          preferLocal: true,
+          createIfMissing: true,
+        }),
+      });
+      setDbStatus('ready');
+      setDbReason(null);
+      onCorpusChanged();
+      onNotify(
+        'PostgreSQL Ready',
+        res.report.notice || `Connected & migrated "${res.report.databaseName}".`,
+        'success'
+      );
+      await fetchPage({ q: '', alg: algorithm });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to connect to local PostgreSQL. Verify credentials in Database Settings.';
+      setDbReason(message);
+      onNotify(
+        'One-Click Setup Failed',
+        message,
+        'error',
+        onOpenSettings ? { label: 'Open Settings', onClick: onOpenSettings } : undefined
+      );
+    } finally {
+      setMigratingNow(false);
+    }
+  };
 
   const prevRefreshRef = useRef(refreshToken);
   const prevDbNameRef = useRef(activeDatabaseName);
@@ -347,7 +410,7 @@ export function DatabaseExplorer({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={reindexingAll}
+            disabled={reindexingAll || dbStatus !== 'ready'}
             onClick={() => void handleReembedAll()}
             className="h-8 px-3 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
           >
@@ -361,7 +424,7 @@ export function DatabaseExplorer({
 
           <button
             type="button"
-            disabled={truncating}
+            disabled={truncating || dbStatus !== 'ready'}
             onClick={() => void handleTruncateData()}
             title="Truncates chunks, embeddings, papers, and search logs while keeping user profile & chat threads"
             className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
@@ -400,9 +463,10 @@ export function DatabaseExplorer({
           <input
             type="text"
             value={query}
+            disabled={dbStatus !== 'ready'}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by text, semantic query, or #id (scored with Cosine, RRF, BM25)…"
-            className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg bg-white dark:bg-[#16181F] border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+            className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg bg-white dark:bg-[#16181F] border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 disabled:opacity-50"
           />
           {query && (
             <button
@@ -422,7 +486,7 @@ export function DatabaseExplorer({
           options={SEARCH_ALGORITHMS}
           onChange={(nextAlg) => {
             setAlgorithm(nextAlg);
-            if (activeQuery) void fetchPage({ q: activeQuery, alg: nextAlg });
+            if (activeQuery && dbStatus === 'ready') void fetchPage({ q: activeQuery, alg: nextAlg });
           }}
           className="w-[140px]"
           menuClassName="w-48"
@@ -430,7 +494,7 @@ export function DatabaseExplorer({
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || dbStatus !== 'ready'}
           className="h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
         >
           <Search className="w-3.5 h-3.5" />
@@ -444,6 +508,68 @@ export function DatabaseExplorer({
           <div className="p-12 flex items-center justify-center gap-2 text-xs text-[#6B7280] dark:text-[#8E95A5]">
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>Loading PostgreSQL chunks…</span>
+          </div>
+        ) : dbStatus !== 'ready' ? (
+          <div className="p-8 sm:p-12 flex items-center justify-center">
+            <div className="w-full max-w-lg rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8F9FB] dark:bg-[#13161E] p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Database className="w-4.5 h-4.5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h2 className="text-sm font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+                    {dbStatus === 'unmigrated'
+                      ? 'PostgreSQL schema needs migration'
+                      : dbStatus === 'auth_required'
+                        ? 'PostgreSQL credentials required'
+                        : 'Local PostgreSQL is not connected'}
+                  </h2>
+                  <p className="text-xs leading-relaxed text-[#525A69] dark:text-[#9CA3B4]">
+                    {dbReason ||
+                      'Connect to your local PostgreSQL server and run migrations to browse and search chunks.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {dbStatus !== 'auth_required' && (
+                  <button
+                    type="button"
+                    disabled={migratingNow}
+                    onClick={() => void handleQuickMigrate()}
+                    className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {migratingNow ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Wrench className="w-3.5 h-3.5" />
+                    )}
+                    <span>{migratingNow ? 'Setting up & migrating…' : 'One-Click Setup & Migrate'}</span>
+                  </button>
+                )}
+
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="h-8 px-3.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B1F29] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                    <span>Open Database Settings</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void fetchPage({ q: '', alg: algorithm })}
+                  className="h-8 px-3 rounded-lg text-xs font-medium text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
           </div>
         ) : items.length === 0 ? (
           <div className="p-12 text-center space-y-2">

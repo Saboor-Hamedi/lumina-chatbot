@@ -224,6 +224,10 @@ function LuminaWorkspace() {
     setSettingsInitialSection('shortcuts');
     setShowSettings(true);
   }, []);
+  const openDatabaseSettings = useCallback(() => {
+    setSettingsInitialSection('migration');
+    setShowSettings(true);
+  }, []);
   const toggleErrorMenu = useCallback(() => setShowErrorModal((v) => !v), []);
   const closeErrorModal = useCallback(() => setShowErrorModal(false), []);
   const clearAllErrors = useCallback(() => {
@@ -1115,6 +1119,7 @@ function LuminaWorkspace() {
                 activeDatabaseName={activeDatabaseName}
                 refreshToken={dbGeneration}
                 onCorpusChanged={() => void loadBootstrap()}
+                onOpenSettings={openDatabaseSettings}
                 onNotify={notify}
               />
             </div>

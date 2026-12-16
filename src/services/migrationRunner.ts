@@ -98,6 +98,116 @@ export function listMigrationFiles(): string[] {
     .sort();
 }
 
+/**
+ * Splits a SQL migration file into individual statements while respecting
+ * single-quoted strings, line comments (--), block comments, and $$ dollar-quoted
+ * PL/pgSQL function bodies. Running statements individually prevents a single
+ * optional failure (e.g. missing pgvector or older pgvector without HNSW) from
+ * rolling back every preceding CREATE TABLE in the file.
+ */
+function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = '';
+  let i = 0;
+  let inSingleQuote = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let dollarTag: string | null = null;
+
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        current += ch;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 2;
+      } else {
+        i += 1;
+      }
+      continue;
+    }
+
+    if (dollarTag !== null) {
+      if (sql.startsWith(dollarTag, i)) {
+        current += dollarTag;
+        i += dollarTag.length;
+        dollarTag = null;
+      } else {
+        current += ch;
+        i += 1;
+      }
+      continue;
+    }
+
+    if (inSingleQuote) {
+      current += ch;
+      if (ch === "'" && next === "'") {
+        current += next;
+        i += 2;
+      } else {
+        if (ch === "'") inSingleQuote = false;
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '-' && next === '-') {
+      inLineComment = true;
+      i += 2;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 2;
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingleQuote = true;
+      current += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '$') {
+      const rest = sql.slice(i);
+      const tagMatch = rest.match(/^\$[a-zA-Z0-9_]*\$/);
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        current += dollarTag;
+        i += dollarTag.length;
+        continue;
+      }
+    }
+
+    if (ch === ';') {
+      const trimmed = current.trim();
+      if (trimmed) statements.push(trimmed);
+      current = '';
+      i += 1;
+      continue;
+    }
+
+    current += ch;
+    i += 1;
+  }
+
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  return statements;
+}
+
 function validateDatabaseIdentifier(raw: string): string {
   const cleaned = raw.trim().toLowerCase();
   if (!/^[a-z][a-z0-9_]{0,62}$/.test(cleaned)) {
@@ -582,15 +692,23 @@ export async function runConnectAndVerifyMigrations(params?: {
 
     if (needsMigration) {
       const migDir = migrationDir();
+      let failedStatements = 0;
       for (const file of migrationFiles) {
         const sqlText = fs.readFileSync(path.join(migDir, file), 'utf8');
-        try {
-          await targetPool.query(sqlText);
-        } catch (migErr) {
-          console.warn(`Migration ${file} notice:`, migErr instanceof Error ? migErr.message : migErr);
+        const statements = splitSqlStatements(sqlText);
+        for (const stmt of statements) {
+          try {
+            await targetPool.query(stmt);
+          } catch (migErr) {
+            failedStatements += 1;
+            console.warn(`Migration ${file} notice:`, migErr instanceof Error ? migErr.message : migErr);
+          }
         }
       }
-      notice = `Connected to "${safeDb}" and applied ${migrationFiles.length} migration scripts.`;
+      notice =
+        failedStatements > 0
+          ? `Connected to "${safeDb}" and applied ${migrationFiles.length} migration scripts (${failedStatements} optional statement skipped, e.g. missing pgvector extension).`
+          : `Connected to "${safeDb}" and applied ${migrationFiles.length} migration scripts.`;
     } else {
       notice = `Switched to "${safeDb}" (${resolvedHost.startsWith('/') ? 'local socket' : `${resolvedHost}:${safePort}`}).`;
     }

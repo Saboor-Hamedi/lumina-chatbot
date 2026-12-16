@@ -357,13 +357,19 @@ async function startServer() {
       ]);
 
       const estMap = new Map(approxStatsRes.rows.map((r) => [r.relname, Number(r.est) || 0]));
+      const hasPapersTable = estMap.has('papers');
+      const hasDocTable = estMap.has('document');
       const estDocs = estMap.get('document') ?? 0;
       let paperCount = estMap.get('papers') ?? 0;
       let chunkCount = estDocs;
-      if (estDocs < 10_000) {
+      if (estDocs < 10_000 && (hasPapersTable || hasDocTable)) {
         const [paperCountRes, docCountRes] = await Promise.all([
-          db.select({ count: sql<number>`count(*)::int` }).from(papers),
-          db.select({ count: sql<number>`count(*)::int` }).from(sql`document`),
+          hasPapersTable
+            ? db.select({ count: sql<number>`count(*)::int` }).from(papers).catch(() => [{ count: 0 }])
+            : Promise.resolve([{ count: 0 }]),
+          hasDocTable
+            ? db.select({ count: sql<number>`count(*)::int` }).from(sql`document`).catch(() => [{ count: 0 }])
+            : Promise.resolve([{ count: 0 }]),
         ]);
         paperCount = paperCountRes[0]?.count ?? 0;
         chunkCount = docCountRes[0]?.count ?? 0;
@@ -1687,7 +1693,37 @@ async function startServer() {
   // Database Explorer (Keyset Pagination for 1M–2M+ Chunks, Scored Search,
   // Single-Row Update/Re-Embed/Delete, and Safe Corpus Truncate)
   // ------------------------------------------------------------------
-  async function getCorpusTableStats() {
+  async function inspectCorpusTables(): Promise<{
+    activeDatabase: string | null;
+    hasDocument: boolean;
+    hasEmbedding: boolean;
+    hasPapers: boolean;
+  }> {
+    const [dbRes, tblRes] = await Promise.all([
+      pool.query<{ db_name: string }>('SELECT current_database() AS db_name'),
+      pool.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name IN ('document', 'document_embedding', 'papers')`
+      ),
+    ]);
+    const tblSet = new Set(tblRes.rows.map((r) => String(r.table_name)));
+    return {
+      activeDatabase: dbRes.rows[0]?.db_name ? String(dbRes.rows[0].db_name) : null,
+      hasDocument: tblSet.has('document'),
+      hasEmbedding: tblSet.has('document_embedding'),
+      hasPapers: tblSet.has('papers'),
+    };
+  }
+
+  async function getCorpusTableStats(tables: {
+    hasDocument: boolean;
+    hasEmbedding: boolean;
+    hasPapers: boolean;
+  }) {
+    if (!tables.hasDocument && !tables.hasEmbedding && !tables.hasPapers) {
+      return { totalChunks: 0, totalEmbeddings: 0, totalPapers: 0, approx: false };
+    }
+
     const approxRes = await pool.query<{ relname: string; est: string }>(
       `SELECT relname, GREATEST(reltuples, 0)::bigint::text AS est
        FROM pg_class
@@ -1700,9 +1736,9 @@ async function startServer() {
     if (estDocs < 10_000) {
       const exactRes = await pool.query<{ docs: number; embeds: number; papers: number }>(
         `SELECT
-           (SELECT count(*)::int FROM document) AS docs,
-           (SELECT count(*)::int FROM document_embedding) AS embeds,
-           (SELECT count(*)::int FROM papers) AS papers`
+           ${tables.hasDocument ? '(SELECT count(*)::int FROM document)' : '0'} AS docs,
+           ${tables.hasEmbedding ? '(SELECT count(*)::int FROM document_embedding)' : '0'} AS embeds,
+           ${tables.hasPapers ? '(SELECT count(*)::int FROM papers)' : '0'} AS papers`
       );
       const row = exactRes.rows[0];
       return {
@@ -1715,9 +1751,54 @@ async function startServer() {
 
     return {
       totalChunks: estDocs,
-      totalEmbeddings: estMap.get('document_embedding') ?? 0,
-      totalPapers: estMap.get('papers') ?? 0,
+      totalEmbeddings: tables.hasEmbedding ? (estMap.get('document_embedding') ?? 0) : 0,
+      totalPapers: tables.hasPapers ? (estMap.get('papers') ?? 0) : 0,
       approx: true,
+    };
+  }
+
+  function classifyPostgresError(error: unknown): {
+    status: 'unconnected' | 'unmigrated' | 'auth_required' | 'error';
+    reason: string;
+  } {
+    const err = error as { code?: string; message?: string; errno?: string } | null;
+    const code = String(err?.code ?? '');
+    const msg = String(err?.message ?? 'Unable to query PostgreSQL documents.');
+
+    if (code === '28P01' || code === '28000' || /password authentication failed|no password supplied/i.test(msg)) {
+      return {
+        status: 'auth_required',
+        reason: 'PostgreSQL rejected the current credentials. Enter your PostgreSQL username & password in Database Settings.',
+      };
+    }
+    if (code === '3D000' || /database ".*" does not exist/i.test(msg)) {
+      return {
+        status: 'unmigrated',
+        reason: `Target database "${process.env.SQL_DB_NAME || 'lumina_research'}" does not exist yet. Click One-Click Setup & Migrate to create and initialize it.`,
+      };
+    }
+    if (code === '42P01' || code === '42703' || /relation ".*" does not exist|column .* does not exist/i.test(msg)) {
+      return {
+        status: 'unmigrated',
+        reason: 'PostgreSQL is connected, but Lumina schema tables or columns are missing. Click One-Click Setup & Migrate to initialize them.',
+      };
+    }
+    if (
+      code === 'ECONNREFUSED' ||
+      code === 'ENOTFOUND' ||
+      code === 'ETIMEDOUT' ||
+      code === 'ECONNRESET' ||
+      code === '57P03' ||
+      /ECONNREFUSED|timeout expired|connect ETIMEDOUT|Connection terminated/i.test(msg)
+    ) {
+      return {
+        status: 'unconnected',
+        reason: `Could not reach local PostgreSQL (${process.env.SQL_HOST || '127.0.0.1'}:${process.env.SQL_PORT || 5432}). Start your PostgreSQL service or verify host/port in Database Settings.`,
+      };
+    }
+    return {
+      status: 'error',
+      reason: code ? `[PG ${code}] ${msg}` : msg,
     };
   }
 
@@ -1730,18 +1811,39 @@ async function startServer() {
       const algParam = String(req.query.algorithm ?? '') as SearchAlgorithm;
       const algorithm: SearchAlgorithm = VALID_ALGORITHMS.has(algParam) ? algParam : 'hybrid';
 
+      const tables = await inspectCorpusTables();
+      if (!tables.hasDocument) {
+        return res.json({
+          items: [],
+          nextCursor: null,
+          hasMore: false,
+          stats: { totalChunks: 0, totalEmbeddings: 0, totalPapers: 0, approx: false },
+          mode: 'browse',
+          dbStatus: 'unmigrated',
+          activeDatabase: tables.activeDatabase,
+          dbReason: `Connected to "${tables.activeDatabase ?? 'PostgreSQL'}", but the document schema has not been migrated yet. Click One-Click Setup & Migrate to create the required tables.`,
+        });
+      }
+
       // Skip recounting corpus stats on cursor pagination ("Load more")
-      const stats = cursor ? null : await getCorpusTableStats();
+      const stats = cursor ? null : await getCorpusTableStats(tables);
+      const paperJoin = tables.hasPapers ? 'LEFT JOIN papers p ON p.id = d.paper_id' : '';
+      const paperSelect = tables.hasPapers
+        ? 'p.title AS paper_title, p.arxiv_id, p.faculty'
+        : 'NULL::text AS paper_title, NULL::text AS arxiv_id, NULL::text AS faculty';
+      const hasEmbSelect = tables.hasEmbedding
+        ? 'EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding'
+        : 'FALSE AS has_embedding';
 
       // Direct primary-key lookup when user enters `#123` or `123`
       if (/^#?\d+$/.test(q)) {
         const targetId = Number(q.replace(/^#/, ''));
         const pkRes = await pool.query(
           `SELECT d.id, d.paper_id, d.content, d.raw_content, d.language, d.chunk_index, d.page_number, d.created_at,
-                  p.title AS paper_title, p.arxiv_id, p.faculty,
-                  EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
+                  ${paperSelect},
+                  ${hasEmbSelect}
            FROM document d
-           LEFT JOIN papers p ON p.id = d.paper_id
+           ${paperJoin}
            WHERE d.id = $1`,
           [targetId]
         );
@@ -1764,14 +1866,28 @@ async function startServer() {
           bm25Score: null,
           ftsScore: null,
         }));
-        return res.json({ items, nextCursor: null, hasMore: false, stats, mode: 'id' });
+        return res.json({
+          items,
+          nextCursor: null,
+          hasMore: false,
+          stats,
+          mode: 'id',
+          dbStatus: 'ready',
+          activeDatabase: tables.activeDatabase,
+        });
       }
 
       // Text search mode: return live Cosine / RRF / BM25 / FTS scores
       if (q.length > 0) {
+        // Fall back to lexical BM25 if pgvector/document_embedding table is not installed yet
+        const effectiveAlgorithm: SearchAlgorithm =
+          !tables.hasEmbedding && (algorithm === 'hybrid' || algorithm === 'semantic' || algorithm === 'rrf')
+            ? 'bm25'
+            : algorithm;
+
         const searchResp = await executeHybridSearch({
           query: q,
-          algorithm,
+          algorithm: effectiveAlgorithm,
           topK: limit,
           alpha: 0.5,
           logQuery: false,
@@ -1781,10 +1897,11 @@ async function startServer() {
         let metaMap = new Map<number, { createdAt: string | null; language: string; faculty: string | null; hasEmbedding: boolean; cleanedContent: string }>();
         if (docIds.length > 0) {
           const metaRes = await pool.query(
-            `SELECT d.id, d.content, d.language, d.created_at, p.faculty,
-                    EXISTS (SELECT 1 FROM document_embedding e WHERE e.doc_id = d.id) AS has_embedding
+            `SELECT d.id, d.content, d.language, d.created_at,
+                    ${tables.hasPapers ? 'p.faculty' : 'NULL::text AS faculty'},
+                    ${hasEmbSelect}
              FROM document d
-             LEFT JOIN papers p ON p.id = d.paper_id
+             ${paperJoin}
              WHERE d.id = ANY($1::int[])`,
             [docIds]
           );
@@ -1815,7 +1932,7 @@ async function startServer() {
             language: meta?.language ?? 'en',
             chunkIndex: r.chunkIndex,
             pageNumber: r.pageNumber,
-            hasEmbedding: meta?.hasEmbedding ?? true,
+            hasEmbedding: meta?.hasEmbedding ?? tables.hasEmbedding,
             createdAt: meta?.createdAt ?? null,
             score: r.score,
             cosine: r.vectorSimilarity,
@@ -1832,15 +1949,17 @@ async function startServer() {
           stats,
           latencyMs: searchResp.stats.latencyMs,
           mode: 'search',
+          dbStatus: 'ready',
+          activeDatabase: tables.activeDatabase,
         });
       }
 
       // Browse mode: O(log N) keyset pagination using primary key index (handles 2M+ rows)
       const browseRes = await pool.query(
         `SELECT d.id, d.paper_id, d.content, d.raw_content, d.language, d.chunk_index, d.page_number, d.created_at,
-                p.title AS paper_title, p.arxiv_id, p.faculty
+                ${paperSelect}
          FROM document d
-         LEFT JOIN papers p ON p.id = d.paper_id
+         ${paperJoin}
          WHERE ($1::int IS NULL OR d.id < $1::int)
          ORDER BY d.id DESC
          LIMIT $2`,
@@ -1854,7 +1973,7 @@ async function startServer() {
       // Single batched embedding existence check instead of per-row correlated EXISTS
       const pageIds = pageRows.map((r) => Number(r.id));
       let embeddedIdSet = new Set<number>();
-      if (pageIds.length > 0) {
+      if (tables.hasEmbedding && pageIds.length > 0) {
         const embCheckRes = await pool.query<{ doc_id: number }>(
           `SELECT DISTINCT doc_id FROM document_embedding WHERE doc_id = ANY($1::int[])`,
           [pageIds]
@@ -1885,11 +2004,32 @@ async function startServer() {
         };
       });
 
-      res.json({ items, nextCursor, hasMore, stats, mode: 'browse' });
+      res.json({
+        items,
+        nextCursor,
+        hasMore,
+        stats,
+        mode: 'browse',
+        dbStatus: 'ready',
+        activeDatabase: tables.activeDatabase,
+      });
     } catch (error) {
       logError('Fetch DB documents failed:', error);
+      const diagnosed = classifyPostgresError(error);
+      if (diagnosed.status !== 'error') {
+        return res.json({
+          items: [],
+          nextCursor: null,
+          hasMore: false,
+          stats: { totalChunks: 0, totalEmbeddings: 0, totalPapers: 0, approx: false },
+          mode: 'browse',
+          dbStatus: diagnosed.status,
+          activeDatabase: null,
+          dbReason: diagnosed.reason,
+        });
+      }
       res.status(503).json({
-        error: 'Unable to query PostgreSQL documents. Run One-Click Setup & Migrate in Settings first.',
+        error: diagnosed.reason,
       });
     }
   });
