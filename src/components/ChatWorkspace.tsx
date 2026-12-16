@@ -15,6 +15,7 @@ import { useIslandResize } from '../hooks/useIslandResize';
 import type { LuminaSelectOption } from './LuminaSelect';
 import { ChatComposer } from './ChatComposer';
 import { RightSidebar } from './rightsidebar/RightSidebar';
+import luminaLogo3d from '../assets/lumina-logo-3d.png';
 import { RichMarkdown } from './RichMarkdown';
 import { ScrapedPagesBar } from './ScrapedPagesBar';
 import type {
@@ -633,10 +634,21 @@ export function ChatWorkspace({
           <div className="max-w-[740px] mx-auto">
             {messages.length === 0 && !isStreaming ? (
               <div className="py-12 space-y-8">
-                <div className="space-y-2.5">
-                  <h2 className="font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-[#181B20] dark:text-[#ECEFF4]">
-                    Lumina Chatbot
-                  </h2>
+                <div className="space-y-3">
+                  <div style={{ perspective: '420px' }} className="inline-block">
+                    <img
+                      src={luminaLogo3d}
+                      alt="Lumina Chatbot"
+                      draggable={false}
+                      className="h-14 sm:h-16 w-auto object-contain select-none transition-transform duration-300 hover:scale-[1.03]"
+                      style={{
+                        transform: 'rotateX(5deg) rotateY(-3deg)',
+                        filter:
+                          'drop-shadow(0 2px 0 rgba(30,58,138,0.28)) drop-shadow(0 8px 18px rgba(15,23,42,0.22))',
+                      }}
+                    />
+                  </div>
+                  <h2 className="sr-only">Lumina Chatbot</h2>
                   <p className="text-sm text-[#525A69] dark:text-[#9CA3B4] max-w-lg leading-relaxed">
                     {developMode
                       ? 'Query your local PostgreSQL hybrid search index, inspect 1–10 ranked results with the most accurate search algorithm, and evaluate closeness with AI or Human Judge.'

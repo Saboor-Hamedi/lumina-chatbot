@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import { Copy, Download, Loader2, Minus, RotateCw, Square, X } from 'lucide-react';
 import './css/titlebar.css';
+import luminaLogo3d from '../../assets/lumina-logo-3d.png';
 import { useUpdater } from '../../contexts/UpdaterContext';
 import type { TitlebarProps } from './utils/types';
 import {
@@ -49,11 +50,15 @@ export const Titlebar = memo(function Titlebar({
       }}
       aria-label={title ? `${appName} — ${title}` : appName}
     >
-      <div className="titlebar__brand">
-        <span className="titlebar__mark" aria-hidden="true">
-          λ
+      <div className="titlebar__brand" title={appName}>
+        <span className="titlebar__logo3d">
+          <img
+            src={luminaLogo3d}
+            alt={appName}
+            draggable={false}
+            className="titlebar__logo3d-img"
+          />
         </span>
-        <span className="titlebar__name">{appName}</span>
       </div>
 
       <div className="titlebar__center" aria-hidden={title ? undefined : true}>

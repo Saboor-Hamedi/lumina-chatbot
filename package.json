@@ -13,6 +13,7 @@
     "build": "vite build",
     "build:sidecar": "node scripts/prepare-sidecar.mjs",
     "build:tauri": "tauri build",
+    "make:icons": "node scripts/make-icons.mjs",
     "server": "tsx server.ts",
     "tauri": "tauri",
     "lint": "tsc --noEmit",

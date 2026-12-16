@@ -35,38 +35,36 @@
 .titlebar__brand {
   display: flex;
   align-items: center;
-  gap: 8px;
   padding: 0 12px;
   min-width: 0;
   flex-shrink: 0;
 }
 
-.titlebar__mark {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  display: flex;
+.titlebar__logo3d {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  font-size: 11px;
-  color: #2563eb;
-  background-color: rgba(37, 99, 235, 0.1);
+  perspective: 320px;
+  line-height: 0;
 }
 
-.dark .titlebar__mark {
-  color: #60a5fa;
-  background-color: rgba(59, 130, 246, 0.2);
+.titlebar__logo3d-img {
+  height: 28px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  transform: translateZ(0);
+  filter: drop-shadow(0 1px 0 rgba(30, 58, 138, 0.42))
+    drop-shadow(0 2px 4px rgba(15, 23, 42, 0.32));
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 200ms ease;
 }
 
-.titlebar__name {
-  font-family: var(--font-mono);
-  font-weight: 600;
-  font-size: 13px;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
+.dark .titlebar__logo3d-img {
+  filter: drop-shadow(0 1px 0 rgba(147, 197, 253, 0.25))
+    drop-shadow(0 3px 8px rgba(0, 0, 0, 0.65));
+}
+
+.titlebar__brand:hover .titlebar__logo3d-img {
+  transform: scale(1.04) translateZ(4px);
 }
 
 .titlebar__center {
