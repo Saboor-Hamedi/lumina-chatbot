@@ -30,7 +30,8 @@ export type ElementType =
   | 'arrow'
   | 'line'
   | 'freedraw'
-  | 'text';
+  | 'text'
+  | 'image';
 
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
 export type FillStyle = 'hachure' | 'cross-hatch' | 'solid';
@@ -39,10 +40,18 @@ export type RoundnessType = 'sharp' | 'round';
 export type ArrowheadType = 'none' | 'arrow' | 'triangle' | 'dot';
 export type FontFamilyType = 'hand' | 'sans' | 'mono';
 export type TextAlignType = 'left' | 'center' | 'right';
+export type AlignMode =
+  | 'left'
+  | 'centerX'
+  | 'right'
+  | 'top'
+  | 'centerY'
+  | 'bottom'
+  | 'distH'
+  | 'distV';
 
 export interface BindingRef {
   elementId: string;
-  /** Offset along target perimeter/center so connectors follow cleanly. */
   focus: number;
   gap: number;
 }
@@ -83,7 +92,15 @@ export interface DrawElement {
   opacity: number;
   /** Relative points to (x, y) for line, arrow, and freedraw strokes. */
   points?: Point[];
-  /** Optional text content for standalone text or inside rectangle/diamond/ellipse shapes. */
+  /** Normalized pressure samples matching freedraw `points` (0..1). */
+  pressures?: number[];
+  /** Relative quadratic control point from (x, y) when arrow/line is curved. */
+  curvePoint?: Point | null;
+  /** Embedded data URL for `type === 'image'`. */
+  imageDataUrl?: string;
+  naturalWidth?: number;
+  naturalHeight?: number;
+  /** Text content for standalone text or centered label inside shapes. */
   text?: string;
   fontFamily: FontFamilyType;
   fontSize: number;
@@ -93,6 +110,7 @@ export interface DrawElement {
   elbowed?: boolean;
   startBinding?: BindingRef | null;
   endBinding?: BindingRef | null;
+  groupIds?: string[];
   isLocked?: boolean;
   updatedAt: number;
 }
@@ -114,12 +132,29 @@ export type HandleId =
   | 'w'
   | 'rotate'
   | 'start'
-  | 'end';
+  | 'end'
+  | 'curve';
 
 export interface LaserPoint {
   x: number;
   y: number;
   createdAt: number;
+}
+
+export interface AlignmentGuide {
+  orientation: 'vertical' | 'horizontal';
+  pos: number;
+  start: number;
+  end: number;
+}
+
+export interface DrawBoard {
+  id: string;
+  name: string;
+  elements: DrawElement[];
+  gridEnabled: boolean;
+  snapToGrid: boolean;
+  updatedAt: number;
 }
 
 export interface DrawScene {

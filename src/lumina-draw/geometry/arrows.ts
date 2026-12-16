@@ -1,7 +1,7 @@
 import type { BindingRef, DrawElement, Point } from '../types/draw';
 import { getElementBounds, getElementCenter, hitTestElement, rotatePoint } from './math';
 
-const BINDABLE_TYPES = new Set<DrawElement['type']>(['rectangle', 'diamond', 'ellipse', 'text']);
+const BINDABLE_TYPES = new Set<DrawElement['type']>(['rectangle', 'diamond', 'ellipse', 'text', 'image']);
 
 export function findBindTarget(
   scenePt: Point,
@@ -73,7 +73,6 @@ export function getPerimeterPoint(el: DrawElement, towardPt: Point, gap = 6): Po
   return rotatePoint(localAnchor, center, el.angle);
 }
 
-/** Recompute orthogonal elbow route or straight segment for connectors. */
 export function buildConnectorPoints(startAbs: Point, endAbs: Point, elbowed: boolean): {
   x: number;
   y: number;
@@ -93,7 +92,6 @@ export function buildConnectorPoints(startAbs: Point, endAbs: Point, elbowed: bo
     };
   }
 
-  // Orthogonal right-angle path favoring horizontal lead when wider than tall
   if (Math.abs(dx) >= Math.abs(dy)) {
     const midX = dx / 2;
     return {
@@ -121,7 +119,7 @@ export function buildConnectorPoints(startAbs: Point, endAbs: Point, elbowed: bo
   };
 }
 
-/** Update any arrow/line attached to any moved/resized element IDs. */
+/** Re-anchor bound arrows/lines while preserving relative curve offset if curved. */
 export function syncBoundConnectors(elements: DrawElement[], changedIds: Set<string>): DrawElement[] {
   if (changedIds.size === 0) return elements;
   const byId = new Map(elements.map((el) => [el.id, el]));
@@ -150,12 +148,27 @@ export function syncBoundConnectors(elements: DrawElement[], changedIds: Set<str
     const nextStart = startTarget ? getPerimeterPoint(startTarget, refForStart, el.startBinding?.gap ?? 6) : currStart;
     const nextEnd = endTarget ? getPerimeterPoint(endTarget, refForEnd, el.endBinding?.gap ?? 6) : currEnd;
 
+    let nextCurve = el.curvePoint ?? null;
+    if (nextCurve && !el.elbowed) {
+      const oldMidX = (currStart.x + currEnd.x) / 2;
+      const oldMidY = (currStart.y + currEnd.y) / 2;
+      const offsetX = el.x + nextCurve.x - oldMidX;
+      const offsetY = el.y + nextCurve.y - oldMidY;
+      const newMidX = (nextStart.x + nextEnd.x) / 2;
+      const newMidY = (nextStart.y + nextEnd.y) / 2;
+      nextCurve = {
+        x: newMidX + offsetX - nextStart.x,
+        y: newMidY + offsetY - nextStart.y,
+      };
+    }
+
     const routed = buildConnectorPoints(nextStart, nextEnd, Boolean(el.elbowed));
     return {
       ...el,
       x: routed.x,
       y: routed.y,
       points: routed.points,
+      curvePoint: nextCurve,
       updatedAt: Date.now(),
     };
   });

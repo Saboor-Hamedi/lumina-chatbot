@@ -19,6 +19,9 @@ interface UseDrawKeyboardArgs {
   deleteSelection: () => void;
   duplicateSelection: (list?: DrawElement[]) => void;
   reorderSelection: (dir: 'front' | 'forward' | 'backward' | 'back') => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onToggleLockElements: () => void;
   applyChange: (updater: (prev: DrawElement[]) => DrawElement[]) => void;
   resetZoom: (w: number, h: number) => void;
   zoomToFit: (elements: DrawElement[], w: number, h: number) => void;
@@ -41,6 +44,9 @@ export function useDrawKeyboard({
   deleteSelection,
   duplicateSelection,
   reorderSelection,
+  onGroup,
+  onUngroup,
+  onToggleLockElements,
   applyChange,
   resetZoom,
   zoomToFit,
@@ -74,6 +80,17 @@ export function useDrawKeyboard({
       if (mod && key === 'y') {
         e.preventDefault();
         redo();
+        return;
+      }
+      if (mod && key === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) onUngroup();
+        else onGroup();
+        return;
+      }
+      if (mod && e.shiftKey && key === 'l') {
+        e.preventDefault();
+        onToggleLockElements();
         return;
       }
       if (mod && key === 'a') {
@@ -145,6 +162,7 @@ export function useDrawKeyboard({
         return;
       }
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && selectedIds.length > 0) {
+        if (selectedElements.some((el) => el.isLocked)) return;
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
@@ -152,7 +170,7 @@ export function useDrawKeyboard({
         const selSet = new Set(selectedIds);
         applyChange((prev) =>
           syncBoundConnectors(
-            prev.map((el) => (selSet.has(el.id) ? { ...el, x: el.x + dx, y: el.y + dy } : el)),
+            prev.map((el) => (selSet.has(el.id) && !el.isLocked ? { ...el, x: el.x + dx, y: el.y + dy } : el)),
             selSet
           )
         );
@@ -183,7 +201,10 @@ export function useDrawKeyboard({
     duplicateSelection,
     elementsRef,
     enabled,
+    onGroup,
     onNotify,
+    onToggleLockElements,
+    onUngroup,
     redo,
     reorderSelection,
     resetZoom,

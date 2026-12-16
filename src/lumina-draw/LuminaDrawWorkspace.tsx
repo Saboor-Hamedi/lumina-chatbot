@@ -1,52 +1,53 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layers } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useTheme } from '../contexts/ThemeContext';
 import { DrawActionsBar } from './components/DrawActionsBar';
 import { DrawPropertiesPanel } from './components/DrawPropertiesPanel';
 import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
+import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
 import { DrawToolbar } from './components/DrawToolbar';
-import { DEFAULT_STYLE, getFontCss, resolveStrokeForTheme } from './constants/defaults';
+import { DEFAULT_STYLE } from './constants/defaults';
 import { renderBackgroundAndGrid, renderLaserTrail, renderSelectionAndGuides } from './engine/canvasOverlays';
 import {
+  buildDiagramChatSummary,
   exportToPngBlob,
   exportToSvgString,
   parseSceneJson,
   serializeScene,
   triggerFileDownload,
 } from './engine/exportScene';
+import { createImageElementFromBlob } from './engine/imageCache';
 import { renderDrawElement } from './engine/roughRenderer';
+import { alignElements, groupElements, ungroupElements } from './geometry/align';
 import { buildConnectorPoints } from './geometry/arrows';
 import { randomSeed, uid } from './geometry/math';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useDrawHistory } from './hooks/useDrawHistory';
 import { useDrawInteraction } from './hooks/useDrawInteraction';
 import { useDrawKeyboard } from './hooks/useDrawKeyboard';
-import { STARTER_TEMPLATES, type DiagramTemplate } from './templates/starterDiagrams';
-import type {
-  DrawElement,
-  EditingTextState,
-  StyleConfig,
-  ToolId,
-} from './types/draw';
+import { type DiagramTemplate } from './templates/starterDiagrams';
+import type { AlignMode, DrawElement, EditingTextState, StyleConfig, ToolId } from './types/draw';
 
 export interface LuminaDrawWorkspaceProps {
   isActive?: boolean;
+  onSendToChat?: (payload: { boardName: string; summary: string }) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
 }
 
-export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWorkspaceProps) {
+export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }: LuminaDrawWorkspaceProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
 
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [toolLocked, setToolLocked] = useState(false);
+  const [penOnlyDraw, setPenOnlyDraw] = useState(false);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [spacePressed, setSpacePressed] = useState(false);
@@ -54,8 +55,11 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
   const [draftText, setDraftText] = useState('');
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [imageTick, setImageTick] = useState(0);
 
   const {
+    boards,
+    activeBoard,
     elements,
     elementsRef,
     gridEnabled,
@@ -69,6 +73,11 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     applyChange,
     undo,
     redo,
+    switchBoard,
+    createBoard,
+    renameBoard,
+    duplicateBoard,
+    deleteBoard,
   } = useDrawHistory();
 
   const {
@@ -132,12 +141,14 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     activeTool,
     setActiveTool,
     toolLocked,
+    penOnlyDraw,
     styleConfig,
     snapToGrid,
     spacePressed,
     cameraRef,
     screenToScene,
     panBy,
+    zoomAtPoint,
     setLiveElements,
     commitSnapshot,
     onStartEditText: startEditText,
@@ -174,17 +185,15 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
 
     ctx.save();
     ctx.scale(dpr, dpr);
-
     renderBackgroundAndGrid(ctx, w, h, camera, isDark, gridEnabled);
 
     ctx.save();
     ctx.translate(camera.x, camera.y);
     ctx.scale(camera.zoom, camera.zoom);
 
+    const onImgReady = () => setImageTick((t) => t + 1);
     for (const el of elements) {
-      const dimmed = interaction.eraseHoverIds.has(el.id);
-      const hideText = editingText?.elementId === el.id;
-      renderDrawElement(ctx, el, isDark, dimmed, hideText);
+      renderDrawElement(ctx, el, isDark, interaction.eraseHoverIds.has(el.id), editingText?.elementId === el.id, onImgReady);
     }
 
     const selectedEls = elements.filter((el) => selectedIds.includes(el.id));
@@ -193,6 +202,7 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
       selectedEls,
       interaction.marqueeBox,
       interaction.snapBindTarget,
+      interaction.alignmentGuides,
       camera.zoom,
       isDark
     );
@@ -200,7 +210,6 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     if (interaction.laserPoints.length > 0) {
       renderLaserTrail(ctx, interaction.laserPoints, Date.now(), camera.zoom);
     }
-
     ctx.restore();
     ctx.restore();
   }, [
@@ -208,6 +217,8 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     editingText?.elementId,
     elements,
     gridEnabled,
+    imageTick,
+    interaction.alignmentGuides,
     interaction.eraseHoverIds,
     interaction.laserPoints,
     interaction.marqueeBox,
@@ -227,8 +238,7 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     let rafId = 0;
     const tick = () => {
       const now = Date.now();
-      const fresh = interaction.laserPoints.filter((p) => now - p.createdAt < 650);
-      if (fresh.length === 0) {
+      if (interaction.laserPoints.every((p) => now - p.createdAt >= 650)) {
         interaction.setLaserPoints([]);
         return;
       }
@@ -245,29 +255,33 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
   );
 
   const handleStyleChange = useCallback(
-    (patch: Partial<StyleConfig>) => {
-      setStyleConfig((prev) => ({ ...prev, ...patch }));
+    (patch: Partial<StyleConfig> & { curved?: boolean }) => {
+      const { curved, ...stylePatch } = patch;
+      setStyleConfig((prev) => ({ ...prev, ...stylePatch }));
       if (selectedIds.length === 0) return;
       const selSet = new Set(selectedIds);
       applyChange((prev) =>
         prev.map((el) => {
-          if (!selSet.has(el.id)) return el;
-          const next = { ...el, ...patch, updatedAt: Date.now() };
-          if (
-            'elbowed' in patch &&
-            (el.type === 'arrow' || el.type === 'line') &&
-            el.points &&
-            el.points.length >= 2
-          ) {
+          if (!selSet.has(el.id) || el.isLocked) return el;
+          const next: DrawElement = { ...el, ...stylePatch, updatedAt: Date.now() };
+          if ((el.type === 'arrow' || el.type === 'line') && el.points && el.points.length >= 2) {
             const p0 = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
-            const p1 = {
-              x: el.x + el.points[el.points.length - 1].x,
-              y: el.y + el.points[el.points.length - 1].y,
-            };
-            const routed = buildConnectorPoints(p0, p1, Boolean(patch.elbowed));
-            next.x = routed.x;
-            next.y = routed.y;
-            next.points = routed.points;
+            const p1 = { x: el.x + el.points[el.points.length - 1].x, y: el.y + el.points[el.points.length - 1].y };
+            if (curved === true) {
+              const dx = p1.x - p0.x;
+              const dy = p1.y - p0.y;
+              const len = Math.max(1, Math.hypot(dx, dy));
+              const offset = Math.min(80, Math.max(24, len * 0.2));
+              next.elbowed = false;
+              next.points = [{ x: 0, y: 0 }, { x: dx, y: dy }];
+              next.curvePoint = { x: dx / 2 - (dy / len) * offset, y: dy / 2 + (dx / len) * offset };
+            } else if (curved === false || 'elbowed' in stylePatch) {
+              const routed = buildConnectorPoints(p0, p1, Boolean(next.elbowed));
+              next.x = routed.x;
+              next.y = routed.y;
+              next.points = routed.points;
+              next.curvePoint = null;
+            }
           }
           return next;
         })
@@ -277,8 +291,8 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
   );
 
   const deleteSelection = useCallback(() => {
-    if (selectedIds.length === 0) return;
-    const del = new Set(selectedIds);
+    const del = new Set(elementsRef.current.filter((e) => selectedIds.includes(e.id) && !e.isLocked).map((e) => e.id));
+    if (del.size === 0) return;
     applyChange((prev) =>
       prev
         .filter((el) => !del.has(el.id))
@@ -288,8 +302,8 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
           endBinding: el.endBinding && del.has(el.endBinding.elementId) ? null : el.endBinding,
         }))
     );
-    setSelectedIds([]);
-  }, [applyChange, selectedIds]);
+    setSelectedIds((prev) => prev.filter((id) => !del.has(id)));
+  }, [applyChange, elementsRef, selectedIds]);
 
   const duplicateSelection = useCallback(
     (sourceList?: DrawElement[]) => {
@@ -301,6 +315,8 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
         x: el.x + 24,
         y: el.y + 24,
         seed: randomSeed(),
+        isLocked: false,
+        groupIds: undefined,
         points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
         startBinding: null,
         endBinding: null,
@@ -318,30 +334,31 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
       const selSet = new Set(selectedIds);
       applyChange((prev) => {
         const next = [...prev];
-        if (direction === 'front') {
-          return [...next.filter((e) => !selSet.has(e.id)), ...next.filter((e) => selSet.has(e.id))];
-        }
-        if (direction === 'back') {
-          return [...next.filter((e) => selSet.has(e.id)), ...next.filter((e) => !selSet.has(e.id))];
-        }
+        if (direction === 'front') return [...next.filter((e) => !selSet.has(e.id)), ...next.filter((e) => selSet.has(e.id))];
+        if (direction === 'back') return [...next.filter((e) => selSet.has(e.id)), ...next.filter((e) => !selSet.has(e.id))];
         if (direction === 'forward') {
           for (let i = next.length - 2; i >= 0; i -= 1) {
-            if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) {
-              [next[i], next[i + 1]] = [next[i + 1], next[i]];
-            }
+            if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) [next[i], next[i + 1]] = [next[i + 1], next[i]];
           }
           return next;
         }
         for (let i = 1; i < next.length; i += 1) {
-          if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) {
-            [next[i], next[i - 1]] = [next[i - 1], next[i]];
-          }
+          if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) [next[i], next[i - 1]] = [next[i - 1], next[i]];
         }
         return next;
       });
     },
     [applyChange, selectedIds]
   );
+
+  const handleGroup = useCallback(() => applyChange((prev) => groupElements(prev, selectedIds)), [applyChange, selectedIds]);
+  const handleUngroup = useCallback(() => applyChange((prev) => ungroupElements(prev, selectedIds)), [applyChange, selectedIds]);
+  const handleToggleLockElements = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const selSet = new Set(selectedIds);
+    const shouldLock = !selectedElements.some((el) => el.isLocked);
+    applyChange((prev) => prev.map((el) => (selSet.has(el.id) ? { ...el, isLocked: shouldLock, updatedAt: Date.now() } : el)));
+  }, [applyChange, selectedElements, selectedIds]);
 
   useDrawKeyboard({
     enabled: isActive && !editingText && !shortcutsOpen && !confirmClearOpen,
@@ -359,11 +376,43 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     deleteSelection,
     duplicateSelection,
     reorderSelection,
+    onGroup: handleGroup,
+    onUngroup: handleUngroup,
+    onToggleLockElements: handleToggleLockElements,
     applyChange,
     resetZoom,
     zoomToFit,
     onNotify,
   });
+
+  const insertImageFileAt = useCallback(
+    async (file: Blob, screenX: number, screenY: number) => {
+      try {
+        const pt = screenToScene(screenX, screenY);
+        const imgEl = await createImageElementFromBlob(file, pt.x, pt.y);
+        applyChange((prev) => [...prev, imgEl]);
+        setSelectedIds([imgEl.id]);
+        setActiveTool('select');
+      } catch (err) {
+        onNotify?.('Image failed', err instanceof Error ? err.message : 'Unable to insert image', 'error');
+      }
+    },
+    [applyChange, onNotify, screenToScene]
+  );
+
+  useEffect(() => {
+    if (!isActive) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (editingText) return;
+      const imgItem = Array.from(e.clipboardData?.items ?? []).find((item) => item.type.startsWith('image/'));
+      const blob = imgItem?.getAsFile();
+      if (!blob) return;
+      e.preventDefault();
+      void insertImageFileAt(blob, viewportSize.width / 2, viewportSize.height / 2);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [editingText, insertImageFileAt, isActive, viewportSize.height, viewportSize.width]);
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -371,8 +420,7 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
       if (!rect) return;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.1 : 0.91;
-        zoomAtPoint(e.clientX - rect.left, e.clientY - rect.top, cameraRef.current.zoom * factor);
+        zoomAtPoint(e.clientX - rect.left, e.clientY - rect.top, cameraRef.current.zoom * (e.deltaY < 0 ? 1.1 : 0.91));
       } else {
         panBy(-e.deltaX, -e.deltaY);
       }
@@ -380,10 +428,12 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     [cameraRef, panBy, zoomAtPoint]
   );
 
-  const handleSaveJson = () => {
-    const json = serializeScene(elements, gridEnabled, snapToGrid);
-    triggerFileDownload(new Blob([json], { type: 'application/json' }), 'lumina-whiteboard.lumina-draw.json');
-    onNotify?.('Scene saved', 'Downloaded .lumina-draw.json file', 'info');
+  const handleDropImage = (e: React.DragEvent<HTMLDivElement>) => {
+    const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith('image/'));
+    if (!file) return;
+    e.preventDefault();
+    const rect = canvasRef.current?.getBoundingClientRect();
+    void insertImageFileAt(file, rect ? e.clientX - rect.left : viewportSize.width / 2, rect ? e.clientY - rect.top : viewportSize.height / 2);
   };
 
   const handleOpenFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -391,8 +441,7 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     e.target.value = '';
     if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = parseSceneJson(text);
+      const parsed = parseSceneJson(await file.text());
       commitSnapshot(elementsRef.current, parsed.elements);
       if (typeof parsed.gridEnabled === 'boolean') setGridEnabled(parsed.gridEnabled);
       if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
@@ -407,7 +456,7 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
   const handleExportPng = async () => {
     try {
       const blob = await exportToPngBlob(elements, isDark, true);
-      triggerFileDownload(blob, 'lumina-whiteboard.png');
+      triggerFileDownload(blob, `${activeBoard.name.toLowerCase().replace(/\s+/g, '-')}.png`);
       onNotify?.('PNG exported', 'Downloaded 2x high-resolution PNG', 'info');
     } catch (err) {
       onNotify?.('Export failed', err instanceof Error ? err.message : 'Could not export PNG', 'error');
@@ -421,18 +470,11 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         onNotify?.('Copied PNG', 'Diagram copied to clipboard', 'info');
       } else {
-        triggerFileDownload(blob, 'lumina-whiteboard.png');
+        triggerFileDownload(blob, `${activeBoard.name}.png`);
       }
     } catch {
-      onNotify?.('Clipboard unavailable', 'Saved PNG download instead', 'warning');
       void handleExportPng();
     }
-  };
-
-  const handleExportSvg = () => {
-    const svg = exportToSvgString(elements, isDark, true);
-    triggerFileDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), 'lumina-whiteboard.svg');
-    onNotify?.('SVG exported', 'Downloaded clean vector SVG', 'info');
   };
 
   const handleInsertTemplate = (tpl: DiagramTemplate) => {
@@ -443,11 +485,8 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
     zoomToFit(combined, viewportSize.width, viewportSize.height);
   };
 
-  const editingElement = editingText
-    ? elements.find((el) => el.id === editingText.elementId) ?? null
-    : null;
+  const editingElement = editingText ? elements.find((el) => el.id === editingText.elementId) ?? null : null;
   const editorPos = editingElement ? sceneToScreen(editingElement.x, editingElement.y) : null;
-
   const showProperties =
     selectedIds.length > 0 ||
     (activeTool !== 'select' && activeTool !== 'hand' && activeTool !== 'eraser' && activeTool !== 'laser');
@@ -455,6 +494,10 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
   return (
     <div
       ref={containerRef}
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
+      }}
+      onDrop={handleDropImage}
       className="relative w-full h-full overflow-hidden select-none bg-[#fcfcfd] dark:bg-[#12151c]"
     >
       <canvas
@@ -462,6 +505,7 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
         onPointerDown={interaction.handlePointerDown}
         onPointerMove={interaction.handlePointerMove}
         onPointerUp={interaction.handlePointerUp}
+        onPointerCancel={interaction.handlePointerUp}
         onDoubleClick={interaction.handleDoubleClick}
         onWheel={handleWheel}
         style={{ cursor: interaction.cursorStyle, touchAction: 'none' }}
@@ -469,58 +513,19 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
       />
 
       {elements.length === 0 && !editingText && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
-          <div className="max-w-md space-y-3">
-            <h2 className="font-display text-lg font-semibold text-[#181B20]/75 dark:text-[#ECEFF4]/75">
-              Lumina Whiteboard
-            </h2>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] leading-relaxed">
-              Pick a shape from the top toolbar or double-click anywhere to add text. Drag shapes, bind arrows automatically, or import an <code className="font-mono">.excalidraw</code> scene.
-            </p>
-            <div className="pointer-events-auto flex items-center justify-center gap-2 pt-1">
-              {STARTER_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => handleInsertTemplate(tpl)}
-                  className="px-3 py-1.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white/90 dark:bg-[#191d26]/90 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB]/40 dark:hover:border-[#60A5FA]/40 inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <Layers className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>{tpl.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        <DrawEmptyState boardName={activeBoard.name} onInsertTemplate={handleInsertTemplate} />
       )}
 
       {editingElement && editorPos && (
-        <textarea
-          ref={textAreaRef}
-          value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
-          onBlur={commitEditingText}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
-              e.preventDefault();
-              commitEditingText();
-            }
-          }}
-          placeholder="Type..."
-          style={{
-            left: editorPos.x,
-            top: editorPos.y,
-            width: Math.max(120, editingElement.width * camera.zoom),
-            height: Math.max(36, editingElement.height * camera.zoom),
-            font: getFontCss(
-              editingElement.fontFamily,
-              (editingElement.type === 'text' ? editingElement.fontSize : Math.min(editingElement.fontSize, 22)) *
-                camera.zoom
-            ),
-            color: resolveStrokeForTheme(editingElement.strokeColor, isDark),
-            textAlign: editingElement.type === 'text' ? editingElement.textAlign : 'center',
-          }}
-          className="absolute z-30 bg-transparent outline-none border border-dashed border-[#2563EB]/60 dark:border-[#60A5FA]/60 rounded px-1 resize-none overflow-hidden leading-[1.28]"
+        <DrawTextOverlay
+          element={editingElement}
+          screenPos={editorPos}
+          zoom={camera.zoom}
+          isDark={isDark}
+          draftText={draftText}
+          textAreaRef={textAreaRef}
+          onChange={setDraftText}
+          onCommit={commitEditingText}
         />
       )}
 
@@ -528,8 +533,19 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
         <DrawToolbar
           activeTool={activeTool}
           toolLocked={toolLocked}
+          penOnlyDraw={penOnlyDraw}
           onSelectTool={setActiveTool}
           onToggleLock={() => setToolLocked((v) => !v)}
+          onTogglePenOnly={() => {
+            const next = !penOnlyDraw;
+            setPenOnlyDraw(next);
+            onNotify?.(
+              next ? 'Stylus Palm Rejection ON' : 'Touch & Stylus Drawing ON',
+              next ? 'Touch gestures now pan; stylus pen draws' : 'Finger touch and stylus both draw',
+              'info'
+            );
+          }}
+          onInsertImage={() => imageInputRef.current?.click()}
         />
       </div>
 
@@ -539,6 +555,10 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
             styleConfig={styleConfig}
             selectedElements={selectedElements}
             onChangeStyle={handleStyleChange}
+            onAlign={(mode: AlignMode) => applyChange((prev) => alignElements(prev, selectedIds, mode))}
+            onGroup={handleGroup}
+            onUngroup={handleUngroup}
+            onToggleLock={handleToggleLockElements}
             onDuplicate={() => duplicateSelection()}
             onDelete={deleteSelection}
             onReorder={reorderSelection}
@@ -547,12 +567,31 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
       )}
 
       <DrawActionsBar
+        boards={boards}
+        activeBoard={activeBoard}
         zoom={camera.zoom}
         canUndo={canUndo}
         canRedo={canRedo}
         gridEnabled={gridEnabled}
         snapToGrid={snapToGrid}
         elementCount={elements.length}
+        onSelectBoard={(id) => {
+          switchBoard(id);
+          setSelectedIds([]);
+        }}
+        onCreateBoard={() => {
+          createBoard();
+          setSelectedIds([]);
+        }}
+        onRenameBoard={renameBoard}
+        onDuplicateBoard={(id) => {
+          duplicateBoard(id);
+          setSelectedIds([]);
+        }}
+        onDeleteBoard={(id) => {
+          deleteBoard(id);
+          setSelectedIds([]);
+        }}
         onUndo={() => undo()}
         onRedo={() => redo()}
         onZoomIn={() => zoomByFactor(1.15, viewportSize.width, viewportSize.height)}
@@ -562,28 +601,50 @@ export function LuminaDrawWorkspace({ isActive = true, onNotify }: LuminaDrawWor
         onToggleGrid={() => setGridEnabled((v) => !v)}
         onToggleSnap={() => setSnapToGrid((v) => !v)}
         onOpenFile={() => fileInputRef.current?.click()}
-        onSaveJson={handleSaveJson}
+        onSaveJson={() => {
+          const json = serializeScene(elements, gridEnabled, snapToGrid);
+          triggerFileDownload(new Blob([json], { type: 'application/json' }), `${activeBoard.name}.lumina-draw.json`);
+          onNotify?.('Scene saved', 'Downloaded .lumina-draw.json file', 'info');
+        }}
         onExportPng={() => void handleExportPng()}
         onCopyPng={() => void handleCopyPng()}
-        onExportSvg={handleExportSvg}
+        onExportSvg={() => {
+          const svg = exportToSvgString(elements, isDark, true);
+          triggerFileDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${activeBoard.name}.svg`);
+          onNotify?.('SVG exported', 'Downloaded clean vector SVG', 'info');
+        }}
+        onSendToChat={
+          onSendToChat
+            ? () => {
+                if (elements.length > 0) {
+                  onSendToChat({ boardName: activeBoard.name, summary: buildDiagramChatSummary(elements, activeBoard.name) });
+                }
+              }
+            : undefined
+        }
         onInsertTemplate={handleInsertTemplate}
         onRequestClear={() => setConfirmClearOpen(true)}
         onToggleShortcuts={() => setShortcutsOpen((v) => !v)}
       />
 
+      <input ref={fileInputRef} type="file" accept=".json,.excalidraw" onChange={(e) => void handleOpenFileChange(e)} className="hidden" />
       <input
-        ref={fileInputRef}
+        ref={imageInputRef}
         type="file"
-        accept=".json,.excalidraw"
-        onChange={(e) => void handleOpenFileChange(e)}
+        accept="image/*"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void insertImageFileAt(f, viewportSize.width / 2, viewportSize.height / 2);
+        }}
         className="hidden"
       />
 
       <ConfirmModal
         open={confirmClearOpen}
-        title="Clear whiteboard canvas?"
-        description="This removes all drawings from the current canvas. You can still undo right after clearing if needed."
-        confirmLabel="Clear canvas"
+        title={`Clear "${activeBoard.name}"?`}
+        description="This removes all elements from this board. You can still undo right after clearing."
+        confirmLabel="Clear board"
         variant="danger"
         onConfirm={() => {
           commitSnapshot(elementsRef.current, []);

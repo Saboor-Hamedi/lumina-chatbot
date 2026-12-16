@@ -1003,6 +1003,21 @@ function LuminaWorkspace() {
             >
               <LuminaDrawWorkspace
                 isActive={activeTab === 'draw' && !showSettings && !showErrorModal}
+                onSendToChat={({ boardName, summary }) => {
+                  setShowSettings(false);
+                  selectTab('chat');
+                  window.setTimeout(() => {
+                    window.dispatchEvent(
+                      new CustomEvent('lumina:attach-diagram', {
+                        detail: {
+                          label: `Whiteboard: ${boardName}`,
+                          content: summary,
+                          promptHint: 'Explain or review this diagram:',
+                        },
+                      })
+                    );
+                  }, 30);
+                }}
                 onNotify={notify}
               />
             </div>

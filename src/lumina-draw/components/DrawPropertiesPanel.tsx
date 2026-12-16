@@ -1,14 +1,25 @@
 import { memo } from 'react';
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
   ArrowDownToLine,
   ArrowUpToLine,
   ChevronDown,
   ChevronUp,
   Copy,
+  Group,
+  Lock,
+  LockOpen,
   Trash2,
+  Ungroup,
 } from 'lucide-react';
 import { FILL_SWATCHES, STROKE_SWATCHES } from '../constants/defaults';
 import type {
+  AlignMode,
   DrawElement,
   FillStyle,
   FontFamilyType,
@@ -22,23 +33,17 @@ import type {
 interface DrawPropertiesPanelProps {
   styleConfig: StyleConfig;
   selectedElements: DrawElement[];
-  onChangeStyle: (patch: Partial<StyleConfig>) => void;
+  onChangeStyle: (patch: Partial<StyleConfig> & { curved?: boolean }) => void;
+  onAlign: (mode: AlignMode) => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onToggleLock: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onReorder: (direction: 'front' | 'forward' | 'backward' | 'back') => void;
 }
 
-function SegButton({
-  active,
-  onClick,
-  label,
-  title,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  title?: string;
-}) {
+function SegButton({ active, onClick, label, title }: { active: boolean; onClick: () => void; label: string; title?: string }) {
   return (
     <button
       type="button"
@@ -59,6 +64,10 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   styleConfig,
   selectedElements,
   onChangeStyle,
+  onAlign,
+  onGroup,
+  onUngroup,
+  onToggleLock,
   onDuplicate,
   onDelete,
   onReorder,
@@ -83,6 +92,9 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
       }
     : styleConfig;
 
+  const isCurved = Boolean(first?.curvePoint && !first?.elbowed);
+  const anyLocked = selectedElements.some((el) => el.isLocked);
+  const anyGrouped = selectedElements.some((el) => (el.groupIds?.length ?? 0) > 0);
   const hasShapes =
     selectedElements.length === 0 ||
     selectedElements.some((e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse');
@@ -91,12 +103,14 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
     selectedElements.length === 0 ||
     selectedElements.some((e) => e.type === 'text' || e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse');
 
+  const iconBtnCls =
+    'p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer';
+
   return (
     <aside
       aria-label="Shape properties"
-      className="pointer-events-auto w-[218px] max-h-[calc(100%-84px)] overflow-y-auto rounded-xl bg-white/95 dark:bg-[#191d26]/95 border border-black/[0.09] dark:border-white/[0.1] shadow-md backdrop-blur-sm p-3 space-y-3 select-none"
+      className="pointer-events-auto w-[224px] max-h-[calc(100%-84px)] overflow-y-auto rounded-xl bg-white/95 dark:bg-[#191d26]/95 border border-black/[0.09] dark:border-white/[0.1] shadow-md backdrop-blur-sm p-3 space-y-3 select-none"
     >
-      {/* Stroke color */}
       <div className="space-y-1.5">
         <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke</div>
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -125,7 +139,6 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       </div>
 
-      {/* Background fill */}
       {hasShapes && (
         <div className="space-y-1.5">
           <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Background</div>
@@ -167,7 +180,6 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       )}
 
-      {/* Stroke width & style */}
       <div className="space-y-1.5">
         <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Stroke width & style</div>
         <div className="flex items-center gap-1">
@@ -192,7 +204,6 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       </div>
 
-      {/* Sloppiness & Edges */}
       <div className="space-y-1.5">
         <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Sloppiness</div>
         <div className="flex items-center gap-1">
@@ -225,16 +236,21 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
 
       {hasConnectors && (
         <div className="space-y-1.5">
-          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Connector routing</div>
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Arrow curve</div>
           <div className="flex items-center gap-1">
             <SegButton
-              active={!current.elbowed}
-              onClick={() => onChangeStyle({ elbowed: false })}
+              active={!current.elbowed && !isCurved}
+              onClick={() => onChangeStyle({ elbowed: false, curved: false })}
               label="Direct"
             />
             <SegButton
+              active={isCurved}
+              onClick={() => onChangeStyle({ elbowed: false, curved: true })}
+              label="Curved"
+            />
+            <SegButton
               active={current.elbowed}
-              onClick={() => onChangeStyle({ elbowed: true })}
+              onClick={() => onChangeStyle({ elbowed: true, curved: false })}
               label="Elbow"
             />
           </div>
@@ -279,7 +295,6 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       )}
 
-      {/* Opacity */}
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
           <span>Opacity</span>
@@ -297,58 +312,90 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         />
       </div>
 
-      {/* Actions for active selection */}
+      {selectedElements.length >= 2 && (
+        <div className="pt-2 border-t border-black/[0.07] dark:border-white/[0.08] space-y-1.5">
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Align</div>
+          <div className="grid grid-cols-6 gap-1">
+            <button type="button" onClick={() => onAlign('left')} title="Align left" className={iconBtnCls}>
+              <AlignStartVertical className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" onClick={() => onAlign('centerX')} title="Align center X" className={iconBtnCls}>
+              <AlignCenterVertical className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" onClick={() => onAlign('right')} title="Align right" className={iconBtnCls}>
+              <AlignEndVertical className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" onClick={() => onAlign('top')} title="Align top" className={iconBtnCls}>
+              <AlignStartHorizontal className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" onClick={() => onAlign('centerY')} title="Align middle Y" className={iconBtnCls}>
+              <AlignCenterHorizontal className="w-3.5 h-3.5" />
+            </button>
+            <button type="button" onClick={() => onAlign('bottom')} title="Align bottom" className={iconBtnCls}>
+              <AlignEndHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {selectedElements.length >= 3 && (
+            <div className="flex items-center gap-1">
+              <SegButton active={false} onClick={() => onAlign('distH')} label="Distribute H" />
+              <SegButton active={false} onClick={() => onAlign('distV')} label="Distribute V" />
+            </div>
+          )}
+        </div>
+      )}
+
       {selectedElements.length > 0 && (
         <div className="pt-2 border-t border-black/[0.07] dark:border-white/[0.08] space-y-1.5">
-          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Layers & actions</div>
+          <div className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Layers, group & lock</div>
           <div className="flex items-center justify-between gap-1">
-            <button
-              type="button"
-              onClick={() => onReorder('back')}
-              title="Send to back"
-              className="p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
-            >
+            <button type="button" onClick={() => onReorder('back')} title="Send to back" className={iconBtnCls}>
               <ArrowDownToLine className="w-3.5 h-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => onReorder('backward')}
-              title="Send backward ([)"
-              className="p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
-            >
+            <button type="button" onClick={() => onReorder('backward')} title="Send backward ([)" className={iconBtnCls}>
               <ChevronDown className="w-3.5 h-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => onReorder('forward')}
-              title="Bring forward (])"
-              className="p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
-            >
+            <button type="button" onClick={() => onReorder('forward')} title="Bring forward (])" className={iconBtnCls}>
               <ChevronUp className="w-3.5 h-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => onReorder('front')}
-              title="Bring to front"
-              className="p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
-            >
+            <button type="button" onClick={() => onReorder('front')} title="Bring to front" className={iconBtnCls}>
               <ArrowUpToLine className="w-3.5 h-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={onDuplicate}
-              title="Duplicate (Ctrl+D)"
-              className="p-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
-            >
+            <button type="button" onClick={onDuplicate} title="Duplicate (Ctrl+D)" className={iconBtnCls}>
               <Copy className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
+              disabled={anyLocked}
               onClick={onDelete}
               title="Delete (Del)"
-              className="p-1.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 cursor-pointer"
+              className="p-1.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 cursor-pointer disabled:opacity-35"
             >
               <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex items-center gap-1 pt-0.5">
+            {selectedElements.length >= 2 && (
+              <button type="button" onClick={onGroup} title="Group (Ctrl+G)" className={`${iconBtnCls} flex-1 inline-flex items-center justify-center gap-1 text-[11px]`}>
+                <Group className="w-3 h-3" />
+                <span>Group</span>
+              </button>
+            )}
+            {anyGrouped && (
+              <button type="button" onClick={onUngroup} title="Ungroup (Ctrl+Shift+G)" className={`${iconBtnCls} flex-1 inline-flex items-center justify-center gap-1 text-[11px]`}>
+                <Ungroup className="w-3 h-3" />
+                <span>Ungroup</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleLock}
+              title={anyLocked ? 'Unlock (Ctrl+Shift+L)' : 'Lock position (Ctrl+Shift+L)'}
+              className={`${iconBtnCls} flex-1 inline-flex items-center justify-center gap-1 text-[11px] ${
+                anyLocked ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : ''
+              }`}
+            >
+              {anyLocked ? <LockOpen className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+              <span>{anyLocked ? 'Unlock' : 'Lock'}</span>
             </button>
           </div>
         </div>

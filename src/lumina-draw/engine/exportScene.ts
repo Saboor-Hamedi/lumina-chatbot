@@ -3,11 +3,7 @@ import { getSelectionBounds, randomSeed, uid } from '../geometry/math';
 import { renderDrawElement, wrapTextLines } from './roughRenderer';
 import type { DrawElement, DrawScene, FontFamilyType, Point } from '../types/draw';
 
-export function serializeScene(
-  elements: DrawElement[],
-  gridEnabled: boolean,
-  snapToGrid: boolean
-): string {
+export function serializeScene(elements: DrawElement[], gridEnabled: boolean, snapToGrid: boolean): string {
   const payload: DrawScene = {
     type: 'lumina-draw',
     version: 1,
@@ -24,9 +20,6 @@ function mapFontFromExcalidraw(family: unknown): FontFamilyType {
   return 'hand';
 }
 
-/**
- * Parse both native `.lumina-draw.json` scenes and standard `.excalidraw` JSON files.
- */
 export function parseSceneJson(rawText: string): {
   elements: DrawElement[];
   gridEnabled?: boolean;
@@ -46,6 +39,7 @@ export function parseSceneJson(rawText: string): {
     'line',
     'freedraw',
     'text',
+    'image',
   ]);
 
   const elements: DrawElement[] = [];
@@ -80,24 +74,24 @@ export function parseSceneJson(rawText: string): {
       seed: Number(r.seed) || randomSeed(),
       strokeColor: typeof r.strokeColor === 'string' ? r.strokeColor : DEFAULT_STYLE.strokeColor,
       backgroundColor: typeof r.backgroundColor === 'string' ? r.backgroundColor : 'transparent',
-      fillStyle:
-        r.fillStyle === 'solid' || r.fillStyle === 'cross-hatch' ? r.fillStyle : 'hachure',
+      fillStyle: r.fillStyle === 'solid' || r.fillStyle === 'cross-hatch' ? r.fillStyle : 'hachure',
       strokeWidth: Number(r.strokeWidth) || 2,
-      strokeStyle:
-        r.strokeStyle === 'dashed' || r.strokeStyle === 'dotted' ? r.strokeStyle : 'solid',
+      strokeStyle: r.strokeStyle === 'dashed' || r.strokeStyle === 'dotted' ? r.strokeStyle : 'solid',
       roughness: r.roughness === 0 || r.roughness === 2 ? r.roughness : 1,
       roundness: r.roundness === 'sharp' || r.roundness === null ? 'sharp' : 'round',
       opacity: typeof r.opacity === 'number' ? Math.max(10, Math.min(100, r.opacity)) : 100,
       points,
+      pressures: Array.isArray(r.pressures) ? r.pressures.map(Number) : undefined,
+      curvePoint:
+        r.curvePoint && typeof r.curvePoint === 'object' ? (r.curvePoint as Point) : null,
+      imageDataUrl: typeof r.imageDataUrl === 'string' ? r.imageDataUrl : undefined,
+      naturalWidth: typeof r.naturalWidth === 'number' ? r.naturalWidth : undefined,
+      naturalHeight: typeof r.naturalHeight === 'number' ? r.naturalHeight : undefined,
       text: typeof r.text === 'string' ? r.text : undefined,
       fontFamily: mapFontFromExcalidraw(r.fontFamily),
       fontSize: Number(r.fontSize) || 20,
-      textAlign:
-        r.textAlign === 'left' || r.textAlign === 'right' ? r.textAlign : 'center',
-      startArrowhead:
-        typeof r.startArrowhead === 'string'
-          ? (r.startArrowhead as DrawElement['startArrowhead'])
-          : 'none',
+      textAlign: r.textAlign === 'left' || r.textAlign === 'right' ? r.textAlign : 'center',
+      startArrowhead: typeof r.startArrowhead === 'string' ? (r.startArrowhead as DrawElement['startArrowhead']) : 'none',
       endArrowhead:
         typeof r.endArrowhead === 'string'
           ? (r.endArrowhead as DrawElement['endArrowhead'])
@@ -106,13 +100,11 @@ export function parseSceneJson(rawText: string): {
             : 'none',
       elbowed: Boolean(r.elbowed),
       startBinding:
-        r.startBinding && typeof r.startBinding === 'object'
-          ? (r.startBinding as DrawElement['startBinding'])
-          : null,
+        r.startBinding && typeof r.startBinding === 'object' ? (r.startBinding as DrawElement['startBinding']) : null,
       endBinding:
-        r.endBinding && typeof r.endBinding === 'object'
-          ? (r.endBinding as DrawElement['endBinding'])
-          : null,
+        r.endBinding && typeof r.endBinding === 'object' ? (r.endBinding as DrawElement['endBinding']) : null,
+      groupIds: Array.isArray(r.groupIds) ? r.groupIds.map(String) : undefined,
+      isLocked: Boolean(r.isLocked),
       updatedAt: Number(r.updatedAt) || Date.now(),
     });
   }
@@ -124,11 +116,7 @@ export function parseSceneJson(rawText: string): {
   };
 }
 
-export function exportToPngBlob(
-  elements: DrawElement[],
-  isDark: boolean,
-  includeBackground = true
-): Promise<Blob> {
+export function exportToPngBlob(elements: DrawElement[], isDark: boolean, includeBackground = true): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const bounds = getSelectionBounds(elements) ?? { x: 0, y: 0, width: 800, height: 500 };
     const pad = 28;
@@ -153,16 +141,11 @@ export function exportToPngBlob(
     }
 
     ctx.translate(pad - bounds.x, pad - bounds.y);
-    for (const el of elements) {
-      renderDrawElement(ctx, el, isDark);
-    }
+    for (const el of elements) renderDrawElement(ctx, el, isDark);
 
     canvas.toBlob((blob) => {
-      if (!blob) {
-        reject(new Error('Failed to encode PNG image.'));
-        return;
-      }
-      resolve(blob);
+      if (!blob) reject(new Error('Failed to encode PNG image.'));
+      else resolve(blob);
     }, 'image/png');
   });
 }
@@ -175,11 +158,7 @@ function escapeXml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function exportToSvgString(
-  elements: DrawElement[],
-  isDark: boolean,
-  includeBackground = true
-): string {
+export function exportToSvgString(elements: DrawElement[], isDark: boolean, includeBackground = true): string {
   const bounds = getSelectionBounds(elements) ?? { x: 0, y: 0, width: 800, height: 500 };
   const pad = 28;
   const vx = bounds.x - pad;
@@ -187,9 +166,7 @@ export function exportToSvgString(
   const vw = Math.max(120, Math.ceil(bounds.width + pad * 2));
   const vh = Math.max(120, Math.ceil(bounds.height + pad * 2));
 
-  const measureCanvas = document.createElement('canvas');
-  const measureCtx = measureCanvas.getContext('2d');
-
+  const measureCtx = document.createElement('canvas').getContext('2d');
   const body: string[] = [];
   if (includeBackground) {
     body.push(`<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${isDark ? '#12151c' : '#fcfcfd'}" />`);
@@ -209,7 +186,11 @@ export function exportToSvgString(
     const rot = el.angle ? ` transform="rotate(${((el.angle * 180) / Math.PI).toFixed(2)} ${cx} ${cy})"` : '';
     const op = ` opacity="${(el.opacity / 100).toFixed(2)}"`;
 
-    if (el.type === 'rectangle') {
+    if (el.type === 'image' && el.imageDataUrl) {
+      body.push(
+        `<g${op}${rot}><image x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" href="${escapeXml(el.imageDataUrl)}" preserveAspectRatio="none" />`
+      );
+    } else if (el.type === 'rectangle') {
       const rx = el.roundness === 'round' ? Math.min(20, Math.min(el.width, el.height) * 0.22) : 0;
       body.push(
         `<g${op}${rot}><rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="${rx}" fill="${fill === 'transparent' ? 'none' : fill}" stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
@@ -223,24 +204,30 @@ export function exportToSvgString(
       body.push(
         `<g${op}${rot}><polygon points="${pts}" fill="${fill === 'transparent' ? 'none' : fill}" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
       );
-    } else if ((el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') && el.points && el.points.length > 0) {
-      const d = el.points
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${(el.x + p.x).toFixed(1)} ${(el.y + p.y).toFixed(1)}`)
-        .join(' ');
-      body.push(
-        `<g${op}${rot}><path d="${d}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr} />`
-      );
-      if (el.type === 'arrow' && el.points.length >= 2) {
-        const last = { x: el.x + el.points[el.points.length - 1].x, y: el.y + el.points[el.points.length - 1].y };
-        const prev = { x: el.x + el.points[el.points.length - 2].x, y: el.y + el.points[el.points.length - 2].y };
-        const ang = Math.atan2(last.y - prev.y, last.x - prev.x);
+    } else if ((el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') && el.points && el.points.length >= 2) {
+      let d: string;
+      const p0 = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
+      const pLast = { x: el.x + el.points[el.points.length - 1].x, y: el.y + el.points[el.points.length - 1].y };
+      let prevForHead = { x: el.x + el.points[el.points.length - 2].x, y: el.y + el.points[el.points.length - 2].y };
+
+      if ((el.type === 'arrow' || el.type === 'line') && el.curvePoint && !el.elbowed) {
+        const ctrl = { x: el.x + el.curvePoint.x, y: el.y + el.curvePoint.y };
+        d = `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${pLast.x.toFixed(1)} ${pLast.y.toFixed(1)}`;
+        prevForHead = ctrl;
+      } else {
+        d = el.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${(el.x + p.x).toFixed(1)} ${(el.y + p.y).toFixed(1)}`).join(' ');
+      }
+
+      body.push(`<g${op}${rot}><path d="${d}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr} />`);
+      if (el.type === 'arrow') {
+        const ang = Math.atan2(pLast.y - prevForHead.y, pLast.x - prevForHead.x);
         const sz = Math.max(11, el.strokeWidth * 4.2);
-        const p1x = last.x - sz * Math.cos(ang - Math.PI / 6);
-        const p1y = last.y - sz * Math.sin(ang - Math.PI / 6);
-        const p2x = last.x - sz * Math.cos(ang + Math.PI / 6);
-        const p2y = last.y - sz * Math.sin(ang + Math.PI / 6);
+        const p1x = pLast.x - sz * Math.cos(ang - Math.PI / 6);
+        const p1y = pLast.y - sz * Math.sin(ang - Math.PI / 6);
+        const p2x = pLast.x - sz * Math.cos(ang + Math.PI / 6);
+        const p2y = pLast.y - sz * Math.sin(ang + Math.PI / 6);
         body.push(
-          `<path d="M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${last.x.toFixed(1)} ${last.y.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />`
+          `<path d="M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${pLast.x.toFixed(1)} ${pLast.y.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />`
         );
       }
     } else {
@@ -260,24 +247,49 @@ export function exportToSvgString(
       const startY = (isShape ? el.y + (el.height - totalH) / 2 : el.y) + fSize * 0.85;
       const tx = isShape ? cx : el.textAlign === 'center' ? cx : el.textAlign === 'right' ? el.x + el.width : el.x;
       const anchor = isShape || el.textAlign === 'center' ? 'middle' : el.textAlign === 'right' ? 'end' : 'start';
-      const fontFamily =
-        el.fontFamily === 'mono'
-          ? 'JetBrains Mono, monospace'
-          : el.fontFamily === 'sans'
-            ? 'Plus Jakarta Sans, sans-serif'
-            : 'Comic Sans MS, cursive, sans-serif';
-
+      const ff = el.fontFamily === 'mono' ? 'JetBrains Mono, monospace' : el.fontFamily === 'sans' ? 'Plus Jakarta Sans, sans-serif' : 'Comic Sans MS, cursive, sans-serif';
       lines.forEach((ln, idx) => {
-        body.push(
-          `<text x="${tx.toFixed(1)}" y="${(startY + idx * lh).toFixed(1)}" fill="${stroke}" font-size="${fSize}" font-family="${fontFamily}" text-anchor="${anchor}">${escapeXml(ln)}</text>`
-        );
+        body.push(`<text x="${tx.toFixed(1)}" y="${(startY + idx * lh).toFixed(1)}" fill="${stroke}" font-size="${fSize}" font-family="${ff}" text-anchor="${anchor}">${escapeXml(ln)}</text>`);
       });
     }
-
     body.push('</g>');
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}">\n${body.join('\n')}\n</svg>`;
+}
+
+/** Generate clean structured Mermaid + node inventory for sending a whiteboard to Chat. */
+export function buildDiagramChatSummary(elements: DrawElement[], boardName: string): string {
+  const nodes = elements.filter(
+    (e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse' || e.type === 'text'
+  );
+  const arrows = elements.filter((e) => e.type === 'arrow' || e.type === 'line');
+  const idToAlias = new Map<string, string>();
+  const nodeLines: string[] = [];
+
+  nodes.forEach((node, idx) => {
+    const alias = `N${idx + 1}`;
+    idToAlias.set(node.id, alias);
+    const label = (node.text || `${node.type} ${idx + 1}`).replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim();
+    if (node.type === 'diamond') nodeLines.push(`  ${alias}{"${label}"}`);
+    else if (node.type === 'ellipse') nodeLines.push(`  ${alias}(("${label}"))`);
+    else nodeLines.push(`  ${alias}["${label}"]`);
+  });
+
+  const edgeLines: string[] = [];
+  arrows.forEach((conn) => {
+    const src = conn.startBinding?.elementId ? idToAlias.get(conn.startBinding.elementId) : undefined;
+    const dst = conn.endBinding?.elementId ? idToAlias.get(conn.endBinding.elementId) : undefined;
+    if (src && dst) {
+      edgeLines.push(`  ${src} ${conn.type === 'arrow' ? '-->' : '---'} ${dst}`);
+    }
+  });
+
+  const stats = `Board "${boardName}" (${elements.length} elements: ${nodes.length} nodes/labels, ${arrows.length} connectors, ${elements.filter((e) => e.type === 'freedraw').length} freehand strokes, ${elements.filter((e) => e.type === 'image').length} images)`;
+  if (nodeLines.length > 0) {
+    return `${stats}\n\n\`\`\`mermaid\nflowchart LR\n${nodeLines.join('\n')}${edgeLines.length ? `\n${edgeLines.join('\n')}` : ''}\n\`\`\``;
+  }
+  return stats;
 }
 
 export function triggerFileDownload(blob: Blob, filename: string) {

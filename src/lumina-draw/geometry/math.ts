@@ -54,19 +54,43 @@ export function rotatePoint(point: Point, center: Point, angle: number): Point {
   };
 }
 
+export function evalQuadratic(p0: Point, ctrl: Point, p1: Point, t: number): Point {
+  const mt = 1 - t;
+  return {
+    x: mt * mt * p0.x + 2 * mt * t * ctrl.x + t * t * p1.x,
+    y: mt * mt * p0.y + 2 * mt * t * ctrl.y + t * t * p1.y,
+  };
+}
+
+export function getConnectorCurvePoints(el: DrawElement): Point[] {
+  const pts = el.points ?? [];
+  if (pts.length < 2) return pts.map((p) => ({ x: el.x + p.x, y: el.y + p.y }));
+  if (el.curvePoint && !el.elbowed) {
+    const p0 = { x: el.x + pts[0].x, y: el.y + pts[0].y };
+    const p1 = { x: el.x + pts[pts.length - 1].x, y: el.y + pts[pts.length - 1].y };
+    const ctrl = { x: el.x + el.curvePoint.x, y: el.y + el.curvePoint.y };
+    const sampled: Point[] = [];
+    const steps = 16;
+    for (let i = 0; i <= steps; i += 1) {
+      sampled.push(evalQuadratic(p0, ctrl, p1, i / steps));
+    }
+    return sampled;
+  }
+  return pts.map((p) => ({ x: el.x + p.x, y: el.y + p.y }));
+}
+
 export function getElementBounds(el: DrawElement): Bounds {
   if ((el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') && el.points && el.points.length > 0) {
+    const pts = el.type === 'freedraw' ? el.points.map((p) => ({ x: el.x + p.x, y: el.y + p.y })) : getConnectorCurvePoints(el);
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const pt of el.points) {
-      const px = el.x + pt.x;
-      const py = el.y + pt.y;
-      if (px < minX) minX = px;
-      if (py < minY) minY = py;
-      if (px > maxX) maxX = px;
-      if (py > maxY) maxY = py;
+    for (const pt of pts) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y > maxY) maxY = pt.y;
     }
     return {
       x: minX,
@@ -148,7 +172,9 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
   const local = rotatePoint(scenePt, center, -el.angle);
 
   if (el.type === 'freedraw' || el.type === 'line' || el.type === 'arrow') {
-    const pts = (el.points ?? []).map((p) => ({ x: el.x + p.x, y: el.y + p.y }));
+    const pts = el.type === 'freedraw'
+      ? (el.points ?? []).map((p) => ({ x: el.x + p.x, y: el.y + p.y }))
+      : getConnectorCurvePoints(el);
     if (pts.length === 0) return false;
     if (pts.length === 1) return Math.hypot(local.x - pts[0].x, local.y - pts[0].y) <= tolerance;
     const hitTol = Math.max(tolerance, el.strokeWidth + 5);
@@ -158,9 +184,9 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
     return false;
   }
 
-  const filled = el.backgroundColor !== 'transparent' || Boolean(el.text);
+  const filled = el.backgroundColor !== 'transparent' || Boolean(el.text) || el.type === 'image';
 
-  if (el.type === 'text') {
+  if (el.type === 'text' || el.type === 'image') {
     return (
       local.x >= bounds.x - tolerance &&
       local.x <= bounds.x + bounds.width + tolerance &&
@@ -190,8 +216,7 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
     const ry = Math.max(1, bounds.height / 2);
     const nx = (local.x - center.x) / (rx + tolerance);
     const ny = (local.y - center.y) / (ry + tolerance);
-    const outerDist = nx * nx + ny * ny;
-    if (outerDist > 1) return false;
+    if (nx * nx + ny * ny > 1) return false;
     if (filled) return true;
     if (rx <= tolerance || ry <= tolerance) return true;
     const ix = (local.x - center.x) / (rx - tolerance);
@@ -220,6 +245,17 @@ export interface HandlePosition {
   cursor: string;
 }
 
+export function getConnectorMidpointHandle(el: DrawElement): Point | null {
+  const pts = el.points ?? [];
+  if (pts.length < 2 || el.elbowed) return null;
+  const p0 = { x: el.x + pts[0].x, y: el.y + pts[0].y };
+  const p1 = { x: el.x + pts[pts.length - 1].x, y: el.y + pts[pts.length - 1].y };
+  if (el.curvePoint) {
+    return evalQuadratic(p0, { x: el.x + el.curvePoint.x, y: el.y + el.curvePoint.y }, p1, 0.5);
+  }
+  return { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+}
+
 export function getSelectionHandles(
   bounds: Bounds,
   zoom: number,
@@ -230,10 +266,15 @@ export function getSelectionHandles(
     const pts = singleConnector.points;
     const start = pts[0];
     const end = pts[pts.length - 1];
-    return [
+    const out: HandlePosition[] = [
       { id: 'start', x: singleConnector.x + start.x, y: singleConnector.y + start.y, cursor: 'grab' },
       { id: 'end', x: singleConnector.x + end.x, y: singleConnector.y + end.y, cursor: 'grab' },
     ];
+    const mid = getConnectorMidpointHandle(singleConnector);
+    if (mid) {
+      out.push({ id: 'curve', x: mid.x, y: mid.y, cursor: 'pointer' });
+    }
+    return out;
   }
 
   const pad = 6 / zoom;

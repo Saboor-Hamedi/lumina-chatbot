@@ -6,6 +6,7 @@ import {
   snapValue,
   uid,
 } from '../geometry/math';
+import { resolveStrokePressure } from './inkSmoothing';
 import type { Bounds, DrawElement, HandleId, Point, StyleConfig } from '../types/draw';
 
 export function createElementFromStyle(
@@ -93,6 +94,9 @@ export function applyResizeTransform(
       width: Math.max(8, origEl.width * scaleX),
       height: Math.max(8, origEl.height * scaleY),
       points: origEl.points?.map((p) => ({ x: p.x * scaleX, y: p.y * scaleY })),
+      curvePoint: origEl.curvePoint
+        ? { x: origEl.curvePoint.x * scaleX, y: origEl.curvePoint.y * scaleY }
+        : null,
       updatedAt: Date.now(),
     };
   });
@@ -136,13 +140,36 @@ export function applyEndpointTransform(
   return { nextElements, bindTarget: bind?.element ?? null };
 }
 
+/** Adjust quadratic Bezier control point so curve midpoint passes directly under `scenePt`. */
+export function applyCurveHandleTransform(
+  elements: DrawElement[],
+  elementId: string,
+  scenePt: Point
+): DrawElement[] {
+  return elements.map((el) => {
+    if (el.id !== elementId || !el.points || el.points.length < 2) return el;
+    const p0 = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
+    const p1 = { x: el.x + el.points[el.points.length - 1].x, y: el.y + el.points[el.points.length - 1].y };
+    const ctrlAbsX = 2 * scenePt.x - 0.5 * (p0.x + p1.x);
+    const ctrlAbsY = 2 * scenePt.y - 0.5 * (p0.y + p1.y);
+    return {
+      ...el,
+      elbowed: false,
+      curvePoint: { x: ctrlAbsX - el.x, y: ctrlAbsY - el.y },
+      updatedAt: Date.now(),
+    };
+  });
+}
+
 export function applyCreateDragTransform(
   elements: DrawElement[],
   elementId: string,
   startScene: Point,
   scenePt: Point,
   snapToGrid: boolean,
-  shiftKey: boolean
+  shiftKey: boolean,
+  rawPressure: number,
+  pointerType: string
 ): { nextElements: DrawElement[]; bindTarget: DrawElement | null } {
   let bindTarget: DrawElement | null = null;
 
@@ -151,11 +178,15 @@ export function applyCreateDragTransform(
 
     if (el.type === 'freedraw') {
       const pts = el.points ?? [{ x: 0, y: 0 }];
+      const pressures = el.pressures ?? [0.6];
       const last = pts[pts.length - 1];
       const relX = scenePt.x - el.x;
       const relY = scenePt.y - el.y;
-      if (Math.hypot(relX - last.x, relY - last.y) < 2.2) return el;
-      return { ...el, points: [...pts, { x: relX, y: relY }] };
+      const dx = relX - last.x;
+      const dy = relY - last.y;
+      if (Math.hypot(dx, dy) < 1.8) return el;
+      const p = resolveStrokePressure(rawPressure, pointerType, dx, dy, pressures[pressures.length - 1] ?? 0.6);
+      return { ...el, points: [...pts, { x: relX, y: relY }], pressures: [...pressures, p] };
     }
 
     if (el.type === 'arrow' || el.type === 'line') {

@@ -5,11 +5,13 @@ import {
   Diamond,
   Eraser,
   Hand,
+  ImagePlus,
   Lock,
   LockOpen,
   Minus,
   MousePointer,
   Pencil,
+  PenTool,
   Sparkles,
   Square,
   Type,
@@ -34,19 +36,25 @@ const TOOL_ICONS: Record<ToolId, ReactNode> = {
 interface DrawToolbarProps {
   activeTool: ToolId;
   toolLocked: boolean;
+  penOnlyDraw: boolean;
   onSelectTool: (tool: ToolId) => void;
   onToggleLock: () => void;
+  onTogglePenOnly: () => void;
+  onInsertImage: () => void;
 }
 
 export const DrawToolbar = memo(function DrawToolbar({
   activeTool,
   toolLocked,
+  penOnlyDraw,
   onSelectTool,
   onToggleLock,
+  onTogglePenOnly,
+  onInsertImage,
 }: DrawToolbarProps) {
   return (
     <div
-      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-white/95 dark:bg-[#191d26]/95 border border-black/[0.09] dark:border-white/[0.1] shadow-md backdrop-blur-sm select-none"
+      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-white/95 dark:bg-[#191d26]/95 border border-black/[0.09] dark:border-white/[0.1] shadow-md backdrop-blur-sm select-none overflow-x-auto max-w-full"
       role="toolbar"
       aria-label="Drawing tools"
     >
@@ -56,7 +64,7 @@ export const DrawToolbar = memo(function DrawToolbar({
         data-lumina-tooltip={toolLocked ? 'Unlock active tool (Q)' : 'Keep selected tool active after drawing (Q)'}
         aria-label="Keep selected tool active"
         aria-pressed={toolLocked}
-        className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+        className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
           toolLocked
             ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
             : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
@@ -65,7 +73,7 @@ export const DrawToolbar = memo(function DrawToolbar({
         {toolLocked ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
       </button>
 
-      <div className="w-px h-5 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+      <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
 
       {TOOL_LIST.map((tool) => {
         const isActive = activeTool === tool.id;
@@ -77,7 +85,7 @@ export const DrawToolbar = memo(function DrawToolbar({
             data-lumina-tooltip={`${tool.label} (${tool.numericKey ? `${tool.numericKey} or ${tool.shortcut}` : tool.shortcut})`}
             aria-label={tool.label}
             aria-pressed={isActive}
-            className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+            className={`relative w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
               isActive
                 ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-xs'
                 : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
@@ -94,6 +102,37 @@ export const DrawToolbar = memo(function DrawToolbar({
           </button>
         );
       })}
+
+      <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+
+      <button
+        type="button"
+        onClick={onInsertImage}
+        data-lumina-tooltip="Insert image (or paste/drop PNG, JPG, SVG)"
+        aria-label="Insert image"
+        className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
+      >
+        <ImagePlus className="w-4 h-4" strokeWidth={1.8} />
+      </button>
+
+      <button
+        type="button"
+        onClick={onTogglePenOnly}
+        data-lumina-tooltip={
+          penOnlyDraw
+            ? 'Palm Rejection ON: Stylus draws, fingers pan & pinch'
+            : 'Touch & Stylus both draw (click for Stylus-only palm rejection)'
+        }
+        aria-label="Toggle stylus palm rejection"
+        aria-pressed={penOnlyDraw}
+        className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+          penOnlyDraw
+            ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
+            : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'
+        }`}
+      >
+        <PenTool className="w-3.5 h-3.5" strokeWidth={1.8} />
+      </button>
     </div>
   );
 });

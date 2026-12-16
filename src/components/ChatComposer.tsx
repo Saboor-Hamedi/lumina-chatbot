@@ -212,6 +212,25 @@ export function ChatComposer({
     [onNotify]
   );
 
+  useEffect(() => {
+    const onAttachDiagram = (event: Event) => {
+      const detail = (event as CustomEvent<{ label?: string; content?: string; promptHint?: string }>).detail;
+      if (!detail?.content) return;
+      addAttachment({
+        label: detail.label || 'Whiteboard Diagram',
+        content: detail.content,
+        kind: 'file',
+        lang: 'markdown',
+      });
+      if (detail.promptHint) {
+        setInput((prev) => (prev.trim() ? prev : detail.promptHint!));
+      }
+      window.setTimeout(() => textareaRef.current?.focus(), 40);
+    };
+    window.addEventListener('lumina:attach-diagram', onAttachDiagram);
+    return () => window.removeEventListener('lumina:attach-diagram', onAttachDiagram);
+  }, [addAttachment, textareaRef]);
+
   const ingestTextFiles = useCallback(
     async (files: FileList | File[]) => {
       for (const file of Array.from(files)) {

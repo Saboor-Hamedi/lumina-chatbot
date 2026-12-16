@@ -1,5 +1,7 @@
 import { getFontCss, resolveBgForTheme, resolveStrokeForTheme } from '../constants/defaults';
 import { createRng, getElementBounds } from '../geometry/math';
+import { getCachedImage } from './imageCache';
+import { buildRoughSegmentCoords, getCachedHatchSegments, getCachedInkData } from './pathCache';
 import type { ArrowheadType, DrawElement, Point, RoughnessLevel, StrokeStyle } from '../types/draw';
 
 function applyStrokeDash(ctx: CanvasRenderingContext2D, style: StrokeStyle, width: number) {
@@ -30,17 +32,12 @@ function drawRoughSegment(
     return;
   }
 
-  const len = Math.hypot(x2 - x1, y2 - y1);
-  const maxOffset = Math.min(roughness * 1.9, Math.max(0.4, len * 0.018));
   const passes = singlePass ? 1 : 2;
-
   for (let pass = 0; pass < passes; pass += 1) {
-    const j = (scale = 1) => (rng() - 0.5) * 2 * maxOffset * scale;
-    const mx = (x1 + x2) / 2 + j(1.1);
-    const my = (y1 + y2) / 2 + j(1.1);
+    const seg = buildRoughSegmentCoords(x1, y1, x2, y2, roughness, rng);
     ctx.beginPath();
-    ctx.moveTo(x1 + j(0.45), y1 + j(0.45));
-    ctx.quadraticCurveTo(mx, my, x2 + j(0.45), y2 + j(0.45));
+    ctx.moveTo(seg.sx, seg.sy);
+    ctx.quadraticCurveTo(seg.mx, seg.my, seg.ex, seg.ey);
     ctx.stroke();
   }
 }
@@ -73,12 +70,7 @@ function traceShapePath(ctx: CanvasRenderingContext2D, el: DrawElement) {
   }
 }
 
-function drawFillPattern(
-  ctx: CanvasRenderingContext2D,
-  el: DrawElement,
-  bgColor: string,
-  rng: () => number
-) {
+function drawFillPattern(ctx: CanvasRenderingContext2D, el: DrawElement, bgColor: string) {
   if (!bgColor || bgColor === 'transparent') return;
 
   if (el.fillStyle === 'solid') {
@@ -90,7 +82,6 @@ function drawFillPattern(
     return;
   }
 
-  // Hachure or cross-hatch diagonal lines clipped cleanly inside the shape
   ctx.save();
   traceShapePath(ctx, el);
   ctx.clip();
@@ -100,27 +91,13 @@ function drawFillPattern(
   ctx.lineCap = 'round';
   ctx.setLineDash([]);
 
-  const gap = Math.max(7, el.strokeWidth * 3.4);
-  const diag = el.width + el.height;
-
-  for (let offset = -diag; offset <= diag; offset += gap) {
-    const x1 = el.x + offset;
-    const y1 = el.y + el.height + 6;
-    const x2 = el.x + offset + el.height;
-    const y2 = el.y - 6;
-    drawRoughSegment(ctx, x1, y1, x2, y2, el.roughness, rng, true);
+  const segs = getCachedHatchSegments(el);
+  ctx.beginPath();
+  for (const [x1, y1, x2, y2] of segs) {
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
   }
-
-  if (el.fillStyle === 'cross-hatch') {
-    for (let offset = -diag; offset <= diag; offset += gap) {
-      const x1 = el.x + offset;
-      const y1 = el.y - 6;
-      const x2 = el.x + offset + el.height;
-      const y2 = el.y + el.height + 6;
-      drawRoughSegment(ctx, x1, y1, x2, y2, el.roughness, rng, true);
-    }
-  }
-
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -152,15 +129,10 @@ function drawRoughRectangle(ctx: CanvasRenderingContext2D, el: DrawElement, rng:
 function drawRoughDiamond(ctx: CanvasRenderingContext2D, el: DrawElement, rng: () => number) {
   const cx = el.x + el.width / 2;
   const cy = el.y + el.height / 2;
-  const top: Point = { x: cx, y: el.y };
-  const right: Point = { x: el.x + el.width, y: cy };
-  const bottom: Point = { x: cx, y: el.y + el.height };
-  const left: Point = { x: el.x, y: cy };
-
-  drawRoughSegment(ctx, top.x, top.y, right.x, right.y, el.roughness, rng);
-  drawRoughSegment(ctx, right.x, right.y, bottom.x, bottom.y, el.roughness, rng);
-  drawRoughSegment(ctx, bottom.x, bottom.y, left.x, left.y, el.roughness, rng);
-  drawRoughSegment(ctx, left.x, left.y, top.x, top.y, el.roughness, rng);
+  drawRoughSegment(ctx, cx, el.y, el.x + el.width, cy, el.roughness, rng);
+  drawRoughSegment(ctx, el.x + el.width, cy, cx, el.y + el.height, el.roughness, rng);
+  drawRoughSegment(ctx, cx, el.y + el.height, el.x, cy, el.roughness, rng);
+  drawRoughSegment(ctx, el.x, cy, cx, el.y, el.roughness, rng);
 }
 
 function drawRoughEllipse(ctx: CanvasRenderingContext2D, el: DrawElement, rng: () => number) {
@@ -176,17 +148,14 @@ function drawRoughEllipse(ctx: CanvasRenderingContext2D, el: DrawElement, rng: (
     return;
   }
 
-  const passes = 2;
   const steps = 28;
-  for (let pass = 0; pass < passes; pass += 1) {
+  for (let pass = 0; pass < 2; pass += 1) {
     const jScale = el.roughness * 1.35;
     ctx.beginPath();
     for (let i = 0; i <= steps + 1; i += 1) {
       const t = (i / steps) * Math.PI * 2;
-      const radNoiseX = rx + (rng() - 0.5) * jScale * 1.4;
-      const radNoiseY = ry + (rng() - 0.5) * jScale * 1.4;
-      const px = cx + radNoiseX * Math.cos(t);
-      const py = cy + radNoiseY * Math.sin(t);
+      const px = cx + (rx + (rng() - 0.5) * jScale * 1.4) * Math.cos(t);
+      const py = cy + (ry + (rng() - 0.5) * jScale * 1.4) * Math.sin(t);
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
@@ -251,24 +220,35 @@ function drawConnector(ctx: CanvasRenderingContext2D, el: DrawElement, rng: () =
   const pts = el.points ?? [];
   if (pts.length < 2) return;
   const abs = pts.map((p) => ({ x: el.x + p.x, y: el.y + p.y }));
+  const p0 = abs[0];
+  const pLast = abs[abs.length - 1];
 
-  for (let i = 0; i < abs.length - 1; i += 1) {
-    drawRoughSegment(ctx, abs[i].x, abs[i].y, abs[i + 1].x, abs[i + 1].y, el.roughness, rng);
+  let startTangentFrom = abs[1];
+  let endTangentFrom = abs[abs.length - 2];
+
+  if (el.curvePoint && !el.elbowed) {
+    const ctrl = { x: el.x + el.curvePoint.x, y: el.y + el.curvePoint.y };
+    const passes = el.roughness === 0 ? 1 : 2;
+    for (let pass = 0; pass < passes; pass += 1) {
+      const jitter = el.roughness === 0 ? 0 : (rng() - 0.5) * el.roughness * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.quadraticCurveTo(ctrl.x + jitter, ctrl.y - jitter, pLast.x, pLast.y);
+      ctx.stroke();
+    }
+    startTangentFrom = ctrl;
+    endTangentFrom = ctrl;
+  } else {
+    for (let i = 0; i < abs.length - 1; i += 1) {
+      drawRoughSegment(ctx, abs[i].x, abs[i].y, abs[i + 1].x, abs[i + 1].y, el.roughness, rng);
+    }
   }
 
   if (el.type === 'arrow') {
     const startHead = el.startArrowhead ?? 'none';
     const endHead = el.endArrowhead ?? 'arrow';
-    drawArrowhead(ctx, abs[0], abs[1], startHead, el.strokeWidth, el.roughness, rng);
-    drawArrowhead(
-      ctx,
-      abs[abs.length - 1],
-      abs[abs.length - 2],
-      endHead,
-      el.strokeWidth,
-      el.roughness,
-      rng
-    );
+    drawArrowhead(ctx, p0, startTangentFrom, startHead, el.strokeWidth, el.roughness, rng);
+    drawArrowhead(ctx, pLast, endTangentFrom, endHead, el.strokeWidth, el.roughness, rng);
   }
 }
 
@@ -276,38 +256,42 @@ function drawFreedraw(ctx: CanvasRenderingContext2D, el: DrawElement) {
   const pts = el.points ?? [];
   if (pts.length === 0) return;
 
+  const { outline, path } = getCachedInkData(el);
   ctx.save();
-  ctx.setLineDash([]);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  if (pts.length === 1) {
+  ctx.fillStyle = ctx.strokeStyle;
+  if (path) {
+    ctx.fill(path);
+  } else if (outline.length >= 3) {
     ctx.beginPath();
-    ctx.arc(el.x + pts[0].x, el.y + pts[0].y, el.strokeWidth * 0.6, 0, Math.PI * 2);
-    ctx.fillStyle = ctx.strokeStyle;
+    ctx.moveTo(outline[0].x, outline[0].y);
+    for (let i = 1; i < outline.length; i += 1) ctx.lineTo(outline[i].x, outline[i].y);
+    ctx.closePath();
     ctx.fill();
-    ctx.restore();
-    return;
   }
-
-  ctx.beginPath();
-  ctx.moveTo(el.x + pts[0].x, el.y + pts[0].y);
-  for (let i = 1; i < pts.length - 1; i += 1) {
-    const xc = el.x + (pts[i].x + pts[i + 1].x) / 2;
-    const yc = el.y + (pts[i].y + pts[i + 1].y) / 2;
-    ctx.quadraticCurveTo(el.x + pts[i].x, el.y + pts[i].y, xc, yc);
-  }
-  const last = pts[pts.length - 1];
-  ctx.lineTo(el.x + last.x, el.y + last.y);
-  ctx.stroke();
   ctx.restore();
 }
 
-export function wrapTextLines(
+function drawEmbeddedImage(
   ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
+  el: DrawElement,
+  isDark: boolean,
+  onImageReady?: () => void
+) {
+  if (!el.imageDataUrl) return;
+  const img = getCachedImage(el.imageDataUrl, onImageReady);
+  ctx.save();
+  traceShapePath(ctx, el);
+  ctx.clip();
+  if (img) {
+    ctx.drawImage(img, el.x, el.y, el.width, el.height);
+  } else {
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)';
+    ctx.fillRect(el.x, el.y, el.width, el.height);
+  }
+  ctx.restore();
+}
+
+export function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const paragraphs = text.split('\n');
   const lines: string[] = [];
 
@@ -336,12 +320,7 @@ export function wrapTextLines(
   return lines;
 }
 
-function drawElementText(
-  ctx: CanvasRenderingContext2D,
-  el: DrawElement,
-  strokeColor: string,
-  isShapeLabel: boolean
-) {
+function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeColor: string, isShapeLabel: boolean) {
   if (!el.text) return;
   ctx.save();
   const fontSize = isShapeLabel ? Math.min(el.fontSize, 22) : el.fontSize;
@@ -358,11 +337,7 @@ function drawElementText(
   ctx.textAlign = align;
 
   const anchorX =
-    align === 'center'
-      ? el.x + el.width / 2
-      : align === 'right'
-        ? el.x + el.width
-        : el.x;
+    align === 'center' ? el.x + el.width / 2 : align === 'right' ? el.x + el.width : el.x;
   const startY = isShapeLabel ? el.y + (el.height - totalHeight) / 2 : el.y;
 
   lines.forEach((line, idx) => {
@@ -376,7 +351,8 @@ export function renderDrawElement(
   el: DrawElement,
   isDark: boolean,
   dimmedForErase = false,
-  hideText = false
+  hideText = false,
+  onImageReady?: () => void
 ) {
   const stroke = resolveStrokeForTheme(el.strokeColor, isDark);
   const bg = resolveBgForTheme(el.backgroundColor, isDark);
@@ -400,19 +376,19 @@ export function renderDrawElement(
   ctx.lineJoin = 'round';
 
   if (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse') {
-    drawFillPattern(ctx, el, bg, rng);
+    drawFillPattern(ctx, el, bg);
     applyStrokeDash(ctx, el.strokeStyle, el.strokeWidth);
     if (el.type === 'rectangle') drawRoughRectangle(ctx, el, rng);
     else if (el.type === 'diamond') drawRoughDiamond(ctx, el, rng);
     else drawRoughEllipse(ctx, el, rng);
-    if (!hideText && el.text) {
-      drawElementText(ctx, el, stroke, true);
-    }
+    if (!hideText && el.text) drawElementText(ctx, el, stroke, true);
   } else if (el.type === 'arrow' || el.type === 'line') {
     applyStrokeDash(ctx, el.strokeStyle, el.strokeWidth);
     drawConnector(ctx, el, rng);
   } else if (el.type === 'freedraw') {
     drawFreedraw(ctx, el);
+  } else if (el.type === 'image') {
+    drawEmbeddedImage(ctx, el, isDark, onImageReady);
   } else if (el.type === 'text' && !hideText) {
     drawElementText(ctx, el, stroke, false);
   }

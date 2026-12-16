@@ -1,6 +1,6 @@
 import { GRID_SIZE } from '../constants/defaults';
 import { getElementBounds, getSelectionBounds, getSelectionHandles, rotatePoint } from '../geometry/math';
-import type { Bounds, Camera, DrawElement, LaserPoint } from '../types/draw';
+import type { AlignmentGuide, Bounds, Camera, DrawElement, LaserPoint } from '../types/draw';
 
 export function renderBackgroundAndGrid(
   ctx: CanvasRenderingContext2D,
@@ -16,8 +16,7 @@ export function renderBackgroundAndGrid(
   if (!gridEnabled) return;
 
   const step = GRID_SIZE;
-  const screenStep = step * camera.zoom;
-  if (screenStep < 8) return;
+  if (step * camera.zoom < 8) return;
 
   const leftScene = -camera.x / camera.zoom;
   const topScene = -camera.y / camera.zoom;
@@ -48,18 +47,55 @@ export function renderBackgroundAndGrid(
   ctx.restore();
 }
 
+export function renderAlignmentGuides(
+  ctx: CanvasRenderingContext2D,
+  guides: AlignmentGuide[],
+  zoom: number
+) {
+  if (guides.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 1.15 / zoom;
+  ctx.setLineDash([4 / zoom, 3 / zoom]);
+  const tick = 4 / zoom;
+
+  for (const g of guides) {
+    ctx.beginPath();
+    if (g.orientation === 'vertical') {
+      ctx.moveTo(g.pos, g.start);
+      ctx.lineTo(g.pos, g.end);
+      ctx.moveTo(g.pos - tick, g.start);
+      ctx.lineTo(g.pos + tick, g.start);
+      ctx.moveTo(g.pos - tick, g.end);
+      ctx.lineTo(g.pos + tick, g.end);
+    } else {
+      ctx.moveTo(g.start, g.pos);
+      ctx.lineTo(g.end, g.pos);
+      ctx.moveTo(g.start, g.pos - tick);
+      ctx.lineTo(g.start, g.pos + tick);
+      ctx.moveTo(g.end, g.pos - tick);
+      ctx.lineTo(g.end, g.pos + tick);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderSelectionAndGuides(
   ctx: CanvasRenderingContext2D,
   selectedElements: DrawElement[],
   marqueeBox: Bounds | null,
   snapBindTarget: DrawElement | null,
+  alignmentGuides: AlignmentGuide[],
   zoom: number,
   isDark: boolean
 ) {
-  const accent = isDark ? '#60a5fa' : '#2563eb';
+  renderAlignmentGuides(ctx, alignmentGuides, zoom);
+
+  const anyLocked = selectedElements.some((el) => el.isLocked);
+  const accent = anyLocked ? (isDark ? '#94a3b8' : '#64748b') : isDark ? '#60a5fa' : '#2563eb';
   const fillBg = isDark ? '#16181f' : '#ffffff';
 
-  // Binding target halo when drawing/dragging an arrow endpoint near a shape
   if (snapBindTarget) {
     const b = getElementBounds(snapBindTarget);
     const pad = 6 / zoom;
@@ -70,7 +106,7 @@ export function renderSelectionAndGuides(
       ctx.rotate(snapBindTarget.angle);
       ctx.translate(-center.x, -center.y);
     }
-    ctx.strokeStyle = accent;
+    ctx.strokeStyle = isDark ? '#60a5fa' : '#2563eb';
     ctx.fillStyle = isDark ? 'rgba(96, 165, 250, 0.12)' : 'rgba(37, 99, 235, 0.09)';
     ctx.lineWidth = 2 / zoom;
     ctx.beginPath();
@@ -84,11 +120,10 @@ export function renderSelectionAndGuides(
     ctx.restore();
   }
 
-  // Marquee selection box
   if (marqueeBox) {
     ctx.save();
     ctx.fillStyle = isDark ? 'rgba(96, 165, 250, 0.14)' : 'rgba(37, 99, 235, 0.09)';
-    ctx.strokeStyle = accent;
+    ctx.strokeStyle = isDark ? '#60a5fa' : '#2563eb';
     ctx.lineWidth = 1.2 / zoom;
     ctx.fillRect(marqueeBox.x, marqueeBox.y, marqueeBox.width, marqueeBox.height);
     ctx.strokeRect(marqueeBox.x, marqueeBox.y, marqueeBox.width, marqueeBox.height);
@@ -104,7 +139,9 @@ export function renderSelectionAndGuides(
   const isSingleConnector =
     single && (single.type === 'arrow' || single.type === 'line') && (single.points?.length ?? 0) >= 2;
   const angle = single ? single.angle : 0;
-  const handles = getSelectionHandles(bounds, zoom, angle, isSingleConnector ? single : null);
+  const handles = anyLocked
+    ? []
+    : getSelectionHandles(bounds, zoom, angle, isSingleConnector ? single : null);
 
   ctx.save();
 
@@ -121,20 +158,20 @@ export function renderSelectionAndGuides(
 
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.25 / zoom;
-    ctx.setLineDash(selectedElements.length > 1 ? [5 / zoom, 4 / zoom] : []);
+    ctx.setLineDash(selectedElements.length > 1 || anyLocked ? [5 / zoom, 4 / zoom] : []);
     ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
     ctx.setLineDash([]);
 
-    // Rotation stem
-    const topMid = { x: bounds.x + bounds.width / 2, y: bounds.y - pad };
-    const rotPos = { x: topMid.x, y: topMid.y - 24 / zoom };
-    ctx.beginPath();
-    ctx.moveTo(topMid.x, topMid.y);
-    ctx.lineTo(rotPos.x, rotPos.y);
-    ctx.stroke();
+    if (!anyLocked) {
+      const topMid = { x: bounds.x + bounds.width / 2, y: bounds.y - pad };
+      const rotPos = { x: topMid.x, y: topMid.y - 24 / zoom };
+      ctx.beginPath();
+      ctx.moveTo(topMid.x, topMid.y);
+      ctx.lineTo(rotPos.x, rotPos.y);
+      ctx.stroke();
+    }
     ctx.restore();
   } else if (single && single.points && single.points.length >= 2) {
-    // Highlight individual connector box lightly
     ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.35)' : 'rgba(37, 99, 235, 0.32)';
     ctx.lineWidth = 1 / zoom;
     ctx.setLineDash([4 / zoom, 4 / zoom]);
@@ -142,12 +179,17 @@ export function renderSelectionAndGuides(
     ctx.setLineDash([]);
   }
 
-  // Draw crisp handles
   const hs = 8 / zoom;
   for (const h of handles) {
-    ctx.beginPath();
-    if (h.id === 'rotate' || h.id === 'start' || h.id === 'end') {
-      ctx.arc(h.x, h.y, hs * 0.56, 0, Math.PI * 2);
+    if (h.id === 'rotate' || h.id === 'start' || h.id === 'end' || h.id === 'curve') {
+      ctx.beginPath();
+      const radius = h.id === 'curve' ? hs * 0.48 : hs * 0.56;
+      ctx.arc(h.x, h.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = h.id === 'start' || h.id === 'end' ? accent : h.id === 'curve' ? '#f59e0b' : fillBg;
+      ctx.fill();
+      ctx.strokeStyle = h.id === 'curve' ? '#b45309' : accent;
+      ctx.lineWidth = 1.4 / zoom;
+      ctx.stroke();
     } else {
       const boxCenter = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
       const p = angle ? rotatePoint({ x: h.x, y: h.y }, boxCenter, -angle) : { x: h.x, y: h.y };
@@ -157,6 +199,7 @@ export function renderSelectionAndGuides(
         ctx.rotate(angle);
         ctx.translate(-boxCenter.x, -boxCenter.y);
       }
+      ctx.beginPath();
       ctx.rect(p.x - hs / 2, p.y - hs / 2, hs, hs);
       ctx.fillStyle = fillBg;
       ctx.fill();
@@ -164,14 +207,7 @@ export function renderSelectionAndGuides(
       ctx.lineWidth = 1.4 / zoom;
       ctx.stroke();
       ctx.restore();
-      continue;
     }
-
-    ctx.fillStyle = h.id === 'start' || h.id === 'end' ? accent : fillBg;
-    ctx.fill();
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.4 / zoom;
-    ctx.stroke();
   }
 
   ctx.restore();

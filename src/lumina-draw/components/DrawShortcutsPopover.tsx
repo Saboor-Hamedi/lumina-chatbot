@@ -9,15 +9,15 @@ interface DrawShortcutsPopoverProps {
 }
 
 const CANVAS_ACTIONS: { label: string; keys: string }[] = [
+  { label: 'Touchscreen zoom & pan', keys: '2-Finger Pinch & Drag' },
   { label: 'Pan canvas', keys: 'Space + Drag / Middle Mouse' },
   { label: 'Zoom in / out', keys: 'Ctrl + Wheel' },
   { label: 'Zoom to fit', keys: 'Shift + 1' },
-  { label: 'Reset zoom 100%', keys: 'Ctrl + 0' },
+  { label: 'Group / Ungroup selection', keys: 'Ctrl + G / Ctrl + Shift + G' },
+  { label: 'Lock / Unlock selection', keys: 'Ctrl + Shift + L' },
   { label: 'Undo / Redo', keys: 'Ctrl + Z / Ctrl + Y' },
   { label: 'Duplicate while dragging', keys: 'Alt + Drag' },
-  { label: 'Duplicate selection', keys: 'Ctrl + D' },
-  { label: 'Copy / Paste', keys: 'Ctrl + C / Ctrl + V' },
-  { label: 'Select all', keys: 'Ctrl + A' },
+  { label: 'Copy / Paste (incl. Images)', keys: 'Ctrl + C / Ctrl + V' },
   { label: 'Delete selection', keys: 'Del / Backspace' },
   { label: 'Keep tool locked', keys: 'Q' },
   { label: 'Lock square / 15° snap', keys: 'Hold Shift' },
@@ -56,7 +56,7 @@ export function DrawShortcutsPopover({ open, onClose }: DrawShortcutsPopoverProp
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/[0.07] dark:border-white/[0.08]">
           <h3 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
-            Whiteboard Shortcuts
+            Whiteboard Shortcuts & Gestures
           </h3>
           <button
             type="button"
@@ -87,7 +87,7 @@ export function DrawShortcutsPopover({ open, onClose }: DrawShortcutsPopoverProp
 
           <div className="space-y-2">
             <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-              Canvas & Editing
+              Touch, Stylus & Editing
             </h4>
             <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
               {CANVAS_ACTIONS.map((item) => (
