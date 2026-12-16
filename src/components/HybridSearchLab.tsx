@@ -1,17 +1,29 @@
-import React, { useEffect, useState } from 'react';
-import { BarChart3, Clock, FileText, Play, RefreshCw, Search } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BarChart3, Clock, Database, FileText, Loader2, Play, RefreshCw, Search, Settings2, Wrench } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
 import { LuminaSelect } from './LuminaSelect';
 import type {
   AlgorithmComparisonReport,
+  DatabaseMigrationReport,
   SearchAlgorithm,
   SearchLogRecord,
   SearchResponsePayload,
 } from '../types/lumina';
 
+type SearchDbStatus = 'ready' | 'unconnected' | 'unmigrated' | 'auth_required';
+
 interface HybridSearchLabProps {
+  activeDatabaseName?: string | null;
+  refreshToken?: number;
   onOpenPaperPdf: (arxivId: string) => void;
-  onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
+  onCorpusChanged?: () => void;
+  onOpenSettings?: () => void;
+  onNotify: (
+    title: string,
+    description: string,
+    variant: 'info' | 'success' | 'warning' | 'error',
+    action?: { label: string; onClick: () => void; autoOpen?: boolean }
+  ) => void;
 }
 
 const ALGORITHMS: { id: SearchAlgorithm; label: string }[] = [
@@ -22,7 +34,14 @@ const ALGORITHMS: { id: SearchAlgorithm; label: string }[] = [
   { id: 'keyword', label: 'PostgreSQL FTS' },
 ];
 
-export function HybridSearchLab({ onOpenPaperPdf, onNotify }: HybridSearchLabProps) {
+export function HybridSearchLab({
+  activeDatabaseName,
+  refreshToken = 0,
+  onOpenPaperPdf,
+  onCorpusChanged,
+  onOpenSettings,
+  onNotify,
+}: HybridSearchLabProps) {
   const [query, setQuery] = useState('reciprocal rank fusion bm25 dense vector hnsw');
   const [viewMode, setViewMode] = useState<'compare' | 'single'>('compare');
   const [algorithm, setAlgorithm] = useState<SearchAlgorithm>('hybrid');
@@ -30,22 +49,70 @@ export function HybridSearchLab({ onOpenPaperPdf, onNotify }: HybridSearchLabPro
   const [topK, setTopK] = useState(8);
   const [loading, setLoading] = useState(false);
 
+  const [dbStatus, setDbStatus] = useState<SearchDbStatus>('ready');
+  const [dbReason, setDbReason] = useState<string | null>(null);
+  const [migratingNow, setMigratingNow] = useState(false);
+
   const [singleResult, setSingleResult] = useState<SearchResponsePayload | null>(null);
   const [comparison, setComparison] = useState<AlgorithmComparisonReport | null>(null);
   const [logs, setLogs] = useState<SearchLogRecord[]>([]);
 
-  const loadLogs = async () => {
+  const loadLogs = useCallback(async () => {
     try {
-      const data = await apiJson<{ logs: SearchLogRecord[] }>('/api/search/logs');
+      const data = await apiJson<{
+        logs: SearchLogRecord[];
+        dbStatus?: SearchDbStatus;
+        dbReason?: string;
+      }>('/api/search/logs');
       setLogs(data.logs);
+      const nextStatus: SearchDbStatus = data.dbStatus ?? 'ready';
+      setDbStatus(nextStatus);
+      setDbReason(nextStatus === 'ready' ? null : (data.dbReason ?? null));
     } catch {
       // Non-critical
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadLogs();
-  }, []);
+  }, [loadLogs, refreshToken, activeDatabaseName]);
+
+  const handleQuickMigrate = async () => {
+    setMigratingNow(true);
+    try {
+      const res = await apiJson<{ report: DatabaseMigrationReport }>('/api/db/migrate', {
+        method: 'POST',
+        body: JSON.stringify({
+          databaseName: activeDatabaseName || 'lumina_research',
+          preferLocal: true,
+          createIfMissing: true,
+        }),
+      });
+      setDbStatus('ready');
+      setDbReason(null);
+      onCorpusChanged?.();
+      onNotify(
+        'PostgreSQL Ready',
+        res.report.notice || `Connected & migrated "${res.report.databaseName}".`,
+        'success'
+      );
+      await loadLogs();
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to connect to local PostgreSQL. Verify credentials in Database Settings.';
+      setDbReason(message);
+      onNotify(
+        'One-Click Setup Failed',
+        message,
+        'error',
+        onOpenSettings ? { label: 'Open Settings', onClick: onOpenSettings } : undefined
+      );
+    } finally {
+      setMigratingNow(false);
+    }
+  };
 
   const runEvaluation = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -54,24 +121,35 @@ export function HybridSearchLab({ onOpenPaperPdf, onNotify }: HybridSearchLabPro
     setLoading(true);
     try {
       if (viewMode === 'compare') {
-        const report = await apiJson<AlgorithmComparisonReport>('/api/search/compare', {
+        const report = await apiJson<
+          AlgorithmComparisonReport & { dbStatus?: SearchDbStatus; dbReason?: string }
+        >('/api/search/compare', {
           method: 'POST',
           body: JSON.stringify({ query: trimmed, topK, alpha }),
         });
-        setComparison(report);
+        const status: SearchDbStatus = report.dbStatus ?? 'ready';
+        setDbStatus(status);
+        setDbReason(status === 'ready' ? null : (report.dbReason ?? null));
+        setComparison(status === 'ready' ? report : null);
       } else {
-        const resp = await apiJson<SearchResponsePayload>('/api/search', {
+        const resp = await apiJson<
+          SearchResponsePayload & { dbStatus?: SearchDbStatus; dbReason?: string }
+        >('/api/search', {
           method: 'POST',
           body: JSON.stringify({ query: trimmed, algorithm, topK, alpha }),
         });
-        setSingleResult(resp);
+        const status: SearchDbStatus = resp.dbStatus ?? 'ready';
+        setDbStatus(status);
+        setDbReason(status === 'ready' ? null : (resp.dbReason ?? null));
+        setSingleResult(status === 'ready' ? resp : null);
       }
       await loadLogs();
     } catch (err) {
       onNotify(
         'Search evaluation failed',
         err instanceof Error ? err.message : 'Unable to execute query.',
-        'error'
+        'error',
+        onOpenSettings ? { label: 'Open Settings', onClick: onOpenSettings } : undefined
       );
     } finally {
       setLoading(false);
@@ -198,6 +276,56 @@ export function HybridSearchLab({ onOpenPaperPdf, onNotify }: HybridSearchLabPro
       </form>
 
       <div className="flex-1 overflow-y-auto island-scroll p-6 space-y-8">
+        {dbStatus !== 'ready' && (
+          <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8F9FB] dark:bg-[#13161E] p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="w-8 h-8 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Database className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <h2 className="text-xs font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+                  {dbStatus === 'unmigrated'
+                    ? 'PostgreSQL schema needs migration'
+                    : dbStatus === 'auth_required'
+                      ? 'PostgreSQL credentials required'
+                      : 'Local PostgreSQL is not connected'}
+                </h2>
+                <p className="text-xs text-[#525A69] dark:text-[#9CA3B4] leading-relaxed">
+                  {dbReason || 'Connect and migrate local PostgreSQL to run hybrid search benchmarks.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {dbStatus !== 'auth_required' && (
+                <button
+                  type="button"
+                  disabled={migratingNow}
+                  onClick={() => void handleQuickMigrate()}
+                  className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {migratingNow ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wrench className="w-3.5 h-3.5" />
+                  )}
+                  <span>{migratingNow ? 'Migrating…' : 'One-Click Setup & Migrate'}</span>
+                </button>
+              )}
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="h-8 px-3 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B1F29] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>Database Settings</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {viewMode === 'compare' && comparison && (
           <>
             <div className="space-y-3">

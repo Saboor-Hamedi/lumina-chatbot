@@ -574,6 +574,14 @@ export async function ingestArxivPaper(params: {
     paperId = inserted[0].id;
   }
 
+  const hasEmbRes = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'document_embedding'
+     ) AS exists`
+  );
+  const canStoreVectors = Boolean(hasEmbRes.rows[0]?.exists);
+
   let successfulInserts = 0;
   for (let i = 0; i < boundedChunks.length; i++) {
     const chunk = boundedChunks[i];
@@ -600,10 +608,12 @@ export async function ingestArxivPaper(params: {
       [docId]
     );
 
-    await db.insert(documentEmbedding).values({
-      docId,
-      embedding: vec,
-    });
+    if (canStoreVectors) {
+      await db.insert(documentEmbedding).values({
+        docId,
+        embedding: vec,
+      });
+    }
 
     successfulInserts++;
   }
@@ -660,6 +670,14 @@ export async function ingestRawDocumentText(params: {
 
   const paperId = insertedPaper[0].id;
 
+  const hasEmbRes = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'document_embedding'
+     ) AS exists`
+  );
+  const canStoreVectors = Boolean(hasEmbRes.rows[0]?.exists);
+
   let successfulInserts = 0;
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
@@ -680,10 +698,12 @@ export async function ingestRawDocumentText(params: {
       `UPDATE document SET content_tsvector = to_tsvector('simple', content) WHERE id = $1`,
       [docRow[0].id]
     );
-    await db.insert(documentEmbedding).values({
-      docId: docRow[0].id,
-      embedding: vectors[i],
-    });
+    if (canStoreVectors) {
+      await db.insert(documentEmbedding).values({
+        docId: docRow[0].id,
+        embedding: vectors[i],
+      });
+    }
     successfulInserts++;
   }
 
@@ -775,6 +795,14 @@ export async function seedStarterCorpusIfEmpty(userId?: number | null): Promise<
     const paperId = insertedPaper[0]?.id;
     if (!paperId) continue;
 
+    const hasEmbRes = await pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name = 'document_embedding'
+       ) AS exists`
+    );
+    const canStoreVectors = Boolean(hasEmbRes.rows[0]?.exists);
+
     const { vectors } = await generateEmbeddings384(chunks.map((c) => c.normalizedContent));
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
@@ -795,10 +823,12 @@ export async function seedStarterCorpusIfEmpty(userId?: number | null): Promise<
         `UPDATE document SET content_tsvector = to_tsvector('simple', content) WHERE id = $1`,
         [docRow[0].id]
       );
-      await db.insert(documentEmbedding).values({
-        docId: docRow[0].id,
-        embedding: vectors[i],
-      });
+      if (canStoreVectors) {
+        await db.insert(documentEmbedding).values({
+          docId: docRow[0].id,
+          embedding: vectors[i],
+        });
+      }
       totalInserted++;
     }
   }

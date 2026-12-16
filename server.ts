@@ -804,7 +804,7 @@ async function startServer() {
   // ------------------------------------------------------------------
   // Hybrid Search Engine (4 Algorithms + RRF + Thesis Comparison)
   // ------------------------------------------------------------------
-  app.post('/api/search', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/search', dbOptionalAuth, async (req: AuthRequest, res) => {
     try {
       const query = String(req.body?.query ?? '').trim();
       const algorithm: SearchAlgorithm = VALID_ALGORITHMS.has(req.body?.algorithm)
@@ -813,22 +813,63 @@ async function startServer() {
       const topK = Math.min(100, Math.max(1, Number(req.body?.topK) || 12));
       const alpha = Math.min(1, Math.max(0, Number(req.body?.alpha ?? 0.5)));
 
+      const tables = await inspectCorpusTables();
+      if (!tables.hasDocument) {
+        return res.json({
+          query,
+          results: [],
+          dbStatus: 'unmigrated',
+          dbReason: `Connected to "${tables.activeDatabase ?? 'PostgreSQL'}", but schema tables are not migrated yet. Click One-Click Setup & Migrate to initialize them.`,
+          stats: {
+            algorithm,
+            latencyMs: 0,
+            totalCandidates: 0,
+            returned: 0,
+            semanticCount: 0,
+            bm25Count: 0,
+            ftsCount: 0,
+            alpha,
+            embeddingEngine: 'unmigrated',
+          },
+        });
+      }
+
       const payload = await executeHybridSearch({
         query,
         algorithm,
         topK,
         alpha,
-        userId: req.dbUser!.id,
+        userId: req.dbUser?.id ?? null,
       });
 
-      res.json(payload);
+      res.json({ ...payload, dbStatus: 'ready' });
     } catch (error) {
       logError('Hybrid search failed:', error);
-      res.status(500).json({ error: 'Search query failed. Verify PostgreSQL pgvector status in Settings.' });
+      const diagnosed = classifyPostgresError(error);
+      if (diagnosed.status !== 'error') {
+        return res.json({
+          query: String(req.body?.query ?? '').trim(),
+          results: [],
+          dbStatus: diagnosed.status,
+          dbReason: diagnosed.reason,
+          stats: {
+            algorithm: VALID_ALGORITHMS.has(req.body?.algorithm) ? req.body.algorithm : 'hybrid',
+            latencyMs: 0,
+            totalCandidates: 0,
+            returned: 0,
+            semanticCount: 0,
+            bm25Count: 0,
+            ftsCount: 0,
+            alpha: Math.min(1, Math.max(0, Number(req.body?.alpha ?? 0.5))),
+            embeddingEngine: 'offline',
+          },
+        });
+      }
+      res.status(503).json({ error: diagnosed.reason });
     }
   });
 
-  app.post('/api/search/compare', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/search/compare', dbOptionalAuth, async (req: AuthRequest, res) => {
     try {
       const query = String(req.body?.query ?? '').trim();
       if (!query) {
@@ -837,23 +878,56 @@ async function startServer() {
       const topK = Math.min(25, Math.max(3, Number(req.body?.topK) || 8));
       const alpha = Math.min(1, Math.max(0, Number(req.body?.alpha ?? 0.5)));
 
-      const report = await compareAllSearchAlgorithms(query, topK, alpha, req.dbUser!.id);
-      res.json(report);
+      const tables = await inspectCorpusTables();
+      if (!tables.hasDocument) {
+        return res.json({
+          query,
+          alpha,
+          entries: [],
+          jaccardMatrix: {},
+          dbStatus: 'unmigrated',
+          dbReason: `Connected to "${tables.activeDatabase ?? 'PostgreSQL'}", but schema tables are not migrated yet. Click One-Click Setup & Migrate to initialize them.`,
+        });
+      }
+
+      const report = await compareAllSearchAlgorithms(query, topK, alpha, req.dbUser?.id ?? null);
+      res.json({ ...report, dbStatus: 'ready' });
     } catch (error) {
       logError('Algorithm comparison failed:', error);
-      res.status(500).json({ error: 'Unable to compare search algorithms.' });
+      const diagnosed = classifyPostgresError(error);
+      if (diagnosed.status !== 'error') {
+        return res.json({
+          query: String(req.body?.query ?? '').trim(),
+          alpha: Math.min(1, Math.max(0, Number(req.body?.alpha ?? 0.5))),
+          entries: [],
+          jaccardMatrix: {},
+          dbStatus: diagnosed.status,
+          dbReason: diagnosed.reason,
+        });
+      }
+      res.status(503).json({ error: diagnosed.reason });
     }
   });
 
-  app.get('/api/search/logs', optionalAuth, async (req: AuthRequest, res) => {
+  app.get('/api/search/logs', dbOptionalAuth, async (_req: AuthRequest, res) => {
     try {
+      const tables = await inspectCorpusTables();
+      if (!tables.hasDocument) {
+        return res.json({
+          logs: [],
+          dbStatus: 'unmigrated',
+          dbReason: `Connected to "${tables.activeDatabase ?? 'PostgreSQL'}", but schema tables are not migrated yet.`,
+        });
+      }
       const rows = await db
         .select()
         .from(searchLogs)
         .orderBy(desc(searchLogs.createdAt))
-        .limit(40);
+        .limit(40)
+        .catch(() => []);
 
       res.json({
+        dbStatus: 'ready',
         logs: rows.map((l) => ({
           ...l,
           createdAt: l.createdAt.toISOString(),
@@ -861,7 +935,12 @@ async function startServer() {
       });
     } catch (error) {
       logError('Fetch search logs failed:', error);
-      res.status(500).json({ error: 'Unable to load search logs.' });
+      const diagnosed = classifyPostgresError(error);
+      return res.json({
+        logs: [],
+        dbStatus: diagnosed.status === 'error' ? 'unconnected' : diagnosed.status,
+        dbReason: diagnosed.reason,
+      });
     }
   });
 
@@ -970,8 +1049,14 @@ async function startServer() {
 
   app.get('/api/papers', dbOptionalAuth, async (req: AuthRequest, res) => {
     try {
-      if (!req.dbUser) {
-        return res.json({ papers: [], dbConnected: false });
+      const tables = await inspectCorpusTables();
+      if (!tables.hasPapers) {
+        return res.json({
+          papers: [],
+          dbConnected: true,
+          dbStatus: 'unmigrated',
+          dbReason: `Connected to "${tables.activeDatabase ?? 'PostgreSQL'}", but the papers table has not been migrated yet.`,
+        });
       }
       const q = String(req.query.q ?? '').trim();
       const rows = q
@@ -984,6 +1069,7 @@ async function startServer() {
 
       res.json({
         dbConnected: true,
+        dbStatus: 'ready',
         papers: rows.map((p) => ({
           id: p.id,
           arxivId: p.arxivId,
@@ -1001,7 +1087,16 @@ async function startServer() {
       });
     } catch (error) {
       logError('Fetch papers failed:', error);
-      res.status(500).json({ error: 'Unable to load ingested papers.' });
+      const diagnosed = classifyPostgresError(error);
+      if (diagnosed.status !== 'error') {
+        return res.json({
+          papers: [],
+          dbConnected: false,
+          dbStatus: diagnosed.status,
+          dbReason: diagnosed.reason,
+        });
+      }
+      res.status(503).json({ error: diagnosed.reason });
     }
   });
 
@@ -2061,13 +2156,18 @@ async function startServer() {
         return res.status(404).json({ error: `Document #${docId} not found.` });
       }
 
-      // Immediately refresh 384-d vector embedding for this chunk
-      const vecLiteral = formatPgVector(vec);
-      const existingEmb = await pool.query(`SELECT id FROM document_embedding WHERE doc_id = $1 LIMIT 1`, [docId]);
-      if (existingEmb.rowCount && existingEmb.rowCount > 0) {
-        await pool.query(`UPDATE document_embedding SET embedding = $1::vector WHERE doc_id = $2`, [vecLiteral, docId]);
-      } else {
-        await pool.query(`INSERT INTO document_embedding (doc_id, embedding) VALUES ($1, $2::vector)`, [docId, vecLiteral]);
+      // Immediately refresh 384-d vector embedding if document_embedding (pgvector) is installed
+      const tables = await inspectCorpusTables();
+      let hasEmbedding = false;
+      if (tables.hasEmbedding) {
+        const vecLiteral = formatPgVector(vec);
+        const existingEmb = await pool.query(`SELECT id FROM document_embedding WHERE doc_id = $1 LIMIT 1`, [docId]);
+        if (existingEmb.rowCount && existingEmb.rowCount > 0) {
+          await pool.query(`UPDATE document_embedding SET embedding = $1::vector WHERE doc_id = $2`, [vecLiteral, docId]);
+        } else {
+          await pool.query(`INSERT INTO document_embedding (doc_id, embedding) VALUES ($1, $2::vector)`, [docId, vecLiteral]);
+        }
+        hasEmbedding = true;
       }
       bm25Engine.markDirty();
 
@@ -2076,11 +2176,11 @@ async function startServer() {
         id: docId,
         content: rawContent,
         cleanedContent: cleaned,
-        hasEmbedding: true,
+        hasEmbedding,
       });
     } catch (error) {
       logError('Update document failed:', error);
-      res.status(500).json({ error: 'Unable to update and re-embed document chunk.' });
+      res.status(500).json({ error: classifyPostgresError(error).reason });
     }
   });
 
@@ -2104,20 +2204,26 @@ async function startServer() {
         `UPDATE document SET content = $1, content_tsvector = to_tsvector('english', $1) WHERE id = $2`,
         [cleaned, docId]
       );
-      const vec = computeFastLocalEmbedding384(cleaned);
-      const vecLiteral = formatPgVector(vec);
-      const existingEmb = await pool.query(`SELECT id FROM document_embedding WHERE doc_id = $1 LIMIT 1`, [docId]);
-      if (existingEmb.rowCount && existingEmb.rowCount > 0) {
-        await pool.query(`UPDATE document_embedding SET embedding = $1::vector WHERE doc_id = $2`, [vecLiteral, docId]);
-      } else {
-        await pool.query(`INSERT INTO document_embedding (doc_id, embedding) VALUES ($1, $2::vector)`, [docId, vecLiteral]);
+
+      const tables = await inspectCorpusTables();
+      let hasEmbedding = false;
+      if (tables.hasEmbedding) {
+        const vec = computeFastLocalEmbedding384(cleaned);
+        const vecLiteral = formatPgVector(vec);
+        const existingEmb = await pool.query(`SELECT id FROM document_embedding WHERE doc_id = $1 LIMIT 1`, [docId]);
+        if (existingEmb.rowCount && existingEmb.rowCount > 0) {
+          await pool.query(`UPDATE document_embedding SET embedding = $1::vector WHERE doc_id = $2`, [vecLiteral, docId]);
+        } else {
+          await pool.query(`INSERT INTO document_embedding (doc_id, embedding) VALUES ($1, $2::vector)`, [docId, vecLiteral]);
+        }
+        hasEmbedding = true;
       }
       bm25Engine.markDirty();
 
-      res.json({ reembedded: true, id: docId, hasEmbedding: true });
+      res.json({ reembedded: true, id: docId, hasEmbedding });
     } catch (error) {
       logError('Single chunk re-embed failed:', error);
-      res.status(500).json({ error: 'Unable to re-embed chunk.' });
+      res.status(500).json({ error: classifyPostgresError(error).reason });
     }
   });
 
@@ -2136,25 +2242,32 @@ async function startServer() {
       }
       const paperId = deleted.rows[0]?.paper_id;
       if (paperId) {
-        await pool.query(
-          `UPDATE papers SET chunk_count = GREATEST(chunk_count - 1, 0) WHERE id = $1`,
-          [paperId]
-        );
+        await pool
+          .query(`UPDATE papers SET chunk_count = GREATEST(chunk_count - 1, 0) WHERE id = $1`, [paperId])
+          .catch(() => {});
       }
       bm25Engine.markDirty();
       res.json({ deleted: true, id: docId });
     } catch (error) {
       logError('Delete document chunk failed:', error);
-      res.status(500).json({ error: 'Unable to delete document chunk.' });
+      res.status(500).json({ error: classifyPostgresError(error).reason });
     }
   });
 
   app.post('/api/db/truncate', dbAdmin, async (_req, res) => {
     try {
-      // Truncate only corpus data tables — preserves users, provider configs, and chat threads
-      await pool.query(
-        `TRUNCATE TABLE document_embedding, document, papers, search_logs RESTART IDENTITY CASCADE`
+      // Truncate only existing corpus data tables — preserves users, provider configs, and chat threads
+      const tblRes = await pool.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name IN ('document_embedding', 'document', 'papers', 'search_logs')`
       );
+      const existingTables = tblRes.rows
+        .map((r) => String(r.table_name))
+        .filter((t) => ['document_embedding', 'document', 'papers', 'search_logs'].includes(t));
+
+      if (existingTables.length > 0) {
+        await pool.query(`TRUNCATE TABLE ${existingTables.join(', ')} RESTART IDENTITY CASCADE`);
+      }
       bm25Engine.markDirty();
       res.json({
         truncated: true,
@@ -2162,7 +2275,7 @@ async function startServer() {
       });
     } catch (error) {
       logError('Truncate corpus tables failed:', error);
-      res.status(500).json({ error: 'Unable to truncate corpus tables.' });
+      res.status(500).json({ error: classifyPostgresError(error).reason });
     }
   });
 

@@ -37,6 +37,7 @@ import type {
 } from './types/lumina';
 
 interface BootstrapPayload {
+  dbConnected?: boolean;
   activeDatabase?: string | null;
   providers: ProviderStatusInfo[];
   localModels: LocalModelSpec[];
@@ -513,16 +514,18 @@ function LuminaWorkspace() {
     }
   }, []);
 
-  const loadBootstrap = useCallback(async () => {
+  const loadBootstrap = useCallback(async (opts?: { silent?: boolean }): Promise<boolean> => {
     // Always load provider catalog independently of PostgreSQL state
-    void refreshProviders();
+    if (!opts?.silent) void refreshProviders();
     try {
       const data = await apiJson<BootstrapPayload>('/api/bootstrap');
       const nextDb = data.activeDatabase ?? null;
       const dbSwitched = activeDbRef.current !== undefined && activeDbRef.current !== nextDb;
       activeDbRef.current = nextDb;
       setActiveDatabaseName(nextDb);
-      setDbGeneration((g) => g + 1);
+      if (!opts?.silent || dbSwitched || Boolean(data.dbConnected)) {
+        setDbGeneration((g) => g + 1);
+      }
 
       if (dbSwitched) {
         setActiveSessionId(null);
@@ -543,14 +546,51 @@ function LuminaWorkspace() {
       setFaculties(data.faculties);
       setSessions(data.sessions);
       setCorpusStats(data.corpusStats);
+      return Boolean(data.dbConnected);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to initialize lumina-chatbot.';
-      notify('Workspace load issue', message, 'error');
+      if (!opts?.silent) {
+        const message = err instanceof Error ? err.message : 'Unable to initialize lumina-chatbot.';
+        notify('Workspace load issue', message, 'error', {
+          label: 'Open Settings',
+          onClick: openDatabaseSettings,
+        });
+      }
+      return false;
     }
-  }, [notify, refreshProviders]);
+  }, [notify, openDatabaseSettings, refreshProviders]);
 
   useEffect(() => {
-    void loadBootstrap();
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    const retryDelaysMs = [4000, 8000, 15000, 30000];
+    let attempt = 0;
+
+    const scheduleRetry = () => {
+      if (cancelled || attempt >= retryDelaysMs.length) return;
+      const delay = retryDelaysMs[attempt++];
+      retryTimer = window.setTimeout(async () => {
+        if (cancelled || activeDbRef.current) return;
+        const connected = await loadBootstrap({ silent: true });
+        if (!connected) scheduleRetry();
+      }, delay);
+    };
+
+    void loadBootstrap().then((connected) => {
+      if (!connected) scheduleRetry();
+    });
+
+    const onWindowFocus = () => {
+      if (!activeDbRef.current) {
+        void loadBootstrap({ silent: true });
+      }
+    };
+    window.addEventListener('focus', onWindowFocus);
+
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener('focus', onWindowFocus);
+    };
   }, [loadBootstrap]);
 
   const loadSessionMessages = useCallback(
@@ -755,14 +795,22 @@ function LuminaWorkspace() {
             accLatency = meta.latencyMs ?? 0;
           },
           onError: (msg) => {
-            if (/API key|not configured/i.test(msg)) {
+            if (/API key|not configured|401|unauthorized|invalid.*key/i.test(msg)) {
               notify('Model needs configuration', msg, 'warning', {
                 label: 'Open Settings',
                 onClick: openSettings,
                 autoOpen: true,
               });
+            } else if (/postgres|database|pgvector|migration|ECONNREFUSED/i.test(msg)) {
+              notify('Database connection issue', msg, 'error', {
+                label: 'Open Database Settings',
+                onClick: openDatabaseSettings,
+              });
             } else {
-              notify('Provider response error', msg, 'error');
+              notify('Provider response error', msg, 'error', {
+                label: 'Open Settings',
+                onClick: openSettings,
+              });
             }
           },
         },
@@ -801,11 +849,12 @@ function LuminaWorkspace() {
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        notify(
-          'Generation interrupted',
-          err instanceof Error ? err.message : 'Unable to stream AI response.',
-          'error'
-        );
+        const errMsg = err instanceof Error ? err.message : 'Unable to stream AI response.';
+        const isDbErr = /postgres|database|pgvector|migration|ECONNREFUSED/i.test(errMsg);
+        notify('Generation interrupted', errMsg, 'error', {
+          label: isDbErr ? 'Open Database Settings' : 'Open Settings',
+          onClick: isDbErr ? openDatabaseSettings : openSettings,
+        });
       }
     } finally {
       setIsStreaming(false);
@@ -1085,7 +1134,14 @@ function LuminaWorkspace() {
                   : 'hidden'
               }
             >
-              <HybridSearchLab onOpenPaperPdf={handleOpenPaperPdf} onNotify={notify} />
+              <HybridSearchLab
+                activeDatabaseName={activeDatabaseName}
+                refreshToken={dbGeneration}
+                onOpenPaperPdf={handleOpenPaperPdf}
+                onCorpusChanged={() => void loadBootstrap()}
+                onOpenSettings={openDatabaseSettings}
+                onNotify={notify}
+              />
             </div>
           )}
 
@@ -1099,9 +1155,12 @@ function LuminaWorkspace() {
             >
               <ArxivLibrary
                 faculties={faculties}
+                activeDatabaseName={activeDatabaseName}
+                refreshToken={dbGeneration}
                 initialPdfArxivId={pendingPdfArxivId}
                 onClearInitialPdf={clearPendingPdf}
                 onCorpusChanged={() => void loadBootstrap()}
+                onOpenSettings={openDatabaseSettings}
                 onNotify={notify}
               />
             </div>

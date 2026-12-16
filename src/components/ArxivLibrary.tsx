@@ -6,16 +6,19 @@ import {
   ExternalLink,
   FileText,
   GraduationCap,
+  Loader2,
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { API_BASE, apiJson } from '../lib/apiClient';
 import { useIslandResize } from '../hooks/useIslandResize';
 import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
-import type { ArxivPaper, IngestionSummary, PaperRecord } from '../types/lumina';
+import type { ArxivPaper, DatabaseMigrationReport, IngestionSummary, PaperRecord } from '../types/lumina';
 
 interface FacultyOption {
   id: string;
@@ -53,12 +56,22 @@ interface ActivePdfState {
   ingested: boolean;
 }
 
+type LibraryDbStatus = 'ready' | 'unconnected' | 'unmigrated' | 'auth_required';
+
 interface ArxivLibraryProps {
   faculties: FacultyOption[];
+  activeDatabaseName?: string | null;
+  refreshToken?: number;
   initialPdfArxivId: string | null;
   onClearInitialPdf: () => void;
   onCorpusChanged: () => void;
-  onNotify: (title: string, description: string, variant: 'info' | 'success' | 'warning' | 'error') => void;
+  onOpenSettings?: () => void;
+  onNotify: (
+    title: string,
+    description: string,
+    variant: 'info' | 'success' | 'warning' | 'error',
+    action?: { label: string; onClick: () => void; autoOpen?: boolean }
+  ) => void;
 }
 
 function buildPdfSrc(arxivId: string, pdfUrl?: string, download = false): string {
@@ -71,9 +84,12 @@ function buildPdfSrc(arxivId: string, pdfUrl?: string, download = false): string
 
 export function ArxivLibrary({
   faculties,
+  activeDatabaseName,
+  refreshToken = 0,
   initialPdfArxivId,
   onClearInitialPdf,
   onCorpusChanged,
+  onOpenSettings,
   onNotify,
 }: ArxivLibraryProps) {
   const [subTab, setSubTab] = useState<'arxiv' | 'library' | 'note'>('arxiv');
@@ -83,6 +99,9 @@ export function ArxivLibrary({
   const [searching, setSearching] = useState(false);
   const [arxivResults, setArxivResults] = useState<ArxivPaper[]>([]);
   const [libraryPapers, setLibraryPapers] = useState<PaperRecord[]>([]);
+  const [dbStatus, setDbStatus] = useState<LibraryDbStatus>('ready');
+  const [dbReason, setDbReason] = useState<string | null>(null);
+  const [migratingNow, setMigratingNow] = useState(false);
   const [ingestingId, setIngestingId] = useState<string | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -104,18 +123,64 @@ export function ArxivLibrary({
     onCollapse: () => setActivePdfPaper(null),
   });
 
-  const loadLibrary = async () => {
+  const loadLibrary = useCallback(async () => {
     try {
-      const data = await apiJson<{ papers: PaperRecord[] }>('/api/papers');
+      const data = await apiJson<{
+        papers: PaperRecord[];
+        dbConnected?: boolean;
+        dbStatus?: LibraryDbStatus;
+        dbReason?: string;
+      }>('/api/papers');
       setLibraryPapers(data.papers);
+      const nextStatus: LibraryDbStatus =
+        data.dbStatus ?? (data.dbConnected === false ? 'unconnected' : 'ready');
+      setDbStatus(nextStatus);
+      setDbReason(nextStatus === 'ready' ? null : (data.dbReason ?? null));
     } catch {
       // Handled quietly (database is optional)
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadLibrary();
-  }, []);
+  }, [loadLibrary, refreshToken, activeDatabaseName]);
+
+  const handleQuickMigrate = async () => {
+    setMigratingNow(true);
+    try {
+      const res = await apiJson<{ report: DatabaseMigrationReport }>('/api/db/migrate', {
+        method: 'POST',
+        body: JSON.stringify({
+          databaseName: activeDatabaseName || 'lumina_research',
+          preferLocal: true,
+          createIfMissing: true,
+        }),
+      });
+      setDbStatus('ready');
+      setDbReason(null);
+      onCorpusChanged();
+      onNotify(
+        'PostgreSQL Ready',
+        res.report.notice || `Connected & migrated "${res.report.databaseName}".`,
+        'success'
+      );
+      await loadLibrary();
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unable to connect to local PostgreSQL. Verify credentials in Database Settings.';
+      setDbReason(message);
+      onNotify(
+        'One-Click Setup Failed',
+        message,
+        'error',
+        onOpenSettings ? { label: 'Open Settings', onClick: onOpenSettings } : undefined
+      );
+    } finally {
+      setMigratingNow(false);
+    }
+  };
 
   useEffect(() => {
     if (initialPdfArxivId) {
@@ -312,7 +377,8 @@ export function ArxivLibrary({
       onNotify(
         'Ingestion failed',
         err instanceof Error ? err.message : 'Unable to parse and embed PDF (check DB connection in Settings).',
-        'error'
+        'error',
+        onOpenSettings ? { label: 'Open Database Settings', onClick: onOpenSettings } : undefined
       );
     } finally {
       setIngestingId(null);
@@ -326,7 +392,12 @@ export function ArxivLibrary({
       await loadLibrary();
       onCorpusChanged();
     } catch (err) {
-      onNotify('Delete failed', err instanceof Error ? err.message : 'Unable to delete paper.', 'error');
+      onNotify(
+        'Delete failed',
+        err instanceof Error ? err.message : 'Unable to delete paper.',
+        'error',
+        onOpenSettings ? { label: 'Open Database Settings', onClick: onOpenSettings } : undefined
+      );
     }
   };
 
@@ -345,7 +416,7 @@ export function ArxivLibrary({
       });
       onNotify(
         'Local note indexed',
-        `Embedded ${data.summary.successfulInserts} clean chunks into local PostgreSQL pgvector.`,
+        `Indexed ${data.summary.successfulInserts} clean chunks into local PostgreSQL.`,
         'success'
       );
       setNoteTitle('');
@@ -354,7 +425,12 @@ export function ArxivLibrary({
       await loadLibrary();
       onCorpusChanged();
     } catch (err) {
-      onNotify('Indexing failed', err instanceof Error ? err.message : 'Unable to index note.', 'error');
+      onNotify(
+        'Indexing failed',
+        err instanceof Error ? err.message : 'Unable to index note.',
+        'error',
+        onOpenSettings ? { label: 'Open Database Settings', onClick: onOpenSettings } : undefined
+      );
     } finally {
       setSavingNote(false);
     }
@@ -672,9 +748,59 @@ export function ArxivLibrary({
 
         {subTab === 'library' && (
           <div className="flex-1 overflow-y-auto island-scroll divide-y divide-[#E6EAF0] dark:divide-[#222732]">
-            {libraryPapers.length === 0 ? (
+            {dbStatus !== 'ready' ? (
+              <div className="p-8 sm:p-12 flex items-center justify-center">
+                <div className="w-full max-w-lg rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8F9FB] dark:bg-[#13161E] p-6 space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <Database className="w-4.5 h-4.5" />
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <h2 className="text-sm font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+                        {dbStatus === 'unmigrated'
+                          ? 'PostgreSQL schema needs migration'
+                          : dbStatus === 'auth_required'
+                            ? 'PostgreSQL credentials required'
+                            : 'Local PostgreSQL is not connected'}
+                      </h2>
+                      <p className="text-xs leading-relaxed text-[#525A69] dark:text-[#9CA3B4]">
+                        {dbReason ||
+                          'Connect PostgreSQL to save papers and research notes offline, or keep browsing online papers in Paper Search.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {dbStatus !== 'auth_required' && (
+                      <button
+                        type="button"
+                        disabled={migratingNow}
+                        onClick={() => void handleQuickMigrate()}
+                        className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {migratingNow ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wrench className="w-3.5 h-3.5" />
+                        )}
+                        <span>{migratingNow ? 'Setting up & migrating…' : 'One-Click Setup & Migrate'}</span>
+                      </button>
+                    )}
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="h-8 px-3.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B1F29] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Settings2 className="w-3.5 h-3.5" />
+                        <span>Open Database Settings</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : libraryPapers.length === 0 ? (
               <div className="p-10 text-center text-sm text-[#525A69] dark:text-[#8B94A7]">
-                No papers ingested yet. Connect PostgreSQL in Settings to save papers locally, or browse free papers online.
+                No papers ingested yet. Search arXiv, OpenAlex, or Semantic Scholar to ingest PDFs locally, or add a research note.
               </div>
             ) : (
               libraryPapers.map((paper) => {

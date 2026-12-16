@@ -102,22 +102,36 @@ async function runDenseVectorSearch(
     LIMIT $3
   `;
 
-  const res = await pool.query(sql, [vecStr, threshold, Math.max(topK * 3, 18)]);
-  const rows = res.rows.map((row) => ({
-    docId: Number(row.id),
-    paperId: row.paper_id ? Number(row.paper_id) : null,
-    paperTitle: row.paper_title ?? null,
-    arxivId: row.arxiv_id ?? null,
-    content: row.content ?? '',
-    rawContent: row.raw_content ?? row.content ?? '',
-    similarity: Math.max(0, Math.min(1, Number(row.similarity ?? 0))),
-    language: row.language ?? 'en',
-    chunkIndex: Number(row.chunk_index ?? 0),
-    pageNumber: row.page_number !== null && row.page_number !== undefined ? Number(row.page_number) : null,
-    createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
-  }));
+  try {
+    const res = await pool.query(sql, [vecStr, threshold, Math.max(topK * 3, 18)]);
+    const rows = res.rows.map((row) => ({
+      docId: Number(row.id),
+      paperId: row.paper_id ? Number(row.paper_id) : null,
+      paperTitle: row.paper_title ?? null,
+      arxivId: row.arxiv_id ?? null,
+      content: row.content ?? '',
+      rawContent: row.raw_content ?? row.content ?? '',
+      similarity: Math.max(0, Math.min(1, Number(row.similarity ?? 0))),
+      language: row.language ?? 'en',
+      chunkIndex: Number(row.chunk_index ?? 0),
+      pageNumber: row.page_number !== null && row.page_number !== undefined ? Number(row.page_number) : null,
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+    }));
 
-  return { rows, engine };
+    return { rows, engine };
+  } catch (error) {
+    const code = String((error as { code?: string } | null)?.code ?? '');
+    const msg = String((error as { message?: string } | null)?.message ?? '');
+    // Gracefully fall back to lexical BM25 + FTS if pgvector extension or document_embedding table isn't installed yet
+    if (
+      code === '42P01' ||
+      code === '42704' ||
+      /document_embedding|type "vector" does not exist/i.test(msg)
+    ) {
+      return { rows: [], engine };
+    }
+    throw error;
+  }
 }
 
 /**
@@ -528,8 +542,17 @@ export async function executeHybridSearch(params: {
 export async function reembedAllDocumentsWithFastLocal(): Promise<{
   reembedded: number;
   elapsedMs: number;
+  hasVectors: boolean;
 }> {
   const start = performance.now();
+
+  const embTableCheck = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'document_embedding'
+     ) AS exists`
+  );
+  const hasVectors = Boolean(embTableCheck.rows[0]?.exists);
 
   const rows = await pool.query(`SELECT id, COALESCE(raw_content, content) AS raw_text FROM document ORDER BY id ASC`);
   let updated = 0;
@@ -538,19 +561,22 @@ export async function reembedAllDocumentsWithFastLocal(): Promise<{
     const id = Number(row.id);
     const cleaned = cleanText(String(row.raw_text ?? ''), true);
     const normalized = normalizeContent(cleaned) || normalizeContent(String(row.raw_text ?? ''));
-    const vec = computeFastLocalEmbedding384(normalized);
-    const vecStr = formatPgVector(vec);
 
     await pool.query(
       `UPDATE document SET content = $1, raw_content = $2, content_tsvector = to_tsvector('simple', $1) WHERE id = $3`,
       [normalized, cleaned || row.raw_text, id]
     );
-    await pool.query(
-      `INSERT INTO document_embedding (doc_id, embedding)
-       VALUES ($1, $2::vector)
-       ON CONFLICT (doc_id) DO UPDATE SET embedding = EXCLUDED.embedding`,
-      [id, vecStr]
-    );
+
+    if (hasVectors) {
+      const vec = computeFastLocalEmbedding384(normalized);
+      const vecStr = formatPgVector(vec);
+      const existingEmb = await pool.query(`SELECT id FROM document_embedding WHERE doc_id = $1 LIMIT 1`, [id]);
+      if (existingEmb.rowCount && existingEmb.rowCount > 0) {
+        await pool.query(`UPDATE document_embedding SET embedding = $1::vector WHERE doc_id = $2`, [vecStr, id]);
+      } else {
+        await pool.query(`INSERT INTO document_embedding (doc_id, embedding) VALUES ($1, $2::vector)`, [id, vecStr]);
+      }
+    }
     updated++;
   }
 
@@ -559,6 +585,7 @@ export async function reembedAllDocumentsWithFastLocal(): Promise<{
   return {
     reembedded: updated,
     elapsedMs: Number((performance.now() - start).toFixed(2)),
+    hasVectors,
   };
 }
 
