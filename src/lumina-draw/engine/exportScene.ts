@@ -22,12 +22,14 @@ export function serializeScene(
   elements: DrawElement[],
   gridEnabled: boolean,
   snapToGrid: boolean,
-  gridStyle: GridStyleMode = 'dots'
+  gridStyle: GridStyleMode = 'dots',
+  groupNames?: Record<string, string>
 ): string {
   const payload: DrawScene = {
     type: 'lumina-draw',
     version: 2,
     elements,
+    groupNames: groupNames && Object.keys(groupNames).length > 0 ? groupNames : undefined,
     gridEnabled,
     snapToGrid,
     gridStyle,
@@ -46,6 +48,7 @@ const VALID_CARD_KINDS = new Set<ResearchCardKind>(['paper', 'claim', 'query', '
 
 export function parseSceneJson(rawText: string): {
   elements: DrawElement[];
+  groupNames?: Record<string, string>;
   gridEnabled?: boolean;
   snapToGrid?: boolean;
   gridStyle?: GridStyleMode;
@@ -100,6 +103,7 @@ export function parseSceneJson(rawText: string): {
     elements.push({
       id: typeof r.id === 'string' && r.id ? r.id : uid(),
       type: type as DrawElement['type'],
+      name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : undefined,
       x: Number(r.x) || 0,
       y: Number(r.y) || 0,
       width: Math.max(4, Number(r.width) || 40),
@@ -145,13 +149,23 @@ export function parseSceneJson(rawText: string): {
         r.endBinding && typeof r.endBinding === 'object' ? (r.endBinding as DrawElement['endBinding']) : null,
       groupIds: Array.isArray(r.groupIds) ? r.groupIds.map(String) : undefined,
       isLocked: Boolean(r.isLocked),
+      isHidden: Boolean(r.isHidden),
       updatedAt: Number(r.updatedAt) || Date.now(),
     });
   }
 
   const gs = parsed.gridStyle;
+  const rawGroupNames =
+    parsed.groupNames && typeof parsed.groupNames === 'object' && !Array.isArray(parsed.groupNames)
+      ? Object.fromEntries(
+          Object.entries(parsed.groupNames as Record<string, unknown>)
+            .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
+            .map(([k, v]) => [k, (v as string).trim()])
+        )
+      : undefined;
   return {
     elements,
+    groupNames: rawGroupNames,
     gridEnabled: typeof parsed.gridEnabled === 'boolean' ? parsed.gridEnabled : undefined,
     snapToGrid: typeof parsed.snapToGrid === 'boolean' ? parsed.snapToGrid : undefined,
     gridStyle: gs === 'dots' || gs === 'lines' || gs === 'blueprint' ? gs : undefined,
@@ -160,7 +174,8 @@ export function parseSceneJson(rawText: string): {
 
 export function exportToPngBlob(elements: DrawElement[], isDark: boolean, includeBackground = true): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    const bounds = getSelectionBounds(elements) ?? { x: 0, y: 0, width: 800, height: 500 };
+    const visible = elements.filter((el) => !el.isHidden);
+    const bounds = getSelectionBounds(visible) ?? { x: 0, y: 0, width: 800, height: 500 };
     const pad = 32;
     const scale = 2;
     const width = Math.max(120, Math.ceil(bounds.width + pad * 2));
@@ -201,7 +216,8 @@ function escapeXml(value: string): string {
 }
 
 export function exportToSvgString(elements: DrawElement[], isDark: boolean, includeBackground = true): string {
-  const bounds = getSelectionBounds(elements) ?? { x: 0, y: 0, width: 800, height: 500 };
+  const visible = elements.filter((el) => !el.isHidden);
+  const bounds = getSelectionBounds(visible) ?? { x: 0, y: 0, width: 800, height: 500 };
   const pad = 32;
   const vx = bounds.x - pad;
   const vy = bounds.y - pad;
@@ -214,7 +230,7 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
     body.push(`<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${isDark ? '#10131a' : '#f8fafc'}" />`);
   }
 
-  for (const el of elements) {
+  for (const el of visible) {
     const stroke = resolveStrokeForTheme(el.strokeColor, isDark);
     const fill = resolveBgForTheme(el.backgroundColor, isDark);
     const fillOp = el.fillStyle === 'tint' ? ` fill-opacity="${isDark ? '0.56' : '0.72'}"` : '';

@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alignElements, expandGroupSelection, groupElements, ungroupElements } from '../geometry/align.ts';
+import {
+  alignElements,
+  expandGroupSelection,
+  getContainedFrameElementIds,
+  getElementDisplayName,
+  groupElements,
+  ungroupElements,
+} from '../geometry/align.ts';
 import {
   buildConnectorPoints,
   findBindTarget,
@@ -211,22 +218,28 @@ test('computeAlignmentSnap emits magnetic snap offset and guide coordinates', ()
 });
 
 test('grouping, alignment, and JSON scene round-trip preserve geometry cleanly', () => {
-  const r1 = makeRect('r1', 10, 20, 50, 40);
+  const r1 = makeRect('r1', 10, 20, 50, 40, { name: 'Alpha Node' });
   const r2 = makeRect('r2', 110, 90, 50, 40);
-  const grouped = groupElements([r1, r2], ['r1', 'r2']);
+  const { nextElements: grouped, groupId } = groupElements([r1, r2], ['r1', 'r2']);
+  assert.ok(groupId);
   assert.deepEqual(expandGroupSelection(grouped, ['r1']), ['r1', 'r2']);
+  // Drilled into group: individual member can be selected without ungrouping
+  assert.deepEqual(expandGroupSelection(grouped, ['r1'], groupId), ['r1']);
 
-  const aligned = alignElements(grouped, ['r1', 'r2'], 'top');
+  // Aligning inside the group (drilled-in) aligns members cleanly
+  const aligned = alignElements(grouped, ['r1', 'r2'], 'top', groupId);
   assert.equal(getElementBounds(aligned[1]).y, 20);
 
   const ungrouped = ungroupElements(aligned, ['r1', 'r2']);
   assert.equal(ungrouped[0].groupIds, undefined);
 
-  const serialized = serializeScene(ungrouped, true, false);
+  const serialized = serializeScene(ungrouped, true, false, 'dots', { [groupId!]: 'Cluster A' });
   const parsed = parseSceneJson(serialized);
   assert.equal(parsed.elements.length, 2);
   assert.equal(parsed.gridEnabled, true);
+  assert.equal(parsed.elements[0].name, 'Alpha Node');
   assert.equal(parsed.elements[1].y, 20);
+  assert.equal(parsed.groupNames?.[groupId!], 'Cluster A');
 });
 
 test('connector labels anchor at midpoint, hit-test cleanly, and export in Mermaid summaries', () => {
@@ -348,4 +361,90 @@ test('autoLayoutElements arranges connected graphs topologically and syncs bound
   const startAbsX = outEdge.x + outEdge.points[0].x;
   assert.ok(Math.abs(startAbsX - (outN1.x + outN1.width + 6)) < 2);
 });
+
+test('Dist H and Dist V are strictly idempotent on spaced AND overlapping varied-width shapes (never blow apart)', () => {
+  // Case 1: Spaced shapes with uneven widths — endpoints must remain strictly pinned
+  const s1 = makeRect('s1', 0, 50, 120, 60);
+  const s2 = makeRect('s2', 150, 50, 80, 60);
+  const s3 = makeRect('s3', 400, 50, 100, 60);
+  const ids = ['s1', 's2', 's3'];
+
+  const pass1 = alignElements([s1, s2, s3], ids, 'distH');
+  assert.equal(pass1[0].x, 0, 'First shape stays strictly pinned');
+  assert.equal(pass1[2].x, 400, 'Last shape stays strictly pinned');
+  // Available space = 400 - 120 - 80 = 200 -> gap = 100 -> s2.x = 120 + 100 = 220
+  assert.ok(Math.abs(pass1[1].x - 220) < 1e-4);
+
+  // Repeated clicks (5x) must produce ZERO drift
+  let curr = pass1;
+  for (let i = 0; i < 5; i += 1) {
+    curr = alignElements(curr, ids, 'distH');
+  }
+  assert.deepEqual(
+    curr.map((e) => e.x),
+    pass1.map((e) => e.x)
+  );
+
+  // Case 2: Overlapping varied-width shapes (the exact case that previously exploded outward every click!)
+  const o1 = makeRect('o1', 100, 100, 400, 60);
+  const o2 = makeRect('o2', 120, 110, 80, 60);
+  const o3 = makeRect('o3', 140, 120, 100, 60);
+  const oIds = ['o1', 'o2', 'o3'];
+
+  const untangled1 = alignElements([o1, o2, o3], oIds, 'distH');
+  const untangled2 = alignElements(untangled1, oIds, 'distH');
+  const untangled5 = alignElements(alignElements(alignElements(untangled2, oIds, 'distH'), oIds, 'distH'), oIds, 'distH');
+  assert.deepEqual(
+    untangled5.map((e) => e.x),
+    untangled1.map((e) => e.x),
+    'Overlapping shapes untangle once and stay 100% stable across repeated Dist H clicks'
+  );
+
+  // Case 3: Dist V idempotence
+  const v1 = makeRect('v1', 20, 10, 80, 180);
+  const v2 = makeRect('v2', 20, 40, 80, 50);
+  const v3 = makeRect('v3', 20, 70, 80, 60);
+  const vIds = ['v1', 'v2', 'v3'];
+  const dv1 = alignElements([v1, v2, v3], vIds, 'distV');
+  const dv4 = alignElements(alignElements(alignElements(dv1, vIds, 'distV'), vIds, 'distV'), vIds, 'distV');
+  assert.deepEqual(
+    dv4.map((e) => e.y),
+    dv1.map((e) => e.y),
+    'Dist V must never drift across repeated clicks'
+  );
+});
+
+test('group-aware align, Pack H/V, Match W/H, frame containment, naming, and hidden elements work cleanly', () => {
+  // Two grouped items + one standalone item: aligning top must keep the group's internal vertical offset intact
+  const gA = makeRect('gA', 0, 100, 60, 40, { groupIds: ['grp_1'] });
+  const gB = makeRect('gB', 0, 160, 60, 40, { groupIds: ['grp_1'] });
+  const solo = makeRect('solo', 200, 20, 80, 80);
+
+  const aligned = alignElements([gA, gB, solo], ['gA', 'gB', 'solo'], 'top');
+  const outGA = aligned.find((e) => e.id === 'gA')!;
+  const outGB = aligned.find((e) => e.id === 'gB')!;
+  assert.equal(outGA.y, 20);
+  assert.equal(outGB.y - outGA.y, 60, 'Internal group offset preserved during align');
+
+  // Pack H uses exact 24px gap and Match W matches primary width
+  const packed = alignElements([makeRect('p1', 0, 0, 100, 40), makeRect('p2', 300, 0, 60, 40)], ['p1', 'p2'], 'packH');
+  assert.equal(packed[1].x, 124);
+  const matched = alignElements(packed, ['p1', 'p2'], 'matchWidth');
+  assert.equal(matched[1].width, 100);
+
+  // Frame containment finds unlocked elements inside frame, ignores outside elements, and marquee inside frame skips frame
+  const frame: DrawElement = { ...makeRect('f1', 0, 0, 400, 300, { text: 'Stage' }), type: 'frame' };
+  const inside = makeRect('in1', 80, 90, 100, 60);
+  const outside = makeRect('out1', 600, 90, 100, 60);
+  assert.deepEqual(getContainedFrameElementIds([frame, inside, outside], new Set(['f1'])), ['in1']);
+  assert.equal(elementIntersectsRect(frame, { x: 60, y: 80, width: 140, height: 100 }), false);
+  assert.equal(elementIntersectsRect(inside, { x: 60, y: 80, width: 140, height: 100 }), true);
+
+  // Display name resolution and hidden element skip
+  const hidden = makeRect('h1', 10, 10, 100, 100, { name: 'Secret', isHidden: true, backgroundColor: '#ffffff' });
+  assert.equal(getElementDisplayName(hidden), 'Secret');
+  assert.equal(hitTestElement(hidden, { x: 50, y: 50 }), false);
+  assert.equal(pickElementAtPoint([hidden], { x: 50, y: 50 }), null);
+});
+
 

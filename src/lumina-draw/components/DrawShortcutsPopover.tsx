@@ -13,17 +13,21 @@ const CANVAS_ACTIONS: { label: string; keys: string }[] = [
   { label: 'Pan canvas', keys: 'Space + Drag / Middle Mouse' },
   { label: 'Zoom in / out', keys: 'Ctrl + Wheel' },
   { label: 'Zoom to fit', keys: 'Shift + 1' },
+  { label: 'Rename element or group', keys: 'F2' },
   { label: 'Group / Ungroup selection', keys: 'Ctrl + G / Ctrl + Shift + G' },
+  { label: 'Edit inside group / Exit', keys: 'Double-click / Esc' },
+  { label: 'Deep-select inside group', keys: 'Ctrl + Click' },
+  { label: 'Layers & groups drawer', keys: 'Ctrl + Shift + O' },
   { label: 'Lock / Unlock selection', keys: 'Ctrl + Shift + L' },
   { label: 'Undo / Redo', keys: 'Ctrl + Z / Ctrl + Y' },
   { label: 'Duplicate while dragging', keys: 'Alt + Drag' },
+  { label: 'Axis-lock drag / 15° snap', keys: 'Hold Shift' },
   { label: 'Copy / Paste (incl. Images)', keys: 'Ctrl + C / Ctrl + V' },
   { label: 'Delete selection', keys: 'Del / Backspace' },
   { label: 'Keep tool locked', keys: 'Q' },
-  { label: 'Lock square / 15° snap', keys: 'Hold Shift' },
   { label: 'Find node, frame, or card', keys: 'Ctrl + F' },
   { label: 'Edit shape / card / frame text', keys: 'Double-click / Enter' },
-  { label: 'Bring forward / Send back', keys: '] / [' },
+  { label: 'Layer order (step / front-back)', keys: '] / [ · Ctrl+] / Ctrl+[' },
 ];
 
 export function DrawShortcutsPopover({ open, onClose }: DrawShortcutsPopoverProps) {

@@ -202,7 +202,19 @@ export function GlobalTooltipProvider() {
       const tipWidth = tipElRef.current?.getBoundingClientRect().width ?? 180;
       const tipHeight = tipElRef.current?.getBoundingClientRect().height ?? 28;
       const pos = computeTooltipPosition(rect, sideAttr, tipWidth, tipHeight);
-      setTooltip({ text: nextText, shortcut: nextShortcut, ...pos, refined: false });
+      setTooltip((prev) => {
+        if (
+          prev &&
+          prev.text === nextText &&
+          prev.shortcut === nextShortcut &&
+          prev.side === pos.side &&
+          Math.abs(prev.x - pos.x) <= 1 &&
+          Math.abs(prev.y - pos.y) <= 1
+        ) {
+          return prev;
+        }
+        return { text: nextText, shortcut: nextShortcut, ...pos, refined: false };
+      });
     });
     observer.observe(host, {
       attributes: true,
@@ -219,17 +231,18 @@ export function GlobalTooltipProvider() {
     const sideAttr =
       (hostRef.current.getAttribute('data-tooltip-side') as TooltipSide | null) || 'top';
     const refined = computeTooltipPosition(hostRect, sideAttr, tipRect.width, tipRect.height);
-    setTooltip((prev) =>
-      prev
-        ? {
-            ...prev,
-            x: Math.abs(refined.x - prev.x) > 1 ? refined.x : prev.x,
-            y: Math.abs(refined.y - prev.y) > 1 ? refined.y : prev.y,
-            side: refined.side,
-            refined: true,
-          }
-        : null
-    );
+    setTooltip((prev) => {
+      if (!prev || prev.refined) return prev;
+      const nextX = Math.abs(refined.x - prev.x) > 1 ? refined.x : prev.x;
+      const nextY = Math.abs(refined.y - prev.y) > 1 ? refined.y : prev.y;
+      return {
+        ...prev,
+        x: nextX,
+        y: nextY,
+        side: refined.side,
+        refined: true,
+      };
+    });
   }, [tooltip]);
 
   if (!tooltip || typeof document === 'undefined') return null;

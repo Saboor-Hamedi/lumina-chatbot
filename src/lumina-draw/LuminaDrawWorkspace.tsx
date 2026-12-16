@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useTheme } from '../contexts/ThemeContext';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
+import { DrawContextMenu, type CanvasContextMenuState } from './components/DrawContextMenu';
+import { DrawLayersPanel } from './components/DrawLayersPanel';
 import { DrawLuminaImportModal } from './components/DrawLuminaImportModal';
 import { DrawMinimap } from './components/DrawMinimap';
 import { DrawPropertiesPanel } from './components/DrawPropertiesPanel';
@@ -10,7 +13,11 @@ import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
 import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
 import { DrawToolbar } from './components/DrawToolbar';
 import { DEFAULT_STYLE } from './constants/defaults';
-import { renderBackgroundAndGrid, renderLaserTrail, renderSelectionAndGuides } from './engine/canvasOverlays';
+import {
+  renderBackgroundAndGrid,
+  renderLaserTrail,
+  renderSelectionAndGuides,
+} from './engine/canvasOverlays';
 import {
   buildDiagramChatSummary,
   exportToPngBlob,
@@ -24,8 +31,17 @@ import { createImageElementFromBlob } from './engine/imageCache';
 import { parseDiagramTextToElements } from './engine/mermaidImport';
 import { cloneElementsPreserveBindings } from './engine/pointerHelpers';
 import { renderDrawElement } from './engine/roughRenderer';
-import { alignElements, groupElements, ungroupElements } from './geometry/align';
+import {
+  alignElements,
+  expandGroupSelection,
+  getOutermostGroupId,
+  getParentGroupId,
+  groupElements,
+  ungroupElements,
+} from './geometry/align';
+import { syncBoundConnectors } from './geometry/arrows';
 import { autoLayoutElements } from './geometry/autoLayout';
+import { pickElementAtPoint } from './geometry/hitTest';
 import { getElementCenter, getSelectionBounds } from './geometry/math';
 import { applyStylePatchToElements, resolveCommittedTextElements } from './geometry/textMetrics';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
@@ -33,7 +49,14 @@ import { useDrawHistory } from './hooks/useDrawHistory';
 import { useDrawInteraction } from './hooks/useDrawInteraction';
 import { useDrawKeyboard } from './hooks/useDrawKeyboard';
 import { type DiagramTemplate } from './templates/starterDiagrams';
-import type { AlignMode, AskLuminaMode, DrawElement, EditingTextState, StyleConfig, ToolId } from './types/draw';
+import type {
+  AlignMode,
+  AskLuminaMode,
+  DrawElement,
+  EditingTextState,
+  StyleConfig,
+  ToolId,
+} from './types/draw';
 
 export interface LuminaDrawWorkspaceProps {
   isActive?: boolean;
@@ -41,6 +64,18 @@ export interface LuminaDrawWorkspaceProps {
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
   pendingMermaidImport?: { code: string; id: number } | null;
   onClearPendingMermaid?: () => void;
+}
+
+function cloneElementsSnapshot(list: DrawElement[]): DrawElement[] {
+  return list.map((el) => ({
+    ...el,
+    points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+    pressures: el.pressures ? [...el.pressures] : undefined,
+    curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
+    startBinding: el.startBinding ? { ...el.startBinding } : el.startBinding,
+    endBinding: el.endBinding ? { ...el.endBinding } : el.endBinding,
+    groupIds: el.groupIds ? [...el.groupIds] : undefined,
+  }));
 }
 
 export function LuminaDrawWorkspace({
@@ -59,6 +94,14 @@ export function LuminaDrawWorkspace({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
 
+  // Stabilize external callback refs to guarantee zero unnecessary effect re-runs
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const onSendToChatRef = useRef(onSendToChat);
+  onSendToChatRef.current = onSendToChat;
+  const onClearPendingMermaidRef = useRef(onClearPendingMermaid);
+  onClearPendingMermaidRef.current = onClearPendingMermaid;
+
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [toolLocked, setToolLocked] = useState(false);
@@ -66,6 +109,7 @@ export function LuminaDrawWorkspace({
   const [compactPropsOpen, setCompactPropsOpen] = useState(false);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const [editingText, setEditingText] = useState<EditingTextState | null>(null);
   const [draftText, setDraftText] = useState('');
@@ -74,13 +118,31 @@ export function LuminaDrawWorkspace({
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importModalTab, setImportModalTab] = useState<'mermaid' | 'papers'>('mermaid');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
   const [minimapOpen, setMinimapOpen] = useState(true);
   const [imageTick, setImageTick] = useState(0);
+  const [renameRequestTick, setRenameRequestTick] = useState(0);
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
+
+  // Baseline snapshot captured BEFORE the first Align / Distribute / Pack / Match / Flow operation
+  // so the user can experiment freely and click Reset once to restore the exact normal state.
+  const layoutResetBaselineRef = useRef<DrawElement[] | null>(null);
+  const layoutResetScopeKeyRef = useRef<string>('');
+  const [canResetLayout, setCanResetLayout] = useState(false);
+
+  const clearLayoutResetBaseline = useCallback(() => {
+    if (layoutResetBaselineRef.current !== null) {
+      layoutResetBaselineRef.current = null;
+      layoutResetScopeKeyRef.current = '';
+      setCanResetLayout(false);
+    }
+  }, []);
 
   const handleSelectTool = useCallback((tool: ToolId) => {
     setActiveTool(tool);
     if (tool !== 'select') {
       setSelectedIds([]);
+      setEditingGroupId(null);
     }
   }, []);
 
@@ -89,6 +151,9 @@ export function LuminaDrawWorkspace({
     activeBoard,
     elements,
     elementsRef,
+    groupNames,
+    setGroupName,
+    setBoardGroupNames,
     gridEnabled,
     setGridEnabled,
     gridStyle,
@@ -155,11 +220,20 @@ export function LuminaDrawWorkspace({
     if (res.clearedSelection) setSelectedIds([]);
   }, [commitSnapshot, draftText, editingText, elementsRef, setLiveElements]);
 
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
+  const closeConfirmClear = useCallback(() => setConfirmClearOpen(false), []);
+  const closeImportModal = useCallback(() => setImportModalOpen(false), []);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const closeLayers = useCallback(() => setLayersOpen(false), []);
+
   const interaction = useDrawInteraction({
     canvasRef,
     elementsRef,
     selectedIds,
     setSelectedIds,
+    editingGroupId,
+    setEditingGroupId,
     activeTool,
     setActiveTool,
     toolLocked,
@@ -175,6 +249,8 @@ export function LuminaDrawWorkspace({
     commitSnapshot,
     editingTextId: editingText?.elementId ?? null,
     onStartEditText: startEditText,
+    onManualEdit: clearLayoutResetBaseline,
+    onCloseContextMenu: closeContextMenu,
   });
 
   useEffect(() => {
@@ -233,9 +309,9 @@ export function LuminaDrawWorkspace({
       );
     }
 
-    const selectedEls = elements.filter((el) => selectedIds.includes(el.id));
+    const selectedEls = elements.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
     const hoveredEl = interaction.hoveredElementId
-      ? elements.find((el) => el.id === interaction.hoveredElementId) ?? null
+      ? elements.find((el) => el.id === interaction.hoveredElementId && !el.isHidden) ?? null
       : null;
     renderSelectionAndGuides(
       ctx,
@@ -247,7 +323,10 @@ export function LuminaDrawWorkspace({
       isDark,
       hoveredEl,
       interaction.snapBindPoint,
-      interaction.transformHud
+      interaction.transformHud,
+      elements,
+      editingGroupId,
+      groupNames
     );
 
     if (interaction.laserPoints.length > 0) {
@@ -257,10 +336,12 @@ export function LuminaDrawWorkspace({
     ctx.restore();
   }, [
     camera,
+    editingGroupId,
     editingText?.elementId,
     elements,
     gridEnabled,
     gridStyle,
+    groupNames,
     handleImageReady,
     imageTick,
     interaction.alignmentGuides,
@@ -306,9 +387,21 @@ export function LuminaDrawWorkspace({
   }, [hasLaserPoints, setLaserPoints]);
 
   const selectedElements = useMemo(
-    () => elements.filter((el) => selectedIds.includes(el.id)),
+    () => elements.filter((el) => selectedIds.includes(el.id) && !el.isHidden),
     [elements, selectedIds]
   );
+
+  // Clear layout reset baseline if user switches to a completely different selection set
+  const selectionScopeKey = useMemo(() => [...selectedIds].sort().join(','), [selectedIds]);
+  useEffect(() => {
+    if (
+      layoutResetBaselineRef.current !== null &&
+      layoutResetScopeKeyRef.current !== 'board' &&
+      layoutResetScopeKeyRef.current !== selectionScopeKey
+    ) {
+      clearLayoutResetBaseline();
+    }
+  }, [clearLayoutResetBaseline, selectionScopeKey]);
 
   const handleStyleChange = useCallback(
     (patch: Partial<StyleConfig> & { curved?: boolean; cardSource?: string }) => {
@@ -322,9 +415,54 @@ export function LuminaDrawWorkspace({
     [applyChange, selectedIds]
   );
 
+  const handleRenameElement = useCallback(
+    (elementId: string, name: string) => {
+      const clean = name.trim();
+      applyChange((prev) =>
+        prev.map((el) =>
+          el.id === elementId
+            ? { ...el, name: clean || undefined, updatedAt: Date.now() }
+            : el
+        )
+      );
+    },
+    [applyChange]
+  );
+
+  const handleUpdateGeometry = useCallback(
+    (
+      elementId: string,
+      patch: Partial<{ x: number; y: number; width: number; height: number; angleDeg: number }>
+    ) => {
+      clearLayoutResetBaseline();
+      applyChange((prev) => {
+        const next = prev.map((el) => {
+          if (el.id !== elementId || el.isLocked) return el;
+          return {
+            ...el,
+            x: patch.x ?? el.x,
+            y: patch.y ?? el.y,
+            width: patch.width !== undefined ? Math.max(8, patch.width) : el.width,
+            height: patch.height !== undefined ? Math.max(8, patch.height) : el.height,
+            angle:
+              patch.angleDeg !== undefined ? (patch.angleDeg * Math.PI) / 180 : el.angle,
+            updatedAt: Date.now(),
+          };
+        });
+        return syncBoundConnectors(next, new Set([elementId]));
+      });
+    },
+    [applyChange, clearLayoutResetBaseline]
+  );
+
   const deleteSelection = useCallback(() => {
-    const del = new Set(elementsRef.current.filter((e) => selectedIds.includes(e.id) && !e.isLocked).map((e) => e.id));
+    const del = new Set(
+      elementsRef.current
+        .filter((e) => selectedIds.includes(e.id) && !e.isLocked)
+        .map((e) => e.id)
+    );
     if (del.size === 0) return;
+    clearLayoutResetBaseline();
     applyChange((prev) =>
       prev
         .filter((el) => !del.has(el.id))
@@ -335,17 +473,18 @@ export function LuminaDrawWorkspace({
         }))
     );
     setSelectedIds((prev) => prev.filter((id) => !del.has(id)));
-  }, [applyChange, elementsRef, selectedIds]);
+  }, [applyChange, clearLayoutResetBaseline, elementsRef, selectedIds]);
 
   const duplicateSelection = useCallback(
     (sourceList?: DrawElement[]) => {
       const targets = sourceList ?? selectedElements;
       if (targets.length === 0) return;
+      clearLayoutResetBaseline();
       const cloned = cloneElementsPreserveBindings(elementsRef.current, targets, 24, 24);
       applyChange((prev) => [...prev, ...cloned.cloned]);
       setSelectedIds(cloned.clonedIds);
     },
-    [applyChange, elementsRef, selectedElements]
+    [applyChange, clearLayoutResetBaseline, elementsRef, selectedElements]
   );
 
   const reorderSelection = useCallback(
@@ -354,16 +493,24 @@ export function LuminaDrawWorkspace({
       const selSet = new Set(selectedIds);
       applyChange((prev) => {
         const next = [...prev];
-        if (direction === 'front') return [...next.filter((e) => !selSet.has(e.id)), ...next.filter((e) => selSet.has(e.id))];
-        if (direction === 'back') return [...next.filter((e) => selSet.has(e.id)), ...next.filter((e) => !selSet.has(e.id))];
+        if (direction === 'front') {
+          return [...next.filter((e) => !selSet.has(e.id)), ...next.filter((e) => selSet.has(e.id))];
+        }
+        if (direction === 'back') {
+          return [...next.filter((e) => selSet.has(e.id)), ...next.filter((e) => !selSet.has(e.id))];
+        }
         if (direction === 'forward') {
           for (let i = next.length - 2; i >= 0; i -= 1) {
-            if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) [next[i], next[i + 1]] = [next[i + 1], next[i]];
+            if (selSet.has(next[i].id) && !selSet.has(next[i + 1].id)) {
+              [next[i], next[i + 1]] = [next[i + 1], next[i]];
+            }
           }
           return next;
         }
         for (let i = 1; i < next.length; i += 1) {
-          if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) [next[i], next[i - 1]] = [next[i - 1], next[i]];
+          if (selSet.has(next[i].id) && !selSet.has(next[i - 1].id)) {
+            [next[i], next[i - 1]] = [next[i - 1], next[i]];
+          }
         }
         return next;
       });
@@ -371,33 +518,154 @@ export function LuminaDrawWorkspace({
     [applyChange, selectedIds]
   );
 
-  const handleGroup = useCallback(() => applyChange((prev) => groupElements(prev, selectedIds)), [applyChange, selectedIds]);
-  const handleUngroup = useCallback(() => applyChange((prev) => ungroupElements(prev, selectedIds)), [applyChange, selectedIds]);
+  const handleGroup = useCallback(() => {
+    const res = groupElements(elementsRef.current, selectedIds);
+    if (res.nextElements === elementsRef.current) return;
+    commitSnapshot(elementsRef.current, res.nextElements);
+    if (res.groupId) {
+      const existingCount = Object.keys(groupNames).length;
+      setGroupName(res.groupId, `Group ${existingCount + 1}`);
+    }
+    onNotifyRef.current?.('Grouped', `${selectedIds.length} elements grouped`, 'info');
+  }, [commitSnapshot, elementsRef, groupNames, selectedIds, setGroupName]);
+
+  const handleUngroup = useCallback(() => {
+    const next = ungroupElements(elementsRef.current, selectedIds);
+    if (next === elementsRef.current) return;
+    commitSnapshot(elementsRef.current, next);
+    setEditingGroupId(null);
+    onNotifyRef.current?.('Ungrouped', 'Selection ungrouped', 'info');
+  }, [commitSnapshot, elementsRef, selectedIds]);
+
+  const handleEnterGroup = useCallback(
+    (groupId: string) => {
+      setEditingGroupId(groupId);
+      const firstMember = elementsRef.current.find(
+        (el) => !el.isHidden && el.groupIds?.includes(groupId)
+      );
+      if (firstMember) {
+        setSelectedIds(expandGroupSelection(elementsRef.current, [firstMember.id], groupId));
+      }
+    },
+    [elementsRef]
+  );
+
+  const handleExitGroup = useCallback(() => {
+    if (!editingGroupId) return;
+    const parent = getParentGroupId(elementsRef.current, editingGroupId);
+    setEditingGroupId(parent);
+    const groupMembers = elementsRef.current
+      .filter((el) => !el.isHidden && el.groupIds?.includes(editingGroupId))
+      .map((el) => el.id);
+    if (groupMembers.length > 0) {
+      setSelectedIds(groupMembers);
+    }
+  }, [editingGroupId, elementsRef]);
+
+  const handleToggleLockIds = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const targets = elementsRef.current.filter((el) => idSet.has(el.id));
+      const shouldLock = !targets.some((el) => el.isLocked);
+      applyChange((prev) =>
+        prev.map((el) =>
+          idSet.has(el.id) ? { ...el, isLocked: shouldLock, updatedAt: Date.now() } : el
+        )
+      );
+    },
+    [applyChange, elementsRef]
+  );
+
   const handleToggleLockElements = useCallback(() => {
-    if (selectedIds.length === 0) return;
-    const selSet = new Set(selectedIds);
-    const shouldLock = !selectedElements.some((el) => el.isLocked);
-    applyChange((prev) => prev.map((el) => (selSet.has(el.id) ? { ...el, isLocked: shouldLock, updatedAt: Date.now() } : el)));
-  }, [applyChange, selectedElements, selectedIds]);
+    handleToggleLockIds(selectedIds);
+  }, [handleToggleLockIds, selectedIds]);
+
+  const handleToggleHideIds = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const targets = elementsRef.current.filter((el) => idSet.has(el.id));
+      const shouldHide = !targets.every((el) => el.isHidden);
+      applyChange((prev) =>
+        prev.map((el) =>
+          idSet.has(el.id) ? { ...el, isHidden: shouldHide, updatedAt: Date.now() } : el
+        )
+      );
+      if (shouldHide) {
+        setSelectedIds((prev) => prev.filter((id) => !idSet.has(id)));
+      }
+    },
+    [applyChange, elementsRef]
+  );
+
+  const handleAlign = useCallback(
+    (mode: AlignMode) => {
+      const current = elementsRef.current;
+      const next = alignElements(current, selectedIds, mode, editingGroupId);
+      if (next === current) return;
+      if (layoutResetBaselineRef.current === null) {
+        layoutResetBaselineRef.current = cloneElementsSnapshot(current);
+        layoutResetScopeKeyRef.current = selectionScopeKey;
+        setCanResetLayout(true);
+      }
+      commitSnapshot(current, next);
+    },
+    [commitSnapshot, editingGroupId, elementsRef, selectedIds, selectionScopeKey]
+  );
 
   const handleAutoLayout = useCallback(
     (direction: 'LR' | 'TB') => {
-      if (elementsRef.current.length < 2) return;
-      const next = autoLayoutElements(elementsRef.current, selectedIds, direction);
-      commitSnapshot(elementsRef.current, next);
+      const current = elementsRef.current;
+      if (current.length < 2) return;
+      const next = autoLayoutElements(current, selectedIds, direction);
+      if (next === current) return;
+      if (layoutResetBaselineRef.current === null) {
+        layoutResetBaselineRef.current = cloneElementsSnapshot(current);
+        layoutResetScopeKeyRef.current = selectedIds.length >= 2 ? selectionScopeKey : 'board';
+        setCanResetLayout(true);
+      }
+      commitSnapshot(current, next);
       zoomToFit(next, viewportSize.width, viewportSize.height);
-      onNotify?.(
+      onNotifyRef.current?.(
         direction === 'LR' ? 'Arranged left-to-right' : 'Arranged top-to-bottom',
-        selectedIds.length >= 2 ? 'Tidied selected nodes and synced arrows' : 'Tidied board layout and synced arrows',
+        'Click Reset anytime to restore original positions',
         'info'
       );
     },
-    [commitSnapshot, elementsRef, onNotify, selectedIds, viewportSize.height, viewportSize.width, zoomToFit]
+    [
+      commitSnapshot,
+      elementsRef,
+      selectedIds,
+      selectionScopeKey,
+      viewportSize.height,
+      viewportSize.width,
+      zoomToFit,
+    ]
   );
+
+  const handleResetLayout = useCallback(() => {
+    const baseline = layoutResetBaselineRef.current;
+    if (!baseline) return;
+    commitSnapshot(elementsRef.current, cloneElementsSnapshot(baseline));
+    clearLayoutResetBaseline();
+    onNotifyRef.current?.('Layout reset', 'Restored elements to their original positions', 'info');
+  }, [clearLayoutResetBaseline, commitSnapshot, elementsRef]);
+
+  const handleUndo = useCallback(() => {
+    clearLayoutResetBaseline();
+    return undo();
+  }, [clearLayoutResetBaseline, undo]);
+
+  const handleRedo = useCallback(() => {
+    clearLayoutResetBaseline();
+    return redo();
+  }, [clearLayoutResetBaseline, redo]);
 
   const handleInsertImportedElements = useCallback(
     (incoming: DrawElement[], label: string) => {
       if (incoming.length === 0) return;
+      clearLayoutResetBaseline();
       const existing = elementsRef.current;
       let shifted = incoming;
 
@@ -416,11 +684,19 @@ export function LuminaDrawWorkspace({
       const combined = [...incomingFrames, ...existing, ...incomingOther];
       commitSnapshot(existing, combined);
       setSelectedIds(shifted.map((el) => el.id));
+      setEditingGroupId(null);
       setActiveTool('select');
       zoomToFit(shifted, viewportSize.width, viewportSize.height);
-      onNotify?.('Inserted onto canvas', label, 'info');
+      onNotifyRef.current?.('Inserted onto canvas', label, 'info');
     },
-    [commitSnapshot, elementsRef, onNotify, viewportSize.height, viewportSize.width, zoomToFit]
+    [
+      clearLayoutResetBaseline,
+      commitSnapshot,
+      elementsRef,
+      viewportSize.height,
+      viewportSize.width,
+      zoomToFit,
+    ]
   );
 
   const handledMermaidIdRef = useRef<number | null>(null);
@@ -436,80 +712,180 @@ export function LuminaDrawWorkspace({
         `${parsed.nodeCount} node${parsed.nodeCount === 1 ? '' : 's'} & ${parsed.edgeCount} edge${parsed.edgeCount === 1 ? '' : 's'} from Chat`
       );
     } else {
-      onNotify?.('Unable to parse Mermaid diagram', 'Open Build -> Mermaid to paste or adjust the flowchart syntax.', 'warning');
+      onNotifyRef.current?.(
+        'Unable to parse Mermaid diagram',
+        'Open Build -> Mermaid to paste or adjust the flowchart syntax.',
+        'warning'
+      );
     }
-    onClearPendingMermaid?.();
-  }, [handleInsertImportedElements, onClearPendingMermaid, onNotify, pendingMermaidImport]);
+    onClearPendingMermaidRef.current?.();
+  }, [handleInsertImportedElements, pendingMermaidImport]);
+
+  const handleTriggerRename = useCallback(() => {
+    if (selectedElements.length === 0) return;
+    if (viewportSize.width < 840) {
+      setCompactPropsOpen(true);
+    }
+    setRenameRequestTick((t) => t + 1);
+  }, [selectedElements.length, viewportSize.width]);
+
+  const handleEditSelectedText = useCallback(() => {
+    const target = selectedElements[0];
+    if (!target || target.isLocked) return;
+    if (
+      target.type === 'text' ||
+      target.type === 'rectangle' ||
+      target.type === 'diamond' ||
+      target.type === 'ellipse' ||
+      target.type === 'arrow' ||
+      target.type === 'line' ||
+      target.type === 'frame' ||
+      target.type === 'sticky' ||
+      target.type === 'card'
+    ) {
+      const initialText =
+        target.type === 'card'
+          ? [target.cardTitle, target.text].filter(Boolean).join('\n')
+          : target.text ?? '';
+      startEditText({ elementId: target.id, initialText, isNewTextElement: false });
+    }
+  }, [selectedElements, startEditText]);
+
+  const handleOpenSearch = useCallback(() => {
+    if (elementsRef.current.length > 0) setSearchOpen(true);
+  }, [elementsRef]);
+
+  const handleToggleLayers = useCallback(() => setLayersOpen((v) => !v), []);
 
   useDrawKeyboard({
-    enabled: isActive && !editingText && !shortcutsOpen && !confirmClearOpen && !importModalOpen && !searchOpen,
+    enabled:
+      isActive &&
+      !editingText &&
+      !shortcutsOpen &&
+      !confirmClearOpen &&
+      !importModalOpen &&
+      !searchOpen &&
+      !contextMenu,
     elementsRef,
     selectedIds,
     selectedElements,
+    editingGroupId,
     viewportSize,
     setSelectedIds,
     setActiveTool: handleSelectTool,
     setToolLocked,
     setSpacePressed,
     setShortcutsOpen,
-    undo,
-    redo,
+    undo: handleUndo,
+    redo: handleRedo,
     deleteSelection,
     duplicateSelection,
     reorderSelection,
     onGroup: handleGroup,
     onUngroup: handleUngroup,
+    onExitGroup: handleExitGroup,
     onToggleLockElements: handleToggleLockElements,
-    onOpenSearch: () => {
-      if (elementsRef.current.length > 0) setSearchOpen(true);
-    },
-    onEditSelectedText: () => {
-      const target = selectedElements[0];
-      if (!target || target.isLocked) return;
-      if (
-        target.type === 'text' ||
-        target.type === 'rectangle' ||
-        target.type === 'diamond' ||
-        target.type === 'ellipse' ||
-        target.type === 'arrow' ||
-        target.type === 'line' ||
-        target.type === 'frame' ||
-        target.type === 'sticky' ||
-        target.type === 'card'
-      ) {
-        const initialText =
-          target.type === 'card'
-            ? [target.cardTitle, target.text].filter(Boolean).join('\n')
-            : target.text ?? '';
-        startEditText({ elementId: target.id, initialText, isNewTextElement: false });
-      }
-    },
+    onToggleLayers: handleToggleLayers,
+    onRenameSelected: handleTriggerRename,
+    onOpenSearch: handleOpenSearch,
+    onEditSelectedText: handleEditSelectedText,
     applyChange,
     resetZoom,
     zoomToFit,
-    onNotify,
+    onNotify: onNotifyRef.current,
   });
+
+  const handleCanvasContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (editingText) return;
+
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const sx = rect ? e.clientX - rect.left : e.clientX;
+      const sy = rect ? e.clientY - rect.top : e.clientY;
+      const scenePt = screenToScene(sx, sy);
+      const tol = 8 / cameraRef.current.zoom;
+      const hit = pickElementAtPoint(elementsRef.current, scenePt, tol, selectedIds);
+
+      let activeSelIds = selectedIds;
+      if (hit && !selectedIds.includes(hit.id)) {
+        const nextEditing =
+          editingGroupId && !hit.groupIds?.includes(editingGroupId) ? null : editingGroupId;
+        if (nextEditing !== editingGroupId) setEditingGroupId(nextEditing);
+        activeSelIds = expandGroupSelection(elementsRef.current, [hit.id], nextEditing);
+        setSelectedIds(activeSelIds);
+      } else if (!hit) {
+        activeSelIds = [];
+        setSelectedIds([]);
+      }
+
+      const selEls = elementsRef.current.filter(
+        (el) => activeSelIds.includes(el.id) && !el.isHidden
+      );
+      const outerGroups = new Set(selEls.map((el) => getOutermostGroupId(el)));
+      const singleOuterGroup =
+        selEls.length >= 2 && outerGroups.size === 1 ? Array.from(outerGroups)[0] : null;
+      const singleEl = selEls.length === 1 ? selEls[0] : null;
+      const canEditText = Boolean(
+        singleEl &&
+          !singleEl.isLocked &&
+          singleEl.type !== 'freedraw' &&
+          singleEl.type !== 'image'
+      );
+
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        hasSelection: selEls.length > 0,
+        selectionCount: selEls.length,
+        canEditText,
+        canGroup: selEls.length >= 2 && !singleOuterGroup,
+        canUngroup: selEls.some((el) => (el.groupIds?.length ?? 0) > 0),
+        canEnterGroup: Boolean(singleOuterGroup && editingGroupId !== singleOuterGroup),
+        isInGroup: Boolean(editingGroupId),
+        anyLocked: selEls.some((el) => el.isLocked),
+        canResetLayout,
+      });
+    },
+    [
+      cameraRef,
+      canResetLayout,
+      editingGroupId,
+      editingText,
+      elementsRef,
+      screenToScene,
+      selectedIds,
+    ]
+  );
 
   const insertImageFileAt = useCallback(
     async (file: Blob, screenX: number, screenY: number) => {
       try {
+        clearLayoutResetBaseline();
         const pt = screenToScene(screenX, screenY);
         const imgEl = await createImageElementFromBlob(file, pt.x, pt.y);
         applyChange((prev) => [...prev, imgEl]);
         setSelectedIds([imgEl.id]);
         setActiveTool('select');
       } catch (err) {
-        onNotify?.('Image failed', err instanceof Error ? err.message : 'Unable to insert image', 'error');
+        onNotifyRef.current?.(
+          'Image failed',
+          err instanceof Error ? err.message : 'Unable to insert image',
+          'error'
+        );
       }
     },
-    [applyChange, onNotify, screenToScene]
+    [applyChange, clearLayoutResetBaseline, screenToScene]
   );
 
   useEffect(() => {
     if (!isActive) return;
     const onPaste = (e: ClipboardEvent) => {
       if (editingText || importModalOpen || searchOpen) return;
-      const imgItem = Array.from(e.clipboardData?.items ?? []).find((item) => item.type.startsWith('image/'));
+      const imgItem = Array.from(e.clipboardData?.items ?? []).find((item) =>
+        item.type.startsWith('image/')
+      );
       const blob = imgItem?.getAsFile();
       if (!blob) return;
       e.preventDefault();
@@ -517,7 +893,15 @@ export function LuminaDrawWorkspace({
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [editingText, importModalOpen, insertImageFileAt, isActive, searchOpen, viewportSize.height, viewportSize.width]);
+  }, [
+    editingText,
+    importModalOpen,
+    insertImageFileAt,
+    isActive,
+    searchOpen,
+    viewportSize.height,
+    viewportSize.width,
+  ]);
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -525,7 +909,11 @@ export function LuminaDrawWorkspace({
       if (!rect) return;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        zoomAtPoint(e.clientX - rect.left, e.clientY - rect.top, cameraRef.current.zoom * (e.deltaY < 0 ? 1.1 : 0.91));
+        zoomAtPoint(
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+          cameraRef.current.zoom * (e.deltaY < 0 ? 1.1 : 0.91)
+        );
       } else {
         panBy(-e.deltaX, -e.deltaY);
       }
@@ -538,7 +926,11 @@ export function LuminaDrawWorkspace({
     if (!file) return;
     e.preventDefault();
     const rect = canvasRef.current?.getBoundingClientRect();
-    void insertImageFileAt(file, rect ? e.clientX - rect.left : viewportSize.width / 2, rect ? e.clientY - rect.top : viewportSize.height / 2);
+    void insertImageFileAt(
+      file,
+      rect ? e.clientX - rect.left : viewportSize.width / 2,
+      rect ? e.clientY - rect.top : viewportSize.height / 2
+    );
   };
 
   const handleOpenFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -546,16 +938,27 @@ export function LuminaDrawWorkspace({
     e.target.value = '';
     if (!file) return;
     try {
+      clearLayoutResetBaseline();
       const parsed = parseSceneJson(await file.text());
       commitSnapshot(elementsRef.current, parsed.elements);
+      if (parsed.groupNames) setBoardGroupNames(parsed.groupNames);
       if (typeof parsed.gridEnabled === 'boolean') setGridEnabled(parsed.gridEnabled);
       if (parsed.gridStyle) setGridStyle(parsed.gridStyle);
       if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
       setSelectedIds([]);
+      setEditingGroupId(null);
       zoomToFit(parsed.elements, viewportSize.width, viewportSize.height);
-      onNotify?.('Scene imported', `Loaded ${parsed.elements.length} element(s) from ${file.name}`, 'info');
+      onNotifyRef.current?.(
+        'Scene imported',
+        `Loaded ${parsed.elements.length} element(s) from ${file.name}`,
+        'info'
+      );
     } catch (err) {
-      onNotify?.('Import failed', err instanceof Error ? err.message : 'Invalid drawing file', 'error');
+      onNotifyRef.current?.(
+        'Import failed',
+        err instanceof Error ? err.message : 'Invalid drawing file',
+        'error'
+      );
     }
   };
 
@@ -563,9 +966,13 @@ export function LuminaDrawWorkspace({
     try {
       const blob = await exportToPngBlob(elements, isDark, true);
       triggerFileDownload(blob, `${activeBoard.name.toLowerCase().replace(/\s+/g, '-')}.png`);
-      onNotify?.('PNG exported', 'Downloaded 2x high-resolution PNG', 'info');
+      onNotifyRef.current?.('PNG exported', 'Downloaded 2x high-resolution PNG', 'info');
     } catch (err) {
-      onNotify?.('Export failed', err instanceof Error ? err.message : 'Could not export PNG', 'error');
+      onNotifyRef.current?.(
+        'Export failed',
+        err instanceof Error ? err.message : 'Could not export PNG',
+        'error'
+      );
     }
   };
 
@@ -574,7 +981,7 @@ export function LuminaDrawWorkspace({
       const blob = await exportToPngBlob(elements, isDark, true);
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        onNotify?.('Copied PNG', 'Diagram copied to clipboard', 'info');
+        onNotifyRef.current?.('Copied PNG', 'Diagram copied to clipboard', 'info');
       } else {
         triggerFileDownload(blob, `${activeBoard.name}.png`);
       }
@@ -608,33 +1015,58 @@ export function LuminaDrawWorkspace({
 
   const handleSendToChatMode = useCallback(
     (mode: AskLuminaMode) => {
-      if (!onSendToChat || elementsRef.current.length === 0) return;
-      onSendToChat({
+      if (!onSendToChatRef.current || elementsRef.current.length === 0) return;
+      onSendToChatRef.current({
         boardName: activeBoard.name,
         summary: buildDiagramChatSummary(elementsRef.current, activeBoard.name),
         promptHint: getAskLuminaPromptHint(mode),
       });
     },
-    [activeBoard.name, elementsRef, onSendToChat]
+    [activeBoard.name, elementsRef]
   );
 
   const handleFocusElement = useCallback(
     (el: DrawElement) => {
+      if (el.isHidden) {
+        handleToggleHideIds([el.id]);
+      }
       setSelectedIds([el.id]);
       setActiveTool('select');
       const center = getElementCenter(el);
       centerOnPoint(center.x, center.y, viewportSize.width, viewportSize.height);
     },
-    [centerOnPoint, viewportSize.height, viewportSize.width]
+    [centerOnPoint, handleToggleHideIds, viewportSize.height, viewportSize.width]
   );
 
-  const editingElement = editingText ? elements.find((el) => el.id === editingText.elementId) ?? null : null;
+  const handleLayersSelect = useCallback(
+    (ids: string[], nextEditingGroup?: string | null) => {
+      setSelectedIds(ids);
+      setActiveTool('select');
+      if (nextEditingGroup !== undefined) {
+        setEditingGroupId(nextEditingGroup);
+      }
+    },
+    []
+  );
+
+  const editingElement = editingText
+    ? elements.find((el) => el.id === editingText.elementId) ?? null
+    : null;
   const hasStyleContext =
     selectedIds.length > 0 ||
-    (activeTool !== 'select' && activeTool !== 'hand' && activeTool !== 'eraser' && activeTool !== 'laser');
+    (activeTool !== 'select' &&
+      activeTool !== 'hand' &&
+      activeTool !== 'eraser' &&
+      activeTool !== 'laser');
   const isCompactViewport = viewportSize.width < 840;
   const showProperties = hasStyleContext && (!isCompactViewport || compactPropsOpen);
   const activeStrokeColor = selectedElements[0]?.strokeColor ?? styleConfig.strokeColor;
+
+  const singleOuterGroupIdForCtx = useMemo(() => {
+    if (selectedElements.length < 2) return null;
+    const gids = new Set(selectedElements.map((el) => getOutermostGroupId(el)));
+    return gids.size === 1 ? Array.from(gids)[0] ?? null : null;
+  }, [selectedElements]);
 
   return (
     <div
@@ -657,39 +1089,55 @@ export function LuminaDrawWorkspace({
         propertiesOpen={compactPropsOpen}
         onToggleProperties={() => setCompactPropsOpen((v) => !v)}
         onSelectBoard={(id) => {
+          clearLayoutResetBaseline();
           switchBoard(id);
           setSelectedIds([]);
+          setEditingGroupId(null);
         }}
         onCreateBoard={() => {
+          clearLayoutResetBaseline();
           createBoard();
           setSelectedIds([]);
+          setEditingGroupId(null);
         }}
         onRenameBoard={renameBoard}
         onDuplicateBoard={(id) => {
+          clearLayoutResetBaseline();
           duplicateBoard(id);
           setSelectedIds([]);
+          setEditingGroupId(null);
         }}
         onDeleteBoard={(id) => {
+          clearLayoutResetBaseline();
           deleteBoard(id);
           setSelectedIds([]);
+          setEditingGroupId(null);
         }}
         onCycleGridMode={handleCycleGridMode}
         onToggleSnap={() => setSnapToGrid((v) => !v)}
         onOpenFile={() => fileInputRef.current?.click()}
         onSaveJson={() => {
-          const json = serializeScene(elements, gridEnabled, snapToGrid, gridStyle);
-          triggerFileDownload(new Blob([json], { type: 'application/json' }), `${activeBoard.name}.lumina-draw.json`);
-          onNotify?.('Scene saved', 'Downloaded .lumina-draw.json file', 'info');
+          const json = serializeScene(elements, gridEnabled, snapToGrid, gridStyle, groupNames);
+          triggerFileDownload(
+            new Blob([json], { type: 'application/json' }),
+            `${activeBoard.name}.lumina-draw.json`
+          );
+          onNotifyRef.current?.('Scene saved', 'Downloaded .lumina-draw.json file', 'info');
         }}
         onExportPng={() => void handleExportPng()}
         onCopyPng={() => void handleCopyPng()}
         onExportSvg={() => {
           const svg = exportToSvgString(elements, isDark, true);
-          triggerFileDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${activeBoard.name}.svg`);
-          onNotify?.('SVG exported', 'Downloaded clean vector SVG', 'info');
+          triggerFileDownload(
+            new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
+            `${activeBoard.name}.svg`
+          );
+          onNotifyRef.current?.('SVG exported', 'Downloaded clean vector SVG', 'info');
         }}
         onOpenImportModal={handleOpenImportModal}
         onAutoLayoutBoard={handleAutoLayout}
+        canResetLayout={canResetLayout}
+        onResetLayout={handleResetLayout}
         onSendToChat={onSendToChat ? handleSendToChatMode : undefined}
         onInsertTemplate={handleInsertTemplate}
         onRequestClear={() => setConfirmClearOpen(true)}
@@ -703,9 +1151,10 @@ export function LuminaDrawWorkspace({
           onPointerUp={interaction.handlePointerUp}
           onPointerCancel={interaction.handlePointerUp}
           onDoubleClick={interaction.handleDoubleClick}
+          onContextMenu={handleCanvasContextMenu}
           onWheel={handleWheel}
           style={{ cursor: interaction.cursorStyle, touchAction: 'none' }}
-          className="block w-full h-full"
+          className="absolute inset-0 block w-full h-full"
         />
 
         {elements.length === 0 && !editingText && (
@@ -739,9 +1188,11 @@ export function LuminaDrawWorkspace({
             onTogglePenOnly={() => {
               const next = !penOnlyDraw;
               setPenOnlyDraw(next);
-              onNotify?.(
+              onNotifyRef.current?.(
                 next ? 'Stylus Palm Rejection ON' : 'Touch & Stylus Drawing ON',
-                next ? 'Touch gestures now pan; stylus pen draws' : 'Finger touch and stylus both draw',
+                next
+                  ? 'Touch gestures now pan; stylus pen draws'
+                  : 'Finger touch and stylus both draw',
                 'info'
               );
             }}
@@ -755,12 +1206,22 @@ export function LuminaDrawWorkspace({
               activeTool={activeTool}
               styleConfig={styleConfig}
               selectedElements={selectedElements}
+              editingGroupId={editingGroupId}
+              groupNames={groupNames}
+              canResetLayout={canResetLayout}
+              renameRequestTick={renameRequestTick}
               onClose={isCompactViewport ? () => setCompactPropsOpen(false) : undefined}
               onChangeStyle={handleStyleChange}
-              onAlign={(mode: AlignMode) => applyChange((prev) => alignElements(prev, selectedIds, mode))}
+              onRenameElement={handleRenameElement}
+              onRenameGroup={setGroupName}
+              onUpdateGeometry={handleUpdateGeometry}
+              onAlign={handleAlign}
               onAutoLayout={handleAutoLayout}
+              onResetLayout={handleResetLayout}
               onGroup={handleGroup}
               onUngroup={handleUngroup}
+              onEnterGroup={handleEnterGroup}
+              onExitGroup={handleExitGroup}
               onToggleLock={handleToggleLockElements}
               onDuplicate={() => duplicateSelection()}
               onDelete={deleteSelection}
@@ -769,14 +1230,51 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
+        {layersOpen && (
+          <div className="pointer-events-none absolute top-[62px] right-3 bottom-14 z-20 flex items-start">
+            <DrawLayersPanel
+              open={layersOpen}
+              elements={elements}
+              selectedIds={selectedIds}
+              editingGroupId={editingGroupId}
+              groupNames={groupNames}
+              onClose={closeLayers}
+              onSelectIds={handleLayersSelect}
+              onFocusElement={handleFocusElement}
+              onRenameElement={handleRenameElement}
+              onRenameGroup={setGroupName}
+              onToggleLockIds={handleToggleLockIds}
+              onToggleHideIds={handleToggleHideIds}
+              onReorder={reorderSelection}
+              onGroup={handleGroup}
+              onUngroup={handleUngroup}
+              onDelete={deleteSelection}
+            />
+          </div>
+        )}
+
         <DrawSearchOverlay
           open={searchOpen}
           elements={elements}
-          onClose={() => setSearchOpen(false)}
+          onClose={closeSearch}
           onFocusElement={handleFocusElement}
         />
 
-        {minimapOpen && elements.length > 0 && viewportSize.width >= 560 && (
+        {/* Floating 1-click Reset bar when a layout change is active and Properties panel isn't visible */}
+        {canResetLayout && !showProperties && (
+          <div className="pointer-events-none absolute bottom-14 inset-x-0 z-20 flex justify-center">
+            <button
+              type="button"
+              onClick={handleResetLayout}
+              className="pointer-events-auto h-8 px-3 rounded-xl bg-white/95 dark:bg-[#171b25]/95 border border-amber-500/35 shadow-lg backdrop-blur-md text-xs font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset align &amp; tidy</span>
+            </button>
+          </div>
+        )}
+
+        {minimapOpen && !layersOpen && elements.length > 0 && viewportSize.width >= 560 && (
           <div className="pointer-events-none absolute bottom-14 right-3 z-20">
             <DrawMinimap
               elements={elements}
@@ -784,7 +1282,9 @@ export function LuminaDrawWorkspace({
               viewportWidth={viewportSize.width}
               viewportHeight={viewportSize.height}
               isDark={isDark}
-              onNavigateToScene={(sx, sy) => centerOnPoint(sx, sy, viewportSize.width, viewportSize.height)}
+              onNavigateToScene={(sx, sy) =>
+                centerOnPoint(sx, sy, viewportSize.width, viewportSize.height)
+              }
             />
           </div>
         )}
@@ -796,10 +1296,12 @@ export function LuminaDrawWorkspace({
           elementCount={elements.length}
           containerWidth={viewportSize.width}
           minimapOpen={minimapOpen}
+          layersOpen={layersOpen}
+          onToggleLayers={handleToggleLayers}
           onToggleMinimap={() => setMinimapOpen((v) => !v)}
           onOpenSearch={() => setSearchOpen((v) => !v)}
-          onUndo={() => undo()}
-          onRedo={() => redo()}
+          onUndo={() => handleUndo()}
+          onRedo={() => handleRedo()}
           onZoomIn={() => zoomByFactor(1.15, viewportSize.width, viewportSize.height)}
           onZoomOut={() => zoomByFactor(0.87, viewportSize.width, viewportSize.height)}
           onResetZoom={() => resetZoom(viewportSize.width, viewportSize.height)}
@@ -808,7 +1310,37 @@ export function LuminaDrawWorkspace({
         />
       </div>
 
-      <input ref={fileInputRef} type="file" accept=".json,.excalidraw" onChange={(e) => void handleOpenFileChange(e)} className="hidden" />
+      <DrawContextMenu
+        menu={contextMenu}
+        onClose={closeContextMenu}
+        onRename={handleTriggerRename}
+        onEditText={handleEditSelectedText}
+        onDuplicate={() => duplicateSelection()}
+        onGroup={handleGroup}
+        onUngroup={handleUngroup}
+        onEnterGroup={() => {
+          if (singleOuterGroupIdForCtx) handleEnterGroup(singleOuterGroupIdForCtx);
+        }}
+        onExitGroup={handleExitGroup}
+        onReorder={reorderSelection}
+        onToggleLock={handleToggleLockElements}
+        onHideSelection={() => handleToggleHideIds(selectedIds)}
+        onResetLayout={handleResetLayout}
+        onDelete={deleteSelection}
+        onSelectAll={() =>
+          setSelectedIds(elementsRef.current.filter((el) => !el.isHidden).map((el) => el.id))
+        }
+        onZoomToFit={() => zoomToFit(elementsRef.current, viewportSize.width, viewportSize.height)}
+        onToggleLayers={handleToggleLayers}
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,.excalidraw"
+        onChange={(e) => void handleOpenFileChange(e)}
+        className="hidden"
+      />
       <input
         ref={imageInputRef}
         type="file"
@@ -828,21 +1360,23 @@ export function LuminaDrawWorkspace({
         confirmLabel="Clear board"
         variant="danger"
         onConfirm={() => {
+          clearLayoutResetBaseline();
           commitSnapshot(elementsRef.current, []);
           setSelectedIds([]);
+          setEditingGroupId(null);
           setConfirmClearOpen(false);
         }}
-        onCancel={() => setConfirmClearOpen(false)}
+        onCancel={closeConfirmClear}
       />
 
       <DrawLuminaImportModal
         open={importModalOpen}
         initialTab={importModalTab}
-        onClose={() => setImportModalOpen(false)}
+        onClose={closeImportModal}
         onInsertElements={handleInsertImportedElements}
       />
 
-      <DrawShortcutsPopover open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <DrawShortcutsPopover open={shortcutsOpen} onClose={closeShortcuts} />
     </div>
   );
 }

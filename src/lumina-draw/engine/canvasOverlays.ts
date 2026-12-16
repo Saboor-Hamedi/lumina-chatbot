@@ -1,4 +1,5 @@
 import { GRID_SIZE } from '../constants/defaults';
+import { getEffectiveGroupId, getGroupMembers } from '../geometry/align';
 import { getElementBounds, getSelectionBounds, getSelectionHandles, rotatePoint } from '../geometry/math';
 import type { AlignmentGuide, Bounds, Camera, DrawElement, GridStyleMode, LaserPoint, Point } from '../types/draw';
 
@@ -93,12 +94,14 @@ export function renderAlignmentGuides(
 ) {
   if (guides.length === 0) return;
   ctx.save();
-  ctx.strokeStyle = '#ef4444';
-  ctx.lineWidth = 1.15 / zoom;
-  ctx.setLineDash([4 / zoom, 3 / zoom]);
   const tick = 4 / zoom;
 
   for (const g of guides) {
+    const isSpacing = g.kind === 'spacing';
+    ctx.strokeStyle = isSpacing ? '#0ea5e9' : '#ef4444';
+    ctx.lineWidth = (isSpacing ? 1.25 : 1.15) / zoom;
+    ctx.setLineDash(isSpacing ? [] : [4 / zoom, 3 / zoom]);
+
     ctx.beginPath();
     if (g.orientation === 'vertical') {
       ctx.moveTo(g.pos, g.start);
@@ -116,22 +119,67 @@ export function renderAlignmentGuides(
       ctx.lineTo(g.end, g.pos + tick);
     }
     ctx.stroke();
+
+    if (isSpacing && g.label) {
+      const mx = g.orientation === 'horizontal' ? (g.start + g.end) / 2 : g.pos;
+      const my = g.orientation === 'vertical' ? (g.start + g.end) / 2 : g.pos;
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.font = `600 ${10 / zoom}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const m = ctx.measureText(g.label);
+      const pw = m.width + 8 / zoom;
+      const ph = 14 / zoom;
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(mx - pw / 2, my - ph / 2, pw, ph, 3 / zoom);
+      } else {
+        ctx.rect(mx - pw / 2, my - ph / 2, pw, ph);
+      }
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(g.label, mx, my);
+      ctx.restore();
+    }
   }
   ctx.restore();
 }
 
-function renderHoverHighlight(ctx: CanvasRenderingContext2D, el: DrawElement, zoom: number, isDark: boolean) {
-  const b = getElementBounds(el);
+function renderHoverHighlight(
+  ctx: CanvasRenderingContext2D,
+  hoveredElement: DrawElement,
+  allElements: DrawElement[],
+  editingGroupId: string | null,
+  zoom: number,
+  isDark: boolean
+) {
+  const effGroup = getEffectiveGroupId(hoveredElement, editingGroupId);
+  const groupMembers = effGroup ? getGroupMembers(allElements, effGroup) : [];
+  const b =
+    groupMembers.length > 1
+      ? getSelectionBounds(groupMembers)
+      : getElementBounds(hoveredElement);
+  if (!b) return;
+
+  const singleAngle = groupMembers.length > 1 ? 0 : hoveredElement.angle;
   const center = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   const pad = 4 / zoom;
 
   ctx.save();
-  if (el.angle) {
+  if (singleAngle) {
     ctx.translate(center.x, center.y);
-    ctx.rotate(el.angle);
+    ctx.rotate(singleAngle);
     ctx.translate(-center.x, -center.y);
   }
-  ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.55)' : 'rgba(37, 99, 235, 0.5)';
+  ctx.strokeStyle = effGroup
+    ? isDark
+      ? 'rgba(167, 139, 250, 0.65)'
+      : 'rgba(124, 58, 237, 0.55)'
+    : isDark
+      ? 'rgba(96, 165, 250, 0.55)'
+      : 'rgba(37, 99, 235, 0.5)';
   ctx.lineWidth = 1.25 / zoom;
   ctx.setLineDash([4 / zoom, 3 / zoom]);
   ctx.strokeRect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2);
@@ -147,14 +195,14 @@ function renderTransformHud(
   ctx.save();
   ctx.font = `500 ${11 / zoom}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   const metrics = ctx.measureText(hud.text);
-  const padX = 6 / zoom;
+  const padX = 7 / zoom;
   const padY = 4 / zoom;
   const w = metrics.width + padX * 2;
   const h = 16 / zoom + padY;
   const rx = hud.x - w / 2;
   const ry = hud.y + 10 / zoom;
 
-  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(15, 23, 42, 0.88)';
+  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(15, 23, 42, 0.9)';
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {
     ctx.roundRect(rx, ry, w, h, 4 / zoom);
@@ -180,16 +228,75 @@ export function renderSelectionAndGuides(
   isDark: boolean,
   hoveredElement?: DrawElement | null,
   snapBindPoint?: Point | null,
-  transformHud?: { text: string; x: number; y: number } | null
+  transformHud?: { text: string; x: number; y: number } | null,
+  allElements: DrawElement[] = [],
+  editingGroupId: string | null = null,
+  groupNames?: Record<string, string>
 ) {
   renderAlignmentGuides(ctx, alignmentGuides, zoom);
 
+  // Subtle dashed boundary showing the active drilled-in group context
+  if (editingGroupId && allElements.length > 0) {
+    const members = getGroupMembers(allElements, editingGroupId);
+    const gBounds = getSelectionBounds(members);
+    if (gBounds) {
+      const gPad = 12 / zoom;
+      ctx.save();
+      ctx.strokeStyle = isDark ? 'rgba(167, 139, 250, 0.55)' : 'rgba(124, 58, 237, 0.45)';
+      ctx.fillStyle = isDark ? 'rgba(139, 92, 246, 0.04)' : 'rgba(124, 58, 237, 0.03)';
+      ctx.lineWidth = 1.25 / zoom;
+      ctx.setLineDash([6 / zoom, 4 / zoom]);
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(
+          gBounds.x - gPad,
+          gBounds.y - gPad,
+          gBounds.width + gPad * 2,
+          gBounds.height + gPad * 2,
+          6 / zoom
+        );
+      } else {
+        ctx.rect(
+          gBounds.x - gPad,
+          gBounds.y - gPad,
+          gBounds.width + gPad * 2,
+          gBounds.height + gPad * 2
+        );
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const label = `Editing ${groupNames?.[editingGroupId] || 'Group'} · Esc to exit`;
+      ctx.font = `600 ${10 / zoom}px Inter, system-ui, sans-serif`;
+      const m = ctx.measureText(label);
+      const tagW = m.width + 10 / zoom;
+      const tagH = 16 / zoom;
+      const tagX = gBounds.x - gPad;
+      const tagY = gBounds.y - gPad - tagH - 4 / zoom;
+      ctx.fillStyle = isDark ? 'rgba(91, 33, 182, 0.9)' : 'rgba(124, 58, 237, 0.9)';
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(tagX, tagY, tagW, tagH, 4 / zoom);
+      } else {
+        ctx.rect(tagX, tagY, tagW, tagH);
+      }
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, tagX + 5 / zoom, tagY + tagH / 2);
+      ctx.restore();
+    }
+  }
+
   if (hoveredElement) {
-    renderHoverHighlight(ctx, hoveredElement, zoom, isDark);
+    renderHoverHighlight(ctx, hoveredElement, allElements, editingGroupId, zoom, isDark);
   }
 
   const anyLocked = selectedElements.some((el) => el.isLocked);
   const accent = anyLocked ? (isDark ? '#94a3b8' : '#64748b') : isDark ? '#60a5fa' : '#2563eb';
+  const groupAccent = isDark ? '#a78bfa' : '#7c3aed';
   const fillBg = isDark ? '#16181f' : '#ffffff';
 
   if (snapBindTarget) {
@@ -241,9 +348,76 @@ export function renderSelectionAndGuides(
   if (selectedElements.length > 0) {
     const single = selectedElements.length === 1 ? selectedElements[0] : null;
     const bounds = single ? getElementBounds(single) : getSelectionBounds(selectedElements);
+
+    // Clean per-item faint outlines + distinct per-group dashed boundaries when multi-selected
+    if (selectedElements.length > 1) {
+      ctx.save();
+      for (const el of selectedElements) {
+        const eb = getElementBounds(el);
+        const ec = { x: eb.x + eb.width / 2, y: eb.y + eb.height / 2 };
+        ctx.save();
+        if (el.angle) {
+          ctx.translate(ec.x, ec.y);
+          ctx.rotate(el.angle);
+          ctx.translate(-ec.x, -ec.y);
+        }
+        ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.34)' : 'rgba(37, 99, 235, 0.28)';
+        ctx.lineWidth = 0.9 / zoom;
+        ctx.strokeRect(eb.x - 2 / zoom, eb.y - 2 / zoom, eb.width + 4 / zoom, eb.height + 4 / zoom);
+        ctx.restore();
+      }
+
+      // Draw distinct dashed violet frames for each effective group in the selection
+      const groupedBuckets = new Map<string, DrawElement[]>();
+      for (const el of selectedElements) {
+        const effG = getEffectiveGroupId(el, editingGroupId);
+        if (!effG) continue;
+        const arr = groupedBuckets.get(effG) ?? [];
+        arr.push(el);
+        groupedBuckets.set(effG, arr);
+      }
+      for (const [gid, members] of groupedBuckets.entries()) {
+        if (members.length < 2) continue;
+        const gb = getSelectionBounds(members);
+        if (!gb) continue;
+        const gPad = 4 / zoom;
+        ctx.strokeStyle = groupAccent;
+        ctx.lineWidth = 1.15 / zoom;
+        ctx.setLineDash([4 / zoom, 3 / zoom]);
+        ctx.strokeRect(gb.x - gPad, gb.y - gPad, gb.width + gPad * 2, gb.height + gPad * 2);
+        ctx.setLineDash([]);
+
+        // Show subtle group label badge on top-left when only that group is selected
+        if (groupedBuckets.size === 1 && members.length === selectedElements.length) {
+          const gLabel = groupNames?.[gid] || 'Group';
+          ctx.font = `600 ${9.5 / zoom}px Inter, system-ui, sans-serif`;
+          const m = ctx.measureText(gLabel);
+          const tw = m.width + 8 / zoom;
+          const th = 14 / zoom;
+          const tx = gb.x - gPad;
+          const ty = gb.y - gPad - th - 5 / zoom;
+          ctx.fillStyle = isDark ? 'rgba(109, 40, 217, 0.88)' : 'rgba(124, 58, 237, 0.88)';
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(tx, ty, tw, th, 3 / zoom);
+          } else {
+            ctx.rect(tx, ty, tw, th);
+          }
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.fillText(gLabel, tx + 4 / zoom, ty + th / 2);
+        }
+      }
+      ctx.restore();
+    }
+
     if (bounds) {
       const isSingleConnector =
-        single && (single.type === 'arrow' || single.type === 'line') && (single.points?.length ?? 0) >= 2;
+        single &&
+        (single.type === 'arrow' || single.type === 'line') &&
+        (single.points?.length ?? 0) >= 2;
       const angle = single ? single.angle : 0;
       const handles = anyLocked
         ? []
@@ -265,10 +439,15 @@ export function renderSelectionAndGuides(
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.25 / zoom;
         ctx.setLineDash(selectedElements.length > 1 || anyLocked ? [5 / zoom, 4 / zoom] : []);
-        ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
+        ctx.strokeRect(
+          bounds.x - pad,
+          bounds.y - pad,
+          bounds.width + pad * 2,
+          bounds.height + pad * 2
+        );
         ctx.setLineDash([]);
 
-        if (!anyLocked) {
+        if (!anyLocked && single) {
           const topMid = { x: bounds.x + bounds.width / 2, y: bounds.y - pad };
           const rotPos = { x: topMid.x, y: topMid.y - 24 / zoom };
           ctx.beginPath();
@@ -281,12 +460,19 @@ export function renderSelectionAndGuides(
         ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.32)' : 'rgba(37, 99, 235, 0.28)';
         ctx.lineWidth = 1 / zoom;
         ctx.setLineDash([4 / zoom, 4 / zoom]);
-        ctx.strokeRect(bounds.x - 4 / zoom, bounds.y - 4 / zoom, bounds.width + 8 / zoom, bounds.height + 8 / zoom);
+        ctx.strokeRect(
+          bounds.x - 4 / zoom,
+          bounds.y - 4 / zoom,
+          bounds.width + 8 / zoom,
+          bounds.height + 8 / zoom
+        );
         ctx.setLineDash([]);
       }
 
       const hs = 8 / zoom;
       for (const h of handles) {
+        // Hide rotate handle on multi-selection so users don't get confused by non-functional rotation
+        if (h.id === 'rotate' && !single) continue;
         if (h.id === 'rotate' || h.id === 'start' || h.id === 'end' || h.id === 'curve') {
           const isBoundEnd =
             single &&
@@ -336,7 +522,12 @@ export function renderSelectionAndGuides(
   }
 }
 
-export function renderLaserTrail(ctx: CanvasRenderingContext2D, points: LaserPoint[], now: number, zoom: number) {
+export function renderLaserTrail(
+  ctx: CanvasRenderingContext2D,
+  points: LaserPoint[],
+  now: number,
+  zoom: number
+) {
   if (points.length < 2) return;
   const maxAge = 650;
 

@@ -246,11 +246,11 @@ export function ChatWorkspace({
         setAnalyticsQuery(precedingUser.content);
       }
     } else if (messages.length === 0) {
-      setAnalyticsCitations([]);
-      setAnalyticsAccuracy(null);
-      setAnalyticsJudgeVerdict(null);
-      setAnalyticsQuery('');
-      setAnalyticsLatency(0);
+      setAnalyticsCitations((prev) => (prev.length === 0 ? prev : []));
+      setAnalyticsAccuracy((prev) => (prev === null ? prev : null));
+      setAnalyticsJudgeVerdict((prev) => (prev === null ? prev : null));
+      setAnalyticsQuery((prev) => (prev === '' ? prev : ''));
+      setAnalyticsLatency((prev) => (prev === 0 ? prev : 0));
     }
   }, [messages, streamingCitations, streamingAccuracy, streamingJudgeVerdict]);
 

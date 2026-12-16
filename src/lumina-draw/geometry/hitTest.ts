@@ -72,6 +72,7 @@ function polygonIntersectsRect(poly: Point[], box: Bounds): boolean {
  * expanded outward by `tolerance`.
  */
 export function isPointInsideShape(el: DrawElement, scenePt: Point, tolerance = 0): boolean {
+  if (el.isHidden) return false;
   if (el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') {
     return hitTestElement(el, scenePt, Math.max(8, tolerance));
   }
@@ -104,6 +105,7 @@ export function isPointInsideShape(el: DrawElement, scenePt: Point, tolerance = 
 
 /** Accurate stroke/fill hit test used for border-first selection & eraser tool. */
 export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): boolean {
+  if (el.isHidden) return false;
   const bounds = getElementBounds(el);
   const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   const local = rotatePoint(scenePt, center, -el.angle);
@@ -154,13 +156,14 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
       local.y >= bounds.y - tolerance &&
       local.y <= bounds.y + bounds.height + tolerance;
     if (!inside) return false;
-    // Allow dragging/selecting a frame via its 32px header bar or perimeter border without blocking inner shapes
+    // Allow dragging/selecting a frame via its 32px header bar or perimeter border without blocking inner shapes or marquee
     if (local.y <= bounds.y + 32) return true;
+    const borderTol = Math.max(tolerance, 9);
     const inner =
-      local.x > bounds.x + tolerance &&
-      local.x < bounds.x + bounds.width - tolerance &&
+      local.x > bounds.x + borderTol &&
+      local.x < bounds.x + bounds.width - borderTol &&
       local.y > bounds.y + 32 &&
-      local.y < bounds.y + bounds.height - tolerance;
+      local.y < bounds.y + bounds.height - borderTol;
     return !inner;
   }
 
@@ -208,9 +211,9 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
 }
 
 /**
- * Excalidraw-grade element picking:
+ * Clean element picking (superior to draw.io / Excalidraw frame & hollow-shape handling):
  * 1. Top-most direct hit on borders, filled shapes, text, images, lines/arrows, freedraw,
- *    OR already-selected shapes (allowing interior dragging immediately).
+ *    OR already-selected non-frame shapes (allowing interior dragging immediately without trapping marquee inside frames).
  * 2. Otherwise, pick the smallest-area unlocked transparent shape whose interior contains `scenePt`
  *    so default unfilled shapes are effortlessly selectable without trapping inner shapes or marquee drags.
  */
@@ -222,19 +225,29 @@ export function pickElementAtPoint(
 ): DrawElement | null {
   const selectedSet = new Set(selectedIds);
 
+  // First pass: prioritize non-frame elements above frames so inner shapes inside a frame are always crisp to pick
   for (let i = elements.length - 1; i >= 0; i -= 1) {
     const el = elements[i];
+    if (el.isHidden || el.type === 'frame') continue;
     if (hitTestElement(el, scenePt, tolerance)) return el;
     if (selectedSet.has(el.id) && !el.isLocked && isPointInsideShape(el, scenePt, tolerance * 0.5)) {
       return el;
     }
   }
 
+  // Second pass: frames (header bar / border only, never swallowing empty interior clicks)
+  for (let i = elements.length - 1; i >= 0; i -= 1) {
+    const el = elements[i];
+    if (el.isHidden || el.type !== 'frame') continue;
+    if (hitTestElement(el, scenePt, tolerance)) return el;
+  }
+
+  // Third pass: smallest-area unlocked hollow shape
   let bestHollow: DrawElement | null = null;
   let bestArea = Infinity;
   for (let i = elements.length - 1; i >= 0; i -= 1) {
     const el = elements[i];
-    if (el.isLocked) continue;
+    if (el.isHidden || el.isLocked) continue;
     if (el.type !== 'rectangle' && el.type !== 'diamond' && el.type !== 'ellipse') continue;
     if (isPointInsideShape(el, scenePt, 0)) {
       const area = Math.max(1, el.width) * Math.max(1, el.height);
@@ -249,10 +262,29 @@ export function pickElementAtPoint(
 
 /**
  * True geometric intersection between an element and a marquee selection rectangle:
- * - Lines, curved arrows, elbows, and freedraw strokes test actual polyline segments.
- * - Shapes, text, and images test rotated polygons / ellipse geometry cleanly.
+ * - Hidden elements never match.
+ * - Section Frames only match if fully enclosed or their top header intersects, so dragging a marquee
+ *   inside a Section Frame selects ONLY the inner nodes cleanly!
  */
 export function elementIntersectsRect(el: DrawElement, box: Bounds): boolean {
+  if (el.isHidden) return false;
+  if (el.type === 'frame') {
+    const b = getElementBounds(el);
+    const fullyEnclosed =
+      b.x >= box.x &&
+      b.y >= box.y &&
+      b.x + b.width <= box.x + box.width &&
+      b.y + b.height <= box.y + box.height;
+    if (fullyEnclosed) return true;
+    // Also select frame if marquee crosses its top title bar
+    const headerBox: Bounds = { x: b.x, y: b.y, width: b.width, height: Math.min(32, b.height) };
+    return (
+      headerBox.x <= box.x + box.width &&
+      headerBox.x + headerBox.width >= box.x &&
+      headerBox.y <= box.y + box.height &&
+      headerBox.y + headerBox.height >= box.y
+    );
+  }
   if (el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') {
     const pts =
       el.type === 'freedraw'

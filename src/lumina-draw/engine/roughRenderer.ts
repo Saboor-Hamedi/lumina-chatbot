@@ -663,6 +663,7 @@ export function renderDrawElement(
   hideText = false,
   onImageReady?: () => void
 ) {
+  if (el.isHidden) return;
   const stroke = resolveStrokeForTheme(el.strokeColor, isDark);
   const bg = resolveBgForTheme(el.backgroundColor, isDark);
   const bounds = getElementBounds(el);

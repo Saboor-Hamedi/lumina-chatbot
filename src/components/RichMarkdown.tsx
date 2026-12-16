@@ -755,6 +755,8 @@ function RichLinkPreviewCard({ lnk }: { lnk: ExtractedLinkItem }) {
   );
 }
 
+const REMARK_PLUGINS = [remarkGfm];
+
 export const RichMarkdown = memo(function RichMarkdown({
   content,
   isStreaming = false,
@@ -765,6 +767,75 @@ export const RichMarkdown = memo(function RichMarkdown({
   const [lightboxItem, setLightboxItem] = useState<ExtractedMediaItem | null>(null);
 
   const { media, links } = useMemo(() => extractRichAssets(content), [content]);
+
+  const markdownComponents = useMemo(
+    () => ({
+      code({ className, children, ...props }: React.HTMLAttributes<HTMLElement> & { children?: React.ReactNode }) {
+        const match = /language-([\w-]+)/.exec(className || '');
+        const lang = (match?.[1] || '').toLowerCase();
+        const text = String(children).replace(/\n$/, '');
+        const isBlock = Boolean(match) || text.includes('\n');
+
+        if (lang === 'mermaid') {
+          return <MermaidDiagram code={text} isStreaming={isStreaming} />;
+        }
+
+        if (isBlock && (lang === 'duckdb' || lang === 'sql')) {
+          return (
+            <DuckDbCodeBlock
+              code={text}
+              language={lang}
+              isStreaming={isStreaming}
+              autoRun={lang === 'duckdb'}
+            />
+          );
+        }
+
+        if (isBlock) {
+          return <CodeBlockWrapper language={match?.[1] || 'text'} code={text} />;
+        }
+
+        return (
+          <code className={className} {...props}>
+            {children}
+          </code>
+        );
+      },
+      pre({ children }: { children?: React.ReactNode }) {
+        return <>{children}</>;
+      },
+      // Suppress raw inline <img> duplicates when already showcased in the 3-column visual grid
+      img({ src, alt }: { src?: string; alt?: string }) {
+        const parsed = src ? safeParseHttpUrl(src) : null;
+        if (!parsed) return null;
+        return (
+          <span className="inline-flex items-center gap-1 text-xs font-mono text-[#525A69] dark:text-[#8B94A7] px-1.5 py-0.5 rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36]">
+            <ImageIcon className="w-3 h-3" />
+            <span>{alt || parsed.hostname}</span>
+          </span>
+        );
+      },
+      a({ href, children }: { href?: string; children?: React.ReactNode }) {
+        const parsed = href ? safeParseHttpUrl(href) : null;
+        if (!parsed) return <span>{children}</span>;
+        return (
+          <a
+            href={parsed.href}
+            onClick={(e) => {
+              e.preventDefault();
+              void apiJson('/api/system/open-url', {
+                method: 'POST',
+                body: JSON.stringify({ url: parsed.href }),
+              }).catch(() => {});
+            }}
+          >
+            {children}
+          </a>
+        );
+      },
+    }),
+    [isStreaming]
+  );
 
   return (
     <div className="space-y-4">
@@ -790,74 +861,7 @@ export const RichMarkdown = memo(function RichMarkdown({
       )}
 
       <div className="lumina-prose text-[#1E2430] dark:text-[#DCE1EA]">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={{
-            code({ className, children, ...props }) {
-              const match = /language-([\w-]+)/.exec(className || '');
-              const lang = (match?.[1] || '').toLowerCase();
-              const text = String(children).replace(/\n$/, '');
-              const isBlock = Boolean(match) || text.includes('\n');
-
-              if (lang === 'mermaid') {
-                return <MermaidDiagram code={text} isStreaming={isStreaming} />;
-              }
-
-              if (isBlock && (lang === 'duckdb' || lang === 'sql')) {
-                return (
-                  <DuckDbCodeBlock
-                    code={text}
-                    language={lang}
-                    isStreaming={isStreaming}
-                    autoRun={lang === 'duckdb'}
-                  />
-                );
-              }
-
-              if (isBlock) {
-                return <CodeBlockWrapper language={match?.[1] || 'text'} code={text} />;
-              }
-
-              return (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
-            },
-            pre({ children }) {
-              return <>{children}</>;
-            },
-            // Suppress raw inline <img> duplicates when already showcased in the 3-column visual grid
-            img({ src, alt }) {
-              const parsed = src ? safeParseHttpUrl(src) : null;
-              if (!parsed) return null;
-              return (
-                <span className="inline-flex items-center gap-1 text-xs font-mono text-[#525A69] dark:text-[#8B94A7] px-1.5 py-0.5 rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36]">
-                  <ImageIcon className="w-3 h-3" />
-                  <span>{alt || parsed.hostname}</span>
-                </span>
-              );
-            },
-            a({ href, children }) {
-              const parsed = href ? safeParseHttpUrl(href) : null;
-              if (!parsed) return <span>{children}</span>;
-              return (
-                <a
-                  href={parsed.href}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    void apiJson('/api/system/open-url', {
-                      method: 'POST',
-                      body: JSON.stringify({ url: parsed.href }),
-                    }).catch(() => {});
-                  }}
-                >
-                  {children}
-                </a>
-              );
-            },
-          }}
-        >
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
           {content}
         </ReactMarkdown>
       </div>

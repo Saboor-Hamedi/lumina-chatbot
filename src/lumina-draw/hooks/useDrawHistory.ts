@@ -262,6 +262,33 @@ export function useDrawHistory() {
     setBoards((prev) => prev.map((b) => (b.id === boardId ? { ...b, name: clean } : b)));
   }, []);
 
+  const setGroupName = useCallback(
+    (groupId: string, name: string) => {
+      const clean = name.trim();
+      setBoards((prev) =>
+        prev.map((b) => {
+          if (b.id !== activeBoardId) return b;
+          const nextNames = { ...(b.groupNames ?? {}) };
+          if (clean) nextNames[groupId] = clean;
+          else delete nextNames[groupId];
+          return { ...b, groupNames: nextNames, updatedAt: Date.now() };
+        })
+      );
+    },
+    [activeBoardId]
+  );
+
+  const setBoardGroupNames = useCallback(
+    (names: Record<string, string>) => {
+      setBoards((prev) =>
+        prev.map((b) =>
+          b.id === activeBoardId ? { ...b, groupNames: names, updatedAt: Date.now() } : b
+        )
+      );
+    },
+    [activeBoardId]
+  );
+
   const duplicateBoard = useCallback(
     (boardId: string) => {
       const src = boards.find((b) => b.id === boardId);
@@ -270,6 +297,7 @@ export function useDrawHistory() {
         ...src,
         id: `brd_${uid()}`,
         name: `${src.name} (Copy)`,
+        groupNames: src.groupNames ? { ...src.groupNames } : undefined,
         elements: src.elements.map((el) => ({
           ...el,
           points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
@@ -306,6 +334,9 @@ export function useDrawHistory() {
     activeBoardId,
     elements,
     elementsRef,
+    groupNames: activeBoard.groupNames ?? {},
+    setGroupName,
+    setBoardGroupNames,
     gridEnabled: activeBoard.gridEnabled,
     setGridEnabled,
     gridStyle: activeBoard.gridStyle ?? 'dots',

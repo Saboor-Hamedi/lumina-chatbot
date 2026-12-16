@@ -75,12 +75,29 @@ export function applyMoveTransform(
   dx: number,
   dy: number
 ): DrawElement[] {
+  const now = Date.now();
+  // Connectors that are moved together with BOTH of their bound endpoints translate cleanly in lockstep,
+  // preserving custom curve handles and manual bends without re-routing distortion.
+  const lockedMovingConnectorIds = new Set<string>();
   const moved = elements.map((el) => {
     const orig = origPositions.get(el.id);
     if (!orig) return el;
-    return { ...el, x: orig.x + dx, y: orig.y + dy, updatedAt: Date.now() };
+    if (el.type === 'arrow' || el.type === 'line') {
+      const startCoMoved = !el.startBinding || movingIds.has(el.startBinding.elementId);
+      const endCoMoved = !el.endBinding || movingIds.has(el.endBinding.elementId);
+      if (startCoMoved && endCoMoved) {
+        lockedMovingConnectorIds.add(el.id);
+      }
+    }
+    return { ...el, x: orig.x + dx, y: orig.y + dy, updatedAt: now };
   });
-  return syncBoundConnectors(moved, movingIds);
+
+  if (lockedMovingConnectorIds.size === 0) {
+    return syncBoundConnectors(moved, movingIds);
+  }
+
+  const synced = syncBoundConnectors(moved, movingIds);
+  return synced.map((el, idx) => (lockedMovingConnectorIds.has(el.id) ? moved[idx] : el));
 }
 
 export function applyResizeTransform(

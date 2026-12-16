@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { TOOL_LIST } from '../constants/defaults';
+import { getContainedFrameElementIds } from '../geometry/align';
 import { syncBoundConnectors } from '../geometry/arrows';
 import type { DrawElement, ToolId } from '../types/draw';
 
@@ -8,6 +9,7 @@ interface UseDrawKeyboardArgs {
   elementsRef: React.MutableRefObject<DrawElement[]>;
   selectedIds: string[];
   selectedElements: DrawElement[];
+  editingGroupId: string | null;
   viewportSize: { width: number; height: number };
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   setActiveTool: (tool: ToolId) => void;
@@ -21,7 +23,10 @@ interface UseDrawKeyboardArgs {
   reorderSelection: (dir: 'front' | 'forward' | 'backward' | 'back') => void;
   onGroup: () => void;
   onUngroup: () => void;
+  onExitGroup: () => void;
   onToggleLockElements: () => void;
+  onToggleLayers?: () => void;
+  onRenameSelected?: () => void;
   onEditSelectedText?: () => void;
   onOpenSearch?: () => void;
   applyChange: (updater: (prev: DrawElement[]) => DrawElement[]) => void;
@@ -30,45 +35,26 @@ interface UseDrawKeyboardArgs {
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
 }
 
-export function useDrawKeyboard({
-  enabled,
-  elementsRef,
-  selectedIds,
-  selectedElements,
-  viewportSize,
-  setSelectedIds,
-  setActiveTool,
-  setToolLocked,
-  setSpacePressed,
-  setShortcutsOpen,
-  undo,
-  redo,
-  deleteSelection,
-  duplicateSelection,
-  reorderSelection,
-  onGroup,
-  onUngroup,
-  onToggleLockElements,
-  onEditSelectedText,
-  onOpenSearch,
-  applyChange,
-  resetZoom,
-  zoomToFit,
-  onNotify,
-}: UseDrawKeyboardArgs) {
+export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
   const clipboardRef = useRef<DrawElement[]>([]);
+  const argsRef = useRef(args);
+  argsRef.current = args;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!args.enabled) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const a = argsRef.current;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
         return;
       }
 
       if (e.code === 'Space' && !e.repeat) {
-        setSpacePressed(true);
+        a.setSpacePressed(true);
         return;
       }
 
@@ -77,123 +63,166 @@ export function useDrawKeyboard({
 
       if (mod && key === 'z') {
         e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
+        if (e.shiftKey) a.redo();
+        else a.undo();
         return;
       }
       if (mod && key === 'y') {
         e.preventDefault();
-        redo();
+        a.redo();
         return;
       }
       if (mod && key === 'g') {
         e.preventDefault();
-        if (e.shiftKey) onUngroup();
-        else onGroup();
+        if (e.shiftKey) a.onUngroup();
+        else a.onGroup();
         return;
       }
       if (mod && e.shiftKey && key === 'l') {
         e.preventDefault();
-        onToggleLockElements();
+        a.onToggleLockElements();
+        return;
+      }
+      if (mod && e.shiftKey && key === 'o') {
+        if (a.onToggleLayers) {
+          e.preventDefault();
+          a.onToggleLayers();
+        }
         return;
       }
       if (mod && key === 'a') {
         e.preventDefault();
-        setSelectedIds(elementsRef.current.map((el) => el.id));
+        a.setSelectedIds(a.elementsRef.current.filter((el) => !el.isHidden).map((el) => el.id));
         return;
       }
       if (mod && key === 'c') {
-        if (selectedElements.length > 0) {
+        if (a.selectedElements.length > 0) {
           e.preventDefault();
-          clipboardRef.current = selectedElements.map((el) => ({
+          clipboardRef.current = a.selectedElements.map((el) => ({
             ...el,
             points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
             curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
           }));
-          onNotify?.('Copied', `${selectedElements.length} element(s) copied`, 'info');
+          a.onNotify?.('Copied', `${a.selectedElements.length} element(s) copied`, 'info');
         }
         return;
       }
       if (mod && key === 'v') {
         if (clipboardRef.current.length > 0) {
           e.preventDefault();
-          duplicateSelection(clipboardRef.current);
+          a.duplicateSelection(clipboardRef.current);
         }
         return;
       }
       if (mod && key === 'd') {
-        if (selectedElements.length > 0) {
+        if (a.selectedElements.length > 0) {
           e.preventDefault();
-          duplicateSelection();
+          a.duplicateSelection();
         }
         return;
       }
       if (mod && key === 'f') {
-        if (onOpenSearch) {
+        if (a.onOpenSearch) {
           e.preventDefault();
-          onOpenSearch();
+          a.onOpenSearch();
         }
         return;
       }
       if (mod && key === '0') {
         e.preventDefault();
-        resetZoom(viewportSize.width, viewportSize.height);
+        a.resetZoom(a.viewportSize.width, a.viewportSize.height);
+        return;
+      }
+      if (mod && e.key === ']') {
+        e.preventDefault();
+        a.reorderSelection('front');
+        return;
+      }
+      if (mod && e.key === '[') {
+        e.preventDefault();
+        a.reorderSelection('back');
         return;
       }
       if (e.shiftKey && e.key === '!') {
         e.preventDefault();
-        zoomToFit(elementsRef.current, viewportSize.width, viewportSize.height);
+        a.zoomToFit(a.elementsRef.current, a.viewportSize.width, a.viewportSize.height);
         return;
       }
       if (mod) return;
 
+      if (e.key === 'F2' && a.selectedIds.length > 0 && a.onRenameSelected) {
+        e.preventDefault();
+        a.onRenameSelected();
+        return;
+      }
       if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         e.preventDefault();
-        setShortcutsOpen(true);
+        a.setShortcutsOpen(true);
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedIds.length > 0) {
+        if (a.selectedIds.length > 0) {
           e.preventDefault();
-          deleteSelection();
+          a.deleteSelection();
         }
         return;
       }
       if (e.key === 'Escape') {
-        setSelectedIds([]);
-        setActiveTool('select');
+        if (a.editingGroupId) {
+          a.onExitGroup();
+          return;
+        }
+        a.setSelectedIds([]);
+        a.setActiveTool('select');
         return;
       }
-      if (e.key === 'Enter' && selectedElements.length === 1 && !selectedElements[0].isLocked && onEditSelectedText) {
+      if (
+        e.key === 'Enter' &&
+        a.selectedElements.length === 1 &&
+        !a.selectedElements[0].isLocked &&
+        a.onEditSelectedText
+      ) {
         e.preventDefault();
-        onEditSelectedText();
+        a.onEditSelectedText();
         return;
       }
       if (e.key === ']') {
-        reorderSelection('forward');
+        a.reorderSelection('forward');
         return;
       }
       if (e.key === '[') {
-        reorderSelection('backward');
+        a.reorderSelection('backward');
         return;
       }
       if (key === 'q') {
-        setToolLocked((v) => !v);
+        a.setToolLocked((v) => !v);
         return;
       }
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && selectedIds.length > 0) {
-        if (selectedElements.some((el) => el.isLocked)) return;
+      if (
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) &&
+        a.selectedIds.length > 0
+      ) {
+        if (a.selectedElements.some((el) => el.isLocked)) return;
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-        const selSet = new Set(selectedIds);
-        applyChange((prev) =>
-          syncBoundConnectors(
-            prev.map((el) => (selSet.has(el.id) && !el.isLocked ? { ...el, x: el.x + dx, y: el.y + dy } : el)),
-            selSet
-          )
-        );
+        a.applyChange((prev) => {
+          const frameIds = new Set(
+            prev
+              .filter((el) => a.selectedIds.includes(el.id) && el.type === 'frame' && !el.isLocked)
+              .map((el) => el.id)
+          );
+          const contained =
+            frameIds.size > 0 ? getContainedFrameElementIds(prev, frameIds) : [];
+          const moveSet = new Set([...a.selectedIds, ...contained]);
+          return syncBoundConnectors(
+            prev.map((el) =>
+              moveSet.has(el.id) && !el.isLocked ? { ...el, x: el.x + dx, y: el.y + dy } : el
+            ),
+            moveSet
+          );
+        });
         return;
       }
 
@@ -201,12 +230,12 @@ export function useDrawKeyboard({
         (t) => t.shortcut.toLowerCase() === key || t.numericKey === key
       );
       if (matchedTool) {
-        setActiveTool(matchedTool.id);
+        a.setActiveTool(matchedTool.id);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') setSpacePressed(false);
+      if (e.code === 'Space') argsRef.current.setSpacePressed(false);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -215,31 +244,5 @@ export function useDrawKeyboard({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [
-    applyChange,
-    deleteSelection,
-    duplicateSelection,
-    elementsRef,
-    enabled,
-    onEditSelectedText,
-    onGroup,
-    onNotify,
-    onOpenSearch,
-    onToggleLockElements,
-    onUngroup,
-    redo,
-    reorderSelection,
-    resetZoom,
-    selectedElements,
-    selectedIds,
-    setActiveTool,
-    setSelectedIds,
-    setShortcutsOpen,
-    setSpacePressed,
-    setToolLocked,
-    undo,
-    viewportSize.height,
-    viewportSize.width,
-    zoomToFit,
-  ]);
+  }, [args.enabled]);
 }

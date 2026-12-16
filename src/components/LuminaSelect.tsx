@@ -159,7 +159,8 @@ export function LuminaSelect<T extends string = string>({
   useEffect(() => {
     if (open) {
       const idx = filteredRef.current.findIndex((o) => o.value === value);
-      setHighlightIndex(idx >= 0 ? idx : 0);
+      const nextIdx = idx >= 0 ? idx : 0;
+      setHighlightIndex((prev) => (prev === nextIdx ? prev : nextIdx));
       if (searchable) {
         window.setTimeout(() => searchRef.current?.focus(), 10);
       }

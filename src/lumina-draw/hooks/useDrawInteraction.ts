@@ -13,7 +13,7 @@ import {
   resolveHoverState,
   resolveSelectPointerDown,
 } from '../engine/pointerHelpers';
-import { expandGroupSelection } from '../geometry/align';
+import { expandGroupSelection, getEffectiveGroupId } from '../geometry/align';
 import { findBindTarget, getPerimeterPoint, syncBoundConnectors } from '../geometry/arrows';
 import { computeAlignmentSnap } from '../geometry/guides';
 import { elementIntersectsRect, pickElementAtPoint } from '../geometry/hitTest';
@@ -40,6 +40,8 @@ interface UseDrawInteractionArgs {
   elementsRef: React.MutableRefObject<DrawElement[]>;
   selectedIds: string[];
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
+  editingGroupId: string | null;
+  setEditingGroupId: React.Dispatch<React.SetStateAction<string | null>>;
   activeTool: ToolId;
   setActiveTool: (tool: ToolId) => void;
   toolLocked: boolean;
@@ -55,6 +57,8 @@ interface UseDrawInteractionArgs {
   commitSnapshot: (prev: DrawElement[], next: DrawElement[]) => void;
   editingTextId?: string | null;
   onStartEditText: (state: EditingTextState) => void;
+  onManualEdit?: () => void;
+  onCloseContextMenu?: () => void;
 }
 
 interface ActivePointer {
@@ -68,6 +72,8 @@ export function useDrawInteraction({
   elementsRef,
   selectedIds,
   setSelectedIds,
+  editingGroupId,
+  setEditingGroupId,
   activeTool,
   setActiveTool,
   toolLocked,
@@ -83,6 +89,8 @@ export function useDrawInteraction({
   commitSnapshot,
   editingTextId,
   onStartEditText,
+  onManualEdit,
+  onCloseContextMenu,
 }: UseDrawInteractionArgs) {
   const dragRef = useRef<DragSession>({ mode: 'none' });
   const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
@@ -112,6 +120,7 @@ export function useDrawInteraction({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
+      onCloseContextMenu?.();
       if (e.button !== 0 && e.button !== 1 && e.pointerType === 'mouse') return;
 
       // Let clicking canvas while a text editor is open finish committing via blur cleanly without spawning duplicates
@@ -133,7 +142,10 @@ export function useDrawInteraction({
         const pts = Array.from(pointersRef.current.values());
         dragRef.current = {
           mode: 'pinch',
-          lastDist: Math.max(10, Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY)),
+          lastDist: Math.max(
+            10,
+            Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY)
+          ),
           lastMidX: (pts[0].clientX + pts[1].clientX) / 2,
           lastMidY: (pts[0].clientY + pts[1].clientY) / 2,
         };
@@ -198,7 +210,12 @@ export function useDrawInteraction({
         }
 
         const el: DrawElement = {
-          ...createElementFromStyle('text', snapValue(scenePt.x, snapToGrid), snapValue(scenePt.y, snapToGrid), styleConfig),
+          ...createElementFromStyle(
+            'text',
+            snapValue(scenePt.x, snapToGrid),
+            snapValue(scenePt.y, snapToGrid),
+            styleConfig
+          ),
           textAlign: 'left',
           width: 84,
           height: Math.round(styleConfig.fontSize * 1.4),
@@ -215,16 +232,21 @@ export function useDrawInteraction({
         const res = resolveSelectPointerDown({
           currentEls: elementsRef.current,
           selectedIds,
+          editingGroupId,
           scenePt,
           clientX: e.clientX,
           clientY: e.clientY,
           shiftKey: e.shiftKey,
           altKey: e.altKey,
+          deepSelectKey: e.ctrlKey || e.metaKey,
           zoom: cameraRef.current.zoom,
           touchScale,
         });
         if (res.nextLiveElements) setLiveElements(res.nextLiveElements);
         if (res.nextSelectedIds) setSelectedIds(res.nextSelectedIds);
+        if (res.nextEditingGroupId !== undefined && res.nextEditingGroupId !== editingGroupId) {
+          setEditingGroupId(res.nextEditingGroupId);
+        }
         dragRef.current = res.drag;
         return;
       }
@@ -244,11 +266,16 @@ export function useDrawInteraction({
           new Set([newEl.id]),
           18 / Math.max(0.25, cameraRef.current.zoom)
         );
-        const startAnchor = bind ? getPerimeterPoint(bind.element, scenePt, 6, bind.binding.focus) : { x: sx, y: sy };
+        const startAnchor = bind
+          ? getPerimeterPoint(bind.element, scenePt, 6, bind.binding.focus)
+          : { x: sx, y: sy };
         newEl.x = startAnchor.x;
         newEl.y = startAnchor.y;
         newEl.startBinding = bind?.binding ?? null;
-        newEl.points = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+        newEl.points = [
+          { x: 0, y: 0 },
+          { x: 0, y: 0 },
+        ];
         setSnapBindTarget(bind?.element ?? null);
         setSnapBindPoint(bind ? startAnchor : null);
       }
@@ -256,19 +283,28 @@ export function useDrawInteraction({
       // Place new Section Frames behind existing elements so they frame content naturally
       setLiveElements(activeTool === 'frame' ? [newEl, ...snapshot] : [...snapshot, newEl]);
       setSelectedIds([]);
-      dragRef.current = { mode: 'create', snapshot, elementId: newEl.id, startScene: { x: sx, y: sy } };
+      setEditingGroupId(null);
+      dragRef.current = {
+        mode: 'create',
+        snapshot,
+        elementId: newEl.id,
+        startScene: { x: sx, y: sy },
+      };
     },
     [
       activeTool,
       cameraRef,
       clearTransientOverlays,
+      editingGroupId,
       editingTextId,
       elementsRef,
+      onCloseContextMenu,
       onStartEditText,
       penOnlyDraw,
       screenToScene,
       selectedIds,
       setActiveTool,
+      setEditingGroupId,
       setLiveElements,
       setSelectedIds,
       snapToGrid,
@@ -281,19 +317,30 @@ export function useDrawInteraction({
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (pointersRef.current.has(e.pointerId)) {
-        pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY, pointerType: e.pointerType });
+        pointersRef.current.set(e.pointerId, {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          pointerType: e.pointerType,
+        });
       }
 
       const drag = dragRef.current;
       if (drag.mode === 'pinch' && pointersRef.current.size >= 2) {
         const pts = Array.from(pointersRef.current.values());
-        const dist = Math.max(10, Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY));
+        const dist = Math.max(
+          10,
+          Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY)
+        );
         const midX = (pts[0].clientX + pts[1].clientX) / 2;
         const midY = (pts[0].clientY + pts[1].clientY) / 2;
         panBy(midX - drag.lastMidX, midY - drag.lastMidY);
         const rect = canvasRef.current?.getBoundingClientRect();
         if (rect && Math.abs(dist - drag.lastDist) > 1) {
-          zoomAtPoint(midX - rect.left, midY - rect.top, cameraRef.current.zoom * (dist / drag.lastDist));
+          zoomAtPoint(
+            midX - rect.left,
+            midY - rect.top,
+            cameraRef.current.zoom * (dist / drag.lastDist)
+          );
         }
         drag.lastDist = dist;
         drag.lastMidX = midX;
@@ -329,7 +376,10 @@ export function useDrawInteraction({
 
       if (drag.mode === 'laser') {
         const now = Date.now();
-        setLaserPoints((prev) => [...prev.filter((p) => now - p.createdAt < 700), { x: scenePt.x, y: scenePt.y, createdAt: now }]);
+        setLaserPoints((prev) => [
+          ...prev.filter((p) => now - p.createdAt < 700),
+          { x: scenePt.x, y: scenePt.y, createdAt: now },
+        ]);
         return;
       }
 
@@ -348,34 +398,73 @@ export function useDrawInteraction({
         const box = normalizeRect(drag.startScene.x, drag.startScene.y, scenePt.x, scenePt.y);
         setMarqueeBox(box);
         const hits = elementsRef.current
-          .filter((el) => !el.isLocked && elementIntersectsRect(el, box))
+          .filter((el) => !el.isLocked && !el.isHidden && elementIntersectsRect(el, box))
           .map((el) => el.id);
-        const expanded = expandGroupSelection(elementsRef.current, hits);
-        setSelectedIds(drag.additive ? Array.from(new Set([...drag.baseSelected, ...expanded])) : expanded);
+        const expanded = expandGroupSelection(elementsRef.current, hits, editingGroupId);
+        setSelectedIds(
+          drag.additive ? Array.from(new Set([...drag.baseSelected, ...expanded])) : expanded
+        );
         return;
       }
 
       if (drag.mode === 'move') {
-        if (!drag.didMove && Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) < 3) {
+        if (
+          !drag.didMove &&
+          Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) < 3
+        ) {
           return;
         }
         drag.didMove = true;
         let dx = snapValue(scenePt.x - drag.startScene.x, snapToGrid);
         let dy = snapValue(scenePt.y - drag.startScene.y, snapToGrid);
+
+        // Shift locks movement strictly to horizontal or vertical axis
+        let axisLock: 'x' | 'y' | null = null;
+        if (e.shiftKey) {
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            dy = 0;
+            axisLock = 'x';
+          } else {
+            dx = 0;
+            axisLock = 'y';
+          }
+        }
+
         if (!snapToGrid && !e.ctrlKey && !e.metaKey) {
           const snapRes = computeAlignmentSnap(
-            { x: drag.origBox.x + dx, y: drag.origBox.y + dy, width: drag.origBox.width, height: drag.origBox.height },
+            {
+              x: drag.origBox.x + dx,
+              y: drag.origBox.y + dy,
+              width: drag.origBox.width,
+              height: drag.origBox.height,
+            },
             elementsRef.current,
             drag.movingIds,
             cameraRef.current.zoom
           );
-          dx += snapRes.snapDx;
-          dy += snapRes.snapDy;
+          if (axisLock !== 'y') dx += snapRes.snapDx;
+          if (axisLock !== 'x') dy += snapRes.snapDy;
           setAlignmentGuides(snapRes.guides);
         } else {
           setAlignmentGuides([]);
         }
-        setLiveElements(applyMoveTransform(elementsRef.current, drag.origPositions, drag.movingIds, dx, dy));
+
+        setLiveElements(
+          applyMoveTransform(elementsRef.current, drag.origPositions, drag.movingIds, dx, dy)
+        );
+        const nx = Math.round(drag.origBox.x + dx);
+        const ny = Math.round(drag.origBox.y + dy);
+        const hudLabel =
+          axisLock === 'x'
+            ? `↔ ${Math.round(dx) >= 0 ? '+' : ''}${Math.round(dx)}px`
+            : axisLock === 'y'
+              ? `↕ ${Math.round(dy) >= 0 ? '+' : ''}${Math.round(dy)}px`
+              : `${nx}, ${ny}`;
+        setTransformHud({
+          text: hudLabel,
+          x: drag.origBox.x + dx + drag.origBox.width / 2,
+          y: drag.origBox.y + dy + drag.origBox.height,
+        });
         return;
       }
 
@@ -393,12 +482,19 @@ export function useDrawInteraction({
         setLiveElements(nextEls);
         const targetEls = nextEls.filter((el) => drag.targetIds.includes(el.id));
         const b = getSelectionBounds(targetEls);
-        if (b) setTransformHud({ text: `${Math.round(b.width)} × ${Math.round(b.height)}`, x: b.x + b.width / 2, y: b.y + b.height });
+        if (b) {
+          setTransformHud({
+            text: `${Math.round(b.width)} × ${Math.round(b.height)}`,
+            x: b.x + b.width / 2,
+            y: b.y + b.height,
+          });
+        }
         return;
       }
 
       if (drag.mode === 'rotate') {
-        let ang = Math.atan2(scenePt.y - drag.center.y, scenePt.x - drag.center.x) + drag.startAngleOffset;
+        let ang =
+          Math.atan2(scenePt.y - drag.center.y, scenePt.x - drag.center.x) + drag.startAngleOffset;
         if (e.shiftKey) ang = Math.round(ang / (Math.PI / 12)) * (Math.PI / 12);
         const changedSet = new Set([drag.elementId]);
         const nextEls = syncBoundConnectors(
@@ -472,6 +568,7 @@ export function useDrawInteraction({
       activeTool,
       cameraRef,
       canvasRef,
+      editingGroupId,
       elementsRef,
       panBy,
       penOnlyDraw,
@@ -488,7 +585,9 @@ export function useDrawInteraction({
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       pointersRef.current.delete(e.pointerId);
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
 
       const drag = dragRef.current;
       if (drag.mode === 'pinch' && pointersRef.current.size > 0) return;
@@ -505,6 +604,7 @@ export function useDrawInteraction({
         if (drag.markedIds.size > 0) {
           const next = drag.snapshot.filter((el) => !drag.markedIds.has(el.id));
           commitSnapshot(drag.snapshot, next);
+          onManualEdit?.();
           setSelectedIds((prev) => prev.filter((id) => !drag.markedIds.has(id)));
         }
         setEraseHoverIds(new Set());
@@ -518,13 +618,24 @@ export function useDrawInteraction({
           return;
         }
         const curr = elementsRef.current;
-        if (curr !== drag.snapshot) commitSnapshot(drag.snapshot, curr);
+        if (curr !== drag.snapshot) {
+          commitSnapshot(drag.snapshot, curr);
+          onManualEdit?.();
+        }
         return;
       }
 
-      if (drag.mode === 'resize' || drag.mode === 'rotate' || drag.mode === 'endpoint' || drag.mode === 'curve') {
+      if (
+        drag.mode === 'resize' ||
+        drag.mode === 'rotate' ||
+        drag.mode === 'endpoint' ||
+        drag.mode === 'curve'
+      ) {
         const curr = elementsRef.current;
-        if (curr !== drag.snapshot) commitSnapshot(drag.snapshot, curr);
+        if (curr !== drag.snapshot) {
+          commitSnapshot(drag.snapshot, curr);
+          onManualEdit?.();
+        }
         return;
       }
 
@@ -543,13 +654,13 @@ export function useDrawInteraction({
           }
         }
         if (created && (created.type === 'sticky' || created.type === 'card') && tooTiny) {
-          // Single-click convenience: spawn a clean default-sized Research Note or Knowledge Card and open editor
           const defW = created.type === 'sticky' ? 210 : 256;
           const defH = created.type === 'sticky' ? 150 : 124;
           const sized = elementsRef.current.map((item) =>
             item.id === created.id ? { ...item, width: defW, height: defH } : item
           );
           commitSnapshot(drag.snapshot, sized);
+          onManualEdit?.();
           setSelectedIds([created.id]);
           if (!toolLocked) setActiveTool('select');
           onStartEditText({
@@ -562,6 +673,7 @@ export function useDrawInteraction({
           setSelectedIds([]);
         } else {
           commitSnapshot(drag.snapshot, elementsRef.current);
+          onManualEdit?.();
           if (activeTool === 'freedraw') {
             setSelectedIds([]);
           } else if (!toolLocked) {
@@ -578,6 +690,8 @@ export function useDrawInteraction({
       clearTransientOverlays,
       commitSnapshot,
       elementsRef,
+      onManualEdit,
+      onStartEditText,
       setActiveTool,
       setLiveElements,
       setSelectedIds,
@@ -597,6 +711,17 @@ export function useDrawInteraction({
       const hit = pickElementAtPoint(list, scenePt, tol, selectedIds);
       if (hit) {
         if (hit.isLocked) return;
+
+        // Figma / Excalidraw-grade group drill-in: double-click enters the effective group
+        // so you can cleanly select, move, resize, or style individual children without ungrouping!
+        const effGroup = getEffectiveGroupId(hit, editingGroupId);
+        if (effGroup && selectedIds.length > 1) {
+          setEditingGroupId(effGroup);
+          const innerSelection = expandGroupSelection(list, [hit.id], effGroup);
+          setSelectedIds(innerSelection);
+          return;
+        }
+
         if (
           hit.type === 'text' ||
           hit.type === 'rectangle' ||
@@ -627,9 +752,22 @@ export function useDrawInteraction({
       };
       setLiveElements([...list, el]);
       setSelectedIds([el.id]);
+      setEditingGroupId(null);
       onStartEditText({ elementId: el.id, initialText: '', isNewTextElement: true });
     },
-    [cameraRef, editingTextId, elementsRef, onStartEditText, screenToScene, selectedIds, setLiveElements, setSelectedIds, styleConfig]
+    [
+      cameraRef,
+      editingGroupId,
+      editingTextId,
+      elementsRef,
+      onStartEditText,
+      screenToScene,
+      selectedIds,
+      setEditingGroupId,
+      setLiveElements,
+      setSelectedIds,
+      styleConfig,
+    ]
   );
 
   return useMemo(

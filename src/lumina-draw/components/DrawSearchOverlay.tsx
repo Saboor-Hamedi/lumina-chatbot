@@ -10,10 +10,16 @@ interface DrawSearchOverlayProps {
 }
 
 function getElementSearchLabel(el: DrawElement): string {
+  const parts: string[] = [];
+  if (el.name?.trim()) parts.push(el.name.trim());
   if (el.type === 'card') {
-    return [el.cardTitle, el.cardSource, el.text].filter(Boolean).join(' — ');
+    if (el.cardTitle?.trim()) parts.push(el.cardTitle.trim());
+    if (el.cardSource?.trim()) parts.push(el.cardSource.trim());
+    if (el.text?.trim()) parts.push(el.text.trim());
+  } else if (el.text?.trim() && el.text.trim() !== el.name?.trim()) {
+    parts.push(el.text.trim());
   }
-  return el.text?.trim() || '';
+  return parts.join(' — ');
 }
 
 export function DrawSearchOverlay({ open, elements, onClose, onFocusElement }: DrawSearchOverlayProps) {
@@ -28,7 +34,7 @@ export function DrawSearchOverlay({ open, elements, onClose, onFocusElement }: D
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const searchable = elements.filter((el) => getElementSearchLabel(el).length > 0);
+    const searchable = elements.filter((el) => !el.isHidden && getElementSearchLabel(el).length > 0);
     if (!q) return searchable.slice(0, 8);
     return searchable
       .filter((el) => getElementSearchLabel(el).toLowerCase().includes(q))

@@ -57,7 +57,11 @@ export type AlignMode =
   | 'centerY'
   | 'bottom'
   | 'distH'
-  | 'distV';
+  | 'distV'
+  | 'packH'
+  | 'packV'
+  | 'matchWidth'
+  | 'matchHeight';
 
 export interface BindingRef {
   elementId: string;
@@ -86,6 +90,8 @@ export interface StyleConfig {
 export interface DrawElement {
   id: string;
   type: ElementType;
+  /** Optional custom human-readable layer name (editable via F2, Layers panel, or Inspector). */
+  name?: string;
   x: number;
   y: number;
   width: number;
@@ -127,6 +133,7 @@ export interface DrawElement {
   endBinding?: BindingRef | null;
   groupIds?: string[];
   isLocked?: boolean;
+  isHidden?: boolean;
   updatedAt: number;
 }
 
@@ -161,12 +168,15 @@ export interface AlignmentGuide {
   pos: number;
   start: number;
   end: number;
+  kind?: 'align' | 'spacing';
+  label?: string;
 }
 
 export interface DrawBoard {
   id: string;
   name: string;
   elements: DrawElement[];
+  groupNames?: Record<string, string>;
   gridEnabled: boolean;
   snapToGrid: boolean;
   gridStyle?: GridStyleMode;
@@ -177,6 +187,7 @@ export interface DrawScene {
   type: 'lumina-draw';
   version: 2;
   elements: DrawElement[];
+  groupNames?: Record<string, string>;
   gridEnabled: boolean;
   snapToGrid: boolean;
   gridStyle?: GridStyleMode;

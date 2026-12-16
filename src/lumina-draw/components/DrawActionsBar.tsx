@@ -59,6 +59,8 @@ interface DrawStudioHeaderProps {
   onExportSvg: () => void;
   onOpenImportModal: (tab: 'mermaid' | 'papers') => void;
   onAutoLayoutBoard: (dir: 'LR' | 'TB') => void;
+  canResetLayout?: boolean;
+  onResetLayout?: () => void;
   onSendToChat?: (mode: AskLuminaMode) => void;
   onInsertTemplate: (tpl: DiagramTemplate) => void;
   onRequestClear: () => void;
@@ -113,6 +115,8 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   onExportSvg,
   onOpenImportModal,
   onAutoLayoutBoard,
+  canResetLayout = false,
+  onResetLayout,
   onSendToChat,
   onInsertTemplate,
   onRequestClear,
@@ -122,6 +126,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   const [exportOpen, setExportOpen] = useState(false);
   const [askMenuOpen, setAskMenuOpen] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [inlineHeaderRename, setInlineHeaderRename] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
   const boardsRef = useRef<HTMLDivElement>(null);
@@ -236,6 +241,19 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 <Workflow className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                 <span>Auto-tidy board layout</span>
               </button>
+              {canResetLayout && onResetLayout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onResetLayout();
+                  }}
+                  className={`${menuItemCls} text-amber-700 dark:text-amber-300 font-medium`}
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span>Reset align &amp; tidy</span>
+                </button>
+              )}
               <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
               <div className="px-2.5 pt-1 pb-0.5 text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                 Lumina Templates
@@ -273,24 +291,61 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
 
         <span className="text-black/15 dark:text-white/15 text-sm select-none shrink-0">/</span>
 
-        {/* Board Switcher */}
+        {/* Board Switcher + Instant Inline Board Rename (Double-click) */}
         <div ref={boardsRef} className="relative min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              setMenuOpen(false);
-              setExportOpen(false);
-              setAskMenuOpen(false);
-              setBoardsOpen((v) => !v);
-            }}
-            data-lumina-tooltip="Switch, rename, or create boards"
-            aria-label="Switch board"
-            aria-expanded={boardsOpen}
-            className="h-8 px-2.5 max-w-[140px] sm:max-w-[210px] rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-black/[0.025] dark:bg-white/[0.035] hover:bg-black/[0.055] dark:hover:bg-white/[0.07] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-colors"
-          >
-            <span className="truncate">{activeBoard.name}</span>
-            <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#64748B]" />
-          </button>
+          {inlineHeaderRename ? (
+            <form
+              className="flex items-center gap-1 h-8 px-1.5 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a]"
+              onSubmit={(e) => {
+                e.preventDefault();
+                onRenameBoard(activeBoard.id, renameDraft);
+                setInlineHeaderRename(false);
+              }}
+            >
+              <input
+                autoFocus
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                onBlur={() => {
+                  onRenameBoard(activeBoard.id, renameDraft);
+                  setInlineHeaderRename(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setInlineHeaderRename(false);
+                  }
+                }}
+                className="w-[140px] sm:w-[180px] bg-transparent text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none"
+              />
+              <button type="submit" aria-label="Save board name" className="p-0.5 text-emerald-600 cursor-pointer">
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setExportOpen(false);
+                setAskMenuOpen(false);
+                setBoardsOpen((v) => !v);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setBoardsOpen(false);
+                setRenameDraft(activeBoard.name);
+                setInlineHeaderRename(true);
+              }}
+              data-lumina-tooltip="Click to switch boards · Double-click to rename"
+              aria-label="Switch board"
+              aria-expanded={boardsOpen}
+              className="h-8 px-2.5 max-w-[140px] sm:max-w-[210px] rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-black/[0.025] dark:bg-white/[0.035] hover:bg-black/[0.055] dark:hover:bg-white/[0.07] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-colors"
+            >
+              <span className="truncate">{activeBoard.name}</span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#64748B]" />
+            </button>
+          )}
 
           {boardsOpen && (
             <div className="absolute left-0 top-9.5 w-64 rounded-xl bg-white dark:bg-[#181c26] border border-black/[0.1] dark:border-white/[0.1] shadow-xl p-1.5 space-y-1 z-50">
@@ -583,6 +638,8 @@ interface DrawBottomBarProps {
   elementCount: number;
   containerWidth: number;
   minimapOpen: boolean;
+  layersOpen: boolean;
+  onToggleLayers: () => void;
   onToggleMinimap: () => void;
   onOpenSearch: () => void;
   onUndo: () => void;
@@ -601,6 +658,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   elementCount,
   containerWidth,
   minimapOpen,
+  layersOpen,
+  onToggleLayers,
   onToggleMinimap,
   onOpenSearch,
   onUndo,
@@ -662,6 +721,18 @@ export const DrawBottomBar = memo(function DrawBottomBar({
       <div className="pointer-events-auto flex items-center gap-1.5">
         {!ultraNarrow && (
           <div className={barCls}>
+            <button
+              type="button"
+              onClick={onToggleLayers}
+              data-lumina-tooltip={layersOpen ? 'Hide layers & groups (Ctrl+Shift+O)' : 'Show layers & groups (Ctrl+Shift+O)'}
+              aria-label="Toggle layers panel"
+              aria-pressed={layersOpen}
+              className={`${btnCls} ${
+                layersOpen ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]' : ''
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               disabled={elementCount === 0}

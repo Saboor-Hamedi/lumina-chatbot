@@ -1,4 +1,7 @@
-import { expandGroupSelection } from '../geometry/align';
+import {
+  expandGroupSelection,
+  getContainedFrameElementIds,
+} from '../geometry/align';
 import { pickElementAtPoint } from '../geometry/hitTest';
 import {
   getElementBounds,
@@ -44,7 +47,14 @@ export type DragSession =
     }
   | { mode: 'endpoint'; snapshot: DrawElement[]; elementId: string; endKey: 'start' | 'end' }
   | { mode: 'curve'; snapshot: DrawElement[]; elementId: string }
-  | { mode: 'marquee'; startScene: Point; startClientX: number; startClientY: number; additive: boolean; baseSelected: string[] }
+  | {
+      mode: 'marquee';
+      startScene: Point;
+      startClientX: number;
+      startClientY: number;
+      additive: boolean;
+      baseSelected: string[];
+    }
   | { mode: 'create'; snapshot: DrawElement[]; elementId: string; startScene: Point }
   | { mode: 'erase'; snapshot: DrawElement[]; markedIds: Set<string> }
   | { mode: 'laser' };
@@ -70,7 +80,7 @@ export function resolveHoverState(
     return { cursor: 'crosshair', hoveredId: null };
   }
 
-  const selectedEls = elements.filter((el) => selectedIds.includes(el.id));
+  const selectedEls = elements.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
   if (selectedEls.length > 0 && !selectedEls.some((el) => el.isLocked)) {
     const single = selectedEls.length === 1 ? selectedEls[0] : null;
     const bounds = single ? getElementBounds(single) : getSelectionBounds(selectedEls);
@@ -95,14 +105,20 @@ export function hitTestSelectionHandle(
   scenePt: Point,
   zoom: number,
   touchScale: number
-): { id: HandleId; single: DrawElement | null; selBounds: NonNullable<ReturnType<typeof getSelectionBounds>> } | null {
+): {
+  id: HandleId;
+  single: DrawElement | null;
+  selBounds: NonNullable<ReturnType<typeof getSelectionBounds>>;
+} | null {
   const single = selectedEls.length === 1 ? selectedEls[0] : null;
   const selBounds = single ? getElementBounds(single) : getSelectionBounds(selectedEls);
   if (!selBounds) return null;
 
   const isConn = single && (single.type === 'arrow' || single.type === 'line');
   const handles = getSelectionHandles(selBounds, zoom, single?.angle ?? 0, isConn ? single : null);
-  const hit = handles.find((h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= (12 * touchScale) / zoom);
+  const hit = handles.find(
+    (h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= (12 * touchScale) / zoom
+  );
   if (!hit) return null;
   return { id: hit.id, single, selBounds };
 }
@@ -157,20 +173,35 @@ export function cloneElementsPreserveBindings(
 export function resolveSelectPointerDown(params: {
   currentEls: DrawElement[];
   selectedIds: string[];
+  editingGroupId?: string | null;
   scenePt: Point;
   clientX: number;
   clientY: number;
   shiftKey: boolean;
   altKey: boolean;
+  deepSelectKey?: boolean;
   zoom: number;
   touchScale: number;
 }): {
   drag: DragSession;
   nextSelectedIds?: string[];
+  nextEditingGroupId?: string | null;
   nextLiveElements?: DrawElement[];
 } {
-  const { currentEls, selectedIds, scenePt, clientX, clientY, shiftKey, altKey, zoom, touchScale } = params;
-  const selectedEls = currentEls.filter((el) => selectedIds.includes(el.id));
+  const {
+    currentEls,
+    selectedIds,
+    editingGroupId = null,
+    scenePt,
+    clientX,
+    clientY,
+    shiftKey,
+    altKey,
+    deepSelectKey = false,
+    zoom,
+    touchScale,
+  } = params;
+  const selectedEls = currentEls.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
 
   if (selectedEls.length > 0 && !selectedEls.some((el) => el.isLocked)) {
     const hitHandle = hitTestSelectionHandle(selectedEls, scenePt, zoom, touchScale);
@@ -179,7 +210,14 @@ export function resolveSelectPointerDown(params: {
         return { drag: { mode: 'curve', snapshot: currentEls, elementId: hitHandle.single.id } };
       }
       if ((hitHandle.id === 'start' || hitHandle.id === 'end') && hitHandle.single) {
-        return { drag: { mode: 'endpoint', snapshot: currentEls, elementId: hitHandle.single.id, endKey: hitHandle.id } };
+        return {
+          drag: {
+            mode: 'endpoint',
+            snapshot: currentEls,
+            elementId: hitHandle.single.id,
+            endKey: hitHandle.id,
+          },
+        };
       }
       if (hitHandle.id === 'rotate' && hitHandle.single) {
         const center = getElementCenter(hitHandle.single);
@@ -189,7 +227,8 @@ export function resolveSelectPointerDown(params: {
             snapshot: currentEls,
             elementId: hitHandle.single.id,
             center,
-            startAngleOffset: hitHandle.single.angle - Math.atan2(scenePt.y - center.y, scenePt.x - center.x),
+            startAngleOffset:
+              hitHandle.single.angle - Math.atan2(scenePt.y - center.y, scenePt.x - center.x),
           },
         };
       }
@@ -210,35 +249,64 @@ export function resolveSelectPointerDown(params: {
   const hitEl = pickElementAtPoint(currentEls, scenePt, tol, selectedIds);
 
   if (hitEl) {
-    const hitGroupIds = expandGroupSelection(currentEls, [hitEl.id]);
+    // Exit group drill-in if clicking an element outside the active editingGroupId
+    const nextEditingGroupId =
+      editingGroupId && !hitEl.groupIds?.includes(editingGroupId) ? null : editingGroupId;
+
+    // Ctrl/Cmd+Click directly deep-selects an individual member bypassing group expansion
+    const hitGroupIds = deepSelectKey
+      ? [hitEl.id]
+      : expandGroupSelection(currentEls, [hitEl.id], nextEditingGroupId);
     const alreadyInSel = selectedIds.includes(hitEl.id);
+
     const nextSel = shiftKey
       ? alreadyInSel
         ? selectedIds.filter((id) => !hitGroupIds.includes(id))
         : Array.from(new Set([...selectedIds, ...hitGroupIds]))
-      : alreadyInSel
-        ? expandGroupSelection(currentEls, selectedIds)
+      : alreadyInSel && !deepSelectKey
+        ? expandGroupSelection(currentEls, selectedIds, nextEditingGroupId)
         : hitGroupIds;
 
     const pendingClickIds =
-      !shiftKey && alreadyInSel && nextSel.length > hitGroupIds.length ? hitGroupIds : undefined;
+      !shiftKey && !deepSelectKey && alreadyInSel && nextSel.length > hitGroupIds.length
+        ? hitGroupIds
+        : undefined;
 
-    const selObjs = currentEls.filter((el) => nextSel.includes(el.id));
+    const selObjs = currentEls.filter((el) => nextSel.includes(el.id) && !el.isHidden);
     if (selObjs.length > 0 && !selObjs.some((el) => el.isLocked)) {
+      // Frame containment: dragging a Section Frame also moves unlocked elements physically inside it
+      const selectedFrameIds = new Set(
+        selObjs.filter((el) => el.type === 'frame').map((el) => el.id)
+      );
+      const containedIds =
+        selectedFrameIds.size > 0
+          ? getContainedFrameElementIds(currentEls, selectedFrameIds)
+          : [];
+      const moveTargetIdSet = new Set<string>([...nextSel, ...containedIds]);
+
       let workingEls = currentEls;
       let workingSel = nextSel;
+      let movingIds = moveTargetIdSet;
+
       if (altKey) {
-        const cloned = cloneElementsPreserveBindings(workingEls, selObjs);
+        const cloneObjs = workingEls.filter((el) => moveTargetIdSet.has(el.id));
+        const cloned = cloneElementsPreserveBindings(workingEls, cloneObjs);
         workingEls = cloned.nextElements;
+        // Select only the cloned versions of `nextSel` (or all if frame cloned)
         workingSel = cloned.clonedIds;
+        movingIds = new Set(cloned.clonedIds);
       }
 
       const origPositions = new Map<string, { x: number; y: number }>();
-      const movedTargets = workingEls.filter((el) => workingSel.includes(el.id));
+      const movedTargets = workingEls.filter((el) => movingIds.has(el.id));
       movedTargets.forEach((el) => origPositions.set(el.id, { x: el.x, y: el.y }));
+
+      // Use selected elements' bounds for snapping alignment guides cleanly
+      const snapObjs = workingEls.filter((el) => workingSel.includes(el.id));
 
       return {
         nextSelectedIds: workingSel,
+        nextEditingGroupId,
         nextLiveElements: altKey ? workingEls : undefined,
         drag: {
           mode: 'move',
@@ -250,17 +318,23 @@ export function resolveSelectPointerDown(params: {
           pendingClickIds,
           altClone: altKey,
           origPositions,
-          movingIds: new Set(workingSel),
-          origBox: getSelectionBounds(movedTargets) ?? { x: 0, y: 0, width: 1, height: 1 },
+          movingIds,
+          origBox: getSelectionBounds(snapObjs) ??
+            getSelectionBounds(movedTargets) ?? { x: 0, y: 0, width: 1, height: 1 },
         },
       };
     }
 
-    return { drag: { mode: 'none' }, nextSelectedIds: nextSel };
+    return {
+      drag: { mode: 'none' },
+      nextSelectedIds: nextSel,
+      nextEditingGroupId,
+    };
   }
 
   return {
     nextSelectedIds: shiftKey ? undefined : [],
+    nextEditingGroupId: null,
     drag: {
       mode: 'marquee',
       startScene: scenePt,
