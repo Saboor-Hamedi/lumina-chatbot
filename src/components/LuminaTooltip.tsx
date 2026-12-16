@@ -9,6 +9,7 @@ interface ActiveTooltip {
   x: number;
   y: number;
   side: TooltipSide;
+  refined?: boolean;
 }
 
 const GAP = 8;
@@ -119,7 +120,7 @@ export function GlobalTooltipProvider() {
         const estWidth = Math.min(280, text.length * 6.6 + (shortcut ? shortcut.length * 7 + 26 : 0) + 22);
         const estHeight = 28;
         const pos = computeTooltipPosition(rect, sideAttr, estWidth, estHeight);
-        setTooltip({ text, shortcut, ...pos });
+        setTooltip({ text, shortcut, ...pos, refined: false });
       };
 
       if (delayMs <= 0) {
@@ -184,9 +185,10 @@ export function GlobalTooltipProvider() {
   }, []);
 
   // Watch attribute changes on hovered host so dynamic shortcut tooltips update instantaneously
+  const isTooltipVisible = Boolean(tooltip);
   useEffect(() => {
     const host = hostRef.current;
-    if (!tooltip || !host || typeof MutationObserver === 'undefined') return;
+    if (!isTooltipVisible || !host || typeof MutationObserver === 'undefined') return;
     const observer = new MutationObserver(() => {
       if (!document.contains(host)) return;
       const nextText = (host.getAttribute('data-lumina-tooltip') || '').trim();
@@ -200,26 +202,34 @@ export function GlobalTooltipProvider() {
       const tipWidth = tipElRef.current?.getBoundingClientRect().width ?? 180;
       const tipHeight = tipElRef.current?.getBoundingClientRect().height ?? 28;
       const pos = computeTooltipPosition(rect, sideAttr, tipWidth, tipHeight);
-      setTooltip({ text: nextText, shortcut: nextShortcut, ...pos });
+      setTooltip({ text: nextText, shortcut: nextShortcut, ...pos, refined: false });
     });
     observer.observe(host, {
       attributes: true,
       attributeFilter: ['data-lumina-tooltip', 'data-tooltip-shortcut', 'data-tooltip-side'],
     });
     return () => observer.disconnect();
-  }, [tooltip]);
+  }, [isTooltipVisible]);
 
-  // Refine exact pixel position once the tooltip DOM node is measured
+  // Refine exact pixel position once per tooltip measurement (never loop on re-measures)
   useEffect(() => {
-    if (!tooltip || !hostRef.current || !tipElRef.current) return;
+    if (!tooltip || tooltip.refined || !hostRef.current || !tipElRef.current) return;
     const hostRect = hostRef.current.getBoundingClientRect();
     const tipRect = tipElRef.current.getBoundingClientRect();
     const sideAttr =
       (hostRef.current.getAttribute('data-tooltip-side') as TooltipSide | null) || 'top';
     const refined = computeTooltipPosition(hostRect, sideAttr, tipRect.width, tipRect.height);
-    if (Math.abs(refined.x - tooltip.x) > 1 || Math.abs(refined.y - tooltip.y) > 1) {
-      setTooltip((prev) => (prev ? { ...prev, ...refined } : null));
-    }
+    setTooltip((prev) =>
+      prev
+        ? {
+            ...prev,
+            x: Math.abs(refined.x - prev.x) > 1 ? refined.x : prev.x,
+            y: Math.abs(refined.y - prev.y) > 1 ? refined.y : prev.y,
+            side: refined.side,
+            refined: true,
+          }
+        : null
+    );
   }, [tooltip]);
 
   if (!tooltip || typeof document === 'undefined') return null;

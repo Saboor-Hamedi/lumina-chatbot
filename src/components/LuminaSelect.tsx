@@ -80,30 +80,40 @@ export function LuminaSelect<T extends string = string>({
     const openUp = direction === 'up' || (spaceBelow < estimatedHeight && spaceAbove > spaceBelow);
 
     const width = Math.max(rect.width, 180);
-    const left =
+    const left = Math.round(
       align === 'right'
         ? Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
-        : Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+        : Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+    );
+    const minWidth = Math.round(rect.width);
+    const maxWidth = Math.round(Math.min(340, window.innerWidth - 16));
+    const nextStyle: React.CSSProperties = openUp
+      ? {
+          position: 'fixed',
+          left,
+          bottom: Math.round(window.innerHeight - rect.top + 6),
+          minWidth,
+          maxWidth,
+          zIndex: 9999,
+        }
+      : {
+          position: 'fixed',
+          left,
+          top: Math.round(rect.bottom + 6),
+          minWidth,
+          maxWidth,
+          zIndex: 9999,
+        };
 
-    if (openUp) {
-      setMenuStyle({
-        position: 'fixed',
-        left,
-        bottom: window.innerHeight - rect.top + 6,
-        minWidth: rect.width,
-        maxWidth: Math.min(340, window.innerWidth - 16),
-        zIndex: 9999,
-      });
-    } else {
-      setMenuStyle({
-        position: 'fixed',
-        left,
-        top: rect.bottom + 6,
-        minWidth: rect.width,
-        maxWidth: Math.min(340, window.innerWidth - 16),
-        zIndex: 9999,
-      });
-    }
+    setMenuStyle((prev) =>
+      prev.left === nextStyle.left &&
+      prev.top === nextStyle.top &&
+      prev.bottom === nextStyle.bottom &&
+      prev.minWidth === nextStyle.minWidth &&
+      prev.maxWidth === nextStyle.maxWidth
+        ? prev
+        : nextStyle
+    );
   };
 
   useLayoutEffect(() => {
@@ -143,17 +153,20 @@ export function LuminaSelect<T extends string = string>({
     };
   }, [open]);
 
+  const filteredRef = useRef(filtered);
+  filteredRef.current = filtered;
+
   useEffect(() => {
     if (open) {
-      const idx = filtered.findIndex((o) => o.value === value);
+      const idx = filteredRef.current.findIndex((o) => o.value === value);
       setHighlightIndex(idx >= 0 ? idx : 0);
       if (searchable) {
         window.setTimeout(() => searchRef.current?.focus(), 10);
       }
     } else {
-      setQuery('');
+      setQuery((prev) => (prev === '' ? prev : ''));
     }
-  }, [open, searchable, value, filtered]);
+  }, [open, searchable, value, filtered.length]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (!open) {

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import {
   applyCreateDragTransform,
@@ -588,17 +588,31 @@ export function useDrawInteraction({
     [cameraRef, elementsRef, onStartEditText, screenToScene, setLiveElements, setSelectedIds, styleConfig]
   );
 
-  return {
-    marqueeBox,
-    snapBindTarget,
-    alignmentGuides,
-    eraseHoverIds,
-    laserPoints,
-    setLaserPoints,
-    cursorStyle,
-    handlePointerDown,
-    handlePointerMove,
-    handlePointerUp,
-    handleDoubleClick,
-  };
+  return useMemo(
+    () => ({
+      marqueeBox,
+      snapBindTarget,
+      alignmentGuides,
+      eraseHoverIds,
+      laserPoints,
+      setLaserPoints,
+      cursorStyle,
+      handlePointerDown,
+      handlePointerMove,
+      handlePointerUp,
+      handleDoubleClick,
+    }),
+    [
+      alignmentGuides,
+      cursorStyle,
+      eraseHoverIds,
+      handleDoubleClick,
+      handlePointerDown,
+      handlePointerMove,
+      handlePointerUp,
+      laserPoints,
+      marqueeBox,
+      snapBindTarget,
+    ]
+  );
 }

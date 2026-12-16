@@ -214,6 +214,8 @@ function LuminaWorkspace() {
     setSettingsInitialSection('ai');
     setShowSettings(true);
   }, []);
+  const closeSettings = useCallback(() => setShowSettings(false), []);
+  const clearPendingPdf = useCallback(() => setPendingPdfArxivId(null), []);
   const openShortcutsSettings = useCallback(() => {
     setSettingsInitialSection('shortcuts');
     setShowSettings(true);
@@ -969,7 +971,7 @@ function LuminaWorkspace() {
               <ArxivLibrary
                 faculties={faculties}
                 initialPdfArxivId={pendingPdfArxivId}
-                onClearInitialPdf={() => setPendingPdfArxivId(null)}
+                onClearInitialPdf={clearPendingPdf}
                 onCorpusChanged={() => void loadBootstrap()}
                 onNotify={notify}
               />
@@ -1059,7 +1061,7 @@ function LuminaWorkspace() {
       <SettingContainer
         open={showSettings}
         initialSection={settingsInitialSection}
-        onClose={() => setShowSettings(false)}
+        onClose={closeSettings}
         providers={providers}
         localModels={localModels}
         localConfig={localConfig}

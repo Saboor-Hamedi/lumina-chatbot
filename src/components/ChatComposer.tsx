@@ -146,11 +146,14 @@ export function ChatComposer({
   const draftBeforeHistoryRef = useRef<string>('');
   const isComposingRef = useRef(false);
 
+  const latestDraftRef = useRef<ThreadDraft>({ input, attachments });
+  latestDraftRef.current = { input, attachments };
+
   // Preserve per-thread drafts when switching between threads or tabs
   useEffect(() => {
     const prevKey = prevThreadKeyRef.current;
     if (prevKey !== threadKey) {
-      draftsRef.current.set(prevKey, { input, attachments });
+      draftsRef.current.set(prevKey, latestDraftRef.current);
       const restored = draftsRef.current.get(threadKey);
       setInput(restored?.input ?? '');
       setAttachments(restored?.attachments ?? []);
@@ -159,7 +162,7 @@ export function ChatComposer({
       draftBeforeHistoryRef.current = '';
       prevThreadKeyRef.current = threadKey;
     }
-  }, [threadKey, input, attachments]);
+  }, [threadKey]);
 
   useEffect(() => {
     draftsRef.current.set(threadKey, { input, attachments });

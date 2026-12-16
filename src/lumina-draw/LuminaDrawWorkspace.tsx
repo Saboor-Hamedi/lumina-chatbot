@@ -159,14 +159,22 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     if (!el) return;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setViewportSize({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+      const nextW = Math.floor(rect.width);
+      const nextH = Math.floor(rect.height);
+      if (nextW > 0 && nextH > 0) {
+        setViewportSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+        );
       }
     };
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
+  }, []);
+
+  const handleImageReady = useCallback(() => {
+    setImageTick((t) => t + 1);
   }, []);
 
   const paintCanvas = useCallback(() => {
@@ -191,9 +199,15 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     ctx.translate(camera.x, camera.y);
     ctx.scale(camera.zoom, camera.zoom);
 
-    const onImgReady = () => setImageTick((t) => t + 1);
     for (const el of elements) {
-      renderDrawElement(ctx, el, isDark, interaction.eraseHoverIds.has(el.id), editingText?.elementId === el.id, onImgReady);
+      renderDrawElement(
+        ctx,
+        el,
+        isDark,
+        interaction.eraseHoverIds.has(el.id),
+        editingText?.elementId === el.id,
+        handleImageReady
+      );
     }
 
     const selectedEls = elements.filter((el) => selectedIds.includes(el.id));
@@ -217,6 +231,7 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     editingText?.elementId,
     elements,
     gridEnabled,
+    handleImageReady,
     imageTick,
     interaction.alignmentGuides,
     interaction.eraseHoverIds,
@@ -233,21 +248,29 @@ export function LuminaDrawWorkspace({ isActive = true, onSendToChat, onNotify }:
     paintCanvas();
   }, [paintCanvas]);
 
+  const laserPointsRef = useRef(interaction.laserPoints);
+  laserPointsRef.current = interaction.laserPoints;
+  const paintCanvasRef = useRef(paintCanvas);
+  paintCanvasRef.current = paintCanvas;
+  const setLaserPoints = interaction.setLaserPoints;
+  const hasLaserPoints = interaction.laserPoints.length > 0;
+
   useEffect(() => {
-    if (interaction.laserPoints.length === 0) return;
+    if (!hasLaserPoints) return;
     let rafId = 0;
     const tick = () => {
       const now = Date.now();
-      if (interaction.laserPoints.every((p) => now - p.createdAt >= 650)) {
-        interaction.setLaserPoints([]);
+      const pts = laserPointsRef.current;
+      if (pts.length === 0 || pts.every((p) => now - p.createdAt >= 650)) {
+        setLaserPoints((prev) => (prev.length === 0 ? prev : []));
         return;
       }
-      paintCanvas();
+      paintCanvasRef.current();
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [interaction, paintCanvas]);
+  }, [hasLaserPoints, setLaserPoints]);
 
   const selectedElements = useMemo(
     () => elements.filter((el) => selectedIds.includes(el.id)),
