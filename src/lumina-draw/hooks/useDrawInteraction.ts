@@ -10,11 +10,17 @@ import {
 } from '../engine/dragTransforms';
 import {
   type DragSession,
+  type HoveredQuickPort,
   resolveHoverState,
   resolveSelectPointerDown,
 } from '../engine/pointerHelpers';
 import { expandGroupSelection, getEffectiveGroupId } from '../geometry/align';
-import { findBindTarget, getPerimeterPoint, syncBoundConnectors } from '../geometry/arrows';
+import {
+  findBindTarget,
+  findMagneticPortSnap,
+  getPerimeterPoint,
+  syncBoundConnectors,
+} from '../geometry/arrows';
 import { computeAlignmentSnap } from '../geometry/guides';
 import { elementIntersectsRect, pickElementAtPoint } from '../geometry/hitTest';
 import {
@@ -98,6 +104,8 @@ export function useDrawInteraction({
   const [snapBindTarget, setSnapBindTarget] = useState<DrawElement | null>(null);
   const [snapBindPoint, setSnapBindPoint] = useState<Point | null>(null);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
+  const [hoveredQuickPort, setHoveredQuickPort] = useState<HoveredQuickPort | null>(null);
+  const [isInteracting, setIsInteracting] = useState<boolean>(false);
   const [transformHud, setTransformHud] = useState<{ text: string; x: number; y: number } | null>(null);
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([]);
   const [eraseHoverIds, setEraseHoverIds] = useState<Set<string>>(() => new Set());
@@ -116,6 +124,7 @@ export function useDrawInteraction({
     setSnapBindPoint(null);
     setTransformHud(null);
     setAlignmentGuides([]);
+    setIsInteracting(false);
   }, []);
 
   const handlePointerDown = useCallback(
@@ -159,6 +168,7 @@ export function useDrawInteraction({
       const isTouch = e.pointerType === 'touch';
       const touchScale = isTouch ? 1.85 : 1;
       setHoveredElementId(null);
+      setHoveredQuickPort(null);
 
       if (e.button === 1 || activeTool === 'hand' || spacePressed || (penOnlyDraw && isTouch)) {
         dragRef.current = { mode: 'pan', lastClientX: e.clientX, lastClientY: e.clientY };
@@ -241,6 +251,7 @@ export function useDrawInteraction({
           deepSelectKey: e.ctrlKey || e.metaKey,
           zoom: cameraRef.current.zoom,
           touchScale,
+          styleConfig,
         });
         if (res.nextLiveElements) setLiveElements(res.nextLiveElements);
         if (res.nextSelectedIds) setSelectedIds(res.nextSelectedIds);
@@ -248,6 +259,15 @@ export function useDrawInteraction({
           setEditingGroupId(res.nextEditingGroupId);
         }
         dragRef.current = res.drag;
+        if (
+          res.drag.mode === 'resize' ||
+          res.drag.mode === 'rotate' ||
+          res.drag.mode === 'endpoint' ||
+          res.drag.mode === 'curve' ||
+          res.drag.mode === 'create'
+        ) {
+          setIsInteracting(true);
+        }
         return;
       }
 
@@ -260,18 +280,26 @@ export function useDrawInteraction({
         newEl.points = [{ x: 0, y: 0 }];
         newEl.pressures = [e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.65];
       } else if (activeTool === 'arrow' || activeTool === 'line') {
+        const zoom = cameraRef.current.zoom;
         const bind = findBindTarget(
           scenePt,
           snapshot,
           new Set([newEl.id]),
-          18 / Math.max(0.25, cameraRef.current.zoom)
+          24 / Math.max(0.25, zoom)
         );
-        const startAnchor = bind
-          ? getPerimeterPoint(bind.element, scenePt, 6, bind.binding.focus)
-          : { x: sx, y: sy };
+        const magPort = bind ? findMagneticPortSnap(scenePt, bind.element, zoom, 6) : null;
+        const startAnchor = magPort
+          ? { x: magPort.perimeterX, y: magPort.perimeterY }
+          : bind
+            ? getPerimeterPoint(bind.element, scenePt, 6, bind.binding.focus)
+            : { x: sx, y: sy };
         newEl.x = startAnchor.x;
         newEl.y = startAnchor.y;
-        newEl.startBinding = bind?.binding ?? null;
+        newEl.startBinding = bind
+          ? magPort
+            ? { elementId: bind.element.id, focus: magPort.focus, gap: 6 }
+            : bind.binding
+          : null;
         newEl.points = [
           { x: 0, y: 0 },
           { x: 0, y: 0 },
@@ -284,6 +312,7 @@ export function useDrawInteraction({
       setLiveElements(activeTool === 'frame' ? [newEl, ...snapshot] : [...snapshot, newEl]);
       setSelectedIds([]);
       setEditingGroupId(null);
+      setIsInteracting(true);
       dragRef.current = {
         mode: 'create',
         snapshot,
@@ -364,6 +393,15 @@ export function useDrawInteraction({
         );
         setCursorStyle((prev) => (prev === hover.cursor ? prev : hover.cursor));
         setHoveredElementId((prev) => (prev === hover.hoveredId ? prev : hover.hoveredId));
+        setHoveredQuickPort((prev) => {
+          if (
+            prev?.elementId === hover.hoveredQuickPort?.elementId &&
+            prev?.portId === hover.hoveredQuickPort?.portId
+          ) {
+            return prev;
+          }
+          return hover.hoveredQuickPort;
+        });
         return;
       }
 
@@ -414,7 +452,10 @@ export function useDrawInteraction({
         ) {
           return;
         }
-        drag.didMove = true;
+        if (!drag.didMove) {
+          drag.didMove = true;
+          setIsInteracting(true);
+        }
         let dx = snapValue(scenePt.x - drag.startScene.x, snapToGrid);
         let dy = snapValue(scenePt.y - drag.startScene.y, snapToGrid);
 
@@ -670,11 +711,13 @@ export function useDrawInteraction({
           });
         } else if (tooTiny || !created) {
           setLiveElements(drag.snapshot);
-          setSelectedIds([]);
+          if (!drag.fromQuickLink) setSelectedIds([]);
         } else {
           commitSnapshot(drag.snapshot, elementsRef.current);
           onManualEdit?.();
-          if (activeTool === 'freedraw') {
+          if (drag.fromQuickLink) {
+            setSelectedIds([created.id]);
+          } else if (activeTool === 'freedraw') {
             setSelectedIds([]);
           } else if (!toolLocked) {
             setSelectedIds([created.id]);
@@ -776,6 +819,8 @@ export function useDrawInteraction({
       snapBindTarget,
       snapBindPoint,
       hoveredElementId,
+      hoveredQuickPort,
+      isInteracting,
       transformHud,
       alignmentGuides,
       eraseHoverIds,
@@ -796,6 +841,8 @@ export function useDrawInteraction({
       handlePointerMove,
       handlePointerUp,
       hoveredElementId,
+      hoveredQuickPort,
+      isInteracting,
       laserPoints,
       marqueeBox,
       snapBindPoint,

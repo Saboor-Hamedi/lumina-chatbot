@@ -15,6 +15,8 @@ import { Statusbar } from './components/statusbar/Statusbar';
 import { Titlebar } from './components/titlebar/Titlebar';
 import { GlobalErrorModal, type GlobalErrorEntry } from './components/GlobalErrorModal';
 import { GlobalTooltipProvider } from './components/LuminaTooltip';
+import { VaultMoveDialog, type VaultDialogState } from './components/VaultMoveDialog';
+import { useDrawingVault } from './hooks/useDrawingVault';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useIslandResize } from './hooks/useIslandResize';
 import { apiJson, streamChatMessage } from './lib/apiClient';
@@ -267,6 +269,64 @@ function LuminaWorkspace() {
       }, 3800);
     },
     []
+  );
+
+  // Local Drawing Vault (persisted on Documents path by default, movable anywhere on disk)
+  const handleVaultError = useCallback(
+    (msg: string) => notify('Drawing Vault', msg, 'error'),
+    [notify]
+  );
+  const vault = useDrawingVault(handleVaultError);
+  const [vaultDialog, setVaultDialog] = useState<VaultDialogState>({ open: false });
+
+  const handleOpenVaultFileFromUi = useCallback(
+    (target: { relativePath?: string; absPath?: string }) => {
+      setShowSettings(false);
+      selectTab('draw');
+      void vault.openFile(target);
+    },
+    [selectTab, vault]
+  );
+
+  const handleCreateVaultDrawingFromUi = useCallback(
+    (folder = '') => {
+      setShowSettings(false);
+      selectTab('draw');
+      void vault.createNewDrawing('Untitled Diagram', folder).then((res) => {
+        if (res) {
+          notify('Created drawing', `${res.file.displayName} saved in vault`, 'info');
+        }
+      });
+    },
+    [notify, selectTab, vault]
+  );
+
+  const handleImportExcalidrawFromUi = useCallback(
+    async (fileName: string, rawContent: string, folder = '') => {
+      setShowSettings(false);
+      selectTab('draw');
+      await vault.importExcalidrawContent(fileName, rawContent, folder);
+    },
+    [selectTab, vault]
+  );
+
+  const handleSaveCanvasToVault = useCallback(
+    async (content: string, fallbackName?: string) => {
+      if (vault.activeFile) {
+        await vault.saveFile({
+          absPath: vault.activeFile.absPath,
+          content,
+          overwrite: true,
+        });
+      } else {
+        await vault.saveFile({
+          name: fallbackName || 'Untitled Diagram',
+          content,
+          overwrite: false,
+        });
+      }
+    },
+    [vault]
   );
 
   // Capture uncaught runtime errors / promise rejections into the single Statusbar error indicator,
@@ -882,7 +942,17 @@ function LuminaWorkspace() {
   // islands separated by 8px smooth-resize gaps.
   return (
     <div className="lumina-shell h-screen w-screen overflow-hidden flex flex-col text-[#181B20] dark:text-[#ECEFF4]">
-      <Titlebar title={tabTitles[activeTab]} />
+      <Titlebar
+        title={tabTitles[activeTab]}
+        vaultTree={vault.vaultTree}
+        onSwitchVaultRoot={(dir) => {
+          void vault.switchVaultRoot(dir).then((tree) => {
+            if (tree) notify('Vault directory switched', tree.displayRoot, 'info');
+          });
+        }}
+        onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
+        onOpenVaultFile={handleOpenVaultFileFromUi}
+      />
 
       <div className="flex-1 min-h-0 flex px-1 pb-0.5">
         <Activitybar
@@ -909,6 +979,45 @@ function LuminaWorkspace() {
               onRenameSession={handleRenameSession}
               onTogglePinSession={handleTogglePin}
               onDeleteSession={handleDeleteSession}
+              vaultTree={vault.vaultTree}
+              vaultLoading={vault.loading}
+              activeVaultFile={vault.activeFile}
+              onOpenVaultFile={handleOpenVaultFileFromUi}
+              onCreateVaultDrawing={handleCreateVaultDrawingFromUi}
+              onCreateVaultFolder={(folderPath) => {
+                void vault.createFolder(folderPath).then((rel) => {
+                  if (rel) notify('Folder created', rel, 'info');
+                });
+              }}
+              onRenameVaultEntry={(fromPath, newName) => {
+                void vault.renameEntry(fromPath, newName);
+              }}
+              onMoveVaultEntryDirect={(fromPath, targetFolder) => {
+                void vault
+                  .moveEntry({ fromPath, targetFolder, mode: 'move' })
+                  .then((res) => {
+                    if (res) {
+                      notify(
+                        'Drawing moved',
+                        targetFolder ? `Moved into ${targetFolder}` : 'Moved to vault root',
+                        'info'
+                      );
+                    }
+                  });
+              }}
+              onRequestMoveVaultFile={(file) => setVaultDialog({ open: true, mode: 'move', file })}
+              onDeleteVaultEntry={(relativePath) => {
+                void vault.deleteEntry(relativePath).then((ok) => {
+                  if (ok) notify('Removed from vault', relativePath, 'info');
+                });
+              }}
+              onRefreshVault={() => void vault.refreshTree()}
+              onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
+              onImportExcalidrawFile={(fileName, rawContent, folder) => {
+                void handleImportExcalidrawFromUi(fileName, rawContent, folder).then(() => {
+                  notify('Excalidraw imported', `${fileName} saved to vault`, 'info');
+                });
+              }}
             />
             <div
               role="separator"
@@ -1015,9 +1124,35 @@ function LuminaWorkspace() {
               }
             >
               <LuminaDrawWorkspace
-                isActive={activeTab === 'draw' && !showSettings && !showErrorModal}
+                isActive={activeTab === 'draw' && !showSettings && !showErrorModal && !vaultDialog.open}
                 pendingMermaidImport={pendingMermaidImport}
                 onClearPendingMermaid={clearPendingMermaid}
+                vaultTree={vault.vaultTree}
+                activeVaultFile={vault.activeFile}
+                vaultSaveStatus={vault.saveStatus}
+                loadedVaultScene={vault.loadedScene}
+                onMarkVaultDirty={vault.markDirty}
+                onOpenVaultFile={handleOpenVaultFileFromUi}
+                onSaveToVault={handleSaveCanvasToVault}
+                onCreateVaultDrawing={() => handleCreateVaultDrawingFromUi('')}
+                onCreateVaultFolder={(folderPath) => {
+                  void vault.createFolder(folderPath).then((rel) => {
+                    if (rel) notify('Folder created', rel, 'info');
+                  });
+                }}
+                onRenameActiveVaultFile={(newName) => {
+                  if (vault.activeFile) {
+                    void vault.renameEntry(vault.activeFile.relativePath, newName);
+                  }
+                }}
+                onRequestMoveVaultFile={(file) => setVaultDialog({ open: true, mode: 'move', file })}
+                onSwitchVaultRoot={(dir) => {
+                  void vault.switchVaultRoot(dir).then((tree) => {
+                    if (tree) notify('Vault directory changed', tree.displayRoot, 'info');
+                  });
+                }}
+                onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
+                onImportExcalidrawToVault={handleImportExcalidrawFromUi}
                 onSendToChat={({ boardName, summary, promptHint }) => {
                   setShowSettings(false);
                   selectTab('chat');
@@ -1049,8 +1184,6 @@ function LuminaWorkspace() {
 
       <Statusbar
         activeTab={activeTab}
-        selectedProvider={selectedProvider}
-        selectedModel={selectedModel}
         searchAlgorithm={searchAlgorithm}
         developMode={developMode}
         isStreaming={isStreaming}
@@ -1059,8 +1192,32 @@ function LuminaWorkspace() {
         errors={globalErrors}
         statusNotice={statusNotice}
         onOpenErrorModal={toggleErrorMenu}
-        onOpenSettings={openSettings}
         onOpenLibrary={openLibraryTab}
+      />
+
+      <VaultMoveDialog
+        dialog={vaultDialog}
+        vaultRoot={vault.vaultTree?.vaultRoot ?? ''}
+        vaultDisplayRoot={vault.vaultTree?.displayRoot ?? '~/Documents/lumina-chatbot'}
+        folders={vault.vaultTree?.folders ?? []}
+        onClose={() => setVaultDialog({ open: false })}
+        onBrowseDirs={vault.browseDirectories}
+        onMoveFile={async (params) => {
+          const res = await vault.moveEntry(params);
+          if (!res) return false;
+          notify(
+            params.mode === 'copy' ? 'Drawing copied' : 'Drawing moved',
+            res.newAbsPath,
+            'info'
+          );
+          return true;
+        }}
+        onSwitchVaultRoot={async (dirPath) => {
+          const tree = await vault.switchVaultRoot(dirPath, true);
+          if (!tree) return false;
+          notify('Vault directory switched', tree.displayRoot, 'info');
+          return true;
+        }}
       />
 
       <GlobalErrorModal

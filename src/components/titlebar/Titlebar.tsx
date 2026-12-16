@@ -3,6 +3,7 @@ import { Copy, Download, Loader2, Minus, RotateCw, Square, X } from 'lucide-reac
 import './css/titlebar.css';
 import luminaLogo3d from '../../assets/lumina-logo-3d.png';
 import { useUpdater } from '../../contexts/UpdaterContext';
+import { TitlebarVaultDropdown } from './TitlebarVaultDropdown';
 import type { TitlebarProps } from './utils/types';
 import {
   closeWindow,
@@ -25,6 +26,10 @@ export const Titlebar = memo(function Titlebar({
   appName = 'lumina-chatbot',
   controls = 'window',
   onClose,
+  vaultTree,
+  onSwitchVaultRoot,
+  onOpenChangeVaultDir,
+  onOpenVaultFile,
 }: TitlebarProps) {
   const [maximized, setMaximized] = useState(false);
   const desktop = isTauriRuntime();
@@ -50,7 +55,7 @@ export const Titlebar = memo(function Titlebar({
       }}
       aria-label={title ? `${appName} — ${title}` : appName}
     >
-      <div className="titlebar__brand" title={appName}>
+      <div className="titlebar__brand gap-2" title={appName}>
         <span className="titlebar__logo3d">
           <img
             src={luminaLogo3d}
@@ -59,6 +64,21 @@ export const Titlebar = memo(function Titlebar({
             className="titlebar__logo3d-img"
           />
         </span>
+
+        {!closeOnly && onSwitchVaultRoot && onOpenChangeVaultDir && onOpenVaultFile && (
+          <>
+            <span
+              aria-hidden="true"
+              className="h-3.5 w-[1px] bg-black/[0.12] dark:bg-white/[0.14] shrink-0"
+            />
+            <TitlebarVaultDropdown
+              vaultTree={vaultTree ?? null}
+              onSwitchVaultRoot={onSwitchVaultRoot}
+              onOpenChangeVaultDir={onOpenChangeVaultDir}
+              onOpenVaultFile={onOpenVaultFile}
+            />
+          </>
+        )}
       </div>
 
       <div className="titlebar__center" aria-hidden={title ? undefined : true}>

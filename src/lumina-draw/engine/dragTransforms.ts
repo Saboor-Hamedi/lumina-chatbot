@@ -1,6 +1,7 @@
 import {
   buildConnectorPoints,
   findBindTarget,
+  findMagneticPortSnap,
   getPerimeterPoint,
   getShapeAnchorNormal,
   projectCurvePointAcrossChord,
@@ -196,7 +197,7 @@ export function applyEndpointTransform(
   snapToGrid: boolean,
   zoom = 1
 ): { nextElements: DrawElement[]; bindTarget: DrawElement | null; bindPoint: Point | null } {
-  const maxGap = 18 / Math.max(0.25, zoom);
+  const maxGap = 24 / Math.max(0.25, zoom);
   const byId = new Map(elements.map((e) => [e.id, e]));
   const current = byId.get(elementId);
   const otherBoundId =
@@ -204,6 +205,14 @@ export function applyEndpointTransform(
   const exclude = new Set([elementId]);
   const bind = findBindTarget(scenePt, elements, exclude, maxGap);
   const effectiveBind = bind && bind.element.id === otherBoundId ? null : bind;
+  const magPort = effectiveBind
+    ? findMagneticPortSnap(scenePt, effectiveBind.element, zoom, 6)
+    : null;
+  const effectiveBinding = effectiveBind
+    ? magPort
+      ? { elementId: effectiveBind.element.id, focus: magPort.focus, gap: 6 }
+      : effectiveBind.binding
+    : null;
   let bindPoint: Point | null = null;
 
   const nextElements = elements.map((el) => {
@@ -228,24 +237,42 @@ export function applyEndpointTransform(
           : undefined;
 
     const rawPt = { x: snapValue(scenePt.x, snapToGrid), y: snapValue(scenePt.y, snapToGrid) };
-    const nextStart = startTarget
-      ? getPerimeterPoint(
-          startTarget,
-          endTarget ? getElementCenter(endTarget) : endKey === 'start' ? currEnd : rawPt,
-          6
-        )
-      : endKey === 'start'
-        ? rawPt
-        : currStart;
-    const nextEnd = endTarget
-      ? getPerimeterPoint(
-          endTarget,
-          startTarget ? getElementCenter(startTarget) : endKey === 'end' ? currStart : rawPt,
-          6
-        )
-      : endKey === 'end'
-        ? rawPt
-        : currEnd;
+    const nextStart =
+      endKey === 'start' && magPort
+        ? { x: magPort.perimeterX, y: magPort.perimeterY }
+        : startTarget
+          ? getPerimeterPoint(
+              startTarget,
+              endKey === 'end' && magPort
+                ? { x: magPort.perimeterX, y: magPort.perimeterY }
+                : endTarget
+                  ? getElementCenter(endTarget)
+                  : endKey === 'start'
+                    ? currEnd
+                    : rawPt,
+              6
+            )
+          : endKey === 'start'
+            ? rawPt
+            : currStart;
+    const nextEnd =
+      endKey === 'end' && magPort
+        ? { x: magPort.perimeterX, y: magPort.perimeterY }
+        : endTarget
+          ? getPerimeterPoint(
+              endTarget,
+              endKey === 'start' && magPort
+                ? { x: magPort.perimeterX, y: magPort.perimeterY }
+                : startTarget
+                  ? getElementCenter(startTarget)
+                  : endKey === 'end'
+                    ? currStart
+                    : rawPt,
+              6
+            )
+          : endKey === 'end'
+            ? rawPt
+            : currEnd;
 
     if (effectiveBind) {
       bindPoint = endKey === 'start' ? nextStart : nextEnd;
@@ -264,8 +291,18 @@ export function applyEndpointTransform(
         : null;
 
     const routed = buildConnectorPoints(nextStart, nextEnd, Boolean(el.elbowed), {
-      startNormal: startTarget ? getShapeAnchorNormal(startTarget, nextStart) : null,
-      endNormal: endTarget ? getShapeAnchorNormal(endTarget, nextEnd) : null,
+      startNormal:
+        endKey === 'start' && magPort
+          ? magPort.normal
+          : startTarget
+            ? getShapeAnchorNormal(startTarget, nextStart)
+            : null,
+      endNormal:
+        endKey === 'end' && magPort
+          ? magPort.normal
+          : endTarget
+            ? getShapeAnchorNormal(endTarget, nextEnd)
+            : null,
       prevPoints: el.points,
     });
 
@@ -275,8 +312,8 @@ export function applyEndpointTransform(
       y: routed.y,
       points: routed.points,
       curvePoint: nextCurve,
-      startBinding: endKey === 'start' ? effectiveBind?.binding ?? null : el.startBinding,
-      endBinding: endKey === 'end' ? effectiveBind?.binding ?? null : el.endBinding,
+      startBinding: endKey === 'start' ? effectiveBinding : el.startBinding,
+      endBinding: endKey === 'end' ? effectiveBinding : el.endBinding,
       updatedAt: Date.now(),
     };
   });
@@ -318,7 +355,7 @@ export function applyCreateDragTransform(
 ): { nextElements: DrawElement[]; bindTarget: DrawElement | null; bindPoint: Point | null } {
   let bindTarget: DrawElement | null = null;
   let bindPoint: Point | null = null;
-  const maxGap = 18 / Math.max(0.25, zoom);
+  const maxGap = 24 / Math.max(0.25, zoom);
   const byId = new Map(elements.map((e) => [e.id, e]));
 
   const nextElements = elements.map((el) => {
@@ -341,6 +378,7 @@ export function applyCreateDragTransform(
       const exclude = new Set([el.id]);
       if (el.startBinding) exclude.add(el.startBinding.elementId);
       const bind = shiftKey ? null : findBindTarget(scenePt, elements, exclude, maxGap);
+      const magPort = bind ? findMagneticPortSnap(scenePt, bind.element, zoom, 6) : null;
       bindTarget = bind?.element ?? null;
 
       const startTarget = el.startBinding ? byId.get(el.startBinding.elementId) : undefined;
@@ -349,11 +387,17 @@ export function applyCreateDragTransform(
       const startAbs = startTarget
         ? getPerimeterPoint(
             startTarget,
-            bind ? getElementCenter(bind.element) : endPt,
+            magPort
+              ? { x: magPort.perimeterX, y: magPort.perimeterY }
+              : bind
+                ? getElementCenter(bind.element)
+                : endPt,
             el.startBinding?.gap ?? 6,
             el.startBinding?.focus ?? 0
           )
         : startScene;
+
+      let effectiveEndBinding = bind?.binding ?? null;
 
       if (shiftKey) {
         const dx = endPt.x - startAbs.x;
@@ -361,6 +405,10 @@ export function applyCreateDragTransform(
         const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
         const len = Math.hypot(dx, dy);
         endPt = { x: startAbs.x + Math.cos(ang) * len, y: startAbs.y + Math.sin(ang) * len };
+      } else if (bind && magPort) {
+        endPt = { x: magPort.perimeterX, y: magPort.perimeterY };
+        effectiveEndBinding = { elementId: bind.element.id, focus: magPort.focus, gap: 6 };
+        bindPoint = endPt;
       } else if (bind) {
         endPt = getPerimeterPoint(
           bind.element,
@@ -373,7 +421,11 @@ export function applyCreateDragTransform(
 
       const routed = buildConnectorPoints(startAbs, endPt, Boolean(el.elbowed), {
         startNormal: startTarget ? getShapeAnchorNormal(startTarget, startAbs) : null,
-        endNormal: bind ? getShapeAnchorNormal(bind.element, endPt) : null,
+        endNormal: magPort
+          ? magPort.normal
+          : bind
+            ? getShapeAnchorNormal(bind.element, endPt)
+            : null,
         prevPoints: el.points,
       });
 
@@ -382,7 +434,7 @@ export function applyCreateDragTransform(
         x: routed.x,
         y: routed.y,
         points: routed.points,
-        endBinding: bind?.binding ?? null,
+        endBinding: effectiveEndBinding,
       };
     }
 

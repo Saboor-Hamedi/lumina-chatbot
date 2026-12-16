@@ -7,6 +7,13 @@ import { sanitizeShortcutMap, type ShortcutOverrideMap } from '../shortcuts/shor
 
 export type CloudProviderKeyId = 'gemini' | 'deepseek' | 'anthropic' | 'openrouter';
 
+export interface RecentDrawingRecord {
+  absPath: string;
+  name: string;
+  format: 'lumina' | 'excalidraw';
+  openedAt: number;
+}
+
 export interface AppSettingsPayload {
   theme: ThemeMode;
   selectedProvider: AIProviderId;
@@ -18,6 +25,9 @@ export interface AppSettingsPayload {
   resultCount: number;
   judgeMode: JudgeMode;
   shortcuts: ShortcutOverrideMap;
+  vaultPath?: string;
+  recentVaults?: string[];
+  recentDrawings?: RecentDrawingRecord[];
   apiKeys: Record<CloudProviderKeyId, string>;
 }
 
@@ -39,6 +49,9 @@ interface StoredSettingsFile {
   resultCount: number;
   judgeMode: JudgeMode;
   shortcuts?: ShortcutOverrideMap;
+  vaultPath?: string;
+  recentVaults?: string[];
+  recentDrawings?: RecentDrawingRecord[];
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
 }
 
@@ -190,6 +203,18 @@ export function getAppSettings(): AppSettingsPayload {
     resultCount: raw.resultCount,
     judgeMode: raw.judgeMode,
     shortcuts: sanitizeShortcutMap(raw.shortcuts),
+    vaultPath: typeof raw.vaultPath === 'string' && raw.vaultPath.trim() ? raw.vaultPath.trim() : undefined,
+    recentVaults: Array.isArray(raw.recentVaults)
+      ? raw.recentVaults.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, 10)
+      : [],
+    recentDrawings: Array.isArray(raw.recentDrawings)
+      ? raw.recentDrawings
+          .filter(
+            (r): r is RecentDrawingRecord =>
+              Boolean(r && typeof r.absPath === 'string' && typeof r.name === 'string')
+          )
+          .slice(0, 20)
+      : [],
     apiKeys,
   };
 }
@@ -260,6 +285,22 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   }
   if (patch.shortcuts !== undefined) {
     raw.shortcuts = sanitizeShortcutMap(patch.shortcuts);
+  }
+  if (typeof patch.vaultPath === 'string' && patch.vaultPath.trim()) {
+    raw.vaultPath = patch.vaultPath.trim();
+  }
+  if (Array.isArray(patch.recentVaults)) {
+    raw.recentVaults = patch.recentVaults
+      .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      .slice(0, 10);
+  }
+  if (Array.isArray(patch.recentDrawings)) {
+    raw.recentDrawings = patch.recentDrawings
+      .filter(
+        (r): r is RecentDrawingRecord =>
+          Boolean(r && typeof r.absPath === 'string' && typeof r.name === 'string')
+      )
+      .slice(0, 20);
   }
   if (patch.apiKeys) {
     for (const provider of Object.keys(ENV_KEY_MAP) as CloudProviderKeyId[]) {

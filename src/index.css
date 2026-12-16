@@ -191,8 +191,12 @@
 }
 
 .lumina-select-menu {
-  animation: lumina-menu-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: lumina-menu-in 130ms cubic-bezier(0.16, 1, 0.3, 1);
   transform-origin: top center;
+}
+
+.lumina-select-menu[data-placement='top'] {
+  transform-origin: bottom center;
 }
 
 @media (prefers-reduced-motion: reduce) {

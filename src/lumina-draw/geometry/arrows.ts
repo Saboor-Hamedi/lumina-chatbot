@@ -13,10 +13,106 @@ const BINDABLE_TYPES = new Set<DrawElement['type']>([
   'image',
 ]);
 
+export type AnchorPortId = 'n' | 'e' | 's' | 'w';
+
+export interface QuickPortPosition {
+  id: AnchorPortId;
+  x: number;
+  y: number;
+  perimeterX: number;
+  perimeterY: number;
+  focus: number;
+  normal: Point;
+}
+
 export interface ConnectorRoutingHints {
   startNormal?: Point | null;
   endNormal?: Point | null;
   prevPoints?: Point[];
+}
+
+const QUICK_LINK_TYPES = new Set<DrawElement['type']>([
+  'rectangle',
+  'diamond',
+  'ellipse',
+  'sticky',
+  'card',
+  'text',
+  'image',
+]);
+
+export function isBindableForQuickLink(el: DrawElement): boolean {
+  return QUICK_LINK_TYPES.has(el.type) && !el.isHidden && !el.isLocked;
+}
+
+/**
+ * Compute the 4 cardinal anchor ports (N, E, S, W) for a shape in scene coordinates.
+ * `handleOffset` pushes the interactive dot slightly outside the perimeter for effortless quick-linking.
+ */
+export function getShapeQuickPorts(
+  el: DrawElement,
+  handleOffset = 0,
+  gap = 6
+): QuickPortPosition[] {
+  const b = getElementBounds(el);
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  const rx = b.width / 2;
+  const ry = b.height / 2;
+
+  const specs: { id: AnchorPortId; dx: number; dy: number; focus: number; nx: number; ny: number }[] = [
+    { id: 'n', dx: 0, dy: -1, focus: -Math.PI / 2, nx: 0, ny: -1 },
+    { id: 'e', dx: 1, dy: 0, focus: 0, nx: 1, ny: 0 },
+    { id: 's', dx: 0, dy: 1, focus: Math.PI / 2, nx: 0, ny: 1 },
+    { id: 'w', dx: -1, dy: 0, focus: Math.PI, nx: -1, ny: 0 },
+  ];
+
+  return specs.map((s) => {
+    const localPerim = {
+      x: cx + s.dx * (rx + gap),
+      y: cy + s.dy * (ry + gap),
+    };
+    const localHandle = {
+      x: cx + s.dx * (rx + gap + handleOffset),
+      y: cy + s.dy * (ry + gap + handleOffset),
+    };
+    const perim = rotatePoint(localPerim, { x: cx, y: cy }, el.angle);
+    const handle = rotatePoint(localHandle, { x: cx, y: cy }, el.angle);
+    const rotNorm = rotatePoint({ x: cx + s.nx, y: cy + s.ny }, { x: cx, y: cy }, el.angle);
+    return {
+      id: s.id,
+      x: handle.x,
+      y: handle.y,
+      perimeterX: perim.x,
+      perimeterY: perim.y,
+      focus: s.focus,
+      normal: { x: rotNorm.x - cx, y: rotNorm.y - cy },
+    };
+  });
+}
+
+/**
+ * Smoothly snap a pointer near a shape's cardinal port (N/E/S/W) for clean, magnetic diagram linking.
+ * Falls back to null if the pointer is deeper inside the shape so dynamic perimeter tracking takes over.
+ */
+export function findMagneticPortSnap(
+  scenePt: Point,
+  el: DrawElement,
+  zoom = 1,
+  gap = 6
+): QuickPortPosition | null {
+  const ports = getShapeQuickPorts(el, 0, gap);
+  const threshold = 22 / Math.max(0.25, zoom);
+  let best: QuickPortPosition | null = null;
+  let bestDist = threshold;
+  for (const port of ports) {
+    const d = Math.hypot(scenePt.x - port.perimeterX, scenePt.y - port.perimeterY);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = port;
+    }
+  }
+  return best;
 }
 
 export function findBindTarget(

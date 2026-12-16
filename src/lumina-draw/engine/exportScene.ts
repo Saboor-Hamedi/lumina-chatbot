@@ -38,10 +38,18 @@ export function serializeScene(
 }
 
 function mapFontFromExcalidraw(family: unknown): FontFamilyType {
-  if (family === 2 || family === 'sans') return 'sans';
-  if (family === 3 || family === 'mono') return 'mono';
-  if (family === 'hand' || family === 1) return 'hand';
+  if (family === 2 || family === 6 || family === 'sans') return 'sans';
+  if (family === 3 || family === 7 || family === 'mono') return 'mono';
+  if (family === 'hand' || family === 1 || family === 5) return 'hand';
   return 'sans';
+}
+
+function mapArrowheadFromExcalidraw(head: unknown, fallback: DrawElement['endArrowhead'] = 'none'): DrawElement['endArrowhead'] {
+  if (head === null || head === undefined || head === 'none') return fallback;
+  if (head === 'triangle' || head === 'triangle_outline') return 'triangle';
+  if (head === 'dot' || head === 'circle' || head === 'circle_outline' || head === 'bar') return 'dot';
+  if (typeof head === 'string') return 'arrow';
+  return fallback;
 }
 
 const VALID_CARD_KINDS = new Set<ResearchCardKind>(['paper', 'claim', 'query', 'metric', 'code']);
@@ -52,11 +60,53 @@ export function parseSceneJson(rawText: string): {
   gridEnabled?: boolean;
   snapToGrid?: boolean;
   gridStyle?: GridStyleMode;
+  sourceFormat?: 'lumina' | 'excalidraw';
 } {
   const parsed = JSON.parse(rawText) as Record<string, unknown>;
   const rawElements = Array.isArray(parsed?.elements) ? parsed.elements : null;
   if (!rawElements) {
     throw new Error('File does not contain a valid elements array.');
+  }
+
+  const isExcalidraw = parsed.type === 'excalidraw';
+  const rawFiles =
+    parsed.files && typeof parsed.files === 'object' && !Array.isArray(parsed.files)
+      ? (parsed.files as Record<string, { dataURL?: string }>)
+      : {};
+
+  // Excalidraw stores shape/arrow labels as separate text elements referencing `containerId`.
+  // Merge them cleanly into their parent elements so moved shapes keep their labels attached.
+  const boundTextByContainer = new Map<
+    string,
+    { text: string; fontFamily: FontFamilyType; fontSize: number; textAlign: DrawElement['textAlign'] }
+  >();
+  const consumedBoundTextIds = new Set<string>();
+  const rawIdSet = new Set<string>();
+  for (const item of rawElements) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (r.isDeleted === true) continue;
+    if (typeof r.id === 'string' && r.id) rawIdSet.add(r.id);
+  }
+  for (const item of rawElements) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (r.isDeleted === true) continue;
+    if (
+      r.type === 'text' &&
+      typeof r.containerId === 'string' &&
+      r.containerId &&
+      rawIdSet.has(r.containerId)
+    ) {
+      const txt = typeof r.originalText === 'string' ? r.originalText : typeof r.text === 'string' ? r.text : '';
+      boundTextByContainer.set(r.containerId, {
+        text: txt,
+        fontFamily: mapFontFromExcalidraw(r.fontFamily),
+        fontSize: Number(r.fontSize) || 18,
+        textAlign: r.textAlign === 'left' || r.textAlign === 'right' ? r.textAlign : 'center',
+      });
+      if (typeof r.id === 'string') consumedBoundTextIds.add(r.id);
+    }
   }
 
   const supportedTypes = new Set([
@@ -78,11 +128,15 @@ export function parseSceneJson(rawText: string): {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     if (r.isDeleted === true) continue;
-    const type = typeof r.type === 'string' ? r.type : '';
+    if (typeof r.id === 'string' && consumedBoundTextIds.has(r.id)) continue;
+
+    const rawType = typeof r.type === 'string' ? r.type : '';
+    const type = rawType === 'magicframe' ? 'frame' : rawType;
     if (!supportedTypes.has(type)) continue;
 
+    const id = typeof r.id === 'string' && r.id ? r.id : uid();
     const pointsRaw = Array.isArray(r.points) ? r.points : undefined;
-    const points: Point[] | undefined = pointsRaw
+    let points: Point[] | undefined = pointsRaw
       ?.map((pt) => {
         if (Array.isArray(pt) && pt.length >= 2) {
           return { x: Number(pt[0]) || 0, y: Number(pt[1]) || 0 };
@@ -94,20 +148,89 @@ export function parseSceneJson(rawText: string): {
       })
       .filter((p): p is Point => p !== null);
 
+    let curvePoint: Point | null =
+      r.curvePoint && typeof r.curvePoint === 'object' ? (r.curvePoint as Point) : null;
+
+    // Convert Excalidraw 3-point curved arrow/line into a smooth quadratic curvePoint
+    const isElbowed = Boolean(r.elbowed);
+    if (
+      (type === 'arrow' || type === 'line') &&
+      !isElbowed &&
+      !curvePoint &&
+      points &&
+      points.length === 3
+    ) {
+      const [p0, pMid, p2] = points;
+      const chordMidX = (p0.x + p2.x) / 2;
+      const chordMidY = (p0.y + p2.y) / 2;
+      if (Math.hypot(pMid.x - chordMidX, pMid.y - chordMidY) > 4) {
+        curvePoint = {
+          x: 2 * pMid.x - chordMidX,
+          y: 2 * pMid.y - chordMidY,
+        };
+        points = [p0, p2];
+      }
+    }
+
     const rawFill = r.fillStyle;
-    const fillStyle =
+    const fillStyle: DrawElement['fillStyle'] =
       rawFill === 'solid' || rawFill === 'cross-hatch' || rawFill === 'hachure' || rawFill === 'tint'
         ? rawFill
-        : 'tint';
+        : rawFill === 'zigzag'
+          ? 'hachure'
+          : isExcalidraw
+            ? 'hachure'
+            : 'tint';
+
+    const boundText = boundTextByContainer.get(id);
+    const resolvedText =
+      typeof r.text === 'string'
+        ? r.text
+        : boundText?.text ??
+          (type === 'frame' && typeof r.name === 'string' ? r.name : undefined);
+
+    const fileId = typeof r.fileId === 'string' ? r.fileId : '';
+    const imageDataUrl =
+      typeof r.imageDataUrl === 'string'
+        ? r.imageDataUrl
+        : fileId && typeof rawFiles[fileId]?.dataURL === 'string'
+          ? rawFiles[fileId].dataURL
+          : undefined;
+
+    const rawStartBinding =
+      r.startBinding && typeof r.startBinding === 'object'
+        ? (r.startBinding as Record<string, unknown>)
+        : null;
+    const rawEndBinding =
+      r.endBinding && typeof r.endBinding === 'object'
+        ? (r.endBinding as Record<string, unknown>)
+        : null;
+
+    const startBinding =
+      rawStartBinding && typeof rawStartBinding.elementId === 'string'
+        ? {
+            elementId: rawStartBinding.elementId,
+            focus: Number(rawStartBinding.focus) || 0,
+            gap: Math.max(2, Number(rawStartBinding.gap) || 6),
+          }
+        : null;
+    const endBinding =
+      rawEndBinding && typeof rawEndBinding.elementId === 'string'
+        ? {
+            elementId: rawEndBinding.elementId,
+            focus: Number(rawEndBinding.focus) || 0,
+            gap: Math.max(2, Number(rawEndBinding.gap) || 6),
+          }
+        : null;
 
     elements.push({
-      id: typeof r.id === 'string' && r.id ? r.id : uid(),
+      id,
       type: type as DrawElement['type'],
       name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : undefined,
       x: Number(r.x) || 0,
       y: Number(r.y) || 0,
-      width: Math.max(4, Number(r.width) || 40),
-      height: Math.max(4, Number(r.height) || 40),
+      width: Math.max(4, Math.abs(Number(r.width) || 40)),
+      height: Math.max(4, Math.abs(Number(r.height) || 40)),
       angle: Number(r.angle) || 0,
       seed: Number(r.seed) || randomSeed(),
       strokeColor: typeof r.strokeColor === 'string' ? r.strokeColor : DEFAULT_STYLE.strokeColor,
@@ -120,11 +243,11 @@ export function parseSceneJson(rawText: string): {
       opacity: typeof r.opacity === 'number' ? Math.max(10, Math.min(100, r.opacity)) : 100,
       points,
       pressures: Array.isArray(r.pressures) ? r.pressures.map(Number) : undefined,
-      curvePoint: r.curvePoint && typeof r.curvePoint === 'object' ? (r.curvePoint as Point) : null,
-      imageDataUrl: typeof r.imageDataUrl === 'string' ? r.imageDataUrl : undefined,
+      curvePoint,
+      imageDataUrl,
       naturalWidth: typeof r.naturalWidth === 'number' ? r.naturalWidth : undefined,
       naturalHeight: typeof r.naturalHeight === 'number' ? r.naturalHeight : undefined,
-      text: typeof r.text === 'string' ? r.text : undefined,
+      text: resolvedText,
       cardTitle: typeof r.cardTitle === 'string' ? r.cardTitle : undefined,
       cardKind:
         typeof r.cardKind === 'string' && VALID_CARD_KINDS.has(r.cardKind as ResearchCardKind)
@@ -132,23 +255,20 @@ export function parseSceneJson(rawText: string): {
           : undefined,
       cardSource: typeof r.cardSource === 'string' ? r.cardSource : undefined,
       cardRefId: typeof r.cardRefId === 'string' ? r.cardRefId : undefined,
-      fontFamily: mapFontFromExcalidraw(r.fontFamily),
-      fontSize: Number(r.fontSize) || 18,
-      textAlign: r.textAlign === 'left' || r.textAlign === 'right' ? r.textAlign : 'center',
-      startArrowhead: typeof r.startArrowhead === 'string' ? (r.startArrowhead as DrawElement['startArrowhead']) : 'none',
-      endArrowhead:
-        typeof r.endArrowhead === 'string'
-          ? (r.endArrowhead as DrawElement['endArrowhead'])
-          : type === 'arrow'
-            ? 'arrow'
-            : 'none',
-      elbowed: Boolean(r.elbowed),
-      startBinding:
-        r.startBinding && typeof r.startBinding === 'object' ? (r.startBinding as DrawElement['startBinding']) : null,
-      endBinding:
-        r.endBinding && typeof r.endBinding === 'object' ? (r.endBinding as DrawElement['endBinding']) : null,
+      fontFamily: boundText ? boundText.fontFamily : mapFontFromExcalidraw(r.fontFamily),
+      fontSize: boundText ? boundText.fontSize : Number(r.fontSize) || 18,
+      textAlign: boundText
+        ? boundText.textAlign
+        : r.textAlign === 'left' || r.textAlign === 'right'
+          ? r.textAlign
+          : 'center',
+      startArrowhead: mapArrowheadFromExcalidraw(r.startArrowhead, 'none'),
+      endArrowhead: mapArrowheadFromExcalidraw(r.endArrowhead, type === 'arrow' ? 'arrow' : 'none'),
+      elbowed: isElbowed,
+      startBinding,
+      endBinding,
       groupIds: Array.isArray(r.groupIds) ? r.groupIds.map(String) : undefined,
-      isLocked: Boolean(r.isLocked),
+      isLocked: Boolean(r.isLocked || r.locked),
       isHidden: Boolean(r.isHidden),
       updatedAt: Number(r.updatedAt) || Date.now(),
     });
@@ -169,7 +289,154 @@ export function parseSceneJson(rawText: string): {
     gridEnabled: typeof parsed.gridEnabled === 'boolean' ? parsed.gridEnabled : undefined,
     snapToGrid: typeof parsed.snapToGrid === 'boolean' ? parsed.snapToGrid : undefined,
     gridStyle: gs === 'dots' || gs === 'lines' || gs === 'blueprint' ? gs : undefined,
+    sourceFormat: isExcalidraw ? 'excalidraw' : 'lumina',
   };
+}
+
+/** Export Lumina elements into standard `.excalidraw` JSON for 2-way Excalidraw compatibility. */
+export function serializeExcalidrawScene(elements: DrawElement[]): string {
+  const outElements: Record<string, unknown>[] = [];
+  const files: Record<string, unknown> = {};
+
+  for (const el of elements) {
+    if (el.isHidden) continue;
+    const exType =
+      el.type === 'sticky' || el.type === 'card'
+        ? 'rectangle'
+        : el.type;
+
+    const boundTextId =
+      el.text && (exType === 'rectangle' || exType === 'diamond' || exType === 'ellipse' || exType === 'arrow' || exType === 'line')
+        ? `${el.id}_txt`
+        : null;
+
+    let fileId: string | undefined;
+    if (el.type === 'image' && el.imageDataUrl) {
+      fileId = `file_${el.id}`;
+      files[fileId] = {
+        id: fileId,
+        dataURL: el.imageDataUrl,
+        mimeType: el.imageDataUrl.startsWith('data:image/jpeg') ? 'image/jpeg' : 'image/png',
+        created: el.updatedAt || Date.now(),
+      };
+    }
+
+    const base: Record<string, unknown> = {
+      id: el.id,
+      type: exType,
+      x: el.x,
+      y: el.y,
+      width: el.width,
+      height: el.height,
+      angle: el.angle,
+      strokeColor: el.strokeColor,
+      backgroundColor: el.backgroundColor,
+      fillStyle: el.fillStyle === 'tint' ? 'solid' : el.fillStyle,
+      strokeWidth: el.strokeWidth,
+      strokeStyle: el.strokeStyle,
+      roughness: el.roughness,
+      opacity: el.opacity,
+      groupIds: el.groupIds ?? [],
+      roundness: el.roundness === 'sharp' ? null : { type: 3 },
+      seed: el.seed,
+      version: 1,
+      versionNonce: el.seed,
+      isDeleted: false,
+      boundElements: boundTextId ? [{ id: boundTextId, type: 'text' }] : null,
+      updated: el.updatedAt || Date.now(),
+      locked: Boolean(el.isLocked),
+    };
+
+    if (exType === 'frame') {
+      base.name = el.text || el.name || 'Section Frame';
+    }
+    if (fileId) {
+      base.fileId = fileId;
+    }
+    if ((exType === 'arrow' || exType === 'line' || exType === 'freedraw') && el.points) {
+      if ((exType === 'arrow' || exType === 'line') && el.curvePoint && !el.elbowed && el.points.length >= 2) {
+        const p0 = el.points[0];
+        const p1 = el.points[el.points.length - 1];
+        const midX = 0.25 * p0.x + 0.5 * el.curvePoint.x + 0.25 * p1.x;
+        const midY = 0.25 * p0.y + 0.5 * el.curvePoint.y + 0.25 * p1.y;
+        base.points = [
+          [p0.x, p0.y],
+          [midX, midY],
+          [p1.x, p1.y],
+        ];
+      } else {
+        base.points = el.points.map((p) => [p.x, p.y]);
+      }
+      base.startArrowhead = el.startArrowhead === 'none' ? null : el.startArrowhead ?? null;
+      base.endArrowhead = el.endArrowhead === 'none' ? null : el.endArrowhead ?? (exType === 'arrow' ? 'arrow' : null);
+      base.startBinding = el.startBinding ?? null;
+      base.endBinding = el.endBinding ?? null;
+      base.elbowed = Boolean(el.elbowed);
+    }
+    if (exType === 'text') {
+      base.text = el.text ?? '';
+      base.originalText = el.text ?? '';
+      base.fontSize = el.fontSize;
+      base.fontFamily = el.fontFamily === 'mono' ? 3 : el.fontFamily === 'sans' ? 2 : 1;
+      base.textAlign = el.textAlign;
+      base.verticalAlign = 'top';
+      base.containerId = null;
+    }
+
+    outElements.push(base);
+
+    if (boundTextId) {
+      const labelText =
+        el.type === 'card'
+          ? [el.cardTitle, el.text].filter(Boolean).join('\n')
+          : el.text ?? '';
+      outElements.push({
+        id: boundTextId,
+        type: 'text',
+        x: el.x + 8,
+        y: el.y + 8,
+        width: Math.max(24, el.width - 16),
+        height: Math.max(20, el.height - 16),
+        angle: el.angle,
+        strokeColor: el.strokeColor,
+        backgroundColor: 'transparent',
+        fillStyle: 'solid',
+        strokeWidth: 1,
+        strokeStyle: 'solid',
+        roughness: 0,
+        opacity: el.opacity,
+        groupIds: el.groupIds ?? [],
+        roundness: null,
+        seed: el.seed + 1,
+        version: 1,
+        versionNonce: el.seed + 1,
+        isDeleted: false,
+        boundElements: null,
+        updated: el.updatedAt || Date.now(),
+        locked: Boolean(el.isLocked),
+        text: labelText,
+        originalText: labelText,
+        fontSize: el.fontSize,
+        fontFamily: el.fontFamily === 'mono' ? 3 : el.fontFamily === 'sans' ? 2 : 1,
+        textAlign: el.textAlign,
+        verticalAlign: 'middle',
+        containerId: el.id,
+      });
+    }
+  }
+
+  return JSON.stringify(
+    {
+      type: 'excalidraw',
+      version: 2,
+      source: 'lumina-chatbot',
+      elements: outElements,
+      appState: { gridSize: null, viewBackgroundColor: '#ffffff' },
+      files,
+    },
+    null,
+    2
+  );
 }
 
 export function exportToPngBlob(elements: DrawElement[], isDark: boolean, includeBackground = true): Promise<Blob> {

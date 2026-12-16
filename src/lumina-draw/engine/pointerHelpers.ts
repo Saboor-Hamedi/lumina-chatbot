@@ -1,7 +1,13 @@
+import { DEFAULT_STYLE } from '../constants/defaults';
 import {
   expandGroupSelection,
   getContainedFrameElementIds,
 } from '../geometry/align';
+import {
+  type AnchorPortId,
+  getShapeQuickPorts,
+  isBindableForQuickLink,
+} from '../geometry/arrows';
 import { pickElementAtPoint } from '../geometry/hitTest';
 import {
   getElementBounds,
@@ -11,7 +17,13 @@ import {
   randomSeed,
   uid,
 } from '../geometry/math';
-import type { Bounds, DrawElement, HandleId, Point, ToolId } from '../types/draw';
+import { createElementFromStyle } from './dragTransforms';
+import type { Bounds, DrawElement, HandleId, Point, StyleConfig, ToolId } from '../types/draw';
+
+export interface HoveredQuickPort {
+  elementId: string;
+  portId: AnchorPortId;
+}
 
 export type DragSession =
   | { mode: 'none' }
@@ -55,9 +67,34 @@ export type DragSession =
       additive: boolean;
       baseSelected: string[];
     }
-  | { mode: 'create'; snapshot: DrawElement[]; elementId: string; startScene: Point }
+  | {
+      mode: 'create';
+      snapshot: DrawElement[];
+      elementId: string;
+      startScene: Point;
+      fromQuickLink?: boolean;
+    }
   | { mode: 'erase'; snapshot: DrawElement[]; markedIds: Set<string> }
   | { mode: 'laser' };
+
+export function hitTestQuickPort(
+  selectedEls: DrawElement[],
+  scenePt: Point,
+  zoom: number,
+  touchScale = 1
+) {
+  if (selectedEls.length !== 1) return null;
+  const single = selectedEls[0];
+  if (!isBindableForQuickLink(single)) return null;
+  const ports = getShapeQuickPorts(single, 14 / zoom, 6);
+  const hitRadius = (11 * touchScale) / zoom;
+  for (const port of ports) {
+    if (Math.hypot(scenePt.x - port.x, scenePt.y - port.y) <= hitRadius) {
+      return { element: single, port };
+    }
+  }
+  return null;
+}
 
 export function resolveHoverState(
   activeTool: ToolId,
@@ -68,16 +105,16 @@ export function resolveHoverState(
   selectedIds: string[],
   scenePt: Point,
   zoom: number
-): { cursor: string; hoveredId: string | null } {
+): { cursor: string; hoveredId: string | null; hoveredQuickPort: HoveredQuickPort | null } {
   if (activeTool === 'hand' || spacePressed || (penOnlyDraw && pointerType === 'touch')) {
-    return { cursor: 'grab', hoveredId: null };
+    return { cursor: 'grab', hoveredId: null, hoveredQuickPort: null };
   }
   if (activeTool === 'eraser') {
     const hit = pickElementAtPoint(elements, scenePt, 10 / zoom, []);
-    return { cursor: 'cell', hoveredId: hit && !hit.isLocked ? hit.id : null };
+    return { cursor: 'cell', hoveredId: hit && !hit.isLocked ? hit.id : null, hoveredQuickPort: null };
   }
   if (activeTool !== 'select') {
-    return { cursor: 'crosshair', hoveredId: null };
+    return { cursor: 'crosshair', hoveredId: null, hoveredQuickPort: null };
   }
 
   const selectedEls = elements.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
@@ -88,15 +125,25 @@ export function resolveHoverState(
       const isConn = single && (single.type === 'arrow' || single.type === 'line');
       const handles = getSelectionHandles(bounds, zoom, single?.angle ?? 0, isConn ? single : null);
       const hit = handles.find((h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= 11 / zoom);
-      if (hit) return { cursor: hit.cursor, hoveredId: null };
+      if (hit) return { cursor: hit.cursor, hoveredId: null, hoveredQuickPort: null };
+    }
+
+    const quickHit = hitTestQuickPort(selectedEls, scenePt, zoom, 1);
+    if (quickHit) {
+      return {
+        cursor: 'crosshair',
+        hoveredId: null,
+        hoveredQuickPort: { elementId: quickHit.element.id, portId: quickHit.port.id },
+      };
     }
   }
 
   const hovered = pickElementAtPoint(elements, scenePt, 8 / zoom, selectedIds);
-  if (!hovered) return { cursor: 'default', hoveredId: null };
+  if (!hovered) return { cursor: 'default', hoveredId: null, hoveredQuickPort: null };
   return {
     cursor: hovered.isLocked ? 'pointer' : 'move',
     hoveredId: selectedIds.includes(hovered.id) ? null : hovered.id,
+    hoveredQuickPort: null,
   };
 }
 
@@ -182,6 +229,7 @@ export function resolveSelectPointerDown(params: {
   deepSelectKey?: boolean;
   zoom: number;
   touchScale: number;
+  styleConfig?: StyleConfig;
 }): {
   drag: DragSession;
   nextSelectedIds?: string[];
@@ -200,6 +248,7 @@ export function resolveSelectPointerDown(params: {
     deepSelectKey = false,
     zoom,
     touchScale,
+    styleConfig = DEFAULT_STYLE,
   } = params;
   const selectedEls = currentEls.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
 
@@ -240,6 +289,37 @@ export function resolveSelectPointerDown(params: {
           origBox: hitHandle.selBounds,
           targetIds: selectedEls.map((item) => item.id),
           origMap: new Map(selectedEls.map((item) => [item.id, item])),
+        },
+      };
+    }
+
+    const quickHit = hitTestQuickPort(selectedEls, scenePt, zoom, touchScale);
+    if (quickHit) {
+      const arrowEl = createElementFromStyle(
+        'arrow',
+        quickHit.port.perimeterX,
+        quickHit.port.perimeterY,
+        styleConfig
+      );
+      arrowEl.startBinding = {
+        elementId: quickHit.element.id,
+        focus: quickHit.port.focus,
+        gap: 6,
+      };
+      arrowEl.points = [
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+      ];
+      return {
+        nextLiveElements: [...currentEls, arrowEl],
+        nextSelectedIds: [],
+        nextEditingGroupId: null,
+        drag: {
+          mode: 'create',
+          snapshot: currentEls,
+          elementId: arrowEl.id,
+          startScene: { x: quickHit.port.perimeterX, y: quickHit.port.perimeterY },
+          fromQuickLink: true,
         },
       };
     }

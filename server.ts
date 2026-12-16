@@ -23,6 +23,17 @@ import {
   updateAppSettings,
   type CloudProviderKeyId,
 } from './src/services/appSettingsStore.ts';
+import {
+  browseDirectories,
+  createVaultFolder,
+  deleteVaultEntry,
+  getVaultTree,
+  moveVaultEntry,
+  readVaultFile,
+  renameVaultEntry,
+  saveVaultFile,
+  setActiveVaultRoot,
+} from './src/services/drawVaultService.ts';
 import { computeFastLocalEmbedding384, formatPgVector } from './src/services/embeddings.ts';
 import { cleanText } from './src/services/textPipeline.ts';
 import {
@@ -176,7 +187,7 @@ async function startServer() {
   // Silently index & embed Lumina's self-knowledge brain into %APPDATA%/ai.lumina.chatbot/brain/
   initLuminaBrainInBackground();
   const app = express();
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '25mb' }));
 
   // Localhost-only API: allow the Tauri webview origins and Vite dev origin.
   const ALLOWED_ORIGINS = new Set([
@@ -199,6 +210,112 @@ async function startServer() {
       return;
     }
     next();
+  });
+
+  // ------------------------------------------------------------------
+  // Local Drawing Vault API (DB-free, ~/Documents/lumina-chatbot default)
+  // ------------------------------------------------------------------
+  app.get('/api/vault/tree', (_req, res) => {
+    try {
+      res.json(getVaultTree());
+    } catch (error) {
+      logError('Vault tree failed:', error);
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to read drawing vault.' });
+    }
+  });
+
+  app.post('/api/vault/root', (req, res) => {
+    try {
+      const vaultPath = typeof req.body?.vaultPath === 'string' ? req.body.vaultPath : '';
+      const createIfMissing = req.body?.createIfMissing !== false;
+      const tree = setActiveVaultRoot(vaultPath, createIfMissing);
+      res.json(tree);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to switch vault directory.' });
+    }
+  });
+
+  app.post('/api/vault/browse-dirs', (req, res) => {
+    try {
+      const dirPath = typeof req.body?.dirPath === 'string' ? req.body.dirPath : undefined;
+      res.json(browseDirectories(dirPath));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to browse directories.' });
+    }
+  });
+
+  app.get('/api/vault/file', (req, res) => {
+    try {
+      const relativePath = typeof req.query.path === 'string' ? req.query.path : undefined;
+      const absPath = typeof req.query.absPath === 'string' ? req.query.absPath : undefined;
+      res.json(readVaultFile({ relativePath, absPath }));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to load drawing file.' });
+    }
+  });
+
+  app.post('/api/vault/file', (req, res) => {
+    try {
+      const result = saveVaultFile({
+        relativePath: typeof req.body?.relativePath === 'string' ? req.body.relativePath : undefined,
+        absPath: typeof req.body?.absPath === 'string' ? req.body.absPath : undefined,
+        folder: typeof req.body?.folder === 'string' ? req.body.folder : undefined,
+        name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+        content: typeof req.body?.content === 'string' ? req.body.content : '',
+        overwrite: req.body?.overwrite === true,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to save drawing file.' });
+    }
+  });
+
+  app.post('/api/vault/folder', (req, res) => {
+    try {
+      const folderPath = typeof req.body?.folderPath === 'string' ? req.body.folderPath : '';
+      res.json(createVaultFolder(folderPath));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to create folder.' });
+    }
+  });
+
+  app.post('/api/vault/rename', (req, res) => {
+    try {
+      const fromPath = typeof req.body?.fromPath === 'string' ? req.body.fromPath : '';
+      const newName = typeof req.body?.newName === 'string' ? req.body.newName : '';
+      res.json(renameVaultEntry(fromPath, newName));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to rename item.' });
+    }
+  });
+
+  app.post('/api/vault/move', (req, res) => {
+    try {
+      const result = moveVaultEntry({
+        fromPath: typeof req.body?.fromPath === 'string' ? req.body.fromPath : undefined,
+        fromAbsPath: typeof req.body?.fromAbsPath === 'string' ? req.body.fromAbsPath : undefined,
+        targetFolder: typeof req.body?.targetFolder === 'string' ? req.body.targetFolder : undefined,
+        destinationDir: typeof req.body?.destinationDir === 'string' ? req.body.destinationDir : undefined,
+        mode: req.body?.mode === 'copy' ? 'copy' : 'move',
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to move drawing.' });
+    }
+  });
+
+  app.delete('/api/vault/file', (req, res) => {
+    try {
+      const relativePath =
+        typeof req.body?.relativePath === 'string'
+          ? req.body.relativePath
+          : typeof req.query.path === 'string'
+            ? req.query.path
+            : '';
+      res.json(deleteVaultEntry(relativePath));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to delete item.' });
+    }
   });
 
   // ------------------------------------------------------------------

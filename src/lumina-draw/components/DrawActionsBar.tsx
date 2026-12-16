@@ -10,6 +10,7 @@ import {
   Edit3,
   FileCode2,
   FileJson,
+  FileUp,
   FolderOpen,
   GitBranch,
   Grid,
@@ -32,6 +33,8 @@ import {
 } from 'lucide-react';
 import { STARTER_TEMPLATES, type DiagramTemplate } from '../templates/starterDiagrams';
 import type { AskLuminaMode, DrawBoard, GridStyleMode } from '../types/draw';
+import type { VaultFileEntry, VaultSaveStatus, VaultTreePayload } from '../../types/vault';
+import { DrawVaultDropdown } from './DrawVaultDropdown';
 
 interface DrawStudioHeaderProps {
   boards: DrawBoard[];
@@ -53,7 +56,9 @@ interface DrawStudioHeaderProps {
   onCycleGridMode: () => void;
   onToggleSnap: () => void;
   onOpenFile: () => void;
+  onImportExcalidraw: () => void;
   onSaveJson: () => void;
+  onExportExcalidraw: () => void;
   onExportPng: () => void;
   onCopyPng: () => void;
   onExportSvg: () => void;
@@ -64,6 +69,18 @@ interface DrawStudioHeaderProps {
   onSendToChat?: (mode: AskLuminaMode) => void;
   onInsertTemplate: (tpl: DiagramTemplate) => void;
   onRequestClear: () => void;
+  // Local Drawing Vault integration (IntelliJ-style top switcher)
+  vaultTree?: VaultTreePayload | null;
+  activeVaultFile?: VaultFileEntry | null;
+  vaultSaveStatus?: VaultSaveStatus;
+  onOpenVaultFile?: (target: { relativePath?: string; absPath?: string }) => void;
+  onSaveToVault?: () => void;
+  onCreateVaultDrawing?: () => void;
+  onCreateVaultFolder?: (folderPath: string) => void;
+  onRenameActiveVaultFile?: (newName: string) => void;
+  onRequestMoveVaultFile?: (file: VaultFileEntry) => void;
+  onSwitchVaultRoot?: (vaultPath: string) => void;
+  onOpenChangeVaultDir?: () => void;
 }
 
 function LuminaDrawMark() {
@@ -109,7 +126,9 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   onCycleGridMode,
   onToggleSnap,
   onOpenFile,
+  onImportExcalidraw,
   onSaveJson,
+  onExportExcalidraw,
   onExportPng,
   onCopyPng,
   onExportSvg,
@@ -120,6 +139,17 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   onSendToChat,
   onInsertTemplate,
   onRequestClear,
+  vaultTree,
+  activeVaultFile,
+  vaultSaveStatus = 'unsaved',
+  onOpenVaultFile,
+  onSaveToVault,
+  onCreateVaultDrawing,
+  onCreateVaultFolder,
+  onRenameActiveVaultFile,
+  onRequestMoveVaultFile,
+  onSwitchVaultRoot,
+  onOpenChangeVaultDir,
 }: DrawStudioHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [boardsOpen, setBoardsOpen] = useState(false);
@@ -291,7 +321,32 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
 
         <span className="text-black/15 dark:text-white/15 text-sm select-none shrink-0">/</span>
 
-        {/* Board Switcher + Instant Inline Board Rename (Double-click) */}
+        {/* IntelliJ-style Vault Switcher (or Board Switcher fallback) */}
+        {onOpenVaultFile &&
+        onSaveToVault &&
+        onCreateVaultDrawing &&
+        onCreateVaultFolder &&
+        onRenameActiveVaultFile &&
+        onRequestMoveVaultFile &&
+        onSwitchVaultRoot &&
+        onOpenChangeVaultDir ? (
+          <DrawVaultDropdown
+            vaultTree={vaultTree ?? null}
+            activeFile={activeVaultFile ?? null}
+            fallbackTitle={activeBoard.name}
+            saveStatus={vaultSaveStatus}
+            compact={isNarrow}
+            onOpenFile={onOpenVaultFile}
+            onSaveNow={onSaveToVault}
+            onCreateNewDrawing={onCreateVaultDrawing}
+            onCreateFolder={onCreateVaultFolder}
+            onRenameActiveFile={onRenameActiveVaultFile}
+            onRequestMoveFile={onRequestMoveVaultFile}
+            onSwitchVaultRoot={onSwitchVaultRoot}
+            onOpenChangeVaultDir={onOpenChangeVaultDir}
+            onImportExcalidraw={onImportExcalidraw}
+          />
+        ) : (
         <div ref={boardsRef} className="relative min-w-0">
           {inlineHeaderRename ? (
             <form
@@ -453,9 +508,10 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             </div>
           )}
         </div>
+        )}
       </div>
 
-      {/* Right: Build (Mermaid/Papers), Style Toggle (compact), Export, Ask Lumina */}
+      {/* Right: Import Excalidraw, Build (Mermaid/Papers), Style Toggle, Export, Ask Lumina */}
       <div className="flex items-center gap-1.5 shrink-0">
         {showStyleToggle && (
           <button
@@ -475,6 +531,16 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             <SlidersHorizontal className="w-3.5 h-3.5" />
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={onImportExcalidraw}
+          data-lumina-tooltip="Import a diagram from Excalidraw (.excalidraw) into your vault"
+          className={headerBtnCls}
+        >
+          <FileUp className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+          {!isCompact && <span>Excalidraw</span>}
+        </button>
 
         <button
           type="button"
@@ -553,7 +619,19 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 className={menuItemCls}
               >
                 <FileJson className="w-3.5 h-3.5 text-[#64748B]" />
-                <span>Save .lumina-draw.json</span>
+                <span>Download .lumina.json</span>
+              </button>
+              <button
+                type="button"
+                disabled={elementCount === 0}
+                onClick={() => {
+                  setExportOpen(false);
+                  onExportExcalidraw();
+                }}
+                className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+              >
+                <FileJson className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                <span>Export .excalidraw</span>
               </button>
             </div>
           )}

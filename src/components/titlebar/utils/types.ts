@@ -1,3 +1,5 @@
+import type { VaultTreePayload } from '../../../types/vault';
+
 export interface TitlebarProps {
   /** Center title — usually the active chat/thread or workspace tab. */
   title?: string;
@@ -11,4 +13,9 @@ export interface TitlebarProps {
   controls?: 'window' | 'close-only';
   /** Close handler for `controls="close-only"`. */
   onClose?: () => void;
+  /** Local Drawing Vault switcher displayed with avatar & folder name on the main titlebar. */
+  vaultTree?: VaultTreePayload | null;
+  onSwitchVaultRoot?: (vaultPath: string) => void;
+  onOpenChangeVaultDir?: () => void;
+  onOpenVaultFile?: (target: { relativePath?: string; absPath?: string }) => void;
 }

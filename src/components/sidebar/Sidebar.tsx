@@ -1,9 +1,30 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, Edit3, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Edit3,
+  FileUp,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  MessageSquare,
+  PenTool,
+  Pin,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import type { WorkspaceTab } from '../activitybar/Activitybar';
 import type { ChatSessionRecord } from '../../types/lumina';
+import type { VaultFileEntry, VaultFolderEntry, VaultTreePayload } from '../../types/vault';
+
+export type SidebarSection = 'agent' | 'drawing';
 
 interface SidebarProps {
   activeTab: WorkspaceTab;
@@ -18,12 +39,26 @@ interface SidebarProps {
   onRenameSession: (sessionId: number, newTitle: string) => void;
   onTogglePinSession: (session: ChatSessionRecord) => void;
   onDeleteSession: (sessionId: number) => void;
+  // Local Drawing Vault props
+  vaultTree: VaultTreePayload | null;
+  vaultLoading?: boolean;
+  activeVaultFile: VaultFileEntry | null;
+  onOpenVaultFile: (target: { relativePath?: string; absPath?: string }) => void;
+  onCreateVaultDrawing: (folder?: string) => void;
+  onCreateVaultFolder: (folderPath: string) => void;
+  onRenameVaultEntry: (fromPath: string, newName: string) => void;
+  onMoveVaultEntryDirect: (fromPath: string, targetFolder: string) => void;
+  onRequestMoveVaultFile: (file: VaultFileEntry) => void;
+  onDeleteVaultEntry: (relativePath: string) => void;
+  onRefreshVault: () => void;
+  onOpenChangeVaultDir?: () => void;
+  onImportExcalidrawFile: (fileName: string, rawContent: string, folder?: string) => void;
 }
 
 const MIN_INNER_WIDTH = 244;
 
-function formatRelativeTime(iso: string): string {
-  const ts = Date.parse(iso);
+function formatRelativeTime(isoOrMs: string | number): string {
+  const ts = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
   if (!Number.isFinite(ts)) return '';
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) return 'now';
@@ -41,9 +76,9 @@ function formatRelativeTime(iso: string): string {
 }
 
 /**
- * Left history island — identical floating surface to the Chat and
- * Right Analytics islands. Inner content stays at a stable minimum
- * width so narrowing smoothly covers/clips instead of squishing text.
+ * Left workspace island — houses two dedicated sections:
+ * 1) Agent (chat threads with virtualized list)
+ * 2) Drawing (local filesystem Vault with folders, drag-to-move, Excalidraw import)
  */
 export const Sidebar = memo(function Sidebar({
   activeTab,
@@ -58,12 +93,44 @@ export const Sidebar = memo(function Sidebar({
   onRenameSession,
   onTogglePinSession,
   onDeleteSession,
+  vaultTree,
+  vaultLoading = false,
+  activeVaultFile,
+  onOpenVaultFile,
+  onCreateVaultDrawing,
+  onCreateVaultFolder,
+  onRenameVaultEntry,
+  onMoveVaultEntryDirect,
+  onRequestMoveVaultFile,
+  onDeleteVaultEntry,
+  onRefreshVault,
+  onImportExcalidrawFile,
 }: SidebarProps) {
   const { getShortcutLabel } = useShortcuts();
+  const [section, setSection] = useState<SidebarSection>(activeTab === 'draw' ? 'drawing' : 'agent');
   const [filterText, setFilterText] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const listParentRef = useRef<HTMLDivElement>(null);
+
+  // Drawing Vault UI state
+  const [vaultFilter, setVaultFilter] = useState('');
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renamingVaultPath, setRenamingVaultPath] = useState<string | null>(null);
+  const [vaultRenameDraft, setVaultRenameDraft] = useState('');
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const excalidrawInputRef = useRef<HTMLInputElement>(null);
+
+  // Follow workspace tab gently when entering Draw or Chat
+  useEffect(() => {
+    if (activeTab === 'draw') {
+      setSection('drawing');
+    } else if (activeTab === 'chat') {
+      setSection('agent');
+    }
+  }, [activeTab]);
 
   const filteredSessions = useMemo(() => {
     const needle = filterText.trim().toLowerCase();
@@ -83,6 +150,41 @@ export const Sidebar = memo(function Sidebar({
     overscan: 12,
   });
 
+  const filteredVaultFiles = useMemo(() => {
+    const files = vaultTree?.files ?? [];
+    const needle = vaultFilter.trim().toLowerCase();
+    if (!needle) return files;
+    return files.filter(
+      (f) =>
+        f.displayName.toLowerCase().includes(needle) ||
+        f.relativePath.toLowerCase().includes(needle) ||
+        f.format.toLowerCase().includes(needle)
+    );
+  }, [vaultTree?.files, vaultFilter]);
+
+  const filesByFolder = useMemo(() => {
+    const map = new Map<string, VaultFileEntry[]>();
+    for (const file of filteredVaultFiles) {
+      const key = file.folder || '';
+      const arr = map.get(key) ?? [];
+      arr.push(file);
+      map.set(key, arr);
+    }
+    return map;
+  }, [filteredVaultFiles]);
+
+  const visibleFolders = useMemo(() => {
+    const folders = vaultTree?.folders ?? [];
+    const needle = vaultFilter.trim().toLowerCase();
+    if (!needle) return folders;
+    return folders.filter(
+      (folder) =>
+        folder.name.toLowerCase().includes(needle) ||
+        folder.relativePath.toLowerCase().includes(needle) ||
+        (filesByFolder.get(folder.relativePath)?.length ?? 0) > 0
+    );
+  }, [vaultTree?.folders, vaultFilter, filesByFolder]);
+
   const innerWidth = Math.max(width, MIN_INNER_WIDTH);
 
   const beginRename = (session: ChatSessionRecord) => {
@@ -98,6 +200,320 @@ export const Sidebar = memo(function Sidebar({
     }
   };
 
+  const beginVaultRename = (relativePath: string, currentDisplayName: string) => {
+    setRenamingVaultPath(relativePath);
+    setVaultRenameDraft(currentDisplayName);
+  };
+
+  const commitVaultRename = (fromPath: string, originalDisplayName: string) => {
+    const trimmed = vaultRenameDraft.trim();
+    setRenamingVaultPath(null);
+    if (trimmed && trimmed !== originalDisplayName) {
+      onRenameVaultEntry(fromPath, trimmed);
+    }
+  };
+
+  const commitNewFolder = () => {
+    const trimmed = newFolderName.trim();
+    setCreatingFolder(false);
+    setNewFolderName('');
+    if (trimmed) {
+      onCreateVaultFolder(trimmed);
+    }
+  };
+
+  const toggleFolder = (relPath: string) => {
+    setCollapsedFolders((prev) => ({ ...prev, [relPath]: !prev[relPath] }));
+  };
+
+  const handleDropOnFolder = (e: React.DragEvent, targetFolder: string) => {
+    e.preventDefault();
+    setDragOverFolder(null);
+    const fromPath = e.dataTransfer.getData('application/x-lumina-vault-file');
+    if (fromPath) {
+      onMoveVaultEntryDirect(fromPath, targetFolder);
+    }
+  };
+
+  const handleExcalidrawUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImportExcalidrawFile(file.name, reader.result);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const renderVaultFileRow = (file: VaultFileEntry, indented = false) => {
+    const isActive =
+      activeTab === 'draw' &&
+      activeVaultFile &&
+      (activeVaultFile.absPath === file.absPath || activeVaultFile.relativePath === file.relativePath);
+    const isRenaming = renamingVaultPath === file.relativePath;
+    const relTime = formatRelativeTime(file.updatedAt);
+
+    return (
+      <div
+        key={file.relativePath}
+        draggable={!isRenaming}
+        onDragStart={(e) => {
+          e.dataTransfer.setData('application/x-lumina-vault-file', file.relativePath);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onClick={() => {
+          if (isRenaming) return;
+          onSelectTab('draw');
+          onOpenVaultFile({ relativePath: file.relativePath, absPath: file.absPath });
+        }}
+        onDoubleClick={() => beginVaultRename(file.relativePath, file.displayName)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (isRenaming) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectTab('draw');
+            onOpenVaultFile({ relativePath: file.relativePath, absPath: file.absPath });
+          }
+        }}
+        className={`group relative py-1.5 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+          indented ? 'pl-5 pr-2' : 'px-2.5'
+        } ${
+          isActive
+            ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] text-[#181B20] dark:text-[#ECEFF4]'
+            : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045] text-[#374151] dark:text-[#C5CBD8]'
+        }`}
+      >
+        {isActive && (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
+          />
+        )}
+
+        {isRenaming ? (
+          <div
+            className="flex-1 min-w-0 flex items-center gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              type="text"
+              autoFocus
+              value={vaultRenameDraft}
+              onChange={(e) => setVaultRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitVaultRename(file.relativePath, file.displayName);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setRenamingVaultPath(null);
+                }
+              }}
+              onBlur={() => commitVaultRename(file.relativePath, file.displayName)}
+              className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-white dark:bg-[#101218] border border-[#2563EB]/60 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+            />
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                commitVaultRename(file.relativePath, file.displayName);
+              }}
+              title="Save name"
+              className="p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+            >
+              <Check className="w-3 h-3" />
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <PenTool
+                  className={`w-3 h-3 shrink-0 ${
+                    file.format === 'excalidraw'
+                      ? 'text-violet-500 dark:text-violet-400'
+                      : 'text-[#2563EB] dark:text-[#60A5FA]'
+                  }`}
+                />
+                <p className="text-[12px] font-medium truncate leading-snug">{file.displayName}</p>
+              </div>
+              <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5] truncate tabular-nums mt-0.5 pl-[18px]">
+                {file.format === 'excalidraw' ? 'Excalidraw · ' : ''}
+                {typeof file.elementCount === 'number'
+                  ? `${file.elementCount} ${file.elementCount === 1 ? 'item' : 'items'}`
+                  : 'Diagram'}
+                {relTime ? ` · ${relTime}` : ''}
+              </p>
+            </div>
+
+            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRequestMoveVaultFile(file);
+                }}
+                title="Move or copy to another folder / disk path"
+                className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
+              >
+                <FolderInput className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  beginVaultRename(file.relativePath, file.displayName);
+                }}
+                title="Rename drawing"
+                className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteVaultEntry(file.relativePath);
+                }}
+                title="Delete drawing"
+                className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderFolderBlock = (folder: VaultFolderEntry) => {
+    const isCollapsed = Boolean(collapsedFolders[folder.relativePath]) && !vaultFilter.trim();
+    const folderFiles = filesByFolder.get(folder.relativePath) ?? [];
+    const isRenaming = renamingVaultPath === folder.relativePath;
+    const isDropTarget = dragOverFolder === folder.relativePath;
+
+    return (
+      <div key={folder.relativePath} className="mb-1">
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dragOverFolder !== folder.relativePath) setDragOverFolder(folder.relativePath);
+          }}
+          onDragLeave={() => {
+            if (dragOverFolder === folder.relativePath) setDragOverFolder(null);
+          }}
+          onDrop={(e) => handleDropOnFolder(e, folder.relativePath)}
+          onClick={() => {
+            if (!isRenaming) toggleFolder(folder.relativePath);
+          }}
+          className={`group px-2 py-1.5 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+            isDropTarget
+              ? 'bg-[#2563EB]/15 dark:bg-[#3B82F6]/25 ring-1 ring-[#2563EB]/50'
+              : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045]'
+          }`}
+        >
+          {isRenaming ? (
+            <div
+              className="flex-1 min-w-0 flex items-center gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <input
+                type="text"
+                autoFocus
+                value={vaultRenameDraft}
+                onChange={(e) => setVaultRenameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitVaultRename(folder.relativePath, folder.name);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setRenamingVaultPath(null);
+                  }
+                }}
+                onBlur={() => commitVaultRename(folder.relativePath, folder.name)}
+                className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-white dark:bg-[#101218] border border-[#2563EB]/60 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+              />
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 text-[#334155] dark:text-[#CBD5E1]">
+                {isCollapsed ? (
+                  <ChevronRight className="w-3.5 h-3.5 text-[#8E95A5] shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-[#8E95A5] shrink-0" />
+                )}
+                <Folder className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8] shrink-0" />
+                <span className="text-[12px] font-medium truncate">{folder.relativePath}</span>
+              </div>
+
+              <span className="text-[10px] font-mono tabular-nums text-[#8E95A5] group-hover:hidden">
+                {folderFiles.length}
+              </span>
+
+              <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectTab('draw');
+                    onCreateVaultDrawing(folder.relativePath);
+                  }}
+                  title={`New drawing in ${folder.name}`}
+                  className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    beginVaultRename(folder.relativePath, folder.name);
+                  }}
+                  title="Rename folder"
+                  className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                >
+                  <Edit3 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteVaultEntry(folder.relativePath);
+                  }}
+                  title="Delete folder"
+                  className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        {!isCollapsed && (
+          <div className="mt-0.5 space-y-0.5">
+            {folderFiles.length === 0 ? (
+              <div className="pl-7 pr-2 py-1 text-[10px] text-[#8E95A5]">Empty folder</div>
+            ) : (
+              folderFiles.map((file) => renderVaultFileRow(file, true))
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const rootFiles = filesByFolder.get('') ?? [];
+  const totalDrawings = vaultTree?.files.length ?? 0;
+
   return (
     <aside
       style={{ width: `${width}px` }}
@@ -107,219 +523,420 @@ export const Sidebar = memo(function Sidebar({
       aria-label="Sidebar"
     >
       <div style={{ width: `${innerWidth}px` }} className="h-full flex flex-col">
-        <div className="px-3 pt-3 pb-2">
-          <button
-            type="button"
-            onClick={() => {
-              onSelectTab('chat');
-              onCreateSession();
-            }}
-            data-lumina-tooltip="New chat thread"
-            data-tooltip-shortcut={getShortcutLabel('newThread')}
-            data-tooltip-side="bottom"
-            className="w-full py-2 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-            <span>New thread</span>
-          </button>
+        {/* Dual-Section Workspace Switcher: Agent | Drawing */}
+        <div className="px-3 pt-2.5 pb-1.5">
+          <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => {
+                setSection('agent');
+                if (activeTab === 'draw') onSelectTab('chat');
+              }}
+              className={`py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                section === 'agent'
+                  ? 'bg-white dark:bg-[#1C202B] text-[#181B20] dark:text-[#ECEFF4] shadow-xs'
+                  : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+              }`}
+            >
+              <MessageSquare className="w-3 h-3 shrink-0" />
+              <span>Agent</span>
+              <span className="text-[10px] font-mono tabular-nums opacity-65">{sessions.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSection('drawing');
+                onSelectTab('draw');
+              }}
+              className={`py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+                section === 'drawing'
+                  ? 'bg-white dark:bg-[#1C202B] text-[#181B20] dark:text-[#ECEFF4] shadow-xs'
+                  : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+              }`}
+            >
+              <PenTool className="w-3 h-3 shrink-0" />
+              <span>Drawing</span>
+              <span className="text-[10px] font-mono tabular-nums opacity-65">{totalDrawings}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex-1 min-h-0 flex flex-col px-3 pt-0.5 pb-2">
-          <div className="px-1 mb-1.5 flex items-center justify-between text-[11px] text-[#64748B] dark:text-[#8E95A5]">
-            <span className="font-medium">Threads</span>
-            <span className="font-mono tabular-nums">{filteredSessions.length}</span>
-          </div>
-
-          <div className="relative mb-2">
-            <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder="Filter threads…"
-              aria-label="Filter threads"
-              className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-[#F4F6FA] dark:bg-[#101218] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-1 focus:ring-[#2563EB]/40"
-            />
-            {filterText && (
+        {section === 'agent' ? (
+          <>
+            <div className="px-3 pt-1 pb-2">
               <button
                 type="button"
-                onClick={() => setFilterText('')}
-                aria-label="Clear filter"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                onClick={() => {
+                  onSelectTab('chat');
+                  onCreateSession();
+                }}
+                data-lumina-tooltip="New chat thread"
+                data-tooltip-shortcut={getShortcutLabel('newThread')}
+                data-tooltip-side="bottom"
+                className="w-full py-2 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
               >
-                <X className="w-3 h-3" />
+                <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                <span>New thread</span>
               </button>
-            )}
-          </div>
+            </div>
 
-          <div ref={listParentRef} className="flex-1 overflow-y-auto island-scroll">
-            {filteredSessions.length === 0 ? (
-              <div className="px-2 py-8 text-center text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
-                {sessions.length === 0 ? 'No threads in this workspace yet.' : 'No matching threads.'}
+            <div className="flex-1 min-h-0 flex flex-col px-3 pt-0.5 pb-2">
+              <div className="px-1 mb-1.5 flex items-center justify-between text-[11px] text-[#64748B] dark:text-[#8E95A5]">
+                <span className="font-medium">Agent Threads</span>
+                <span className="font-mono tabular-nums">{filteredSessions.length}</span>
               </div>
-            ) : (
+
+              <div className="relative mb-2">
+                <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder="Filter threads…"
+                  aria-label="Filter threads"
+                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-[#F4F6FA] dark:bg-[#101218] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-1 focus:ring-[#2563EB]/40"
+                />
+                {filterText && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterText('')}
+                    aria-label="Clear filter"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <div ref={listParentRef} className="flex-1 overflow-y-auto island-scroll">
+                {filteredSessions.length === 0 ? (
+                  <div className="px-2 py-8 text-center text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+                    {sessions.length === 0 ? 'No threads in this workspace yet.' : 'No matching threads.'}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      height: `${rowVirtualizer.getTotalSize()}px`,
+                      width: '100%',
+                      position: 'relative',
+                    }}
+                  >
+                    {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                      const session = filteredSessions[virtualRow.index];
+                      const isSelected = activeTab === 'chat' && activeSessionId === session.id;
+                      const isEditing = editingId === session.id;
+                      const relTime = formatRelativeTime(session.updatedAt);
+
+                      return (
+                        <div
+                          key={session.id}
+                          style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '100%',
+                            height: `${virtualRow.size}px`,
+                            transform: `translateY(${virtualRow.start}px)`,
+                          }}
+                          className="py-0.5"
+                        >
+                          <div
+                            onClick={() => {
+                              if (isEditing) return;
+                              onSelectTab('chat');
+                              onSelectSession(session);
+                            }}
+                            onDoubleClick={() => beginRename(session)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (isEditing) return;
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onSelectTab('chat');
+                                onSelectSession(session);
+                              }
+                            }}
+                            className={`group relative h-full px-2.5 rounded-lg flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] text-[#181B20] dark:text-[#ECEFF4]'
+                                : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045] text-[#374151] dark:text-[#C5CBD8]'
+                            }`}
+                          >
+                            {isSelected && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
+                              />
+                            )}
+
+                            {isEditing ? (
+                              <div
+                                className="flex-1 min-w-0 flex items-center gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={draftTitle}
+                                  onChange={(e) => setDraftTitle(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      commitRename(session);
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingId(null);
+                                    }
+                                  }}
+                                  onBlur={() => commitRename(session)}
+                                  className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-white dark:bg-[#101218] border border-[#2563EB]/60 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    commitRename(session);
+                                  }}
+                                  title="Save title"
+                                  className="p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="min-w-0 flex-1 pl-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    {session.pinned && (
+                                      <Pin className="w-2.5 h-2.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                                    )}
+                                    <p className="text-[12px] font-medium truncate leading-snug">
+                                      {session.title}
+                                    </p>
+                                  </div>
+                                  <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5] truncate tabular-nums mt-0.5">
+                                    {developMode ? (
+                                      <span className="font-mono">
+                                        {session.searchAlgorithm} · {session.messageCount}
+                                        {relTime ? ` · ${relTime}` : ''}
+                                      </span>
+                                    ) : (
+                                      <span>
+                                        {session.messageCount}{' '}
+                                        {session.messageCount === 1 ? 'msg' : 'msgs'}
+                                        {relTime ? ` · ${relTime}` : ''}
+                                      </span>
+                                    )}
+                                  </p>
+                                </div>
+
+                                <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      beginRename(session);
+                                    }}
+                                    title="Rename thread"
+                                    className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onTogglePinSession(session);
+                                    }}
+                                    title={session.pinned ? 'Unpin' : 'Pin'}
+                                    className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
+                                  >
+                                    <Pin className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onDeleteSession(session.id);
+                                    }}
+                                    title="Delete"
+                                    className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          /* Drawing Vault Section */
+          <>
+            <input
+              ref={excalidrawInputRef}
+              type="file"
+              accept=".excalidraw,.json"
+              onChange={handleExcalidrawUpload}
+              className="hidden"
+            />
+
+            <div className="px-3 pt-1 pb-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectTab('draw');
+                  onCreateVaultDrawing('');
+                }}
+                className="flex-1 py-2 px-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                <span>New drawing</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatingFolder((v) => !v)}
+                title="New folder in vault"
+                className="p-2 rounded-lg bg-[#F1F5F9] dark:bg-[#101218] hover:bg-[#E2E8F0] dark:hover:bg-[#1E2330] text-[#475569] dark:text-[#94A3B8] transition-colors cursor-pointer"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => excalidrawInputRef.current?.click()}
+                title="Import .excalidraw into vault"
+                className="p-2 rounded-lg bg-[#F1F5F9] dark:bg-[#101218] hover:bg-[#E2E8F0] dark:hover:bg-[#1E2330] text-[#475569] dark:text-[#94A3B8] transition-colors cursor-pointer"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onRefreshVault}
+                title="Refresh vault"
+                className="p-2 rounded-lg bg-[#F1F5F9] dark:bg-[#101218] hover:bg-[#E2E8F0] dark:hover:bg-[#1E2330] text-[#475569] dark:text-[#94A3B8] transition-colors cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${vaultLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 flex flex-col px-3 pt-0.5 pb-2">
+
+              {creatingFolder && (
+                <div className="mb-2 flex items-center gap-1">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitNewFolder();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setCreatingFolder(false);
+                        setNewFolderName('');
+                      }
+                    }}
+                    placeholder="Folder name (e.g. Architecture)"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg bg-[#F4F6FA] dark:bg-[#101218] border border-[#2563EB]/50 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={commitNewFolder}
+                    title="Create folder"
+                    className="p-1.5 rounded-lg bg-[#2563EB] text-white hover:bg-[#1D4ED8] cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingFolder(false);
+                      setNewFolderName('');
+                    }}
+                    title="Cancel"
+                    className="p-1.5 rounded-lg text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <div className="relative mb-2">
+                <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={vaultFilter}
+                  onChange={(e) => setVaultFilter(e.target.value)}
+                  placeholder="Filter drawings…"
+                  aria-label="Filter drawings"
+                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-[#F4F6FA] dark:bg-[#101218] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-1 focus:ring-[#2563EB]/40"
+                />
+                {vaultFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setVaultFilter('')}
+                    aria-label="Clear filter"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
               <div
-                style={{
-                  height: `${rowVirtualizer.getTotalSize()}px`,
-                  width: '100%',
-                  position: 'relative',
+                className={`flex-1 overflow-y-auto island-scroll rounded-lg transition-colors ${
+                  dragOverFolder === '' ? 'bg-[#2563EB]/[0.07] ring-1 ring-[#2563EB]/40' : ''
+                }`}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes('application/x-lumina-vault-file')) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverFolder === null) setDragOverFolder('');
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget === e.target && dragOverFolder === '') {
+                    setDragOverFolder(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  if (dragOverFolder === '') {
+                    handleDropOnFolder(e, '');
+                  }
                 }}
               >
-                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const session = filteredSessions[virtualRow.index];
-                  const isSelected = activeTab === 'chat' && activeSessionId === session.id;
-                  const isEditing = editingId === session.id;
-                  const relTime = formatRelativeTime(session.updatedAt);
-
-                  return (
-                    <div
-                      key={session.id}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        height: `${virtualRow.size}px`,
-                        transform: `translateY(${virtualRow.start}px)`,
-                      }}
-                      className="py-0.5"
-                    >
-                      <div
-                        onClick={() => {
-                          if (isEditing) return;
-                          onSelectTab('chat');
-                          onSelectSession(session);
-                        }}
-                        onDoubleClick={() => beginRename(session)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (isEditing) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onSelectTab('chat');
-                            onSelectSession(session);
-                          }
-                        }}
-                        className={`group relative h-full px-2.5 rounded-lg flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] text-[#181B20] dark:text-[#ECEFF4]'
-                            : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045] text-[#374151] dark:text-[#C5CBD8]'
-                        }`}
-                      >
-                        {isSelected && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
-                          />
-                        )}
-
-                        {isEditing ? (
-                          <div
-                            className="flex-1 min-w-0 flex items-center gap-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <input
-                              type="text"
-                              autoFocus
-                              value={draftTitle}
-                              onChange={(e) => setDraftTitle(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  commitRename(session);
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault();
-                                  setEditingId(null);
-                                }
-                              }}
-                              onBlur={() => commitRename(session)}
-                              className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-white dark:bg-[#101218] border border-[#2563EB]/60 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                commitRename(session);
-                              }}
-                              title="Save title"
-                              className="p-1 rounded text-emerald-600 dark:text-emerald-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
-                            >
-                              <Check className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="min-w-0 flex-1 pl-0.5">
-                              <div className="flex items-center gap-1.5">
-                                {session.pinned && (
-                                  <Pin className="w-2.5 h-2.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
-                                )}
-                                <p className="text-[12px] font-medium truncate leading-snug">
-                                  {session.title}
-                                </p>
-                              </div>
-                              <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5] truncate tabular-nums mt-0.5">
-                                {developMode ? (
-                                  <span className="font-mono">
-                                    {session.searchAlgorithm} · {session.messageCount}
-                                    {relTime ? ` · ${relTime}` : ''}
-                                  </span>
-                                ) : (
-                                  <span>
-                                    {session.messageCount}{' '}
-                                    {session.messageCount === 1 ? 'msg' : 'msgs'}
-                                    {relTime ? ` · ${relTime}` : ''}
-                                  </span>
-                                )}
-                              </p>
-                            </div>
-
-                            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  beginRename(session);
-                                }}
-                                title="Rename thread"
-                                className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onTogglePinSession(session);
-                                }}
-                                title={session.pinned ? 'Unpin' : 'Pin'}
-                                className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
-                              >
-                                <Pin className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onDeleteSession(session.id);
-                                }}
-                                title="Delete"
-                                className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {visibleFolders.length === 0 && rootFiles.length === 0 ? (
+                  <div className="px-3 py-8 text-center space-y-2">
+                    <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+                      {totalDrawings === 0
+                        ? 'Your drawing vault is empty.'
+                        : 'No matching drawings.'}
+                    </p>
+                    {totalDrawings === 0 && (
+                      <p className="text-[10px] text-[#8E95A5]">
+                        Drawings save locally to your Documents vault and can be moved anywhere.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-0.5 pb-2">
+                    {visibleFolders.map((folder) => renderFolderBlock(folder))}
+                    {rootFiles.map((file) => renderVaultFileRow(file, false))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </aside>
   );

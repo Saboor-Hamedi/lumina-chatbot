@@ -24,6 +24,7 @@ import {
   exportToSvgString,
   getAskLuminaPromptHint,
   parseSceneJson,
+  serializeExcalidrawScene,
   serializeScene,
   triggerFileDownload,
 } from './engine/exportScene';
@@ -50,6 +51,12 @@ import { useDrawInteraction } from './hooks/useDrawInteraction';
 import { useDrawKeyboard } from './hooks/useDrawKeyboard';
 import { type DiagramTemplate } from './templates/starterDiagrams';
 import type {
+  LoadedVaultScene,
+  VaultFileEntry,
+  VaultSaveStatus,
+  VaultTreePayload,
+} from '../types/vault';
+import type {
   AlignMode,
   AskLuminaMode,
   DrawElement,
@@ -64,6 +71,21 @@ export interface LuminaDrawWorkspaceProps {
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
   pendingMermaidImport?: { code: string; id: number } | null;
   onClearPendingMermaid?: () => void;
+  // Local Drawing Vault integration
+  vaultTree?: VaultTreePayload | null;
+  activeVaultFile?: VaultFileEntry | null;
+  vaultSaveStatus?: VaultSaveStatus;
+  loadedVaultScene?: LoadedVaultScene | null;
+  onMarkVaultDirty?: () => void;
+  onOpenVaultFile?: (target: { relativePath?: string; absPath?: string }) => void;
+  onSaveToVault?: (content: string, fallbackName?: string) => Promise<void> | void;
+  onCreateVaultDrawing?: () => void;
+  onCreateVaultFolder?: (folderPath: string) => void;
+  onRenameActiveVaultFile?: (newName: string) => void;
+  onRequestMoveVaultFile?: (file: VaultFileEntry) => void;
+  onSwitchVaultRoot?: (vaultPath: string) => void;
+  onOpenChangeVaultDir?: () => void;
+  onImportExcalidrawToVault?: (fileName: string, rawContent: string) => Promise<void> | void;
 }
 
 function cloneElementsSnapshot(list: DrawElement[]): DrawElement[] {
@@ -84,6 +106,20 @@ export function LuminaDrawWorkspace({
   onNotify,
   pendingMermaidImport,
   onClearPendingMermaid,
+  vaultTree,
+  activeVaultFile,
+  vaultSaveStatus = 'unsaved',
+  loadedVaultScene,
+  onMarkVaultDirty,
+  onOpenVaultFile,
+  onSaveToVault,
+  onCreateVaultDrawing,
+  onCreateVaultFolder,
+  onRenameActiveVaultFile,
+  onRequestMoveVaultFile,
+  onSwitchVaultRoot,
+  onOpenChangeVaultDir,
+  onImportExcalidrawToVault,
 }: LuminaDrawWorkspaceProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
@@ -91,6 +127,7 @@ export function LuminaDrawWorkspace({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const excalidrawInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -101,6 +138,12 @@ export function LuminaDrawWorkspace({
   onSendToChatRef.current = onSendToChat;
   const onClearPendingMermaidRef = useRef(onClearPendingMermaid);
   onClearPendingMermaidRef.current = onClearPendingMermaid;
+  const onSaveToVaultRef = useRef(onSaveToVault);
+  onSaveToVaultRef.current = onSaveToVault;
+  const onMarkVaultDirtyRef = useRef(onMarkVaultDirty);
+  onMarkVaultDirtyRef.current = onMarkVaultDirty;
+  const onImportExcalidrawToVaultRef = useRef(onImportExcalidrawToVault);
+  onImportExcalidrawToVaultRef.current = onImportExcalidrawToVault;
 
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [activeTool, setActiveTool] = useState<ToolId>('select');
@@ -326,7 +369,9 @@ export function LuminaDrawWorkspace({
       interaction.transformHud,
       elements,
       editingGroupId,
-      groupNames
+      groupNames,
+      interaction.isInteracting,
+      interaction.hoveredQuickPort
     );
 
     if (interaction.laserPoints.length > 0) {
@@ -347,6 +392,8 @@ export function LuminaDrawWorkspace({
     interaction.alignmentGuides,
     interaction.eraseHoverIds,
     interaction.hoveredElementId,
+    interaction.hoveredQuickPort,
+    interaction.isInteracting,
     interaction.laserPoints,
     interaction.marqueeBox,
     interaction.snapBindPoint,
@@ -359,7 +406,10 @@ export function LuminaDrawWorkspace({
   ]);
 
   useEffect(() => {
-    paintCanvas();
+    const rafId = window.requestAnimationFrame(() => {
+      paintCanvas();
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [paintCanvas]);
 
   const laserPointsRef = useRef(interaction.laserPoints);
@@ -921,45 +971,201 @@ export function LuminaDrawWorkspace({
     [cameraRef, panBy, zoomAtPoint]
   );
 
-  const handleDropImage = (e: React.DragEvent<HTMLDivElement>) => {
-    const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith('image/'));
-    if (!file) return;
-    e.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    void insertImageFileAt(
-      file,
-      rect ? e.clientX - rect.left : viewportSize.width / 2,
-      rect ? e.clientY - rect.top : viewportSize.height / 2
-    );
-  };
+  const serializeCurrentForVault = useCallback(
+    (targetFile?: VaultFileEntry | null): string => {
+      if (targetFile?.format === 'excalidraw' || targetFile?.extension === '.excalidraw') {
+        return serializeExcalidrawScene(elementsRef.current);
+      }
+      return serializeScene(elementsRef.current, gridEnabled, snapToGrid, gridStyle, groupNames);
+    },
+    [elementsRef, gridEnabled, gridStyle, groupNames, snapToGrid]
+  );
 
-  const handleOpenFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  // Sync canvas whenever a vault file is loaded from Sidebar or IntelliJ-style Vault Dropdown
+  const lastLoadedVaultVersionRef = useRef<number>(0);
+  const suppressVaultAutosaveRef = useRef<boolean>(false);
+  const lastSavedDigestRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!loadedVaultScene) return;
+    if (loadedVaultScene.version === lastLoadedVaultVersionRef.current) return;
+    lastLoadedVaultVersionRef.current = loadedVaultScene.version;
+
     try {
       clearLayoutResetBaseline();
-      const parsed = parseSceneJson(await file.text());
-      commitSnapshot(elementsRef.current, parsed.elements);
+      const parsed = parseSceneJson(loadedVaultScene.content);
+      suppressVaultAutosaveRef.current = true;
+      setLiveElements(parsed.elements);
       if (parsed.groupNames) setBoardGroupNames(parsed.groupNames);
       if (typeof parsed.gridEnabled === 'boolean') setGridEnabled(parsed.gridEnabled);
       if (parsed.gridStyle) setGridStyle(parsed.gridStyle);
       if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
       setSelectedIds([]);
       setEditingGroupId(null);
-      zoomToFit(parsed.elements, viewportSize.width, viewportSize.height);
-      onNotifyRef.current?.(
-        'Scene imported',
-        `Loaded ${parsed.elements.length} element(s) from ${file.name}`,
-        'info'
-      );
+      setActiveTool('select');
+      if (parsed.elements.length > 0) {
+        zoomToFit(parsed.elements, viewportSize.width, viewportSize.height);
+      } else {
+        resetZoom(viewportSize.width, viewportSize.height);
+      }
+      lastSavedDigestRef.current = `${loadedVaultScene.file.absPath}::${parsed.elements.length}::${loadedVaultScene.version}`;
     } catch (err) {
       onNotifyRef.current?.(
-        'Import failed',
-        err instanceof Error ? err.message : 'Invalid drawing file',
+        'Unable to open diagram',
+        err instanceof Error ? err.message : 'Invalid drawing JSON',
         'error'
       );
     }
+  }, [
+    clearLayoutResetBaseline,
+    loadedVaultScene,
+    resetZoom,
+    setBoardGroupNames,
+    setGridEnabled,
+    setGridStyle,
+    setLiveElements,
+    setSnapToGrid,
+    viewportSize.height,
+    viewportSize.width,
+    zoomToFit,
+  ]);
+
+  // Auto-save active vault drawing after a brief idle pause when edits occur
+  useEffect(() => {
+    if (!activeVaultFile || !onSaveToVaultRef.current) return;
+    if (interaction.isInteracting || editingText) return;
+    if (suppressVaultAutosaveRef.current) {
+      suppressVaultAutosaveRef.current = false;
+      return;
+    }
+
+    onMarkVaultDirtyRef.current?.();
+    const timer = window.setTimeout(() => {
+      const payload = serializeCurrentForVault(activeVaultFile);
+      void onSaveToVaultRef.current?.(payload, activeVaultFile.displayName);
+    }, 750);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeVaultFile,
+    editingText,
+    elements,
+    gridEnabled,
+    gridStyle,
+    groupNames,
+    interaction.isInteracting,
+    serializeCurrentForVault,
+    snapToGrid,
+  ]);
+
+  const handleSaveNowToVault = useCallback(() => {
+    if (!onSaveToVaultRef.current) return;
+    const payload = serializeCurrentForVault(activeVaultFile);
+    const fallbackName = activeVaultFile?.displayName || activeBoard.name || 'Untitled Diagram';
+    void onSaveToVaultRef.current(payload, fallbackName);
+  }, [activeBoard.name, activeVaultFile, serializeCurrentForVault]);
+
+  // Ctrl+S / Cmd+S saves directly into the local Drawing Vault (never triggers browser save-page)
+  useEffect(() => {
+    if (!isActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (onSaveToVaultRef.current) {
+          handleSaveNowToVault();
+          onNotifyRef.current?.(
+            'Saved to Vault',
+            activeVaultFile?.displayName || activeBoard.name,
+            'info'
+          );
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeBoard.name, activeVaultFile?.displayName, handleSaveNowToVault, isActive]);
+
+  const importDiagramTextFile = useCallback(
+    async (fileName: string, rawText: string, saveToVaultIfConnected: boolean) => {
+      try {
+        clearLayoutResetBaseline();
+        const parsed = parseSceneJson(rawText);
+        if (saveToVaultIfConnected && onImportExcalidrawToVaultRef.current) {
+          await onImportExcalidrawToVaultRef.current(fileName, rawText);
+          onNotifyRef.current?.(
+            parsed.sourceFormat === 'excalidraw' ? 'Excalidraw imported to Vault' : 'Diagram imported to Vault',
+            `Loaded ${parsed.elements.length} element(s) from ${fileName}`,
+            'info'
+          );
+          return;
+        }
+
+        commitSnapshot(elementsRef.current, parsed.elements);
+        if (parsed.groupNames) setBoardGroupNames(parsed.groupNames);
+        if (typeof parsed.gridEnabled === 'boolean') setGridEnabled(parsed.gridEnabled);
+        if (parsed.gridStyle) setGridStyle(parsed.gridStyle);
+        if (typeof parsed.snapToGrid === 'boolean') setSnapToGrid(parsed.snapToGrid);
+        setSelectedIds([]);
+        setEditingGroupId(null);
+        zoomToFit(parsed.elements, viewportSize.width, viewportSize.height);
+        onNotifyRef.current?.(
+          parsed.sourceFormat === 'excalidraw' ? 'Excalidraw imported' : 'Scene imported',
+          `Loaded ${parsed.elements.length} element(s) from ${fileName}`,
+          'info'
+        );
+      } catch (err) {
+        onNotifyRef.current?.(
+          'Import failed',
+          err instanceof Error ? err.message : 'Invalid drawing file',
+          'error'
+        );
+      }
+    },
+    [
+      clearLayoutResetBaseline,
+      commitSnapshot,
+      elementsRef,
+      setBoardGroupNames,
+      setGridEnabled,
+      setGridStyle,
+      setSnapToGrid,
+      viewportSize.height,
+      viewportSize.width,
+      zoomToFit,
+    ]
+  );
+
+  const handleDropFiles = (e: React.DragEvent<HTMLDivElement>) => {
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+
+    const diagramFile = files.find((f) =>
+      /\.(excalidraw|json)$/i.test(f.name)
+    );
+    if (diagramFile) {
+      e.preventDefault();
+      void diagramFile.text().then((raw) => importDiagramTextFile(diagramFile.name, raw, true));
+      return;
+    }
+
+    const imgFile = files.find((f) => f.type.startsWith('image/'));
+    if (!imgFile) return;
+    e.preventDefault();
+    const rect = canvasRef.current?.getBoundingClientRect();
+    void insertImageFileAt(
+      imgFile,
+      rect ? e.clientX - rect.left : viewportSize.width / 2,
+      rect ? e.clientY - rect.top : viewportSize.height / 2
+    );
+  };
+
+  const handleOpenFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    saveToVaultIfConnected = true
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await importDiagramTextFile(file.name, await file.text(), saveToVaultIfConnected);
   };
 
   const handleExportPng = async () => {
@@ -1068,12 +1274,14 @@ export function LuminaDrawWorkspace({
     return gids.size === 1 ? Array.from(gids)[0] ?? null : null;
   }, [selectedElements]);
 
+  const activeDisplayName = activeVaultFile?.displayName || activeBoard.name;
+
   return (
     <div
       onDragOver={(e) => {
         if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
       }}
-      onDrop={handleDropImage}
+      onDrop={handleDropFiles}
       className="flex flex-col w-full h-full overflow-hidden select-none bg-[#f8fafc] dark:bg-[#10131a]"
     >
       <DrawStudioHeader
@@ -1116,13 +1324,22 @@ export function LuminaDrawWorkspace({
         onCycleGridMode={handleCycleGridMode}
         onToggleSnap={() => setSnapToGrid((v) => !v)}
         onOpenFile={() => fileInputRef.current?.click()}
+        onImportExcalidraw={() => excalidrawInputRef.current?.click()}
         onSaveJson={() => {
           const json = serializeScene(elements, gridEnabled, snapToGrid, gridStyle, groupNames);
           triggerFileDownload(
             new Blob([json], { type: 'application/json' }),
-            `${activeBoard.name}.lumina-draw.json`
+            `${activeDisplayName}.lumina.json`
           );
-          onNotifyRef.current?.('Scene saved', 'Downloaded .lumina-draw.json file', 'info');
+          onNotifyRef.current?.('Scene downloaded', `Downloaded ${activeDisplayName}.lumina.json`, 'info');
+        }}
+        onExportExcalidraw={() => {
+          const json = serializeExcalidrawScene(elements);
+          triggerFileDownload(
+            new Blob([json], { type: 'application/json' }),
+            `${activeDisplayName}.excalidraw`
+          );
+          onNotifyRef.current?.('Excalidraw exported', `Downloaded ${activeDisplayName}.excalidraw`, 'info');
         }}
         onExportPng={() => void handleExportPng()}
         onCopyPng={() => void handleCopyPng()}
@@ -1130,7 +1347,7 @@ export function LuminaDrawWorkspace({
           const svg = exportToSvgString(elements, isDark, true);
           triggerFileDownload(
             new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
-            `${activeBoard.name}.svg`
+            `${activeDisplayName}.svg`
           );
           onNotifyRef.current?.('SVG exported', 'Downloaded clean vector SVG', 'info');
         }}
@@ -1141,6 +1358,17 @@ export function LuminaDrawWorkspace({
         onSendToChat={onSendToChat ? handleSendToChatMode : undefined}
         onInsertTemplate={handleInsertTemplate}
         onRequestClear={() => setConfirmClearOpen(true)}
+        vaultTree={vaultTree}
+        activeVaultFile={activeVaultFile}
+        vaultSaveStatus={vaultSaveStatus}
+        onOpenVaultFile={onOpenVaultFile}
+        onSaveToVault={onSaveToVault ? handleSaveNowToVault : undefined}
+        onCreateVaultDrawing={onCreateVaultDrawing}
+        onCreateVaultFolder={onCreateVaultFolder}
+        onRenameActiveVaultFile={onRenameActiveVaultFile}
+        onRequestMoveVaultFile={onRequestMoveVaultFile}
+        onSwitchVaultRoot={onSwitchVaultRoot}
+        onOpenChangeVaultDir={onOpenChangeVaultDir}
       />
 
       <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
@@ -1338,7 +1566,14 @@ export function LuminaDrawWorkspace({
         ref={fileInputRef}
         type="file"
         accept=".json,.excalidraw"
-        onChange={(e) => void handleOpenFileChange(e)}
+        onChange={(e) => void handleOpenFileChange(e, true)}
+        className="hidden"
+      />
+      <input
+        ref={excalidrawInputRef}
+        type="file"
+        accept=".excalidraw,.json"
+        onChange={(e) => void handleOpenFileChange(e, true)}
         className="hidden"
       />
       <input
@@ -1355,7 +1590,7 @@ export function LuminaDrawWorkspace({
 
       <ConfirmModal
         open={confirmClearOpen}
-        title={`Clear "${activeBoard.name}"?`}
+        title={`Clear "${activeDisplayName}"?`}
         description="This removes all elements from this board. You can still undo right after clearing."
         confirmLabel="Clear board"
         variant="danger"

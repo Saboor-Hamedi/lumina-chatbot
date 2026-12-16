@@ -11,9 +11,11 @@ import {
 import {
   buildConnectorPoints,
   findBindTarget,
+  findMagneticPortSnap,
   getConnectorLabelCenter,
   getPerimeterPoint,
   getShapeAnchorNormal,
+  getShapeQuickPorts,
   syncBoundConnectors,
 } from '../geometry/arrows.ts';
 import { computeAlignmentSnap } from '../geometry/guides.ts';
@@ -22,10 +24,18 @@ import { getElementBounds, hitTestElement, resizeBoundsByHandle } from '../geome
 import { measureTextBlock, resolveCommittedTextElements } from '../geometry/textMetrics.ts';
 import { autoLayoutElements } from '../geometry/autoLayout.ts';
 import { applyCreateDragTransform } from '../engine/dragTransforms.ts';
-import { buildDiagramChatSummary, parseSceneJson, serializeScene } from '../engine/exportScene.ts';
+import {
+  buildDiagramChatSummary,
+  parseSceneJson,
+  serializeExcalidrawScene,
+  serializeScene,
+} from '../engine/exportScene.ts';
 import { parseDiagramTextToElements } from '../engine/mermaidImport.ts';
 import { buildConnectorSegmentCoords } from '../engine/pathCache.ts';
-import { cloneElementsPreserveBindings } from '../engine/pointerHelpers.ts';
+import {
+  cloneElementsPreserveBindings,
+  resolveSelectPointerDown,
+} from '../engine/pointerHelpers.ts';
 import type { DrawElement } from '../types/draw.ts';
 
 function makeRect(id: string, x: number, y: number, width = 100, height = 60, extra: Partial<DrawElement> = {}): DrawElement {
@@ -446,5 +456,122 @@ test('group-aware align, Pack H/V, Match W/H, frame containment, naming, and hid
   assert.equal(hitTestElement(hidden, { x: 50, y: 50 }), false);
   assert.equal(pickElementAtPoint([hidden], { x: 50, y: 50 }), null);
 });
+
+test('Excalidraw import merges bound containerId text, embedded files images, curved arrows, and exports cleanly back', () => {
+  const excalidrawDoc = {
+    type: 'excalidraw',
+    version: 2,
+    elements: [
+      {
+        id: 'box-1',
+        type: 'rectangle',
+        x: 40,
+        y: 60,
+        width: 180,
+        height: 80,
+        strokeColor: '#1e1e1e',
+        backgroundColor: '#dbeafe',
+        fillStyle: 'solid',
+        strokeWidth: 2,
+        opacity: 100,
+        locked: false,
+      },
+      {
+        id: 'lbl-1',
+        type: 'text',
+        containerId: 'box-1',
+        text: 'API Gateway',
+        x: 70,
+        y: 90,
+        width: 120,
+        height: 24,
+        fontSize: 18,
+      },
+      {
+        id: 'arr-1',
+        type: 'arrow',
+        x: 226,
+        y: 100,
+        points: [
+          [0, 0],
+          [70, -35],
+          [140, 0],
+        ],
+        startBinding: { elementId: 'box-1', focus: 0, gap: 6 },
+        endArrowhead: 'triangle',
+      },
+      {
+        id: 'img-1',
+        type: 'image',
+        fileId: 'file-abc',
+        x: 400,
+        y: 60,
+        width: 120,
+        height: 80,
+      },
+    ],
+    files: {
+      'file-abc': {
+        id: 'file-abc',
+        dataURL: 'data:image/png;base64,iVBORw0KGgo=',
+        mimeType: 'image/png',
+      },
+    },
+  };
+
+  const parsed = parseSceneJson(JSON.stringify(excalidrawDoc));
+  assert.equal(parsed.sourceFormat, 'excalidraw');
+  assert.equal(parsed.elements.length, 3, 'Bound container text should merge into parent rectangle');
+
+  const box = parsed.elements.find((e) => e.id === 'box-1')!;
+  assert.equal(box.text, 'API Gateway');
+  const arrow = parsed.elements.find((e) => e.id === 'arr-1')!;
+  assert.ok(arrow.curvePoint, '3-point curved Excalidraw arrow should preserve curvePoint');
+  const img = parsed.elements.find((e) => e.id === 'img-1')!;
+  assert.equal(img.imageDataUrl, 'data:image/png;base64,iVBORw0KGgo=');
+
+  // Round-trip 2-way Excalidraw export
+  const exported = serializeExcalidrawScene(parsed.elements);
+  const reParsed = parseSceneJson(exported);
+  assert.equal(reParsed.sourceFormat, 'excalidraw');
+  assert.equal(reParsed.elements.find((e) => e.id === 'box-1')?.text, 'API Gateway');
+});
+
+test('Magnetic quick-connect ports snap cleanly and initiate bound arrow drag directly from Select tool', () => {
+  const a = makeRect('a', 100, 100, 120, 60);
+  const b = makeRect('b', 340, 100, 120, 60);
+
+  const portsA = getShapeQuickPorts(a, 14, 6);
+  const eastPort = portsA.find((p) => p.id === 'e')!;
+  assert.equal(eastPort.perimeterX, 226);
+  assert.equal(eastPort.perimeterY, 130);
+
+  // Clicking East quick-connect port spawns a live bound arrow in create mode
+  const down = resolveSelectPointerDown({
+    currentEls: [a, b],
+    selectedIds: ['a'],
+    scenePt: { x: eastPort.x, y: eastPort.y },
+    clientX: eastPort.x,
+    clientY: eastPort.y,
+    shiftKey: false,
+    altKey: false,
+    zoom: 1,
+    touchScale: 1,
+  });
+  assert.equal(down.drag.mode, 'create');
+  assert.ok(down.nextLiveElements && down.nextLiveElements.length === 3);
+  const spawnedArrow = down.nextLiveElements[2];
+  assert.equal(spawnedArrow.type, 'arrow');
+  assert.equal(spawnedArrow.startBinding?.elementId, 'a');
+
+  // Dragging near West port of shape B magnetically snaps onto exact West perimeter (334, 130)
+  const nearWestB = { x: 330, y: 132 };
+  const snapped = findMagneticPortSnap(nearWestB, b, 1, 6);
+  assert.ok(snapped);
+  assert.equal(snapped.id, 'w');
+  assert.equal(snapped.perimeterX, 334);
+  assert.equal(snapped.perimeterY, 130);
+});
+
 
 
