@@ -185,13 +185,13 @@ export function DatabaseExplorer({
 
   // Infinite scroll trigger when approaching bottom of loaded chunks
   const virtualItems = rowVirtualizer.getVirtualItems();
+  const lastVirtualIndex = virtualItems.length > 0 ? virtualItems[virtualItems.length - 1].index : -1;
   useEffect(() => {
-    const last = virtualItems[virtualItems.length - 1];
-    if (!last || !hasMore || loadingMore || loading || !nextCursor) return;
-    if (last.index >= items.length - 8) {
+    if (lastVirtualIndex < 0 || !hasMore || loadingMore || loading || !nextCursor) return;
+    if (lastVirtualIndex >= items.length - 8) {
       void fetchPage({ q: activeQuery, alg: algorithm, cursor: nextCursor, append: true });
     }
-  }, [virtualItems, hasMore, loadingMore, loading, nextCursor, items.length, activeQuery, algorithm, fetchPage]);
+  }, [lastVirtualIndex, hasMore, loadingMore, loading, nextCursor, items.length, activeQuery, algorithm, fetchPage]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();

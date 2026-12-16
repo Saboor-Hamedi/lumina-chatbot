@@ -7,6 +7,7 @@ import {
   Monitor,
   Moon,
   PanelLeft,
+  PenTool,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -14,7 +15,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import type { ShortcutCommandId } from '../../shortcuts/shortcutRegistry';
 
-export type WorkspaceTab = 'chat' | 'search' | 'library' | 'database';
+export type WorkspaceTab = 'chat' | 'search' | 'library' | 'database' | 'draw';
 
 interface ActivitybarProps {
   activeTab: WorkspaceTab;
@@ -33,6 +34,7 @@ const NAV_ITEMS: { id: WorkspaceTab; label: string; shortcutId: ShortcutCommandI
   { id: 'search', label: 'Search Lab', shortcutId: 'switchTabSearch', icon: <FlaskConical className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
   { id: 'library', label: 'arXiv & PDFs', shortcutId: 'switchTabLibrary', icon: <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
   { id: 'database', label: 'Database Explorer', shortcutId: 'switchTabDatabase', icon: <Database className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
+  { id: 'draw', label: 'Whiteboard', shortcutId: 'switchTabDraw', icon: <PenTool className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
 ];
 
 /**

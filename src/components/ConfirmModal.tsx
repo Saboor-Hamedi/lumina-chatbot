@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 
@@ -34,22 +34,27 @@ export function ConfirmModal({
   onCancel,
 }: ConfirmModalProps) {
   const [typedText, setTypedText] = useState('');
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!open) {
-      setTypedText('');
-      return;
+      setTypedText((prev) => (prev === '' ? prev : ''));
     }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
         e.preventDefault();
         e.stopPropagation();
-        onCancel();
+        onCancelRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, busy, onCancel]);
+  }, [open, busy]);
 
   if (!open) return null;
 

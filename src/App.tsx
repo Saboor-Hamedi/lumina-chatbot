@@ -6,6 +6,7 @@ import { ArxivLibrary } from './components/ArxivLibrary';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { DatabaseExplorer } from './components/DatabaseExplorer';
 import { HybridSearchLab } from './components/HybridSearchLab';
+import { LuminaDrawWorkspace } from './lumina-draw';
 import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
 import { RightActivitybar } from './components/rightactivitybar/RightActivitybar';
@@ -184,6 +185,7 @@ function LuminaWorkspace() {
   const abortRef = useRef<AbortController | null>(null);
 
   const [pendingPdfArxivId, setPendingPdfArxivId] = useState<string | null>(null);
+  const [pendingMermaidImport, setPendingMermaidImport] = useState<{ code: string; id: number } | null>(null);
   // Global error log (shown as a single small pill on the Statusbar; click to open modal & copy error code).
   const [globalErrors, setGlobalErrors] = useState<GlobalErrorEntry[]>([]);
   const [showErrorModal, setShowErrorModal] = useState(false);
@@ -213,6 +215,9 @@ function LuminaWorkspace() {
     setSettingsInitialSection('ai');
     setShowSettings(true);
   }, []);
+  const closeSettings = useCallback(() => setShowSettings(false), []);
+  const clearPendingPdf = useCallback(() => setPendingPdfArxivId(null), []);
+  const clearPendingMermaid = useCallback(() => setPendingMermaidImport(null), []);
   const openShortcutsSettings = useCallback(() => {
     setSettingsInitialSection('shortcuts');
     setShowSettings(true);
@@ -290,13 +295,22 @@ function LuminaWorkspace() {
     window.addEventListener('unhandledrejection', onUnhandledRejection);
     document.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('wheel', onWheel, { passive: false });
+    const onOpenMermaidInCanvas = (event: Event) => {
+      const code = (event as CustomEvent<{ code?: string }>).detail?.code;
+      if (!code || !code.trim()) return;
+      setShowSettings(false);
+      setPendingMermaidImport({ code, id: Date.now() });
+      selectTab('draw');
+    };
+    window.addEventListener('lumina:open-mermaid-in-canvas', onOpenMermaidInCanvas);
     return () => {
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onUnhandledRejection);
       document.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('lumina:open-mermaid-in-canvas', onOpenMermaidInCanvas);
     };
-  }, [notify]);
+  }, [notify, selectTab]);
 
   const persistSettingsPatch = useCallback((patch: Record<string, unknown>) => {
     void apiJson('/api/settings', {
@@ -818,6 +832,10 @@ function LuminaWorkspace() {
       setShowSettings(false);
       selectTab('search');
     },
+    switchTabDraw: () => {
+      setShowSettings(false);
+      selectTab('draw');
+    },
     cycleTheme: () => {
       const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
       setTheme(next);
@@ -856,6 +874,7 @@ function LuminaWorkspace() {
     search: 'Search Lab',
     library: 'arXiv & PDFs',
     database: 'Database Explorer',
+    draw: 'Lumina Canvas',
   };
 
   // Island window shell: unified atmospheric gradient canvas behind
@@ -882,7 +901,6 @@ function LuminaWorkspace() {
               onSelectTab={selectTab}
               sessions={sessions}
               activeSessionId={activeSessionId}
-              activeDatabaseName={activeDatabaseName}
               developMode={developMode}
               width={leftResize.width}
               isDragging={leftResize.isDragging}
@@ -964,7 +982,7 @@ function LuminaWorkspace() {
               <ArxivLibrary
                 faculties={faculties}
                 initialPdfArxivId={pendingPdfArxivId}
-                onClearInitialPdf={() => setPendingPdfArxivId(null)}
+                onClearInitialPdf={clearPendingPdf}
                 onCorpusChanged={() => void loadBootstrap()}
                 onNotify={notify}
               />
@@ -983,6 +1001,38 @@ function LuminaWorkspace() {
                 activeDatabaseName={activeDatabaseName}
                 refreshToken={dbGeneration}
                 onCorpusChanged={() => void loadBootstrap()}
+                onNotify={notify}
+              />
+            </div>
+          )}
+
+          {visitedTabs.has('draw') && (
+            <div
+              className={
+                activeTab === 'draw'
+                  ? 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  : 'hidden'
+              }
+            >
+              <LuminaDrawWorkspace
+                isActive={activeTab === 'draw' && !showSettings && !showErrorModal}
+                pendingMermaidImport={pendingMermaidImport}
+                onClearPendingMermaid={clearPendingMermaid}
+                onSendToChat={({ boardName, summary, promptHint }) => {
+                  setShowSettings(false);
+                  selectTab('chat');
+                  window.setTimeout(() => {
+                    window.dispatchEvent(
+                      new CustomEvent('lumina:attach-diagram', {
+                        detail: {
+                          label: `Lumina Canvas: ${boardName}`,
+                          content: summary,
+                          promptHint: promptHint ?? 'Explain or review this diagram:',
+                        },
+                      })
+                    );
+                  }, 30);
+                }}
                 onNotify={notify}
               />
             </div>
@@ -1024,7 +1074,7 @@ function LuminaWorkspace() {
       <SettingContainer
         open={showSettings}
         initialSection={settingsInitialSection}
-        onClose={() => setShowSettings(false)}
+        onClose={closeSettings}
         providers={providers}
         localModels={localModels}
         localConfig={localConfig}

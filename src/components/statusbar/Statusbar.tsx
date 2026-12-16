@@ -10,6 +10,7 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   search: 'Search Lab',
   library: 'arXiv & PDFs',
   database: 'Database',
+  draw: 'Whiteboard',
 };
 
 interface StatusbarProps {

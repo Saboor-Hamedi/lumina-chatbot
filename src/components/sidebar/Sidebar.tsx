@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, Database, Edit3, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, Edit3, Pin, Plus, Search, Trash2, X } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import type { WorkspaceTab } from '../activitybar/Activitybar';
 import type { ChatSessionRecord } from '../../types/lumina';
@@ -9,7 +9,6 @@ interface SidebarProps {
   activeTab: WorkspaceTab;
   sessions: ChatSessionRecord[];
   activeSessionId: number | null;
-  activeDatabaseName?: string | null;
   developMode?: boolean;
   width?: number;
   isDragging?: boolean;
@@ -50,7 +49,6 @@ export const Sidebar = memo(function Sidebar({
   activeTab,
   sessions,
   activeSessionId,
-  activeDatabaseName = null,
   developMode = false,
   width = 248,
   isDragging = false,
@@ -109,7 +107,7 @@ export const Sidebar = memo(function Sidebar({
       aria-label="Sidebar"
     >
       <div style={{ width: `${innerWidth}px` }} className="h-full flex flex-col">
-        <div className="px-3 pt-3 pb-2 space-y-2">
+        <div className="px-3 pt-3 pb-2">
           <button
             type="button"
             onClick={() => {
@@ -124,23 +122,6 @@ export const Sidebar = memo(function Sidebar({
             <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
             <span>New thread</span>
           </button>
-
-          <div
-            className="px-2 py-1 rounded-md bg-black/[0.03] dark:bg-white/[0.04] flex items-center justify-between gap-2 text-[10.5px]"
-            title={activeDatabaseName ? `Active database: ${activeDatabaseName}` : 'No database connected (temporary chat mode)'}
-          >
-            <span className="inline-flex items-center gap-1.5 min-w-0 text-[#525A69] dark:text-[#9CA3B4]">
-              <Database className="w-3 h-3 shrink-0 text-[#2563EB] dark:text-[#60A5FA]" />
-              <span className="font-mono truncate">
-                {activeDatabaseName ?? 'Local temporary chat'}
-              </span>
-            </span>
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                activeDatabaseName ? 'bg-emerald-500' : 'bg-amber-500/80'
-              }`}
-            />
-          </div>
         </div>
 
         <div className="flex-1 min-h-0 flex flex-col px-3 pt-0.5 pb-2">
