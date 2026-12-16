@@ -1,12 +1,22 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MAX_ZOOM, MIN_ZOOM } from '../constants/defaults';
 import { clamp, getSelectionBounds } from '../geometry/math';
-import type { Camera, DrawElement, Point } from '../types/draw';
+import type { Bounds, Camera, DrawElement, Point } from '../types/draw';
 
 export function useCanvasViewport() {
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const cameraRef = useRef<Camera>(camera);
   cameraRef.current = camera;
+  const animRafRef = useRef<number | null>(null);
+
+  const cancelAnimation = useCallback(() => {
+    if (animRafRef.current !== null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelAnimation, [cancelAnimation]);
 
   const screenToScene = useCallback((sx: number, sy: number, cam = cameraRef.current): Point => {
     return {
@@ -23,14 +33,16 @@ export function useCanvasViewport() {
   }, []);
 
   const panBy = useCallback((dx: number, dy: number) => {
+    cancelAnimation();
     setCamera((prev) => ({
       ...prev,
       x: prev.x + dx,
       y: prev.y + dy,
     }));
-  }, []);
+  }, [cancelAnimation]);
 
   const zoomAtPoint = useCallback((screenX: number, screenY: number, nextZoomRaw: number) => {
+    cancelAnimation();
     setCamera((prev) => {
       const nextZoom = clamp(nextZoomRaw, MIN_ZOOM, MAX_ZOOM);
       if (Math.abs(nextZoom - prev.zoom) < 1e-4) return prev;
@@ -42,7 +54,7 @@ export function useCanvasViewport() {
         zoom: nextZoom,
       };
     });
-  }, []);
+  }, [cancelAnimation]);
 
   const zoomByFactor = useCallback(
     (factor: number, viewW: number, viewH: number) => {
@@ -53,6 +65,7 @@ export function useCanvasViewport() {
   );
 
   const resetZoom = useCallback((viewW: number, viewH: number) => {
+    cancelAnimation();
     setCamera((prev) => {
       const cx = (viewW / 2 - prev.x) / prev.zoom;
       const cy = (viewH / 2 - prev.y) / prev.zoom;
@@ -62,9 +75,10 @@ export function useCanvasViewport() {
         zoom: 1,
       };
     });
-  }, []);
+  }, [cancelAnimation]);
 
   const zoomToFit = useCallback((elements: DrawElement[], viewW: number, viewH: number) => {
+    cancelAnimation();
     if (viewW <= 0 || viewH <= 0) return;
     const bounds = getSelectionBounds(elements);
     if (!bounds) {
@@ -82,15 +96,58 @@ export function useCanvasViewport() {
       y: viewH / 2 - centerY * fitZoom,
       zoom: fitZoom,
     });
-  }, []);
+  }, [cancelAnimation]);
+
+  /** Smoothly animate camera to frame a target scene bounds (used by Interactive Presentation Mode). */
+  const animateToBounds = useCallback(
+    (bounds: Bounds, viewW: number, viewH: number, pad = 56, durationMs = 400) => {
+      cancelAnimation();
+      if (viewW <= 0 || viewH <= 0) return;
+      const availW = Math.max(80, viewW - pad * 2);
+      const availH = Math.max(80, viewH - pad * 2);
+      const targetZoom = clamp(Math.min(availW / Math.max(1, bounds.width), availH / Math.max(1, bounds.height)), MIN_ZOOM, 2.2);
+      const centerX = bounds.x + bounds.width / 2;
+      const centerY = bounds.y + bounds.height / 2;
+      const targetCam: Camera = {
+        x: viewW / 2 - centerX * targetZoom,
+        y: viewH / 2 - centerY * targetZoom,
+        zoom: targetZoom,
+      };
+
+      const startCam = { ...cameraRef.current };
+      if (durationMs <= 16) {
+        setCamera(targetCam);
+        return;
+      }
+
+      const startTime = performance.now();
+      const tick = (now: number) => {
+        const rawT = clamp((now - startTime) / durationMs, 0, 1);
+        const eased = 1 - Math.pow(1 - rawT, 3);
+        setCamera({
+          x: startCam.x + (targetCam.x - startCam.x) * eased,
+          y: startCam.y + (targetCam.y - startCam.y) * eased,
+          zoom: startCam.zoom + (targetCam.zoom - startCam.zoom) * eased,
+        });
+        if (rawT < 1) {
+          animRafRef.current = requestAnimationFrame(tick);
+        } else {
+          animRafRef.current = null;
+        }
+      };
+      animRafRef.current = requestAnimationFrame(tick);
+    },
+    [cancelAnimation]
+  );
 
   const centerOnPoint = useCallback((sceneX: number, sceneY: number, viewW: number, viewH: number) => {
+    cancelAnimation();
     setCamera((prev) => ({
       ...prev,
       x: viewW / 2 - sceneX * prev.zoom,
       y: viewH / 2 - sceneY * prev.zoom,
     }));
-  }, []);
+  }, [cancelAnimation]);
 
   return {
     camera,
@@ -104,5 +161,6 @@ export function useCanvasViewport() {
     zoomByFactor,
     resetZoom,
     zoomToFit,
+    animateToBounds,
   };
 }

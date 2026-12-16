@@ -6,11 +6,14 @@ import {
   applyEndpointTransform,
   applyMoveTransform,
   applyResizeTransform,
+  applyWaypointTransform,
   createElementFromStyle,
+  removeWaypointAt,
 } from '../engine/dragTransforms';
 import {
   type DragSession,
   type HoveredQuickPort,
+  hitTestSelectionHandle,
   resolveHoverState,
   resolveSelectPointerDown,
 } from '../engine/pointerHelpers';
@@ -264,6 +267,7 @@ export function useDrawInteraction({
           res.drag.mode === 'rotate' ||
           res.drag.mode === 'endpoint' ||
           res.drag.mode === 'curve' ||
+          res.drag.mode === 'waypoint' ||
           res.drag.mode === 'create'
         ) {
           setIsInteracting(true);
@@ -557,6 +561,19 @@ export function useDrawInteraction({
         return;
       }
 
+      if (drag.mode === 'waypoint') {
+        setLiveElements(
+          applyWaypointTransform(
+            elementsRef.current,
+            drag.elementId,
+            drag.waypointIndex,
+            scenePt,
+            snapToGrid
+          )
+        );
+        return;
+      }
+
       if (drag.mode === 'endpoint') {
         const res = applyEndpointTransform(
           elementsRef.current,
@@ -670,7 +687,8 @@ export function useDrawInteraction({
         drag.mode === 'resize' ||
         drag.mode === 'rotate' ||
         drag.mode === 'endpoint' ||
-        drag.mode === 'curve'
+        drag.mode === 'curve' ||
+        drag.mode === 'waypoint'
       ) {
         const curr = elementsRef.current;
         if (curr !== drag.snapshot) {
@@ -751,6 +769,19 @@ export function useDrawInteraction({
       const tol = 8 / cameraRef.current.zoom;
       const list = elementsRef.current;
 
+      // Double-clicking a connector waypoint diamond removes that waypoint cleanly
+      const selectedObjs = list.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
+      if (selectedObjs.length === 1 && !selectedObjs[0].isLocked) {
+        const hitHandle = hitTestSelectionHandle(selectedObjs, scenePt, cameraRef.current.zoom, 1);
+        if (hitHandle && hitHandle.id.startsWith('wp:') && hitHandle.single) {
+          const wpIdx = Number(hitHandle.id.slice(3));
+          const next = removeWaypointAt(list, hitHandle.single.id, wpIdx);
+          commitSnapshot(list, next);
+          onManualEdit?.();
+          return;
+        }
+      }
+
       const hit = pickElementAtPoint(list, scenePt, tol, selectedIds);
       if (hit) {
         if (hit.isLocked) return;
@@ -800,9 +831,11 @@ export function useDrawInteraction({
     },
     [
       cameraRef,
+      commitSnapshot,
       editingGroupId,
       editingTextId,
       elementsRef,
+      onManualEdit,
       onStartEditText,
       screenToScene,
       selectedIds,

@@ -4,11 +4,13 @@ import {
   resolveBgForTheme,
   resolveStrokeForTheme,
 } from '../constants/defaults';
+import { buildArchIconSvgMarkup, getArchIconPreset } from '../constants/archIcons';
 import { getConnectorLabelCenter } from '../geometry/arrows';
 import { getSelectionBounds, randomSeed, uid } from '../geometry/math';
 import { measureTextBlock } from '../geometry/textMetrics';
 import { renderDrawElement, wrapTextLines } from './roughRenderer';
 import type {
+  ArchitectureIconId,
   AskLuminaMode,
   DrawElement,
   DrawScene,
@@ -148,6 +150,16 @@ export function parseSceneJson(rawText: string): {
       })
       .filter((p): p is Point => p !== null);
 
+    const waypointsRaw = Array.isArray(r.waypoints) ? r.waypoints : undefined;
+    const waypoints: Point[] | undefined = waypointsRaw
+      ?.map((pt) => {
+        if (pt && typeof pt === 'object' && 'x' in pt && 'y' in pt) {
+          return { x: Number((pt as Point).x) || 0, y: Number((pt as Point).y) || 0 };
+        }
+        return null;
+      })
+      .filter((p): p is Point => p !== null);
+
     let curvePoint: Point | null =
       r.curvePoint && typeof r.curvePoint === 'object' ? (r.curvePoint as Point) : null;
 
@@ -157,6 +169,7 @@ export function parseSceneJson(rawText: string): {
       (type === 'arrow' || type === 'line') &&
       !isElbowed &&
       !curvePoint &&
+      (!waypoints || waypoints.length === 0) &&
       points &&
       points.length === 3
     ) {
@@ -242,8 +255,13 @@ export function parseSceneJson(rawText: string): {
       roundness: r.roundness === 'sharp' || r.roundness === null ? 'sharp' : 'round',
       opacity: typeof r.opacity === 'number' ? Math.max(10, Math.min(100, r.opacity)) : 100,
       points,
+      waypoints: waypoints && waypoints.length > 0 ? waypoints : undefined,
       pressures: Array.isArray(r.pressures) ? r.pressures.map(Number) : undefined,
       curvePoint,
+      iconName:
+        typeof r.iconName === 'string' && getArchIconPreset(r.iconName as ArchitectureIconId)
+          ? (r.iconName as ArchitectureIconId)
+          : undefined,
       imageDataUrl,
       naturalWidth: typeof r.naturalWidth === 'number' ? r.naturalWidth : undefined,
       naturalHeight: typeof r.naturalHeight === 'number' ? r.naturalHeight : undefined,
@@ -607,6 +625,14 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
       body.push(`<g${op}${rot}>`);
     }
 
+    if (el.iconName && (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse')) {
+      const iconSize = Math.min(26, Math.max(16, Math.min(el.width, el.height) * 0.3));
+      const iconCy = el.text?.trim()
+        ? el.y + Math.max(16 + iconSize / 2, el.height * 0.34)
+        : cy;
+      body.push(buildArchIconSvgMarkup(el.iconName, cx, iconCy, iconSize, stroke));
+    }
+
     if (el.text) {
       const ff = el.fontFamily === 'mono' ? 'JetBrains Mono, monospace' : el.fontFamily === 'sans' ? 'Plus Jakarta Sans, sans-serif' : 'Segoe Print, cursive, sans-serif';
       if (el.type === 'arrow' || el.type === 'line') {
@@ -631,7 +657,14 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
           lines = wrapTextLines(measureCtx, el.text, Math.max(24, el.width - 20));
         }
         const totalH = lines.length * lh;
-        const startY = (isShape ? el.y + (el.height - totalH) / 2 : el.y) + fSize * 0.85;
+        let topY = isShape ? el.y + (el.height - totalH) / 2 : el.y;
+        if (isShape && el.iconName) {
+          const iconSize = Math.min(26, Math.max(16, Math.min(el.width, el.height) * 0.3));
+          const lowerTop = el.y + Math.max(16 + iconSize / 2, el.height * 0.34 + iconSize / 2) + 4;
+          const lowerH = Math.max(lh, el.y + el.height - 6 - lowerTop);
+          topY = lowerTop + Math.max(0, (lowerH - totalH) / 2);
+        }
+        const startY = topY + fSize * 0.85;
         const tx = isShape ? cx : el.textAlign === 'center' ? cx : el.textAlign === 'right' ? el.x + el.width : el.x;
         const anchor = isShape || el.textAlign === 'center' ? 'middle' : el.textAlign === 'right' ? 'end' : 'start';
         lines.forEach((ln, idx) => {
@@ -645,16 +678,44 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}">\n${body.join('\n')}\n</svg>`;
 }
 
-export function getAskLuminaPromptHint(mode: AskLuminaMode): string {
+export function getAskLuminaPromptHint(mode: AskLuminaMode, isSelectionScope = false): string {
+  const scopeNoun = isSelectionScope ? 'selected diagram branch' : 'diagram';
   switch (mode) {
+    case 'expand':
+      return `Expand this ${scopeNoun} with the next logical architecture stages, edge cases, or sub-components. Return a clean \`\`\`mermaid flowchart block so I can insert the new branch directly back onto my canvas:`;
     case 'implement':
-      return 'Turn this Lumina Canvas architecture into clean, runnable code (or SQL/pipeline steps) matching each stage:';
+      return `Turn this ${scopeNoun} into clean, runnable code (or SQL/pipeline steps) matching each stage:`;
     case 'papers':
-      return 'Search our knowledge corpus and suggest relevant research papers, methods, or citations for the concepts in this board:';
+      return `Search our knowledge corpus and suggest relevant research papers, methods, or citations for the concepts in this ${scopeNoun}:`;
     case 'analyze':
     default:
-      return 'Analyze, critique, and suggest improvements for this diagram:';
+      return `Analyze, critique, and suggest concrete improvements for this ${scopeNoun} (include an updated \`\`\`mermaid block if proposing a better topology):`;
   }
+}
+
+/** Collect a selected subgraph plus any arrows/lines connecting selected nodes for focused AI sync. */
+export function collectScopedDiagramElements(
+  allElements: DrawElement[],
+  selectedIds: string[]
+): { elements: DrawElement[]; isSelectionScope: boolean } {
+  if (selectedIds.length === 0) {
+    return { elements: allElements.filter((e) => !e.isHidden), isSelectionScope: false };
+  }
+  const selSet = new Set(selectedIds);
+  const scoped = allElements.filter((el) => {
+    if (el.isHidden) return false;
+    if (selSet.has(el.id)) return true;
+    if (el.type === 'arrow' || el.type === 'line') {
+      const s = el.startBinding?.elementId;
+      const e = el.endBinding?.elementId;
+      if (s && e && selSet.has(s) && selSet.has(e)) return true;
+    }
+    return false;
+  });
+  return {
+    elements: scoped.length > 0 ? scoped : allElements.filter((e) => !e.isHidden),
+    isSelectionScope: scoped.length > 0 && scoped.length < allElements.filter((e) => !e.isHidden).length,
+  };
 }
 
 /** Generate clean structured Mermaid + Lumina Research Card/Note inventory for sending a canvas to Chat. */

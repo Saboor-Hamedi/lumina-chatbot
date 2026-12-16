@@ -536,6 +536,38 @@ export function renderSelectionAndGuides(
           ctx.strokeStyle = h.id === 'curve' ? '#b45309' : accent;
           ctx.lineWidth = 1.5 / zoom;
           ctx.stroke();
+        } else if (h.id.startsWith('wp:')) {
+          // Crisp diamond handle for existing user waypoints (drag to move, double-click to remove)
+          const r = 4.8 / zoom;
+          ctx.beginPath();
+          ctx.moveTo(h.x, h.y - r);
+          ctx.lineTo(h.x + r, h.y);
+          ctx.lineTo(h.x, h.y + r);
+          ctx.lineTo(h.x - r, h.y);
+          ctx.closePath();
+          ctx.fillStyle = accent;
+          ctx.fill();
+          ctx.strokeStyle = fillBg;
+          ctx.lineWidth = 1.5 / zoom;
+          ctx.stroke();
+        } else if (h.id.startsWith('addwp:')) {
+          // Subtle ghost midpoint dot for drag-to-add waypoint
+          const r = 3.5 / zoom;
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = fillBg;
+          ctx.fill();
+          ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.72)' : 'rgba(37, 99, 235, 0.65)';
+          ctx.lineWidth = 1.2 / zoom;
+          ctx.stroke();
+          // Tiny plus mark inside
+          const p = 1.6 / zoom;
+          ctx.beginPath();
+          ctx.moveTo(h.x - p, h.y);
+          ctx.lineTo(h.x + p, h.y);
+          ctx.moveTo(h.x, h.y - p);
+          ctx.lineTo(h.x, h.y + p);
+          ctx.stroke();
         } else if (h.id === 'rotate') {
           // Floating clean circular rotation knob (no stiff connecting stem)
           ctx.beginPath();

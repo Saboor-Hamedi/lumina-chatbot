@@ -182,7 +182,7 @@ export interface HandlePosition {
 
 export function getConnectorMidpointHandle(el: DrawElement): Point | null {
   const pts = el.points ?? [];
-  if (pts.length < 2 || el.elbowed) return null;
+  if (pts.length < 2 || el.elbowed || (el.waypoints && el.waypoints.length > 0)) return null;
   const p0 = { x: el.x + pts[0].x, y: el.y + pts[0].y };
   const p1 = { x: el.x + pts[pts.length - 1].x, y: el.y + pts[pts.length - 1].y };
   if (el.curvePoint) {
@@ -205,9 +205,37 @@ export function getSelectionHandles(
       { id: 'start', x: singleConnector.x + start.x, y: singleConnector.y + start.y, cursor: 'grab' },
       { id: 'end', x: singleConnector.x + end.x, y: singleConnector.y + end.y, cursor: 'grab' },
     ];
-    const mid = getConnectorMidpointHandle(singleConnector);
-    if (mid) {
-      out.push({ id: 'curve', x: mid.x, y: mid.y, cursor: 'pointer' });
+
+    const hasWaypoints = Boolean(singleConnector.waypoints && singleConnector.waypoints.length > 0);
+    if (hasWaypoints) {
+      singleConnector.waypoints!.forEach((wp, idx) => {
+        out.push({
+          id: `wp:${idx}`,
+          x: singleConnector.x + wp.x,
+          y: singleConnector.y + wp.y,
+          cursor: 'grab',
+        });
+      });
+    }
+
+    if (hasWaypoints || singleConnector.elbowed) {
+      const minSegLen = 30 / Math.max(0.25, zoom);
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (Math.hypot(b.x - a.x, b.y - a.y) < minSegLen) continue;
+        out.push({
+          id: `addwp:${i}`,
+          x: singleConnector.x + (a.x + b.x) / 2,
+          y: singleConnector.y + (a.y + b.y) / 2,
+          cursor: 'crosshair',
+        });
+      }
+    } else {
+      const mid = getConnectorMidpointHandle(singleConnector);
+      if (mid) {
+        out.push({ id: 'curve', x: mid.x, y: mid.y, cursor: 'pointer' });
+      }
     }
     return out;
   }

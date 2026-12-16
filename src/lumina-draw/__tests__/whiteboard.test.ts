@@ -10,6 +10,7 @@ import {
 } from '../geometry/align.ts';
 import {
   buildConnectorPoints,
+  collectRoutingObstacles,
   findBindTarget,
   findMagneticPortSnap,
   getConnectorLabelCenter,
@@ -23,13 +24,21 @@ import { elementIntersectsRect, pickElementAtPoint } from '../geometry/hitTest.t
 import { getElementBounds, hitTestElement, resizeBoundsByHandle } from '../geometry/math.ts';
 import { measureTextBlock, resolveCommittedTextElements } from '../geometry/textMetrics.ts';
 import { autoLayoutElements } from '../geometry/autoLayout.ts';
-import { applyCreateDragTransform } from '../engine/dragTransforms.ts';
+import {
+  applyCreateDragTransform,
+  applyWaypointTransform,
+  removeWaypointAt,
+} from '../engine/dragTransforms.ts';
 import {
   buildDiagramChatSummary,
+  collectScopedDiagramElements,
+  exportToSvgString,
+  getAskLuminaPromptHint,
   parseSceneJson,
   serializeExcalidrawScene,
   serializeScene,
 } from '../engine/exportScene.ts';
+import { createArchIconElement, getArchIconPreset } from '../constants/archIcons.ts';
 import { parseDiagramTextToElements } from '../engine/mermaidImport.ts';
 import { buildConnectorSegmentCoords } from '../engine/pathCache.ts';
 import {
@@ -572,6 +581,121 @@ test('Magnetic quick-connect ports snap cleanly and initiate bound arrow drag di
   assert.equal(snapped.perimeterX, 334);
   assert.equal(snapped.perimeterY, 130);
 });
+
+test('Smart elbow connector routing automatically detours around intermediate obstacle shapes', () => {
+  const src = makeRect('src', 0, 100, 100, 60);
+  const obstacle = makeRect('obs', 180, 70, 120, 120);
+  const dst = makeRect('dst', 380, 100, 100, 60);
+
+  const obstacles = collectRoutingObstacles([src, obstacle, dst], new Set(['src', 'dst', 'arr']));
+  assert.equal(obstacles.length, 1);
+
+  const routed = buildConnectorPoints({ x: 106, y: 130 }, { x: 374, y: 130 }, true, {
+    startNormal: { x: 1, y: 0 },
+    endNormal: { x: -1, y: 0 },
+    obstacles,
+  });
+
+  // Must detour above or below the obstacle (y < 70 or y > 190), never cutting straight through y=130
+  assert.ok(routed.points.length >= 4, 'Detoured orthogonal path should have at least 4 vertices');
+  const absPts = routed.points.map((p) => ({ x: routed.x + p.x, y: routed.y + p.y }));
+  const hasDetourY = absPts.some((p) => p.y < 68 || p.y > 192);
+  assert.equal(hasDetourY, true, 'Elbow connector should route cleanly above or below blocking obstacle');
+
+  // Verify no interior segment passes through the obstacle rectangle (180..300, 70..190)
+  for (let i = 0; i < absPts.length - 1; i += 1) {
+    const a = absPts[i];
+    const b = absPts[i + 1];
+    const minX = Math.min(a.x, b.x);
+    const maxX = Math.max(a.x, b.x);
+    const minY = Math.min(a.y, b.y);
+    const maxY = Math.max(a.y, b.y);
+    const hitsObstacle = maxX > 180 && minX < 300 && maxY > 70 && minY < 190;
+    assert.equal(hitsObstacle, false, `Segment ${i} should not intersect obstacle`);
+  }
+});
+
+test('Manual connector waypoints persist when dragging bound shapes and remove cleanly on double-click', () => {
+  const a = makeRect('a', 0, 100, 100, 60);
+  const b = makeRect('b', 300, 100, 100, 60);
+  const arrow: DrawElement = {
+    ...makeRect('arr', 106, 130, 1, 1),
+    type: 'arrow',
+    elbowed: true,
+    points: [{ x: 0, y: 0 }, { x: 94, y: 0 }, { x: 188, y: 0 }],
+    waypoints: [{ x: 94, y: 0 }],
+    startBinding: { elementId: 'a', focus: 0, gap: 6 },
+    endBinding: { elementId: 'b', focus: Math.PI, gap: 6 },
+  };
+
+  // Drag waypoint 0 to absolute scene coordinate (200, 40)
+  const withWp = applyWaypointTransform([a, b, arrow], 'arr', 0, { x: 200, y: 40 }, false);
+  const arrWithWp = withWp.find((e) => e.id === 'arr')!;
+  assert.equal(arrWithWp.waypoints?.length, 1);
+  assert.equal(arrWithWp.x + arrWithWp.waypoints![0].x, 200);
+  assert.equal(arrWithWp.y + arrWithWp.waypoints![0].y, 40);
+
+  // Move bound shape B; manual waypoint stays anchored at exact scene coordinate (200, 40)
+  const movedB = { ...b, y: 200 };
+  const synced = syncBoundConnectors([a, movedB, arrWithWp], new Set(['b']));
+  const arrSynced = synced.find((e) => e.id === 'arr')!;
+  assert.equal(arrSynced.waypoints?.length, 1);
+  assert.ok(Math.abs(arrSynced.x + arrSynced.waypoints![0].x - 200) < 1e-6);
+  assert.ok(Math.abs(arrSynced.y + arrSynced.waypoints![0].y - 40) < 1e-6);
+
+  // Double-click remove waypoint restores clean auto-routing
+  const removed = removeWaypointAt(synced, 'arr', 0);
+  const arrRemoved = removed.find((e) => e.id === 'arr')!;
+  assert.equal(arrRemoved.waypoints, undefined);
+});
+
+test('Architecture icon nodes render vector icon paths in SVG export and preserve iconName in JSON round-trip', () => {
+  const llmPreset = getArchIconPreset('llm')!;
+  const llmNode = createArchIconElement(llmPreset, 120, 80);
+  assert.equal(llmNode.iconName, 'llm');
+  assert.equal(llmNode.text, llmPreset.defaultText);
+
+  const svg = exportToSvgString([llmNode], false);
+  assert.ok(svg.includes('<path '), 'Exported SVG should contain vector icon path markup');
+  assert.ok(svg.includes(llmPreset.defaultText));
+
+  const json = serializeScene([llmNode], true, false, 'dots');
+  const parsed = parseSceneJson(json);
+  assert.equal(parsed.elements[0].iconName, 'llm');
+});
+
+test('collectScopedDiagramElements extracts only selected subgraph and internal edges for Live Chat Sync', () => {
+  const n1 = makeRect('n1', 0, 0, 100, 60, { text: 'Query' });
+  const n2 = makeRect('n2', 200, 0, 100, 60, { text: 'Vector DB' });
+  const n3 = makeRect('n3', 400, 0, 100, 60, { text: 'Unselected' });
+  const e12: DrawElement = {
+    ...makeRect('e12', 106, 30, 1, 1),
+    type: 'arrow',
+    points: [{ x: 0, y: 0 }, { x: 88, y: 0 }],
+    startBinding: { elementId: 'n1', focus: 0, gap: 6 },
+    endBinding: { elementId: 'n2', focus: Math.PI, gap: 6 },
+  };
+  const e23: DrawElement = {
+    ...makeRect('e23', 306, 30, 1, 1),
+    type: 'arrow',
+    points: [{ x: 0, y: 0 }, { x: 88, y: 0 }],
+    startBinding: { elementId: 'n2', focus: 0, gap: 6 },
+    endBinding: { elementId: 'n3', focus: Math.PI, gap: 6 },
+  };
+
+  const scoped = collectScopedDiagramElements([n1, n2, n3, e12, e23], ['n1', 'n2']);
+  assert.equal(scoped.isSelectionScope, true);
+  assert.deepEqual(
+    scoped.elements.map((e) => e.id).sort(),
+    ['e12', 'n1', 'n2'],
+    'Should include selected nodes and internal connecting arrow, excluding unselected nodes and external edges'
+  );
+
+  const expandHint = getAskLuminaPromptHint('expand', true);
+  assert.ok(expandHint.includes('```mermaid'));
+  assert.ok(expandHint.toLowerCase().includes('selected'));
+});
+
 
 
 

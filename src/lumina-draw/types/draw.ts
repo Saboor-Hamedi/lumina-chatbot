@@ -49,6 +49,22 @@ export type TextAlignType = 'left' | 'center' | 'right';
 export type GridStyleMode = 'dots' | 'lines' | 'blueprint';
 export type ResearchCardKind = 'paper' | 'claim' | 'query' | 'metric' | 'code';
 
+export type ArchitectureIconId =
+  | 'database'
+  | 'api'
+  | 'cloud'
+  | 'agent'
+  | 'gpu'
+  | 'vector'
+  | 'queue'
+  | 'browser'
+  | 'auth'
+  | 'cache'
+  | 'user'
+  | 'pipeline'
+  | 'llm'
+  | 'storage';
+
 export type AlignMode =
   | 'left'
   | 'centerX'
@@ -108,10 +124,14 @@ export interface DrawElement {
   opacity: number;
   /** Relative points to (x, y) for line, arrow, and freedraw strokes. */
   points?: Point[];
+  /** Optional custom user-placed intermediate bend points (relative to x, y) for arrows/lines. */
+  waypoints?: Point[];
   /** Normalized pressure samples matching freedraw `points` (0..1). */
   pressures?: number[];
   /** Relative quadratic control point from (x, y) when arrow/line is curved. */
   curvePoint?: Point | null;
+  /** Optional vector architecture icon rendered cleanly inside shapes. */
+  iconName?: ArchitectureIconId;
   /** Embedded data URL for `type === 'image'`. */
   imageDataUrl?: string;
   naturalWidth?: number;
@@ -155,7 +175,9 @@ export type HandleId =
   | 'rotate'
   | 'start'
   | 'end'
-  | 'curve';
+  | 'curve'
+  | `wp:${number}`
+  | `addwp:${number}`;
 
 export interface LaserPoint {
   x: number;
@@ -199,4 +221,4 @@ export interface EditingTextState {
   isNewTextElement: boolean;
 }
 
-export type AskLuminaMode = 'analyze' | 'implement' | 'papers';
+export type AskLuminaMode = 'analyze' | 'expand' | 'implement' | 'papers';

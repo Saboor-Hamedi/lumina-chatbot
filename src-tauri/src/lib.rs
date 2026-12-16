@@ -289,14 +289,19 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
+            use tauri::Manager;
+            // Explicitly set the Win32/WM_SETICON window & taskbar icon on startup
+            // (fixes blank taskbar icon on frameless Windows GNU / WebView2 builds).
+            if let Some(icon) = app.default_window_icon() {
+                for window in app.webview_windows().values() {
+                    let _ = window.set_icon(icon.clone());
+                }
+            }
             #[cfg(not(debug_assertions))]
             {
-                use tauri::Manager;
                 app.manage(SidecarState(std::sync::Mutex::new(None)));
                 spawn_api_sidecar(app.handle());
             }
-            #[cfg(debug_assertions)]
-            let _ = app;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

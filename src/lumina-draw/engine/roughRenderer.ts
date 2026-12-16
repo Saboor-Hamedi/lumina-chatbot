@@ -4,6 +4,7 @@ import {
   resolveBgForTheme,
   resolveStrokeForTheme,
 } from '../constants/defaults';
+import { drawArchIconCanvas } from '../constants/archIcons';
 import { getConnectorLabelCenter } from '../geometry/arrows';
 import { createRng, getElementBounds } from '../geometry/math';
 import { measureTextBlock, wrapTextWithCtx } from '../geometry/textMetrics';
@@ -616,7 +617,14 @@ function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeC
 
   const anchorX =
     align === 'center' ? el.x + el.width / 2 : align === 'right' ? el.x + el.width : el.x;
-  const startY = isShapeLabel ? el.y + (el.height - totalHeight) / 2 : el.y;
+  let startY = isShapeLabel ? el.y + (el.height - totalHeight) / 2 : el.y;
+  if (isShapeLabel && el.iconName) {
+    const iconSize = Math.min(26, Math.max(16, Math.min(el.width, el.height) * 0.3));
+    const iconBottom = el.y + Math.max(16 + iconSize / 2, el.height * 0.34 + iconSize / 2);
+    const lowerAreaTop = iconBottom + 4;
+    const lowerAreaH = Math.max(lineHeight, el.y + el.height - 6 - lowerAreaTop);
+    startY = lowerAreaTop + Math.max(0, (lowerAreaH - totalHeight) / 2);
+  }
 
   lines.forEach((line, idx) => {
     ctx.fillText(line, anchorX, startY + idx * lineHeight);
@@ -697,6 +705,13 @@ export function renderDrawElement(
     if (el.type === 'rectangle') drawRoughRectangle(ctx, el, rng);
     else if (el.type === 'diamond') drawRoughDiamond(ctx, el, rng);
     else drawRoughEllipse(ctx, el, rng);
+    if (el.iconName) {
+      const iconSize = Math.min(26, Math.max(16, Math.min(el.width, el.height) * 0.3));
+      const iconCy = el.text?.trim()
+        ? el.y + Math.max(16 + iconSize / 2, el.height * 0.34)
+        : el.y + el.height / 2;
+      drawArchIconCanvas(ctx, el.iconName, el.x + el.width / 2, iconCy, iconSize, stroke);
+    }
     if (!hideText && el.text) drawElementText(ctx, el, stroke, true);
   } else if (el.type === 'arrow' || el.type === 'line') {
     applyStrokeDash(ctx, el.strokeStyle, el.strokeWidth);

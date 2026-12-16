@@ -1,17 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Minimize2, RotateCcw } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useTheme } from '../contexts/ThemeContext';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
+import { DrawCommandPalette } from './components/DrawCommandPalette';
 import { DrawContextMenu, type CanvasContextMenuState } from './components/DrawContextMenu';
 import { DrawLayersPanel } from './components/DrawLayersPanel';
+import {
+  DrawLibraryPanel,
+  loadSavedComponents,
+  normalizeSelectionToStamp,
+  saveSavedComponents,
+  type SavedComponentStamp,
+} from './components/DrawLibraryPanel';
 import { DrawLuminaImportModal } from './components/DrawLuminaImportModal';
 import { DrawMinimap } from './components/DrawMinimap';
+import { DrawPresentationHud } from './components/DrawPresentationHud';
 import { DrawPropertiesPanel } from './components/DrawPropertiesPanel';
 import { DrawSearchOverlay } from './components/DrawSearchOverlay';
 import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
 import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
 import { DrawToolbar } from './components/DrawToolbar';
+import { createArchIconElement, type ArchIconPreset } from './constants/archIcons';
 import { DEFAULT_STYLE } from './constants/defaults';
 import {
   renderBackgroundAndGrid,
@@ -20,6 +30,7 @@ import {
 } from './engine/canvasOverlays';
 import {
   buildDiagramChatSummary,
+  collectScopedDiagramElements,
   exportToPngBlob,
   exportToSvgString,
   getAskLuminaPromptHint,
@@ -67,6 +78,8 @@ import type {
 
 export interface LuminaDrawWorkspaceProps {
   isActive?: boolean;
+  zenMode?: boolean;
+  onToggleZenMode?: () => void;
   onSendToChat?: (payload: { boardName: string; summary: string; promptHint?: string }) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
   pendingMermaidImport?: { code: string; id: number } | null;
@@ -92,6 +105,7 @@ function cloneElementsSnapshot(list: DrawElement[]): DrawElement[] {
   return list.map((el) => ({
     ...el,
     points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+    waypoints: el.waypoints ? el.waypoints.map((p) => ({ ...p })) : undefined,
     pressures: el.pressures ? [...el.pressures] : undefined,
     curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
     startBinding: el.startBinding ? { ...el.startBinding } : el.startBinding,
@@ -102,6 +116,8 @@ function cloneElementsSnapshot(list: DrawElement[]): DrawElement[] {
 
 export function LuminaDrawWorkspace({
   isActive = true,
+  zenMode: externalZenMode,
+  onToggleZenMode: externalToggleZenMode,
   onSendToChat,
   onNotify,
   pendingMermaidImport,
@@ -145,12 +161,25 @@ export function LuminaDrawWorkspace({
   const onImportExcalidrawToVaultRef = useRef(onImportExcalidrawToVault);
   onImportExcalidrawToVaultRef.current = onImportExcalidrawToVault;
 
+  const [localZenMode, setLocalZenMode] = useState(false);
+  const effectiveZen = externalZenMode ?? localZenMode;
+  const handleToggleZenMode = useCallback(() => {
+    if (externalToggleZenMode) {
+      externalToggleZenMode();
+    } else {
+      setLocalZenMode((v) => !v);
+    }
+  }, [externalToggleZenMode]);
+
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [toolLocked, setToolLocked] = useState(false);
   const [penOnlyDraw, setPenOnlyDraw] = useState(false);
   const [compactPropsOpen, setCompactPropsOpen] = useState(false);
+  const [inspectorDismissed, setInspectorDismissed] = useState(false);
+  const [zenInspectorOpen, setZenInspectorOpen] = useState(false);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
+  const [copiedStyle, setCopiedStyle] = useState<Partial<StyleConfig> | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
@@ -161,8 +190,17 @@ export function LuminaDrawWorkspace({
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importModalTab, setImportModalTab] = useState<'mermaid' | 'papers'>('mermaid');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
-  const [minimapOpen, setMinimapOpen] = useState(true);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [savedComponents, setSavedComponents] = useState<SavedComponentStamp[]>(() =>
+    typeof window !== 'undefined' ? loadSavedComponents() : []
+  );
+  const dropCascadeRef = useRef(0);
+  const [presentMode, setPresentMode] = useState(false);
+  const [presentSlideIndex, setPresentSlideIndex] = useState(0);
+  const presentEnteredZenRef = useRef(false);
+  const [minimapOpen, setMinimapOpen] = useState(false);
   const [imageTick, setImageTick] = useState(0);
   const [renameRequestTick, setRenameRequestTick] = useState(0);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
@@ -228,6 +266,7 @@ export function LuminaDrawWorkspace({
     zoomByFactor,
     resetZoom,
     zoomToFit,
+    animateToBounds,
   } = useCanvasViewport();
 
   const committingTextRef = useRef(false);
@@ -268,7 +307,9 @@ export function LuminaDrawWorkspace({
   const closeImportModal = useCallback(() => setImportModalOpen(false), []);
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const closeCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
   const closeLayers = useCallback(() => setLayersOpen(false), []);
+  const closeLibrary = useCallback(() => setLibraryOpen(false), []);
 
   const interaction = useDrawInteraction({
     canvasRef,
@@ -805,16 +846,351 @@ export function LuminaDrawWorkspace({
     if (elementsRef.current.length > 0) setSearchOpen(true);
   }, [elementsRef]);
 
-  const handleToggleLayers = useCallback(() => setLayersOpen((v) => !v), []);
+  const handleToggleLayers = useCallback(() => {
+    setLayersOpen((v) => {
+      if (!v) setLibraryOpen(false);
+      return !v;
+    });
+  }, []);
+  const handleToggleLibrary = useCallback(() => {
+    setLibraryOpen((v) => {
+      if (!v) setLayersOpen(false);
+      return !v;
+    });
+  }, []);
+  const handleToggleMinimap = useCallback(() => setMinimapOpen((v) => !v), []);
+  const handleOpenCommandPalette = useCallback(() => setCommandPaletteOpen((v) => !v), []);
+
+  const handleInsertArchIcon = useCallback(
+    (preset: ArchIconPreset) => {
+      clearLayoutResetBaseline();
+      const step = (dropCascadeRef.current % 5) * 22;
+      dropCascadeRef.current += 1;
+      const center = screenToScene(viewportSize.width / 2, viewportSize.height / 2);
+      const node = createArchIconElement(preset, center.x + step, center.y + step);
+      applyChange((prev) => [...prev, node]);
+      setSelectedIds([node.id]);
+      setEditingGroupId(null);
+      setActiveTool('select');
+    },
+    [applyChange, clearLayoutResetBaseline, screenToScene, viewportSize.height, viewportSize.width]
+  );
+
+  const handleSaveSelectionAsComponent = useCallback(
+    (customName?: string) => {
+      const { elements: scoped } = collectScopedDiagramElements(elementsRef.current, selectedIds);
+      if (selectedIds.length === 0 || scoped.length === 0) {
+        onNotifyRef.current?.('Nothing selected', 'Select one or more shapes to save as a reusable stamp.', 'warning');
+        return;
+      }
+      const fallbackName =
+        customName?.trim() ||
+        selectedElements[0]?.name ||
+        selectedElements[0]?.text?.trim().slice(0, 24) ||
+        `Stamp ${savedComponents.length + 1}`;
+      const stamp = normalizeSelectionToStamp(scoped, fallbackName);
+      if (!stamp) return;
+      setSavedComponents((prev) => {
+        const next = [stamp, ...prev];
+        saveSavedComponents(next);
+        return next;
+      });
+      onNotifyRef.current?.(
+        'Saved reusable stamp',
+        `"${stamp.name}" (${stamp.elementCount} item${stamp.elementCount === 1 ? '' : 's'}) added to Library`,
+        'info'
+      );
+    },
+    [elementsRef, savedComponents.length, selectedElements, selectedIds]
+  );
+
+  const handleInsertComponent = useCallback(
+    (stamp: SavedComponentStamp) => {
+      if (stamp.elements.length === 0) return;
+      clearLayoutResetBaseline();
+      const step = (dropCascadeRef.current % 4) * 20;
+      dropCascadeRef.current += 1;
+      const center = screenToScene(viewportSize.width / 2, viewportSize.height / 2);
+      const stampBounds = getSelectionBounds(stamp.elements) ?? { x: 0, y: 0, width: 120, height: 80 };
+      const offsetX = Math.round(center.x - stampBounds.width / 2 + step);
+      const offsetY = Math.round(center.y - stampBounds.height / 2 + step);
+      const cloned = cloneElementsPreserveBindings(elementsRef.current, stamp.elements, offsetX, offsetY);
+      applyChange((prev) => [...prev, ...cloned.cloned]);
+      setSelectedIds(cloned.clonedIds);
+      setEditingGroupId(null);
+      setActiveTool('select');
+    },
+    [applyChange, clearLayoutResetBaseline, elementsRef, screenToScene, viewportSize.height, viewportSize.width]
+  );
+
+  const handleDeleteComponent = useCallback((id: string) => {
+    setSavedComponents((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      saveSavedComponents(next);
+      return next;
+    });
+  }, []);
+
+  // Interactive Presentation Mode slides: ordered Section Frames (reading order), or full board fallback
+  const presentationSlides = useMemo(() => {
+    const visibleFrames = elements
+      .filter((el) => el.type === 'frame' && !el.isHidden)
+      .sort((a, b) => {
+        const rowA = Math.floor(a.y / 160);
+        const rowB = Math.floor(b.y / 160);
+        if (rowA !== rowB) return rowA - rowB;
+        return a.x - b.x;
+      });
+
+    if (visibleFrames.length > 0) {
+      return visibleFrames.map((f, idx) => ({
+        id: f.id,
+        title: f.text?.trim() || f.name || `Frame ${idx + 1}`,
+        bounds: { x: f.x, y: f.y, width: f.width, height: f.height },
+      }));
+    }
+
+    const visible = elements.filter((el) => !el.isHidden);
+    const boardBounds = getSelectionBounds(visible);
+    if (!boardBounds) return [];
+    return [
+      {
+        id: 'board-overview',
+        title: activeVaultFile?.displayName || activeBoard.name,
+        bounds: boardBounds,
+      },
+    ];
+  }, [activeBoard.name, activeVaultFile?.displayName, elements]);
+
+  const handleStartPresent = useCallback(() => {
+    if (presentationSlides.length === 0) {
+      onNotifyRef.current?.('Canvas is empty', 'Add shapes or Section Frames before presenting.', 'warning');
+      return;
+    }
+    setSelectedIds([]);
+    setEditingGroupId(null);
+    setLibraryOpen(false);
+    setLayersOpen(false);
+    setCommandPaletteOpen(false);
+    setPresentSlideIndex(0);
+    setPresentMode(true);
+    setActiveTool('hand');
+    if (!effectiveZen) {
+      presentEnteredZenRef.current = true;
+      handleToggleZenMode();
+    } else {
+      presentEnteredZenRef.current = false;
+    }
+  }, [effectiveZen, handleToggleZenMode, presentationSlides.length]);
+
+  const handleExitPresent = useCallback(() => {
+    setPresentMode(false);
+    setActiveTool('select');
+    if (presentEnteredZenRef.current) {
+      presentEnteredZenRef.current = false;
+      if (effectiveZen) handleToggleZenMode();
+    }
+  }, [effectiveZen, handleToggleZenMode]);
+
+  useEffect(() => {
+    if (!presentMode) return;
+    const clampedIdx = Math.max(0, Math.min(presentationSlides.length - 1, presentSlideIndex));
+    if (clampedIdx !== presentSlideIndex) {
+      setPresentSlideIndex(clampedIdx);
+      return;
+    }
+    const slide = presentationSlides[clampedIdx];
+    if (!slide) return;
+    animateToBounds(slide.bounds, viewportSize.width, viewportSize.height, 56, 420);
+  }, [
+    animateToBounds,
+    presentMode,
+    presentSlideIndex,
+    presentationSlides,
+    viewportSize.height,
+    viewportSize.width,
+  ]);
+
+  useEffect(() => {
+    if (!presentMode || !isActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleExitPresent();
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault();
+        setPresentSlideIndex((i) => Math.min(presentationSlides.length - 1, i + 1));
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        setPresentSlideIndex((i) => Math.max(0, i - 1));
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setPresentSlideIndex(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setPresentSlideIndex(Math.max(0, presentationSlides.length - 1));
+      } else if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'));
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [handleExitPresent, isActive, presentMode, presentationSlides.length]);
+
+  const handleToggleInspector = useCallback(() => {
+    if (effectiveZen) {
+      setZenInspectorOpen((v) => !v);
+    } else if (viewportSize.width < 840) {
+      setCompactPropsOpen((v) => !v);
+    } else {
+      setInspectorDismissed((v) => !v);
+    }
+  }, [effectiveZen, viewportSize.width]);
+
+  const handleCopyStyle = useCallback(() => {
+    const src = selectedElements[0];
+    if (!src) return;
+    setCopiedStyle({
+      strokeColor: src.strokeColor,
+      backgroundColor: src.backgroundColor,
+      fillStyle: src.fillStyle,
+      strokeWidth: src.strokeWidth,
+      strokeStyle: src.strokeStyle,
+      roughness: src.roughness,
+      roundness: src.roundness,
+      opacity: src.opacity,
+      fontFamily: src.fontFamily,
+      fontSize: src.fontSize,
+      textAlign: src.textAlign,
+      startArrowhead: src.startArrowhead ?? 'none',
+      endArrowhead: src.endArrowhead ?? (src.type === 'arrow' ? 'arrow' : 'none'),
+      elbowed: Boolean(src.elbowed),
+    });
+    onNotifyRef.current?.('Style copied', 'Select shapes and press Ctrl+Alt+V to apply', 'info');
+  }, [selectedElements]);
+
+  const handlePasteStyle = useCallback(() => {
+    if (!copiedStyle || selectedIds.length === 0) return;
+    applyChange((prev) => applyStylePatchToElements(prev, selectedIds, copiedStyle));
+    onNotifyRef.current?.('Style applied', `Updated ${selectedIds.length} element(s)`, 'info');
+  }, [applyChange, copiedStyle, selectedIds]);
+
+  const handleFlipSelection = useCallback(
+    (axis: 'h' | 'v') => {
+      if (selectedIds.length === 0) return;
+      const unlocked = elementsRef.current.filter(
+        (el) => selectedIds.includes(el.id) && !el.isLocked && !el.isHidden
+      );
+      if (unlocked.length === 0) return;
+      const bounds = getSelectionBounds(unlocked);
+      if (!bounds) return;
+      const cx = bounds.x + bounds.width / 2;
+      const cy = bounds.y + bounds.height / 2;
+      const moveSet = new Set(unlocked.map((el) => el.id));
+
+      applyChange((prev) => {
+        const flipped = prev.map((el) => {
+          if (!moveSet.has(el.id)) return el;
+          if (el.points && el.points.length > 0) {
+            const absPoints = el.points.map((p) => {
+              const ax = el.x + p.x;
+              const ay = el.y + p.y;
+              return {
+                x: axis === 'h' ? 2 * cx - ax : ax,
+                y: axis === 'v' ? 2 * cy - ay : ay,
+              };
+            });
+            const origin = absPoints[0];
+            const relPoints = absPoints.map((p) => ({ x: p.x - origin.x, y: p.y - origin.y }));
+            const nextCurve = el.curvePoint
+              ? {
+                  x: (axis === 'h' ? 2 * cx - (el.x + el.curvePoint.x) : el.x + el.curvePoint.x) - origin.x,
+                  y: (axis === 'v' ? 2 * cy - (el.y + el.curvePoint.y) : el.y + el.curvePoint.y) - origin.y,
+                }
+              : el.curvePoint;
+            const xs = relPoints.map((p) => p.x);
+            const ys = relPoints.map((p) => p.y);
+            return {
+              ...el,
+              x: origin.x,
+              y: origin.y,
+              width: Math.max(1, Math.max(...xs) - Math.min(...xs)),
+              height: Math.max(1, Math.max(...ys) - Math.min(...ys)),
+              points: relPoints,
+              curvePoint: nextCurve,
+              startBinding: null,
+              endBinding: null,
+            };
+          }
+
+          const nextX = axis === 'h' ? 2 * cx - (el.x + el.width) : el.x;
+          const nextY = axis === 'v' ? 2 * cy - (el.y + el.height) : el.y;
+          const nextAngle = el.angle ? -el.angle : 0;
+          return { ...el, x: nextX, y: nextY, angle: nextAngle };
+        });
+        return syncBoundConnectors(flipped, moveSet);
+      });
+    },
+    [applyChange, elementsRef, selectedIds]
+  );
+
+  const handleSelectSameType = useCallback(() => {
+    const first = selectedElements[0];
+    if (!first) return;
+    const ids = elementsRef.current
+      .filter((el) => !el.isHidden && el.type === first.type)
+      .map((el) => el.id);
+    setSelectedIds(ids);
+  }, [elementsRef, selectedElements]);
+
+  const handleSelectSameColor = useCallback(() => {
+    const first = selectedElements[0];
+    if (!first) return;
+    const target = first.strokeColor.toLowerCase();
+    const ids = elementsRef.current
+      .filter((el) => !el.isHidden && el.strokeColor.toLowerCase() === target)
+      .map((el) => el.id);
+    setSelectedIds(ids);
+  }, [elementsRef, selectedElements]);
+
+  const handleInvertSelection = useCallback(() => {
+    const currentSet = new Set(selectedIds);
+    const ids = elementsRef.current
+      .filter((el) => !el.isHidden && !currentSet.has(el.id))
+      .map((el) => el.id);
+    setSelectedIds(ids);
+  }, [elementsRef, selectedIds]);
+
+  const handleZoomToSelection = useCallback(() => {
+    if (selectedElements.length === 0) return;
+    zoomToFit(selectedElements, viewportSize.width, viewportSize.height);
+  }, [selectedElements, viewportSize.height, viewportSize.width, zoomToFit]);
+
+  const handleCycleGridMode = useCallback(() => {
+    if (!gridEnabled) {
+      setGridStyle('dots');
+      setGridEnabled(true);
+    } else if (gridStyle === 'dots') {
+      setGridStyle('lines');
+    } else if (gridStyle === 'lines') {
+      setGridStyle('blueprint');
+    } else {
+      setGridEnabled(false);
+    }
+  }, [gridEnabled, gridStyle, setGridEnabled, setGridStyle]);
 
   useDrawKeyboard({
     enabled:
       isActive &&
+      !presentMode &&
       !editingText &&
       !shortcutsOpen &&
       !confirmClearOpen &&
       !importModalOpen &&
       !searchOpen &&
+      !commandPaletteOpen &&
       !contextMenu,
     elementsRef,
     selectedIds,
@@ -836,6 +1212,16 @@ export function LuminaDrawWorkspace({
     onExitGroup: handleExitGroup,
     onToggleLockElements: handleToggleLockElements,
     onToggleLayers: handleToggleLayers,
+    onToggleLibrary: handleToggleLibrary,
+    onStartPresent: handleStartPresent,
+    onToggleMinimap: handleToggleMinimap,
+    onToggleInspector: handleToggleInspector,
+    onOpenCommandPalette: handleOpenCommandPalette,
+    onCycleGridMode: handleCycleGridMode,
+    onCopyStyle: handleCopyStyle,
+    onPasteStyle: handlePasteStyle,
+    onFlipSelection: handleFlipSelection,
+    onZoomToSelection: handleZoomToSelection,
     onRenameSelected: handleTriggerRename,
     onOpenSearch: handleOpenSearch,
     onEditSelectedText: handleEditSelectedText,
@@ -1201,19 +1587,6 @@ export function LuminaDrawWorkspace({
     handleInsertImportedElements(nextEls, `Template: ${tpl.label}`);
   };
 
-  const handleCycleGridMode = useCallback(() => {
-    if (!gridEnabled) {
-      setGridStyle('dots');
-      setGridEnabled(true);
-    } else if (gridStyle === 'dots') {
-      setGridStyle('lines');
-    } else if (gridStyle === 'lines') {
-      setGridStyle('blueprint');
-    } else {
-      setGridEnabled(false);
-    }
-  }, [gridEnabled, gridStyle, setGridEnabled, setGridStyle]);
-
   const handleOpenImportModal = useCallback((tab: 'mermaid' | 'papers') => {
     setImportModalTab(tab);
     setImportModalOpen(true);
@@ -1222,13 +1595,19 @@ export function LuminaDrawWorkspace({
   const handleSendToChatMode = useCallback(
     (mode: AskLuminaMode) => {
       if (!onSendToChatRef.current || elementsRef.current.length === 0) return;
+      const { elements: scopedElements, isSelectionScope } = collectScopedDiagramElements(
+        elementsRef.current,
+        selectedIds
+      );
+      const baseTitle = activeVaultFile?.displayName || activeBoard.name;
+      const boardLabel = isSelectionScope ? `${baseTitle} · Selection` : baseTitle;
       onSendToChatRef.current({
-        boardName: activeBoard.name,
-        summary: buildDiagramChatSummary(elementsRef.current, activeBoard.name),
-        promptHint: getAskLuminaPromptHint(mode),
+        boardName: boardLabel,
+        summary: buildDiagramChatSummary(scopedElements, boardLabel),
+        promptHint: getAskLuminaPromptHint(mode, isSelectionScope),
       });
     },
-    [activeBoard.name, elementsRef]
+    [activeBoard.name, activeVaultFile?.displayName, elementsRef, selectedIds]
   );
 
   const handleFocusElement = useCallback(
@@ -1265,7 +1644,9 @@ export function LuminaDrawWorkspace({
       activeTool !== 'eraser' &&
       activeTool !== 'laser');
   const isCompactViewport = viewportSize.width < 840;
-  const showProperties = hasStyleContext && (!isCompactViewport || compactPropsOpen);
+  const showProperties = effectiveZen
+    ? zenInspectorOpen && hasStyleContext
+    : hasStyleContext && !inspectorDismissed && (!isCompactViewport || compactPropsOpen);
   const activeStrokeColor = selectedElements[0]?.strokeColor ?? styleConfig.strokeColor;
 
   const singleOuterGroupIdForCtx = useMemo(() => {
@@ -1284,6 +1665,7 @@ export function LuminaDrawWorkspace({
       onDrop={handleDropFiles}
       className="flex flex-col w-full h-full overflow-hidden select-none bg-[#f8fafc] dark:bg-[#10131a]"
     >
+      {!effectiveZen && !presentMode && (
       <DrawStudioHeader
         boards={boards}
         activeBoard={activeBoard}
@@ -1292,10 +1674,18 @@ export function LuminaDrawWorkspace({
         gridStyle={gridStyle}
         snapToGrid={snapToGrid}
         elementCount={elements.length}
+        selectedCount={selectedElements.length}
+        frameCount={elements.filter((el) => el.type === 'frame' && !el.isHidden).length}
         activeStrokeColor={activeStrokeColor}
-        showStyleToggle={isCompactViewport && hasStyleContext}
-        propertiesOpen={compactPropsOpen}
-        onToggleProperties={() => setCompactPropsOpen((v) => !v)}
+        showStyleToggle={(isCompactViewport || inspectorDismissed) && hasStyleContext}
+        propertiesOpen={showProperties}
+        libraryOpen={libraryOpen}
+        zenMode={effectiveZen}
+        onToggleProperties={handleToggleInspector}
+        onToggleLibrary={handleToggleLibrary}
+        onStartPresent={handleStartPresent}
+        onToggleZenMode={handleToggleZenMode}
+        onOpenCommandPalette={handleOpenCommandPalette}
         onSelectBoard={(id) => {
           clearLayoutResetBaseline();
           switchBoard(id);
@@ -1370,6 +1760,7 @@ export function LuminaDrawWorkspace({
         onSwitchVaultRoot={onSwitchVaultRoot}
         onOpenChangeVaultDir={onOpenChangeVaultDir}
       />
+      )}
 
       <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
         <canvas
@@ -1387,9 +1778,12 @@ export function LuminaDrawWorkspace({
 
         {elements.length === 0 && !editingText && (
           <DrawEmptyState
-            boardName={activeBoard.name}
-            onInsertTemplate={handleInsertTemplate}
+            boardName={activeDisplayName}
+            zenMode={effectiveZen}
+            onOpenCommandPalette={handleOpenCommandPalette}
             onOpenImportModal={handleOpenImportModal}
+            onImportExcalidraw={() => excalidrawInputRef.current?.click()}
+            onToggleZenMode={handleToggleZenMode}
           />
         )}
 
@@ -1406,29 +1800,71 @@ export function LuminaDrawWorkspace({
           />
         )}
 
-        <div className="pointer-events-none absolute top-3 inset-x-3 z-20 flex justify-center">
-          <DrawToolbar
-            activeTool={activeTool}
-            toolLocked={toolLocked}
-            penOnlyDraw={penOnlyDraw}
-            onSelectTool={handleSelectTool}
-            onToggleLock={() => setToolLocked((v) => !v)}
-            onTogglePenOnly={() => {
-              const next = !penOnlyDraw;
-              setPenOnlyDraw(next);
-              onNotifyRef.current?.(
-                next ? 'Stylus Palm Rejection ON' : 'Touch & Stylus Drawing ON',
-                next
-                  ? 'Touch gestures now pan; stylus pen draws'
-                  : 'Finger touch and stylus both draw',
-                'info'
-              );
-            }}
-            onInsertImage={() => imageInputRef.current?.click()}
-          />
-        </div>
+        {!presentMode && (
+          <div className="pointer-events-none absolute top-3 inset-x-3 z-20 flex justify-center">
+            <DrawToolbar
+              activeTool={activeTool}
+              toolLocked={toolLocked}
+              penOnlyDraw={penOnlyDraw}
+              zenMode={effectiveZen}
+              onSelectTool={handleSelectTool}
+              onToggleLock={() => setToolLocked((v) => !v)}
+              onTogglePenOnly={() => {
+                const next = !penOnlyDraw;
+                setPenOnlyDraw(next);
+                onNotifyRef.current?.(
+                  next ? 'Stylus Palm Rejection ON' : 'Touch & Stylus Drawing ON',
+                  next
+                    ? 'Touch gestures now pan; stylus pen draws'
+                    : 'Finger touch and stylus both draw',
+                  'info'
+                );
+              }}
+              onInsertImage={() => imageInputRef.current?.click()}
+            />
+          </div>
+        )}
 
-        {showProperties && (
+        {/* Ultra-minimal Zen Mode top-right exit chip (ghost until hovered) */}
+        {effectiveZen && !presentMode && (
+          <div className="pointer-events-auto absolute top-3 right-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-white/90 dark:bg-[#161a23]/90 border border-black/[0.08] dark:border-white/[0.09] shadow-sm backdrop-blur-md opacity-35 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 select-none">
+            <button
+              type="button"
+              onClick={() => resetZoom(viewportSize.width, viewportSize.height)}
+              title="Reset zoom (Ctrl+0)"
+              className="h-6 px-1.5 rounded-lg text-[10.5px] font-mono tabular-nums text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+            >
+              {Math.round(camera.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleZenMode}
+              title="Exit Zen Mode (Ctrl+.)"
+              className="h-6 px-2 rounded-lg text-[11px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Minimize2 className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
+              <span>Exit Zen</span>
+              <kbd className="text-[9.5px] font-mono text-[#64748B] dark:text-[#8E95A5]">Ctrl+.</kbd>
+            </button>
+          </div>
+        )}
+
+        {presentMode && presentationSlides.length > 0 && (
+          <DrawPresentationHud
+            slideIndex={presentSlideIndex}
+            slideCount={presentationSlides.length}
+            slideTitle={presentationSlides[presentSlideIndex]?.title ?? activeDisplayName}
+            laserActive={activeTool === 'laser'}
+            onPrev={() => setPresentSlideIndex((i) => Math.max(0, i - 1))}
+            onNext={() =>
+              setPresentSlideIndex((i) => Math.min(presentationSlides.length - 1, i + 1))
+            }
+            onToggleLaser={() => setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'))}
+            onExit={handleExitPresent}
+          />
+        )}
+
+        {showProperties && !presentMode && (
           <div className="pointer-events-none absolute top-[62px] left-3 bottom-14 z-20 flex items-start">
             <DrawPropertiesPanel
               activeTool={activeTool}
@@ -1438,7 +1874,7 @@ export function LuminaDrawWorkspace({
               groupNames={groupNames}
               canResetLayout={canResetLayout}
               renameRequestTick={renameRequestTick}
-              onClose={isCompactViewport ? () => setCompactPropsOpen(false) : undefined}
+              onClose={handleToggleInspector}
               onChangeStyle={handleStyleChange}
               onRenameElement={handleRenameElement}
               onRenameGroup={setGroupName}
@@ -1458,7 +1894,7 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {layersOpen && (
+        {layersOpen && !presentMode && (
           <div className="pointer-events-none absolute top-[62px] right-3 bottom-14 z-20 flex items-start">
             <DrawLayersPanel
               open={layersOpen}
@@ -1481,6 +1917,21 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
+        {libraryOpen && !presentMode && (
+          <div className="pointer-events-none absolute top-[62px] right-3 bottom-14 z-20 flex items-start">
+            <DrawLibraryPanel
+              open={libraryOpen}
+              selectedCount={selectedElements.length}
+              components={savedComponents}
+              onClose={closeLibrary}
+              onInsertArchIcon={handleInsertArchIcon}
+              onInsertComponent={handleInsertComponent}
+              onSaveSelectionAsComponent={handleSaveSelectionAsComponent}
+              onDeleteComponent={handleDeleteComponent}
+            />
+          </div>
+        )}
+
         <DrawSearchOverlay
           open={searchOpen}
           elements={elements}
@@ -1489,7 +1940,7 @@ export function LuminaDrawWorkspace({
         />
 
         {/* Floating 1-click Reset bar when a layout change is active and Properties panel isn't visible */}
-        {canResetLayout && !showProperties && (
+        {canResetLayout && !showProperties && !presentMode && (
           <div className="pointer-events-none absolute bottom-14 inset-x-0 z-20 flex justify-center">
             <button
               type="button"
@@ -1502,7 +1953,7 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {minimapOpen && !layersOpen && elements.length > 0 && viewportSize.width >= 560 && (
+        {!effectiveZen && !presentMode && minimapOpen && !layersOpen && !libraryOpen && elements.length > 0 && viewportSize.width >= 560 && (
           <div className="pointer-events-none absolute bottom-14 right-3 z-20">
             <DrawMinimap
               elements={elements}
@@ -1517,33 +1968,42 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        <DrawBottomBar
-          zoom={camera.zoom}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          elementCount={elements.length}
-          containerWidth={viewportSize.width}
-          minimapOpen={minimapOpen}
-          layersOpen={layersOpen}
-          onToggleLayers={handleToggleLayers}
-          onToggleMinimap={() => setMinimapOpen((v) => !v)}
-          onOpenSearch={() => setSearchOpen((v) => !v)}
-          onUndo={() => handleUndo()}
-          onRedo={() => handleRedo()}
-          onZoomIn={() => zoomByFactor(1.15, viewportSize.width, viewportSize.height)}
-          onZoomOut={() => zoomByFactor(0.87, viewportSize.width, viewportSize.height)}
-          onResetZoom={() => resetZoom(viewportSize.width, viewportSize.height)}
-          onZoomToFit={() => zoomToFit(elements, viewportSize.width, viewportSize.height)}
-          onToggleShortcuts={() => setShortcutsOpen((v) => !v)}
-        />
+        {!effectiveZen && !presentMode && (
+          <DrawBottomBar
+            zoom={camera.zoom}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            elementCount={elements.length}
+            containerWidth={viewportSize.width}
+            minimapOpen={minimapOpen}
+            layersOpen={layersOpen}
+            zenMode={effectiveZen}
+            onToggleLayers={handleToggleLayers}
+            onToggleMinimap={handleToggleMinimap}
+            onToggleZenMode={handleToggleZenMode}
+            onUndo={() => handleUndo()}
+            onRedo={() => handleRedo()}
+            onZoomIn={() => zoomByFactor(1.15, viewportSize.width, viewportSize.height)}
+            onZoomOut={() => zoomByFactor(0.87, viewportSize.width, viewportSize.height)}
+            onResetZoom={() => resetZoom(viewportSize.width, viewportSize.height)}
+            onZoomToFit={() => zoomToFit(elements, viewportSize.width, viewportSize.height)}
+            onToggleShortcuts={() => setShortcutsOpen((v) => !v)}
+          />
+        )}
       </div>
 
       <DrawContextMenu
         menu={contextMenu}
+        zenMode={effectiveZen}
+        hasCopiedStyle={Boolean(copiedStyle)}
         onClose={closeContextMenu}
         onRename={handleTriggerRename}
         onEditText={handleEditSelectedText}
         onDuplicate={() => duplicateSelection()}
+        onCopyStyle={handleCopyStyle}
+        onPasteStyle={handlePasteStyle}
+        onFlipSelection={handleFlipSelection}
+        onSelectSameType={handleSelectSameType}
         onGroup={handleGroup}
         onUngroup={handleUngroup}
         onEnterGroup={() => {
@@ -1560,6 +2020,66 @@ export function LuminaDrawWorkspace({
         }
         onZoomToFit={() => zoomToFit(elementsRef.current, viewportSize.width, viewportSize.height)}
         onToggleLayers={handleToggleLayers}
+        onToggleLibrary={handleToggleLibrary}
+        onSaveAsComponent={() => handleSaveSelectionAsComponent()}
+        onStartPresent={handleStartPresent}
+        onSendSelectionToChat={onSendToChat ? handleSendToChatMode : undefined}
+        onToggleZenMode={handleToggleZenMode}
+        onOpenCommandPalette={handleOpenCommandPalette}
+      />
+
+      <DrawCommandPalette
+        open={commandPaletteOpen}
+        elements={elements}
+        selectedCount={selectedElements.length}
+        hasCopiedStyle={Boolean(copiedStyle)}
+        zenMode={effectiveZen}
+        gridEnabled={gridEnabled}
+        gridStyle={gridStyle}
+        snapToGrid={snapToGrid}
+        minimapOpen={minimapOpen}
+        layersOpen={layersOpen}
+        libraryOpen={libraryOpen}
+        canResetLayout={canResetLayout}
+        onClose={closeCommandPalette}
+        onSelectTool={handleSelectTool}
+        onFocusElement={handleFocusElement}
+        onToggleZenMode={handleToggleZenMode}
+        onStartPresent={handleStartPresent}
+        onToggleLibrary={handleToggleLibrary}
+        onInsertArchIcon={handleInsertArchIcon}
+        onSaveSelectionAsComponent={() => handleSaveSelectionAsComponent()}
+        onSendToChat={onSendToChat ? handleSendToChatMode : undefined}
+        onToggleInspector={handleToggleInspector}
+        onCycleGridMode={handleCycleGridMode}
+        onToggleSnap={() => setSnapToGrid((v) => !v)}
+        onToggleLayers={handleToggleLayers}
+        onToggleMinimap={handleToggleMinimap}
+        onZoomToFit={() => zoomToFit(elementsRef.current, viewportSize.width, viewportSize.height)}
+        onZoomToSelection={handleZoomToSelection}
+        onResetZoom={() => resetZoom(viewportSize.width, viewportSize.height)}
+        onCopyStyle={handleCopyStyle}
+        onPasteStyle={handlePasteStyle}
+        onFlipSelection={handleFlipSelection}
+        onSelectSameType={handleSelectSameType}
+        onSelectSameColor={handleSelectSameColor}
+        onInvertSelection={handleInvertSelection}
+        onAutoLayout={handleAutoLayout}
+        onResetLayout={handleResetLayout}
+        onInsertTemplate={handleInsertTemplate}
+        onOpenImportModal={handleOpenImportModal}
+        onImportExcalidraw={() => excalidrawInputRef.current?.click()}
+        onExportPng={() => void handleExportPng()}
+        onCopyPng={() => void handleCopyPng()}
+        onExportSvg={() => {
+          const svg = exportToSvgString(elements, isDark, true);
+          triggerFileDownload(
+            new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
+            `${activeDisplayName}.svg`
+          );
+          onNotifyRef.current?.('SVG exported', 'Downloaded clean vector SVG', 'info');
+        }}
+        onRequestClear={() => setConfirmClearOpen(true)}
       />
 
       <input

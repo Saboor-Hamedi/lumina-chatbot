@@ -3,8 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   ArrowUpToLine,
+  Boxes,
   Copy,
   EyeOff,
+  FlipHorizontal2,
+  FlipVertical2,
   FolderInput,
   FolderOutput,
   Group,
@@ -12,13 +15,22 @@ import {
   Lock,
   LockOpen,
   Maximize2,
+  MessageSquareShare,
+  Minimize2,
+  MousePointerClick,
+  PaintBucket,
   Pencil,
+  Pipette,
+  Play,
   RotateCcw,
   Scan,
+  Search,
+  Sparkles,
   Trash2,
   Type,
   Ungroup,
 } from 'lucide-react';
+import type { AskLuminaMode } from '../types/draw';
 
 export interface CanvasContextMenuState {
   x: number;
@@ -36,10 +48,16 @@ export interface CanvasContextMenuState {
 
 interface DrawContextMenuProps {
   menu: CanvasContextMenuState | null;
+  zenMode?: boolean;
+  hasCopiedStyle?: boolean;
   onClose: () => void;
   onRename: () => void;
   onEditText: () => void;
   onDuplicate: () => void;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  onFlipSelection?: (axis: 'h' | 'v') => void;
+  onSelectSameType?: () => void;
   onGroup: () => void;
   onUngroup: () => void;
   onEnterGroup: () => void;
@@ -52,14 +70,26 @@ interface DrawContextMenuProps {
   onSelectAll: () => void;
   onZoomToFit: () => void;
   onToggleLayers: () => void;
+  onToggleLibrary?: () => void;
+  onSaveAsComponent?: () => void;
+  onStartPresent?: () => void;
+  onSendSelectionToChat?: (mode: AskLuminaMode) => void;
+  onToggleZenMode?: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 export function DrawContextMenu({
   menu,
+  zenMode = false,
+  hasCopiedStyle = false,
   onClose,
   onRename,
   onEditText,
   onDuplicate,
+  onCopyStyle,
+  onPasteStyle,
+  onFlipSelection,
+  onSelectSameType,
   onGroup,
   onUngroup,
   onEnterGroup,
@@ -72,6 +102,12 @@ export function DrawContextMenu({
   onSelectAll,
   onZoomToFit,
   onToggleLayers,
+  onToggleLibrary,
+  onSaveAsComponent,
+  onStartPresent,
+  onSendSelectionToChat,
+  onToggleZenMode,
+  onOpenCommandPalette,
 }: DrawContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -130,7 +166,7 @@ export function DrawContextMenu({
         top: `${pos?.top ?? menu.y}px`,
       }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[90] w-56 rounded-xl bg-white/96 dark:bg-[#171b25]/96 border border-black/[0.1] dark:border-white/[0.12] shadow-2xl backdrop-blur-md p-1.5 space-y-0.5 select-none"
+      className="lumina-select-menu fixed z-[90] w-56 rounded-xl bg-white/96 dark:bg-[#161923]/96 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_16px_38px_-8px_rgba(0,0,0,0.65)] backdrop-blur-md p-1 space-y-0.5 select-none"
     >
       {menu.hasSelection ? (
         <>
@@ -159,6 +195,87 @@ export function DrawContextMenu({
             </span>
             <kbd className="text-[10px] font-mono text-[#64748B]">Ctrl+D</kbd>
           </button>
+
+          {onCopyStyle && (
+            <button type="button" onClick={() => run(onCopyStyle)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <Pipette className="w-3.5 h-3.5 text-[#64748B]" />
+                <span>Copy style</span>
+              </span>
+              <kbd className="text-[10px] font-mono text-[#64748B]">Ctrl+Alt+C</kbd>
+            </button>
+          )}
+
+          {onPasteStyle && hasCopiedStyle && (
+            <button type="button" onClick={() => run(onPasteStyle)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <PaintBucket className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Paste style</span>
+              </span>
+              <kbd className="text-[10px] font-mono text-[#64748B]">Ctrl+Alt+V</kbd>
+            </button>
+          )}
+
+          {onFlipSelection && (
+            <div className="grid grid-cols-2 gap-0.5">
+              <button type="button" onClick={() => run(() => onFlipSelection('h'))} className={itemCls}>
+                <span className="inline-flex items-center gap-1.5">
+                  <FlipHorizontal2 className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Flip H</span>
+                </span>
+              </button>
+              <button type="button" onClick={() => run(() => onFlipSelection('v'))} className={itemCls}>
+                <span className="inline-flex items-center gap-1.5">
+                  <FlipVertical2 className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Flip V</span>
+                </span>
+              </button>
+            </div>
+          )}
+
+          {onSelectSameType && (
+            <button type="button" onClick={() => run(onSelectSameType)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <MousePointerClick className="w-3.5 h-3.5 text-[#64748B]" />
+                <span>Select same type</span>
+              </span>
+            </button>
+          )}
+
+          {onSaveAsComponent && (
+            <button type="button" onClick={() => run(onSaveAsComponent)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <Boxes className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Save as reusable stamp</span>
+              </span>
+            </button>
+          )}
+
+          {onSendSelectionToChat && (
+            <>
+              <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
+              <button
+                type="button"
+                onClick={() => run(() => onSendSelectionToChat('expand'))}
+                className={itemCls}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                  <span>Expand branch with Lumina</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => run(() => onSendSelectionToChat('analyze'))}
+                className={itemCls}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <MessageSquareShare className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  <span>Critique selection</span>
+                </span>
+              </button>
+            </>
+          )}
 
           <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
 
@@ -293,6 +410,46 @@ export function DrawContextMenu({
             </span>
             <kbd className="text-[10px] font-mono text-[#64748B]">Ctrl+⇧+O</kbd>
           </button>
+          {onToggleLibrary && (
+            <button type="button" onClick={() => run(onToggleLibrary)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <Boxes className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Icons &amp; stamps library</span>
+              </span>
+              <kbd className="text-[10px] font-mono text-[#64748B]">⇧+L</kbd>
+            </button>
+          )}
+          {onStartPresent && (
+            <button type="button" onClick={() => run(onStartPresent)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Present frames</span>
+              </span>
+              <kbd className="text-[10px] font-mono text-[#64748B]">⇧+P</kbd>
+            </button>
+          )}
+          {onOpenCommandPalette && (
+            <button type="button" onClick={() => run(onOpenCommandPalette)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <Search className="w-3.5 h-3.5 text-[#64748B]" />
+                <span>Command palette</span>
+              </span>
+              <kbd className="text-[10px] font-mono text-[#64748B]">/</kbd>
+            </button>
+          )}
+          {onToggleZenMode && (
+            <button type="button" onClick={() => run(onToggleZenMode)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                {zenMode ? (
+                  <Minimize2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 text-[#64748B]" />
+                )}
+                <span>{zenMode ? 'Exit Zen Mode' : 'Zen Mode'}</span>
+              </span>
+              <kbd className="text-[10px] font-mono text-[#64748B]">Ctrl+.</kbd>
+            </button>
+          )}
           {menu.canResetLayout && (
             <>
               <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />

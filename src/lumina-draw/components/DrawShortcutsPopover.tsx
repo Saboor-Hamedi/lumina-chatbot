@@ -9,10 +9,20 @@ interface DrawShortcutsPopoverProps {
 }
 
 const CANVAS_ACTIONS: { label: string; keys: string }[] = [
+  { label: 'Toggle Zen Mode', keys: 'Ctrl + .' },
+  { label: 'Present Frames (Slideshow)', keys: 'Shift + P' },
+  { label: 'Icons & Reusable Stamps Library', keys: 'Shift + L' },
+  { label: 'Command Palette', keys: '/  or  Ctrl + Shift + K' },
+  { label: 'Toggle Style Inspector', keys: 'I' },
+  { label: 'Add / remove arrow waypoint', keys: 'Drag + / 2×Click ◇' },
+  { label: 'Cycle canvas surface', keys: "'" },
+  { label: 'Toggle minimap', keys: 'Shift + M' },
+  { label: 'Zoom to fit / selection', keys: 'Shift + 1 / Shift + 2' },
+  { label: 'Copy / Paste style', keys: 'Ctrl + Alt + C / V' },
+  { label: 'Flip horizontal / vertical', keys: 'Shift + H / Shift + V' },
   { label: 'Touchscreen zoom & pan', keys: '2-Finger Pinch & Drag' },
   { label: 'Pan canvas', keys: 'Space + Drag / Middle Mouse' },
   { label: 'Zoom in / out', keys: 'Ctrl + Wheel' },
-  { label: 'Zoom to fit', keys: 'Shift + 1' },
   { label: 'Rename element or group', keys: 'F2' },
   { label: 'Group / Ungroup selection', keys: 'Ctrl + G / Ctrl + Shift + G' },
   { label: 'Edit inside group / Exit', keys: 'Double-click / Esc' },

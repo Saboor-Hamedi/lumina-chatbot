@@ -1,5 +1,6 @@
 import {
   buildConnectorPoints,
+  collectRoutingObstacles,
   findBindTarget,
   findMagneticPortSnap,
   getPerimeterPoint,
@@ -290,6 +291,17 @@ export function applyEndpointTransform(
           )
         : null;
 
+    const excludeObs = new Set<string>([el.id]);
+    if (startTarget) excludeObs.add(startTarget.id);
+    if (endTarget) excludeObs.add(endTarget.id);
+    const hasWaypoints = Boolean(el.waypoints && el.waypoints.length > 0);
+    const nextWaypoints = hasWaypoints
+      ? el.waypoints!.map((wp) => ({
+          x: el.x + wp.x - nextStart.x,
+          y: el.y + wp.y - nextStart.y,
+        }))
+      : undefined;
+
     const routed = buildConnectorPoints(nextStart, nextEnd, Boolean(el.elbowed), {
       startNormal:
         endKey === 'start' && magPort
@@ -304,6 +316,8 @@ export function applyEndpointTransform(
             ? getShapeAnchorNormal(endTarget, nextEnd)
             : null,
       prevPoints: el.points,
+      obstacles: el.elbowed && !hasWaypoints ? collectRoutingObstacles(elements, excludeObs) : undefined,
+      waypoints: nextWaypoints,
     });
 
     return {
@@ -311,6 +325,7 @@ export function applyEndpointTransform(
       x: routed.x,
       y: routed.y,
       points: routed.points,
+      waypoints: nextWaypoints,
       curvePoint: nextCurve,
       startBinding: endKey === 'start' ? effectiveBinding : el.startBinding,
       endBinding: endKey === 'end' ? effectiveBinding : el.endBinding,
@@ -319,6 +334,95 @@ export function applyEndpointTransform(
   });
 
   return { nextElements, bindTarget: effectiveBind?.element ?? null, bindPoint };
+}
+
+/** Move a connector waypoint with gentle orthogonal alignment snapping to neighbor points. */
+export function applyWaypointTransform(
+  elements: DrawElement[],
+  elementId: string,
+  waypointIndex: number,
+  scenePt: Point,
+  snapToGrid: boolean
+): DrawElement[] {
+  return elements.map((el) => {
+    if (el.id !== elementId || !el.points || el.points.length < 2 || !el.waypoints) return el;
+    if (waypointIndex < 0 || waypointIndex >= el.waypoints.length) return el;
+    const startPt = el.points[0];
+    const endPt = el.points[el.points.length - 1];
+    const prevNeighbor = waypointIndex === 0 ? startPt : el.waypoints[waypointIndex - 1];
+    const nextNeighbor =
+      waypointIndex === el.waypoints.length - 1 ? endPt : el.waypoints[waypointIndex + 1];
+
+    let rx = snapValue(scenePt.x, snapToGrid) - el.x;
+    let ry = snapValue(scenePt.y, snapToGrid) - el.y;
+
+    // Gentle 7px magnetic snap to align orthogonally with adjacent vertices
+    if (!snapToGrid) {
+      if (Math.abs(rx - prevNeighbor.x) < 7) rx = prevNeighbor.x;
+      else if (Math.abs(rx - nextNeighbor.x) < 7) rx = nextNeighbor.x;
+      if (Math.abs(ry - prevNeighbor.y) < 7) ry = prevNeighbor.y;
+      else if (Math.abs(ry - nextNeighbor.y) < 7) ry = nextNeighbor.y;
+    }
+
+    const nextWps = el.waypoints.map((wp, idx) =>
+      idx === waypointIndex ? { x: rx, y: ry } : wp
+    );
+
+    return {
+      ...el,
+      curvePoint: null,
+      waypoints: nextWps,
+      points: [startPt, ...nextWps, endPt],
+      updatedAt: Date.now(),
+    };
+  });
+}
+
+/** Remove a specific waypoint (e.g. via double-click); falls back cleanly to auto-routing if empty. */
+export function removeWaypointAt(
+  elements: DrawElement[],
+  elementId: string,
+  waypointIndex: number
+): DrawElement[] {
+  const byId = new Map(elements.map((e) => [e.id, e]));
+  return elements.map((el) => {
+    if (el.id !== elementId || !el.points || el.points.length < 2 || !el.waypoints) return el;
+    if (waypointIndex < 0 || waypointIndex >= el.waypoints.length) return el;
+    const nextWps = el.waypoints.filter((_, idx) => idx !== waypointIndex);
+    const startAbs = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
+    const endAbs = {
+      x: el.x + el.points[el.points.length - 1].x,
+      y: el.y + el.points[el.points.length - 1].y,
+    };
+
+    if (nextWps.length > 0) {
+      return {
+        ...el,
+        waypoints: nextWps,
+        points: [el.points[0], ...nextWps, el.points[el.points.length - 1]],
+        updatedAt: Date.now(),
+      };
+    }
+
+    const startTarget = el.startBinding ? byId.get(el.startBinding.elementId) : undefined;
+    const endTarget = el.endBinding ? byId.get(el.endBinding.elementId) : undefined;
+    const excludeObs = new Set<string>([el.id]);
+    if (startTarget) excludeObs.add(startTarget.id);
+    if (endTarget) excludeObs.add(endTarget.id);
+    const routed = buildConnectorPoints(startAbs, endAbs, Boolean(el.elbowed), {
+      startNormal: startTarget ? getShapeAnchorNormal(startTarget, startAbs) : null,
+      endNormal: endTarget ? getShapeAnchorNormal(endTarget, endAbs) : null,
+      obstacles: el.elbowed ? collectRoutingObstacles(elements, excludeObs) : undefined,
+    });
+    return {
+      ...el,
+      x: routed.x,
+      y: routed.y,
+      points: routed.points,
+      waypoints: undefined,
+      updatedAt: Date.now(),
+    };
+  });
 }
 
 /** Adjust quadratic Bezier control point so curve midpoint passes directly under `scenePt`. */
@@ -336,6 +440,7 @@ export function applyCurveHandleTransform(
     return {
       ...el,
       elbowed: false,
+      waypoints: undefined,
       curvePoint: { x: ctrlAbsX - el.x, y: ctrlAbsY - el.y },
       updatedAt: Date.now(),
     };
@@ -419,6 +524,9 @@ export function applyCreateDragTransform(
         bindPoint = endPt;
       }
 
+      const excludeObs = new Set<string>([el.id]);
+      if (startTarget) excludeObs.add(startTarget.id);
+      if (bind) excludeObs.add(bind.element.id);
       const routed = buildConnectorPoints(startAbs, endPt, Boolean(el.elbowed), {
         startNormal: startTarget ? getShapeAnchorNormal(startTarget, startAbs) : null,
         endNormal: magPort
@@ -427,6 +535,7 @@ export function applyCreateDragTransform(
             ? getShapeAnchorNormal(bind.element, endPt)
             : null,
         prevPoints: el.points,
+        obstacles: el.elbowed ? collectRoutingObstacles(elements, excludeObs) : undefined,
       });
 
       return {

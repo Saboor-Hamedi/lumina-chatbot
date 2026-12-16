@@ -233,8 +233,10 @@ function LuminaWorkspace() {
   const dismissOneError = useCallback((id: string) => {
     setGlobalErrors((prev) => prev.filter((e) => e.id !== id));
   }, []);
+  const [zenMode, setZenMode] = useState(false);
   const toggleLeftSidebar = useCallback(() => setShowLeftSidebar((v) => !v), []);
   const toggleRightSidebar = useCallback(() => setShowRightSidebar((v) => !v), []);
+  const toggleZenMode = useCallback(() => setZenMode((v) => !v), []);
   const openLibraryTab = useCallback(() => selectTab('library'), [selectTab]);
 
   const notify = useCallback(
@@ -920,6 +922,7 @@ function LuminaWorkspace() {
       handleToggleDevelopMode(next);
       notify('Develop Mode', next ? 'Develop Mode enabled' : 'Clean Smart Mode enabled', 'info');
     },
+    toggleZenMode,
   });
 
   const handleOpenPaperPdf = (arxivId: string) => {
@@ -954,17 +957,19 @@ function LuminaWorkspace() {
         onOpenVaultFile={handleOpenVaultFileFromUi}
       />
 
-      <div className="flex-1 min-h-0 flex px-1 pb-0.5">
-        <Activitybar
-          activeTab={activeTab}
-          onSelectTab={selectTab}
-          sidebarOpen={showLeftSidebar}
-          onToggleSidebar={toggleLeftSidebar}
-          onOpenSettings={openSettings}
-          developMode={developMode}
-        />
+      <div className={`flex-1 min-h-0 flex ${zenMode ? 'px-0 pb-0' : 'px-1 pb-0.5'}`}>
+        {!zenMode && (
+          <Activitybar
+            activeTab={activeTab}
+            onSelectTab={selectTab}
+            sidebarOpen={showLeftSidebar}
+            onToggleSidebar={toggleLeftSidebar}
+            onOpenSettings={openSettings}
+            developMode={developMode}
+          />
+        )}
 
-        {showLeftSidebar && (
+        {!zenMode && showLeftSidebar && (
           <>
             <Sidebar
               activeTab={activeTab}
@@ -1119,12 +1124,16 @@ function LuminaWorkspace() {
             <div
               className={
                 activeTab === 'draw'
-                  ? 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  ? zenMode
+                    ? 'flex-1 min-w-0 h-full flex overflow-hidden'
+                    : 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
                   : 'hidden'
               }
             >
               <LuminaDrawWorkspace
                 isActive={activeTab === 'draw' && !showSettings && !showErrorModal && !vaultDialog.open}
+                zenMode={zenMode}
+                onToggleZenMode={toggleZenMode}
                 pendingMermaidImport={pendingMermaidImport}
                 onClearPendingMermaid={clearPendingMermaid}
                 vaultTree={vault.vaultTree}
@@ -1174,26 +1183,30 @@ function LuminaWorkspace() {
           )}
         </main>
 
-        <RightActivitybar
-          active={showRightSidebar && activeTab === 'chat'}
-          disabled={activeTab !== 'chat'}
-          developMode={developMode}
-          onToggle={toggleRightSidebar}
-        />
+        {!zenMode && (
+          <RightActivitybar
+            active={showRightSidebar && activeTab === 'chat'}
+            disabled={activeTab !== 'chat'}
+            developMode={developMode}
+            onToggle={toggleRightSidebar}
+          />
+        )}
       </div>
 
-      <Statusbar
-        activeTab={activeTab}
-        searchAlgorithm={searchAlgorithm}
-        developMode={developMode}
-        isStreaming={isStreaming}
-        corpusPapersCount={corpusStats.papers}
-        corpusChunksCount={corpusStats.chunks}
-        errors={globalErrors}
-        statusNotice={statusNotice}
-        onOpenErrorModal={toggleErrorMenu}
-        onOpenLibrary={openLibraryTab}
-      />
+      {!zenMode && (
+        <Statusbar
+          activeTab={activeTab}
+          searchAlgorithm={searchAlgorithm}
+          developMode={developMode}
+          isStreaming={isStreaming}
+          corpusPapersCount={corpusStats.papers}
+          corpusChunksCount={corpusStats.chunks}
+          errors={globalErrors}
+          statusNotice={statusNotice}
+          onOpenErrorModal={toggleErrorMenu}
+          onOpenLibrary={openLibraryTab}
+        />
+      )}
 
       <VaultMoveDialog
         dialog={vaultDialog}

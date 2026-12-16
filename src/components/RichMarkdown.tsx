@@ -414,11 +414,11 @@ const MermaidDiagram = memo(function MermaidDiagram({
               onClick={() =>
                 window.dispatchEvent(new CustomEvent('lumina:open-mermaid-in-canvas', { detail: { code } }))
               }
-              className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#60A5FA] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] cursor-pointer"
-              title="Open as an editable diagram in Lumina Canvas"
+              className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#60A5FA] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] cursor-pointer font-medium"
+              title="Insert this Mermaid diagram directly onto your Lumina Canvas"
             >
               <PenSquare className="w-3 h-3" />
-              <span>Edit in Canvas</span>
+              <span>Insert into Canvas</span>
             </button>
           )}
           <button

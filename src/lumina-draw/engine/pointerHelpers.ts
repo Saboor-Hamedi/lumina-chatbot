@@ -59,6 +59,7 @@ export type DragSession =
     }
   | { mode: 'endpoint'; snapshot: DrawElement[]; elementId: string; endKey: 'start' | 'end' }
   | { mode: 'curve'; snapshot: DrawElement[]; elementId: string }
+  | { mode: 'waypoint'; snapshot: DrawElement[]; elementId: string; waypointIndex: number }
   | {
       mode: 'marquee';
       startScene: Point;
@@ -197,6 +198,7 @@ export function cloneElementsPreserveBindings(
     seed: randomSeed(),
     isLocked: false,
     points: el.points ? el.points.map((p) => ({ ...p })) : undefined,
+    waypoints: el.waypoints ? el.waypoints.map((p) => ({ ...p })) : undefined,
     curvePoint: el.curvePoint ? { ...el.curvePoint } : el.curvePoint,
     startBinding:
       el.startBinding && idMap.has(el.startBinding.elementId)
@@ -255,7 +257,82 @@ export function resolveSelectPointerDown(params: {
   if (selectedEls.length > 0 && !selectedEls.some((el) => el.isLocked)) {
     const hitHandle = hitTestSelectionHandle(selectedEls, scenePt, zoom, touchScale);
     if (hitHandle) {
+      if (hitHandle.id.startsWith('wp:') && hitHandle.single) {
+        const wpIdx = Number(hitHandle.id.slice(3));
+        return {
+          drag: {
+            mode: 'waypoint',
+            snapshot: currentEls,
+            elementId: hitHandle.single.id,
+            waypointIndex: Number.isFinite(wpIdx) ? wpIdx : 0,
+          },
+        };
+      }
+      if (hitHandle.id.startsWith('addwp:') && hitHandle.single) {
+        const segIdx = Number(hitHandle.id.slice(6));
+        const el = hitHandle.single;
+        const pts = el.points ?? [];
+        const existingWps =
+          el.waypoints && el.waypoints.length > 0
+            ? el.waypoints.map((p) => ({ ...p }))
+            : pts.length > 2
+              ? pts.slice(1, -1).map((p) => ({ ...p }))
+              : [];
+        const insertIdx = Math.max(0, Math.min(existingWps.length, Number.isFinite(segIdx) ? segIdx : 0));
+        const relPt = { x: scenePt.x - el.x, y: scenePt.y - el.y };
+        const nextWps = [...existingWps.slice(0, insertIdx), relPt, ...existingWps.slice(insertIdx)];
+        const startPt = pts[0] ?? { x: 0, y: 0 };
+        const endPt = pts[pts.length - 1] ?? { x: 0, y: 0 };
+        const nextLive = currentEls.map((item) =>
+          item.id === el.id
+            ? {
+                ...item,
+                curvePoint: null,
+                waypoints: nextWps,
+                points: [startPt, ...nextWps, endPt],
+                updatedAt: Date.now(),
+              }
+            : item
+        );
+        return {
+          nextLiveElements: nextLive,
+          drag: {
+            mode: 'waypoint',
+            snapshot: currentEls,
+            elementId: el.id,
+            waypointIndex: insertIdx,
+          },
+        };
+      }
       if (hitHandle.id === 'curve' && hitHandle.single) {
+        if (altKey) {
+          const el = hitHandle.single;
+          const pts = el.points ?? [];
+          const relPt = { x: scenePt.x - el.x, y: scenePt.y - el.y };
+          const startPt = pts[0] ?? { x: 0, y: 0 };
+          const endPt = pts[pts.length - 1] ?? { x: 0, y: 0 };
+          const nextLive = currentEls.map((item) =>
+            item.id === el.id
+              ? {
+                  ...item,
+                  elbowed: false,
+                  curvePoint: null,
+                  waypoints: [relPt],
+                  points: [startPt, relPt, endPt],
+                  updatedAt: Date.now(),
+                }
+              : item
+          );
+          return {
+            nextLiveElements: nextLive,
+            drag: {
+              mode: 'waypoint',
+              snapshot: currentEls,
+              elementId: el.id,
+              waypointIndex: 0,
+            },
+          };
+        }
         return { drag: { mode: 'curve', snapshot: currentEls, elementId: hitHandle.single.id } };
       }
       if ((hitHandle.id === 'start' || hitHandle.id === 'end') && hitHandle.single) {

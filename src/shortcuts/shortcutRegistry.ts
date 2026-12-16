@@ -16,7 +16,8 @@ export type ShortcutCommandId =
   | 'toggleVoiceInput'
   | 'stopGeneration'
   | 'toggleRag'
-  | 'toggleDevelopMode';
+  | 'toggleDevelopMode'
+  | 'toggleZenMode';
 
 export interface ShortcutDefinition {
   id: ShortcutCommandId;
@@ -79,6 +80,14 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: 'Stop Generating Response',
     description: 'Abort the currently streaming AI response immediately.',
     category: 'Chat & Voice',
+    defaultBinding: 'Mod+Shift+.',
+    allowInInputs: true,
+  },
+  {
+    id: 'toggleZenMode',
+    label: 'Toggle Zen Mode',
+    description: 'Hide sidebars, chrome, and canvas panels for an edge-to-edge distraction-free workspace.',
+    category: 'Panels',
     defaultBinding: 'Mod+.',
     allowInInputs: true,
   },

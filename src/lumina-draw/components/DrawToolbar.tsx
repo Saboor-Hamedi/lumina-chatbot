@@ -43,6 +43,7 @@ interface DrawToolbarProps {
   activeTool: ToolId;
   toolLocked: boolean;
   penOnlyDraw: boolean;
+  zenMode?: boolean;
   onSelectTool: (tool: ToolId) => void;
   onToggleLock: () => void;
   onTogglePenOnly: () => void;
@@ -53,6 +54,7 @@ export const DrawToolbar = memo(function DrawToolbar({
   activeTool,
   toolLocked,
   penOnlyDraw,
+  zenMode = false,
   onSelectTool,
   onToggleLock,
   onTogglePenOnly,
@@ -60,7 +62,9 @@ export const DrawToolbar = memo(function DrawToolbar({
 }: DrawToolbarProps) {
   return (
     <div
-      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none]"
+      className={`pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none] transition-opacity duration-200 ${
+        zenMode ? 'opacity-30 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
+      }`}
       role="toolbar"
       aria-label="Drawing tools"
     >

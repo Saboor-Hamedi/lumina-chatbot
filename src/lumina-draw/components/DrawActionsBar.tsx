@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Boxes,
   Check,
   ChevronDown,
   ClipboardCopy,
@@ -22,11 +23,15 @@ import {
   Maximize2,
   Menu,
   MessageSquareShare,
+  Minimize2,
   Minus,
+  Play,
   Plus,
   Redo2,
-  Search,
+  Scan,
   SlidersHorizontal,
+  Sparkles,
+  Terminal,
   Trash2,
   Undo2,
   Workflow,
@@ -44,10 +49,18 @@ interface DrawStudioHeaderProps {
   gridStyle: GridStyleMode;
   snapToGrid: boolean;
   elementCount: number;
+  selectedCount?: number;
+  frameCount?: number;
   activeStrokeColor: string;
   showStyleToggle: boolean;
   propertiesOpen: boolean;
+  libraryOpen?: boolean;
+  zenMode?: boolean;
   onToggleProperties: () => void;
+  onToggleLibrary?: () => void;
+  onStartPresent?: () => void;
+  onToggleZenMode?: () => void;
+  onOpenCommandPalette?: () => void;
   onSelectBoard: (id: string) => void;
   onCreateBoard: () => void;
   onRenameBoard: (id: string, name: string) => void;
@@ -83,29 +96,6 @@ interface DrawStudioHeaderProps {
   onOpenChangeVaultDir?: () => void;
 }
 
-function LuminaDrawMark() {
-  return (
-    <svg viewBox="0 0 20 20" className="w-4 h-4 shrink-0" fill="none" aria-hidden="true">
-      <rect
-        x="2.2"
-        y="2.2"
-        width="15.6"
-        height="15.6"
-        rx="4.2"
-        className="stroke-[#2563EB] dark:stroke-[#60A5FA]"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M6.2 13.5L9.1 6.6L11.6 11.4L13.8 8.3"
-        className="stroke-[#2563EB] dark:stroke-[#60A5FA]"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export const DrawStudioHeader = memo(function DrawStudioHeader({
   boards,
   activeBoard,
@@ -114,10 +104,18 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   gridStyle,
   snapToGrid,
   elementCount,
+  selectedCount = 0,
+  frameCount = 0,
   activeStrokeColor,
   showStyleToggle,
   propertiesOpen,
+  libraryOpen = false,
+  zenMode = false,
   onToggleProperties,
+  onToggleLibrary,
+  onStartPresent,
+  onToggleZenMode,
+  onOpenCommandPalette,
   onSelectBoard,
   onCreateBoard,
   onRenameBoard,
@@ -184,17 +182,23 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
     return () => window.removeEventListener('mousedown', onDown);
   }, [askMenuOpen, boardsOpen, exportOpen, menuOpen]);
 
-  const isNarrow = containerWidth < 600;
-  const isCompact = containerWidth < 760;
+  const isNarrow = containerWidth < 580;
+  const isCompact = containerWidth < 740;
 
   const menuItemCls =
-    'w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer text-left transition-colors';
+    'w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] cursor-pointer text-left transition-colors';
 
   const headerBtnCls =
-    'h-8 px-2 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-black/[0.025] dark:bg-white/[0.035] hover:bg-black/[0.055] dark:hover:bg-white/[0.07] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0';
+    'h-7 px-2 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0';
+
+  const iconOnlyBtnCls =
+    'h-7 w-7 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0';
+
+  const popoverCls =
+    'lumina-select-menu rounded-xl bg-white/96 dark:bg-[#161923]/96 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_16px_38px_-8px_rgba(0,0,0,0.65)] p-1 space-y-0.5 z-50';
 
   const gridLabel = !gridEnabled
-    ? 'Off'
+    ? 'Clean'
     : gridStyle === 'dots'
       ? 'Dots'
       : gridStyle === 'lines'
@@ -202,8 +206,8 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
         : 'Blueprint';
 
   return (
-    <header className="relative z-30 shrink-0 h-11 px-2.5 flex items-center justify-between gap-2 border-b border-black/[0.07] dark:border-white/[0.08] bg-white/88 dark:bg-[#151923]/90 backdrop-blur-md select-none">
-      {/* Left: Brand Menu + Board Switcher */}
+    <header className="relative z-30 shrink-0 h-10 px-2.5 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/86 dark:bg-[#151923]/88 backdrop-blur-md select-none">
+      {/* Left: Compact Canvas Menu + Vault/Board Switcher */}
       <div className="flex items-center gap-1.5 min-w-0">
         <div ref={menuRef} className="relative shrink-0">
           <button
@@ -214,18 +218,18 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               setAskMenuOpen(false);
               setMenuOpen((v) => !v);
             }}
-            data-lumina-tooltip="Canvas menu, grid, auto-layout & templates"
+            data-lumina-tooltip="Canvas menu (import, Mermaid, surface, templates)"
             aria-label="Canvas menu"
             aria-expanded={menuOpen}
-            className={headerBtnCls}
+            className={`${iconOnlyBtnCls} ${
+              menuOpen ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 text-[#2563EB] dark:text-[#60A5FA]' : ''
+            }`}
           >
-            <LuminaDrawMark />
-            {!isCompact && <span className="font-display font-semibold tracking-[-0.01em]">Canvas</span>}
-            <Menu className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" />
+            <Menu className="w-3.5 h-3.5" />
           </button>
 
           {menuOpen && (
-            <div className="absolute left-0 top-9.5 w-64 rounded-xl bg-white dark:bg-[#181c26] border border-black/[0.1] dark:border-white/[0.1] shadow-xl p-1.5 space-y-0.5 z-50">
+            <div className={`absolute left-0 top-8.5 w-64 ${popoverCls}`}>
               <button
                 type="button"
                 onClick={() => {
@@ -241,23 +245,38 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  onSaveJson();
+                  onImportExcalidraw();
                 }}
                 className={menuItemCls}
               >
-                <FileJson className="w-3.5 h-3.5 text-[#64748B]" />
-                <span>Save scene JSON</span>
+                <FileUp className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                <span>Import from Excalidraw</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenImportModal('mermaid');
+                }}
+                className={menuItemCls}
+              >
+                <GitBranch className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Build from Mermaid / arXiv</span>
               </button>
               <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
               <button type="button" onClick={onCycleGridMode} className={menuItemCls}>
                 <Grid className="w-3.5 h-3.5 text-[#64748B]" />
                 <span className="flex-1">Canvas surface</span>
-                <span className="text-[11px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">{gridLabel}</span>
+                <span className="text-[11px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                  {gridLabel}
+                </span>
               </button>
               <button type="button" onClick={onToggleSnap} className={menuItemCls}>
                 <Magnet className="w-3.5 h-3.5 text-[#64748B]" />
                 <span className="flex-1">Snap to grid</span>
-                <span className="text-[11px] font-mono tabular-nums text-[#64748B]">{snapToGrid ? 'On' : 'Off'}</span>
+                <span className="text-[11px] font-mono tabular-nums text-[#64748B]">
+                  {snapToGrid ? 'On' : 'Off'}
+                </span>
               </button>
               <button
                 type="button"
@@ -284,9 +303,27 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   <span>Reset align &amp; tidy</span>
                 </button>
               )}
+              {onToggleZenMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onToggleZenMode();
+                  }}
+                  className={menuItemCls}
+                >
+                  {zenMode ? (
+                    <Minimize2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5 text-[#64748B]" />
+                  )}
+                  <span className="flex-1">{zenMode ? 'Exit Zen Mode' : 'Zen Mode'}</span>
+                  <kbd className="text-[10px] font-mono text-[#8E95A5]">Ctrl+.</kbd>
+                </button>
+              )}
               <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-              <div className="px-2.5 pt-1 pb-0.5 text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                Lumina Templates
+              <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                Templates
               </div>
               {STARTER_TEMPLATES.map((tpl) => (
                 <button
@@ -319,8 +356,6 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           )}
         </div>
 
-        <span className="text-black/15 dark:text-white/15 text-sm select-none shrink-0">/</span>
-
         {/* IntelliJ-style Vault Switcher (or Board Switcher fallback) */}
         {onOpenVaultFile &&
         onSaveToVault &&
@@ -347,177 +382,177 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             onImportExcalidraw={onImportExcalidraw}
           />
         ) : (
-        <div ref={boardsRef} className="relative min-w-0">
-          {inlineHeaderRename ? (
-            <form
-              className="flex items-center gap-1 h-8 px-1.5 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a]"
-              onSubmit={(e) => {
-                e.preventDefault();
-                onRenameBoard(activeBoard.id, renameDraft);
-                setInlineHeaderRename(false);
-              }}
-            >
-              <input
-                autoFocus
-                value={renameDraft}
-                onChange={(e) => setRenameDraft(e.target.value)}
-                onBlur={() => {
+          <div ref={boardsRef} className="relative min-w-0">
+            {inlineHeaderRename ? (
+              <form
+                className="flex items-center gap-1 h-7 px-1.5 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a]"
+                onSubmit={(e) => {
+                  e.preventDefault();
                   onRenameBoard(activeBoard.id, renameDraft);
                   setInlineHeaderRename(false);
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
+              >
+                <input
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={() => {
+                    onRenameBoard(activeBoard.id, renameDraft);
                     setInlineHeaderRename(false);
-                  }
-                }}
-                className="w-[140px] sm:w-[180px] bg-transparent text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none"
-              />
-              <button type="submit" aria-label="Save board name" className="p-0.5 text-emerald-600 cursor-pointer">
-                <Check className="w-3.5 h-3.5" />
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setExportOpen(false);
-                setAskMenuOpen(false);
-                setBoardsOpen((v) => !v);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setBoardsOpen(false);
-                setRenameDraft(activeBoard.name);
-                setInlineHeaderRename(true);
-              }}
-              data-lumina-tooltip="Click to switch boards · Double-click to rename"
-              aria-label="Switch board"
-              aria-expanded={boardsOpen}
-              className="h-8 px-2.5 max-w-[140px] sm:max-w-[210px] rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-black/[0.025] dark:bg-white/[0.035] hover:bg-black/[0.055] dark:hover:bg-white/[0.07] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-colors"
-            >
-              <span className="truncate">{activeBoard.name}</span>
-              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#64748B]" />
-            </button>
-          )}
-
-          {boardsOpen && (
-            <div className="absolute left-0 top-9.5 w-64 rounded-xl bg-white dark:bg-[#181c26] border border-black/[0.1] dark:border-white/[0.1] shadow-xl p-1.5 space-y-1 z-50">
-              <div className="px-2 py-1 flex items-center justify-between">
-                <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  Boards ({boards.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCreateBoard();
-                    setBoardsOpen(false);
                   }}
-                  className="px-2 py-0.5 rounded-md bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] text-[11px] font-medium hover:bg-[#2563EB]/20 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>New</span>
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setInlineHeaderRename(false);
+                    }
+                  }}
+                  className="w-[140px] sm:w-[180px] bg-transparent text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none"
+                />
+                <button type="submit" aria-label="Save board name" className="p-0.5 text-emerald-600 cursor-pointer">
+                  <Check className="w-3.5 h-3.5" />
                 </button>
-              </div>
-              <div className="max-h-56 overflow-y-auto space-y-0.5">
-                {boards.map((b) => {
-                  const isCurrent = b.id === activeBoard.id;
-                  return (
-                    <div
-                      key={b.id}
-                      className={`group rounded-lg px-2 py-1.5 flex items-center gap-1.5 text-xs ${
-                        isCurrent
-                          ? 'bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
-                          : 'text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      {renamingId === b.id ? (
-                        <form
-                          className="flex-1 flex items-center gap-1"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            onRenameBoard(b.id, renameDraft);
-                            setRenamingId(null);
-                          }}
-                        >
-                          <input
-                            autoFocus
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => {
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setExportOpen(false);
+                  setAskMenuOpen(false);
+                  setBoardsOpen((v) => !v);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setBoardsOpen(false);
+                  setRenameDraft(activeBoard.name);
+                  setInlineHeaderRename(true);
+                }}
+                data-lumina-tooltip="Click to switch boards · Double-click to rename"
+                aria-label="Switch board"
+                aria-expanded={boardsOpen}
+                className="h-7 px-2.5 max-w-[140px] sm:max-w-[210px] rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-colors"
+              >
+                <span className="truncate">{activeBoard.name}</span>
+                <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#64748B]" />
+              </button>
+            )}
+
+            {boardsOpen && (
+              <div className={`absolute left-0 top-8.5 w-64 ${popoverCls} space-y-1`}>
+                <div className="px-2 py-1 flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    Boards ({boards.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCreateBoard();
+                      setBoardsOpen(false);
+                    }}
+                    className="px-2 py-0.5 rounded-md bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] text-[11px] font-medium hover:bg-[#2563EB]/20 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>New</span>
+                  </button>
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-0.5">
+                  {boards.map((b) => {
+                    const isCurrent = b.id === activeBoard.id;
+                    return (
+                      <div
+                        key={b.id}
+                        className={`group rounded-lg px-2 py-1.5 flex items-center gap-1.5 text-xs ${
+                          isCurrent
+                            ? 'bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                            : 'text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {renamingId === b.id ? (
+                          <form
+                            className="flex-1 flex items-center gap-1"
+                            onSubmit={(e) => {
+                              e.preventDefault();
                               onRenameBoard(b.id, renameDraft);
                               setRenamingId(null);
                             }}
-                            className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#2563EB]/50 bg-white dark:bg-[#10131a] text-xs outline-none"
-                          />
-                          <button type="submit" className="p-0.5 text-emerald-600 cursor-pointer">
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                        </form>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectBoard(b.id);
-                              setBoardsOpen(false);
-                            }}
-                            className="flex-1 min-w-0 text-left truncate cursor-pointer font-medium"
                           >
-                            {b.name}
-                          </button>
-                          <span className="text-[10px] font-mono tabular-nums text-[#64748B] shrink-0">
-                            {b.elements.length}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingId(b.id);
-                              setRenameDraft(b.name);
-                            }}
-                            title="Rename board"
-                            className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDuplicateBoard(b.id)}
-                            title="Duplicate board"
-                            className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
-                          >
-                            <CopyPlus className="w-3 h-3" />
-                          </button>
-                          {boards.length > 1 && (
+                            <input
+                              autoFocus
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onBlur={() => {
+                                onRenameBoard(b.id, renameDraft);
+                                setRenamingId(null);
+                              }}
+                              className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#2563EB]/50 bg-white dark:bg-[#10131a] text-xs outline-none"
+                            />
+                            <button type="submit" className="p-0.5 text-emerald-600 cursor-pointer">
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          </form>
+                        ) : (
+                          <>
                             <button
                               type="button"
-                              onClick={() => onDeleteBoard(b.id)}
-                              title="Delete board"
-                              className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 text-rose-500 cursor-pointer"
+                              onClick={() => {
+                                onSelectBoard(b.id);
+                                setBoardsOpen(false);
+                              }}
+                              className="flex-1 min-w-0 text-left truncate cursor-pointer font-medium"
                             >
-                              <Trash2 className="w-3 h-3" />
+                              {b.name}
                             </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
+                            <span className="text-[10px] font-mono tabular-nums text-[#64748B] shrink-0">
+                              {b.elements.length}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingId(b.id);
+                                setRenameDraft(b.name);
+                              }}
+                              title="Rename board"
+                              className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDuplicateBoard(b.id)}
+                              title="Duplicate board"
+                              className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
+                            >
+                              <CopyPlus className="w-3 h-3" />
+                            </button>
+                            {boards.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteBoard(b.id)}
+                                title="Delete board"
+                                className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 text-rose-500 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
         )}
       </div>
 
-      {/* Right: Import Excalidraw, Build (Mermaid/Papers), Style Toggle, Export, Ask Lumina */}
+      {/* Right: Streamlined Pro Actions — Style Toggle, Command Palette, Export, Zen, Ask Lumina */}
       <div className="flex items-center gap-1.5 shrink-0">
         {showStyleToggle && (
           <button
             type="button"
             onClick={onToggleProperties}
-            data-lumina-tooltip={propertiesOpen ? 'Hide style inspector' : 'Show style & color inspector'}
+            data-lumina-tooltip={propertiesOpen ? 'Hide style inspector (I)' : 'Show style inspector (I)'}
             aria-label="Toggle style inspector"
             aria-expanded={propertiesOpen}
             className={`${headerBtnCls} ${
@@ -532,25 +567,49 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={onImportExcalidraw}
-          data-lumina-tooltip="Import a diagram from Excalidraw (.excalidraw) into your vault"
-          className={headerBtnCls}
-        >
-          <FileUp className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
-          {!isCompact && <span>Excalidraw</span>}
-        </button>
+        {onToggleLibrary && (
+          <button
+            type="button"
+            onClick={onToggleLibrary}
+            data-lumina-tooltip={libraryOpen ? 'Hide icons & stamps library (Shift+L)' : 'Architecture icons & reusable stamps (Shift+L)'}
+            aria-label="Toggle icons and stamps library"
+            aria-pressed={libraryOpen}
+            className={`${iconOnlyBtnCls} ${
+              libraryOpen ? 'border-[#2563EB]/55 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]' : ''
+            }`}
+          >
+            <Boxes className="w-3.5 h-3.5" />
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => onOpenImportModal('mermaid')}
-          data-lumina-tooltip="Build from Mermaid / Quick Flow or insert arXiv Paper Cards"
-          className={headerBtnCls}
-        >
-          <GitBranch className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-          {!isNarrow && <span>Build</span>}
-        </button>
+        {onStartPresent && (
+          <button
+            type="button"
+            disabled={elementCount === 0}
+            onClick={onStartPresent}
+            data-lumina-tooltip={
+              frameCount > 0
+                ? `Present ${frameCount} frame${frameCount === 1 ? '' : 's'} as slides (Shift+P)`
+                : 'Present board fullscreen (Shift+P)'
+            }
+            aria-label="Present frames"
+            className={`${iconOnlyBtnCls} disabled:opacity-35 disabled:cursor-not-allowed`}
+          >
+            <Play className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            data-lumina-tooltip="Command Palette — tools, icons, templates, actions (/)"
+            aria-label="Open canvas command palette"
+            className={iconOnlyBtnCls}
+          >
+            <Terminal className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         <div ref={exportRef} className="relative">
           <button
@@ -564,15 +623,21 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             data-lumina-tooltip="Export PNG, SVG, or scene file"
             aria-label="Export options"
             aria-expanded={exportOpen}
-            className={headerBtnCls}
+            className={isCompact ? iconOnlyBtnCls : headerBtnCls}
           >
             <Download className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" />
             {!isCompact && <span>Export</span>}
-            <ChevronDown className="w-3 h-3 text-[#64748B]" />
+            {!isCompact && (
+              <ChevronDown
+                className={`w-3 h-3 text-[#64748B] transition-transform duration-150 ${
+                  exportOpen ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
+                }`}
+              />
+            )}
           </button>
 
           {exportOpen && (
-            <div className="absolute right-0 top-9.5 w-52 rounded-xl bg-white dark:bg-[#181c26] border border-black/[0.1] dark:border-white/[0.1] shadow-xl p-1.5 space-y-0.5 z-50">
+            <div className={`absolute right-0 top-8.5 w-52 ${popoverCls}`}>
               <button
                 type="button"
                 disabled={elementCount === 0}
@@ -637,17 +702,34 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           )}
         </div>
 
+        {onToggleZenMode && (
+          <button
+            type="button"
+            onClick={onToggleZenMode}
+            data-lumina-tooltip="Zen Mode — distraction-free canvas (Ctrl+.)"
+            aria-label="Toggle Zen Mode"
+            aria-pressed={zenMode}
+            className={iconOnlyBtnCls}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         {onSendToChat && (
           <div ref={askRef} className="relative flex items-center shrink-0">
             <button
               type="button"
               disabled={elementCount === 0}
               onClick={() => onSendToChat('analyze')}
-              data-lumina-tooltip="Send this board to Lumina Chat to analyze or critique"
-              className="h-8 pl-2.5 pr-2 rounded-l-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+              data-lumina-tooltip={
+                selectedCount > 0
+                  ? `Send ${selectedCount} selected element${selectedCount === 1 ? '' : 's'} to Lumina Chat`
+                  : 'Send this diagram to Lumina Chat'
+              }
+              className="h-7 pl-2.5 pr-2 rounded-l-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             >
               <MessageSquareShare className="w-3.5 h-3.5" />
-              <span>{isNarrow ? 'Ask' : 'Ask Lumina'}</span>
+              {!isNarrow && <span>{selectedCount > 0 ? `Ask (${selectedCount})` : 'Ask'}</span>}
             </button>
             <button
               type="button"
@@ -660,13 +742,18 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               }}
               aria-label="More Ask Lumina actions"
               aria-expanded={askMenuOpen}
-              className="h-8 px-1.5 rounded-r-lg border-l border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              className="h-7 px-1 rounded-r-lg border-l border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
             >
-              <ChevronDown className="w-3.5 h-3.5" />
+              <ChevronDown className="w-3 h-3" />
             </button>
 
             {askMenuOpen && (
-              <div className="absolute right-0 top-9.5 w-60 rounded-xl bg-white dark:bg-[#181c26] border border-black/[0.1] dark:border-white/[0.1] shadow-xl p-1.5 space-y-0.5 z-50">
+              <div className={`absolute right-0 top-8.5 w-64 ${popoverCls}`}>
+                {selectedCount > 0 && (
+                  <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] border-b border-black/[0.06] dark:border-white/[0.07]">
+                    Scoped to {selectedCount} selected node{selectedCount === 1 ? '' : 's'}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -676,7 +763,20 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   className={menuItemCls}
                 >
                   <MessageSquareShare className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>Explain &amp; critique board</span>
+                  <span>{selectedCount > 0 ? 'Critique selected branch' : 'Explain & critique board'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAskMenuOpen(false);
+                    onSendToChat('expand');
+                  }}
+                  className={menuItemCls}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                  <span>
+                    {selectedCount > 0 ? 'Expand selection → Mermaid' : 'Expand board → Mermaid'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -687,7 +787,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   className={menuItemCls}
                 >
                   <Code2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>Generate implementation code</span>
+                  <span>{selectedCount > 0 ? 'Generate code for selection' : 'Generate implementation code'}</span>
                 </button>
                 <button
                   type="button"
@@ -717,9 +817,10 @@ interface DrawBottomBarProps {
   containerWidth: number;
   minimapOpen: boolean;
   layersOpen: boolean;
+  zenMode?: boolean;
   onToggleLayers: () => void;
   onToggleMinimap: () => void;
-  onOpenSearch: () => void;
+  onToggleZenMode?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onZoomIn: () => void;
@@ -737,9 +838,10 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   containerWidth,
   minimapOpen,
   layersOpen,
+  zenMode = false,
   onToggleLayers,
   onToggleMinimap,
-  onOpenSearch,
+  onToggleZenMode,
   onUndo,
   onRedo,
   onZoomIn,
@@ -749,60 +851,58 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   onToggleShortcuts,
 }: DrawBottomBarProps) {
   const ultraNarrow = containerWidth < 460;
-  const barCls =
-    'flex items-center gap-0.5 p-1 rounded-xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_20px_-6px_rgba(15,23,42,0.14)] dark:shadow-[0_8px_24px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md';
+  const dockCls =
+    'flex items-center gap-0.5 p-1 rounded-xl bg-white/92 dark:bg-[#161a23]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_18px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_22px_-6px_rgba(0,0,0,0.48)] backdrop-blur-md';
   const btnCls =
     'w-7 h-7 rounded-lg flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-colors';
 
   return (
     <div className="pointer-events-none absolute bottom-3 inset-x-3 z-20 flex items-center justify-between gap-2 select-none">
-      <div className="pointer-events-auto flex items-center gap-1.5">
-        <div className={barCls}>
-          <button type="button" onClick={onZoomOut} data-lumina-tooltip="Zoom out" aria-label="Zoom out" className={btnCls}>
-            <Minus className="w-3.5 h-3.5" />
-          </button>
+      {/* Unified Bottom-Left Dock: Undo/Redo + Zoom */}
+      <div className={`pointer-events-auto ${dockCls}`}>
+        <button type="button" disabled={!canUndo} onClick={onUndo} data-lumina-tooltip="Undo (Ctrl+Z)" aria-label="Undo" className={btnCls}>
+          <Undo2 className="w-3.5 h-3.5" />
+        </button>
+        <button type="button" disabled={!canRedo} onClick={onRedo} data-lumina-tooltip="Redo (Ctrl+Y)" aria-label="Redo" className={btnCls}>
+          <Redo2 className="w-3.5 h-3.5" />
+        </button>
+        <div className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+        <button type="button" onClick={onZoomOut} data-lumina-tooltip="Zoom out" aria-label="Zoom out" className={btnCls}>
+          <Minus className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onResetZoom}
+          data-lumina-tooltip="Reset zoom to 100% (Ctrl+0)"
+          className="min-w-[44px] h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button type="button" onClick={onZoomIn} data-lumina-tooltip="Zoom in" aria-label="Zoom in" className={btnCls}>
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+        {!ultraNarrow && (
           <button
             type="button"
-            onClick={onResetZoom}
-            data-lumina-tooltip="Reset zoom to 100% (Ctrl+0)"
-            className="min-w-[46px] h-7 px-1 rounded-lg text-[11px] font-mono tabular-nums text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+            onClick={onZoomToFit}
+            disabled={elementCount === 0}
+            data-lumina-tooltip="Zoom to fit (Shift+1)"
+            aria-label="Zoom to fit"
+            className={btnCls}
           >
-            {Math.round(zoom * 100)}%
+            <Scan className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={onZoomIn} data-lumina-tooltip="Zoom in" aria-label="Zoom in" className={btnCls}>
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-          {!ultraNarrow && (
-            <button
-              type="button"
-              onClick={onZoomToFit}
-              disabled={elementCount === 0}
-              data-lumina-tooltip="Zoom to fit content (Shift+1)"
-              aria-label="Zoom to fit"
-              className={btnCls}
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        <div className={barCls}>
-          <button type="button" disabled={!canUndo} onClick={onUndo} data-lumina-tooltip="Undo (Ctrl+Z)" aria-label="Undo" className={btnCls}>
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" disabled={!canRedo} onClick={onRedo} data-lumina-tooltip="Redo (Ctrl+Y)" aria-label="Redo" className={btnCls}>
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        )}
       </div>
 
-      <div className="pointer-events-auto flex items-center gap-1.5">
+      {/* Unified Bottom-Right Dock: Layers, Minimap, Zen, Shortcuts */}
+      <div className={`pointer-events-auto ${dockCls}`}>
         {!ultraNarrow && (
-          <div className={barCls}>
+          <>
             <button
               type="button"
               onClick={onToggleLayers}
-              data-lumina-tooltip={layersOpen ? 'Hide layers & groups (Ctrl+Shift+O)' : 'Show layers & groups (Ctrl+Shift+O)'}
+              data-lumina-tooltip={layersOpen ? 'Hide layers (Ctrl+Shift+O)' : 'Layers & groups (Ctrl+Shift+O)'}
               aria-label="Toggle layers panel"
               aria-pressed={layersOpen}
               className={`${btnCls} ${
@@ -813,18 +913,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
             </button>
             <button
               type="button"
-              disabled={elementCount === 0}
-              onClick={onOpenSearch}
-              data-lumina-tooltip="Find node or card on canvas (Ctrl+F)"
-              aria-label="Find on canvas"
-              className={btnCls}
-            >
-              <Search className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
               onClick={onToggleMinimap}
-              data-lumina-tooltip={minimapOpen ? 'Hide minimap' : 'Show canvas minimap'}
+              data-lumina-tooltip={minimapOpen ? 'Hide minimap (Shift+M)' : 'Show minimap (Shift+M)'}
               aria-label="Toggle canvas minimap"
               aria-pressed={minimapOpen}
               className={`${btnCls} ${
@@ -833,17 +923,28 @@ export const DrawBottomBar = memo(function DrawBottomBar({
             >
               <MapIcon className="w-3.5 h-3.5" />
             </button>
-          </div>
+          </>
         )}
-
+        {onToggleZenMode && (
+          <button
+            type="button"
+            onClick={onToggleZenMode}
+            data-lumina-tooltip="Zen Mode (Ctrl+.)"
+            aria-label="Toggle Zen Mode"
+            aria-pressed={zenMode}
+            className={btnCls}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggleShortcuts}
-          data-lumina-tooltip="Canvas keyboard & touch shortcuts (?)"
+          data-lumina-tooltip="Shortcuts (?)"
           aria-label="Canvas keyboard shortcuts"
-          className="w-9 h-9 rounded-xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_20px_-6px_rgba(15,23,42,0.14)] dark:shadow-[0_8px_24px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-white dark:hover:bg-[#1e232e] cursor-pointer transition-colors shrink-0"
+          className={btnCls}
         >
-          <HelpCircle className="w-4 h-4" />
+          <HelpCircle className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>

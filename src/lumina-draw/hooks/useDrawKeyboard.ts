@@ -26,9 +26,19 @@ interface UseDrawKeyboardArgs {
   onExitGroup: () => void;
   onToggleLockElements: () => void;
   onToggleLayers?: () => void;
+  onToggleLibrary?: () => void;
+  onStartPresent?: () => void;
   onRenameSelected?: () => void;
   onEditSelectedText?: () => void;
   onOpenSearch?: () => void;
+  onOpenCommandPalette?: () => void;
+  onToggleInspector?: () => void;
+  onToggleMinimap?: () => void;
+  onCycleGridMode?: () => void;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  onFlipSelection?: (axis: 'h' | 'v') => void;
+  onZoomToSelection?: () => void;
   applyChange: (updater: (prev: DrawElement[]) => DrawElement[]) => void;
   resetZoom: (w: number, h: number) => void;
   zoomToFit: (elements: DrawElement[], w: number, h: number) => void;
@@ -95,6 +105,27 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
         a.setSelectedIds(a.elementsRef.current.filter((el) => !el.isHidden).map((el) => el.id));
         return;
       }
+      if (mod && e.altKey && key === 'c') {
+        if (a.onCopyStyle && a.selectedElements.length > 0) {
+          e.preventDefault();
+          a.onCopyStyle();
+        }
+        return;
+      }
+      if (mod && e.altKey && key === 'v') {
+        if (a.onPasteStyle && a.selectedElements.length > 0) {
+          e.preventDefault();
+          a.onPasteStyle();
+        }
+        return;
+      }
+      if (mod && e.shiftKey && key === 'k') {
+        if (a.onOpenCommandPalette) {
+          e.preventDefault();
+          a.onOpenCommandPalette();
+        }
+        return;
+      }
       if (mod && key === 'c') {
         if (a.selectedElements.length > 0) {
           e.preventDefault();
@@ -143,13 +174,60 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
         a.reorderSelection('back');
         return;
       }
-      if (e.shiftKey && e.key === '!') {
+      if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
         e.preventDefault();
         a.zoomToFit(a.elementsRef.current, a.viewportSize.width, a.viewportSize.height);
         return;
       }
+      if (e.shiftKey && (e.key === '@' || e.code === 'Digit2')) {
+        if (a.onZoomToSelection && a.selectedElements.length > 0) {
+          e.preventDefault();
+          a.onZoomToSelection();
+        }
+        return;
+      }
       if (mod) return;
 
+      if (e.key === '/' && !e.shiftKey && a.onOpenCommandPalette) {
+        e.preventDefault();
+        a.onOpenCommandPalette();
+        return;
+      }
+      if (e.key === "'" && !e.shiftKey && a.onCycleGridMode) {
+        e.preventDefault();
+        a.onCycleGridMode();
+        return;
+      }
+      if (e.shiftKey && key === 'h' && a.selectedElements.length > 0 && a.onFlipSelection) {
+        e.preventDefault();
+        a.onFlipSelection('h');
+        return;
+      }
+      if (e.shiftKey && key === 'v' && a.selectedElements.length > 0 && a.onFlipSelection) {
+        e.preventDefault();
+        a.onFlipSelection('v');
+        return;
+      }
+      if (e.shiftKey && key === 'm' && a.onToggleMinimap) {
+        e.preventDefault();
+        a.onToggleMinimap();
+        return;
+      }
+      if (e.shiftKey && key === 'l' && a.onToggleLibrary) {
+        e.preventDefault();
+        a.onToggleLibrary();
+        return;
+      }
+      if (e.shiftKey && key === 'p' && a.onStartPresent) {
+        e.preventDefault();
+        a.onStartPresent();
+        return;
+      }
+      if (!e.shiftKey && key === 'i' && a.onToggleInspector) {
+        e.preventDefault();
+        a.onToggleInspector();
+        return;
+      }
       if (e.key === 'F2' && a.selectedIds.length > 0 && a.onRenameSelected) {
         e.preventDefault();
         a.onRenameSelected();

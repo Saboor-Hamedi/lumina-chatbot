@@ -1,4 +1,4 @@
-import type { BindingRef, DrawElement, Point } from '../types/draw';
+import type { BindingRef, Bounds, DrawElement, Point } from '../types/draw';
 import { isPointInsideShape } from './hitTest';
 import { clamp, evalQuadratic, getElementBounds, getElementCenter, hitTestElement, rotatePoint } from './math';
 
@@ -10,6 +10,15 @@ const BINDABLE_TYPES = new Set<DrawElement['type']>([
   'card',
   'frame',
   'text',
+  'image',
+]);
+
+const OBSTACLE_TYPES = new Set<DrawElement['type']>([
+  'rectangle',
+  'diamond',
+  'ellipse',
+  'sticky',
+  'card',
   'image',
 ]);
 
@@ -29,6 +38,19 @@ export interface ConnectorRoutingHints {
   startNormal?: Point | null;
   endNormal?: Point | null;
   prevPoints?: Point[];
+  /** Scene-space obstacle bounding boxes (non-bound shapes) to dodge when elbowed. */
+  obstacles?: Bounds[];
+  /** Optional custom intermediate waypoints relative to startAbs. */
+  waypoints?: Point[];
+}
+
+export function collectRoutingObstacles(elements: DrawElement[], excludeIds: Set<string>): Bounds[] {
+  const out: Bounds[] = [];
+  for (const el of elements) {
+    if (el.isHidden || excludeIds.has(el.id) || !OBSTACLE_TYPES.has(el.type)) continue;
+    out.push(getElementBounds(el));
+  }
+  return out;
 }
 
 const QUICK_LINK_TYPES = new Set<DrawElement['type']>([
@@ -262,7 +284,7 @@ function resolveAxisWithHysteresis(dx: number, dy: number, prevPoints?: Point[])
   return firstSegDx >= firstSegDy ? 'h' : 'v';
 }
 
-function routeElbowPoints(
+function routeBaseElbowPoints(
   dx: number,
   dy: number,
   hints?: ConnectorRoutingHints
@@ -302,7 +324,6 @@ function routeElbowPoints(
     const sx = startDir.x >= 0 ? 1 : -1;
     const ex = endDir.x >= 0 ? 1 : -1;
     if (sx !== ex) {
-      // Facing each other cleanly with positive gap
       if (dx * sx >= 8) {
         const midX = dx / 2;
         return simplifyOrthogonalPoints([
@@ -312,7 +333,6 @@ function routeElbowPoints(
           { x: dx, y: dy },
         ]);
       }
-      // Passed/overlapping horizontally: clean 5-segment detour around
       const outX = sx * stub;
       const inX = dx + ex * stub;
       const midY = Math.abs(dy) >= 48 ? dy / 2 : dy >= 0 ? -42 : 42;
@@ -325,7 +345,6 @@ function routeElbowPoints(
         { x: dx, y: dy },
       ]);
     }
-    // Same horizontal side (U-bend)
     const extremeX = sx > 0 ? Math.max(0, dx) + stub : Math.min(0, dx) - stub;
     return simplifyOrthogonalPoints([
       { x: 0, y: 0 },
@@ -412,6 +431,325 @@ function routeElbowPoints(
   ]);
 }
 
+function pointStrictlyInsideBox(pt: Point, box: Bounds): boolean {
+  return pt.x > box.x && pt.x < box.x + box.width && pt.y > box.y && pt.y < box.y + box.height;
+}
+
+function orthoSegmentHitsBox(a: Point, b: Point, box: Bounds): boolean {
+  const minX = Math.min(a.x, b.x);
+  const maxX = Math.max(a.x, b.x);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  if (Math.abs(a.y - b.y) < 0.75) {
+    const y = (a.y + b.y) / 2;
+    return y > box.y && y < box.y + box.height && maxX > box.x && minX < box.x + box.width;
+  }
+  if (Math.abs(a.x - b.x) < 0.75) {
+    const x = (a.x + b.x) / 2;
+    return x > box.x && x < box.x + box.width && maxY > box.y && minY < box.y + box.height;
+  }
+  return maxX > box.x && minX < box.x + box.width && maxY > box.y && minY < box.y + box.height;
+}
+
+function countPathCollisions(pts: Point[], boxes: Bounds[]): number {
+  let hits = 0;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    for (const box of boxes) {
+      if (orthoSegmentHitsBox(a, b, box)) {
+        hits += 1;
+      }
+    }
+  }
+  return hits;
+}
+
+function scoreOrthoPath(pts: Point[], boxes: Bounds[]): number {
+  const collisions = countPathCollisions(pts, boxes);
+  let len = 0;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    len += Math.abs(pts[i + 1].x - pts[i].x) + Math.abs(pts[i + 1].y - pts[i].y);
+  }
+  const bends = Math.max(0, pts.length - 2);
+  return collisions * 1_000_000 + len + bends * 28;
+}
+
+function dedupeSortedCoords(raw: number[], maxCount: number): number[] {
+  const sorted = [...raw].sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const v of sorted) {
+    if (out.length === 0 || Math.abs(v - out[out.length - 1]) > 2) {
+      out.push(v);
+    }
+  }
+  if (out.length <= maxCount) return out;
+  const step = (out.length - 1) / (maxCount - 1);
+  const sampled: number[] = [];
+  for (let i = 0; i < maxCount; i += 1) {
+    sampled.push(out[Math.round(i * step)]);
+  }
+  return sampled;
+}
+
+/** Compact orthogonal visibility-graph shortest path with bend penalty (<0.3ms). */
+function routeViaVisibilityGrid(
+  dx: number,
+  dy: number,
+  startStub: Point,
+  endStub: Point,
+  boxes: Bounds[]
+): Point[] | null {
+  const xsRaw = [0, dx, startStub.x, endStub.x];
+  const ysRaw = [0, dy, startStub.y, endStub.y];
+  const pad = 4;
+  for (const b of boxes) {
+    xsRaw.push(b.x - pad, b.x + b.width + pad);
+    ysRaw.push(b.y - pad, b.y + b.height + pad);
+  }
+  const xs = dedupeSortedCoords(xsRaw, 20);
+  const ys = dedupeSortedCoords(ysRaw, 20);
+  // Guarantee exact start/end stub coordinates exist
+  const ensureCoord = (arr: number[], val: number) => {
+    if (!arr.some((v) => Math.abs(v - val) < 1)) {
+      arr.push(val);
+      arr.sort((a, b) => a - b);
+    }
+  };
+  ensureCoord(xs, startStub.x);
+  ensureCoord(xs, endStub.x);
+  ensureCoord(ys, startStub.y);
+  ensureCoord(ys, endStub.y);
+
+  const findNearest = (arr: number[], val: number) => {
+    let bestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < arr.length; i += 1) {
+      const d = Math.abs(arr[i] - val);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  const W = xs.length;
+  const H = ys.length;
+  const sx = findNearest(xs, startStub.x);
+  const sy = findNearest(ys, startStub.y);
+  const tx = findNearest(xs, endStub.x);
+  const ty = findNearest(ys, endStub.y);
+
+  // State index: (y * W + x) * 2 + dir (0 = came horizontally, 1 = came vertically)
+  const totalStates = W * H * 2;
+  const dist = new Float64Array(totalStates).fill(Infinity);
+  const prev = new Int32Array(totalStates).fill(-1);
+  const visited = new Uint8Array(totalStates);
+
+  const startStateH = (sy * W + sx) * 2;
+  const startStateV = startStateH + 1;
+  dist[startStateH] = 0;
+  dist[startStateV] = 0;
+
+  const targetCell = ty * W + tx;
+  let bestTargetState = -1;
+
+  for (let iter = 0; iter < totalStates; iter += 1) {
+    let u = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < totalStates; i += 1) {
+      if (!visited[i] && dist[i] < bestD) {
+        bestD = dist[i];
+        u = i;
+      }
+    }
+    if (u === -1 || bestD === Infinity) break;
+    visited[u] = 1;
+
+    const cell = u >> 1;
+    const uDir = u & 1;
+    if (cell === targetCell) {
+      bestTargetState = u;
+      break;
+    }
+
+    const cx = cell % W;
+    const cy = Math.floor(cell / W);
+    const ptA = { x: xs[cx], y: ys[cy] };
+
+    const neighbors: [number, number, number][] = [];
+    if (cx > 0) neighbors.push([cx - 1, cy, 0]);
+    if (cx < W - 1) neighbors.push([cx + 1, cy, 0]);
+    if (cy > 0) neighbors.push([cx, cy - 1, 1]);
+    if (cy < H - 1) neighbors.push([cx, cy + 1, 1]);
+
+    for (const [nx, ny, nDir] of neighbors) {
+      const ptB = { x: xs[nx], y: ys[ny] };
+      let blocked = false;
+      for (const box of boxes) {
+        if (orthoSegmentHitsBox(ptA, ptB, box)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      const stepLen = Math.abs(ptB.x - ptA.x) + Math.abs(ptB.y - ptA.y);
+      const bendCost = uDir === nDir ? 0 : 32;
+      const v = (ny * W + nx) * 2 + nDir;
+      const cand = bestD + stepLen + bendCost;
+      if (cand < dist[v]) {
+        dist[v] = cand;
+        prev[v] = u;
+      }
+    }
+  }
+
+  if (bestTargetState === -1) return null;
+  const rev: Point[] = [];
+  let cur = bestTargetState;
+  while (cur !== -1) {
+    const cell = cur >> 1;
+    rev.push({ x: xs[cell % W], y: ys[Math.floor(cell / W)] });
+    cur = prev[cur];
+  }
+  rev.reverse();
+  return simplifyOrthogonalPoints([{ x: 0, y: 0 }, ...rev, { x: dx, y: dy }]);
+}
+
+function routeElbowPoints(
+  startAbs: Point,
+  dx: number,
+  dy: number,
+  hints?: ConnectorRoutingHints
+): Point[] {
+  const basePts = routeBaseElbowPoints(dx, dy, hints);
+  const rawObstacles = hints?.obstacles;
+  if (!rawObstacles || rawObstacles.length === 0) return basePts;
+
+  const pad = 14;
+  const startPt = { x: 0, y: 0 };
+  const endPt = { x: dx, y: dy };
+
+  // Convert obstacles to local coordinates relative to startAbs, filtering out any that swallow endpoints
+  const boxes: Bounds[] = [];
+  for (const o of rawObstacles) {
+    const local: Bounds = {
+      x: o.x - startAbs.x - pad,
+      y: o.y - startAbs.y - pad,
+      width: o.width + pad * 2,
+      height: o.height + pad * 2,
+    };
+    if (pointStrictlyInsideBox(startPt, local) || pointStrictlyInsideBox(endPt, local)) {
+      continue;
+    }
+    boxes.push(local);
+  }
+  if (boxes.length === 0 || countPathCollisions(basePts, boxes) === 0) {
+    return basePts;
+  }
+
+  // Compute blocking obstacle union bounds (expanding across adjacent colliding boxes)
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < basePts.length - 1; i += 1) {
+    for (const b of boxes) {
+      if (orthoSegmentHitsBox(basePts[i], basePts[i + 1], b)) {
+        if (b.x < minX) minX = b.x;
+        if (b.y < minY) minY = b.y;
+        if (b.x + b.width > maxX) maxX = b.x + b.width;
+        if (b.y + b.height > maxY) maxY = b.y + b.height;
+      }
+    }
+  }
+
+  const stub = 18;
+  const sNorm = hints?.startNormal;
+  const eNorm = hints?.endNormal;
+  const startStub: Point = sNorm
+    ? { x: sNorm.x * stub, y: sNorm.y * stub }
+    : { x: 0, y: 0 };
+  const endStub: Point = eNorm
+    ? { x: dx + eNorm.x * stub, y: dy + eNorm.y * stub }
+    : { x: dx, y: dy };
+
+  const clearance = 6;
+  const topY = minY - clearance;
+  const bottomY = maxY + clearance;
+  const leftX = minX - clearance;
+  const rightX = maxX + clearance;
+
+  const candidates: Point[][] = [
+    basePts,
+    // Route over the obstacle cluster
+    simplifyOrthogonalPoints([
+      startPt,
+      startStub,
+      { x: startStub.x, y: topY },
+      { x: endStub.x, y: topY },
+      endStub,
+      endPt,
+    ]),
+    // Route under the obstacle cluster
+    simplifyOrthogonalPoints([
+      startPt,
+      startStub,
+      { x: startStub.x, y: bottomY },
+      { x: endStub.x, y: bottomY },
+      endStub,
+      endPt,
+    ]),
+    // Route around the left of the obstacle cluster
+    simplifyOrthogonalPoints([
+      startPt,
+      startStub,
+      { x: leftX, y: startStub.y },
+      { x: leftX, y: endStub.y },
+      endStub,
+      endPt,
+    ]),
+    // Route around the right of the obstacle cluster
+    simplifyOrthogonalPoints([
+      startPt,
+      startStub,
+      { x: rightX, y: startStub.y },
+      { x: rightX, y: endStub.y },
+      endStub,
+      endPt,
+    ]),
+    // Direct L-bends around corners (often cleaner when start/end aren't bound)
+    simplifyOrthogonalPoints([startPt, { x: leftX, y: 0 }, { x: leftX, y: dy }, endPt]),
+    simplifyOrthogonalPoints([startPt, { x: rightX, y: 0 }, { x: rightX, y: dy }, endPt]),
+    simplifyOrthogonalPoints([startPt, { x: 0, y: topY }, { x: dx, y: topY }, endPt]),
+    simplifyOrthogonalPoints([startPt, { x: 0, y: bottomY }, { x: dx, y: bottomY }, endPt]),
+  ];
+
+  let bestPts = basePts;
+  let bestScore = scoreOrthoPath(basePts, boxes);
+  for (const cand of candidates) {
+    const s = scoreOrthoPath(cand, boxes);
+    if (s < bestScore) {
+      bestScore = s;
+      bestPts = cand;
+    }
+  }
+
+  // If every simple detour still clips a second obstacle, run exact orthogonal visibility-grid shortest path
+  if (countPathCollisions(bestPts, boxes) > 0) {
+    const gridPath = routeViaVisibilityGrid(dx, dy, startStub, endStub, boxes);
+    if (gridPath) {
+      const gs = scoreOrthoPath(gridPath, boxes);
+      if (gs < bestScore) {
+        bestPts = gridPath;
+      }
+    }
+  }
+
+  return bestPts;
+}
+
 export function buildConnectorPoints(
   startAbs: Point,
   endAbs: Point,
@@ -424,6 +762,18 @@ export function buildConnectorPoints(
 } {
   const dx = endAbs.x - startAbs.x;
   const dy = endAbs.y - startAbs.y;
+
+  if (hints?.waypoints && hints.waypoints.length > 0) {
+    return {
+      x: startAbs.x,
+      y: startAbs.y,
+      points: [
+        { x: 0, y: 0 },
+        ...hints.waypoints.map((wp) => ({ x: wp.x, y: wp.y })),
+        { x: dx, y: dy },
+      ],
+    };
+  }
 
   if (!elbowed) {
     return {
@@ -439,7 +789,7 @@ export function buildConnectorPoints(
   return {
     x: startAbs.x,
     y: startAbs.y,
-    points: routeElbowPoints(dx, dy, hints),
+    points: routeElbowPoints(startAbs, dx, dy, hints),
   };
 }
 
@@ -493,10 +843,22 @@ export function projectCurvePointAcrossChord(
   };
 }
 
-/** Re-anchor bound arrows/lines cleanly while preserving chord-relative curves and face-aware elbows. */
+function arePointsEqual(a: Point[], b: Point[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (Math.abs(a[i].x - b[i].x) > 0.25 || Math.abs(a[i].y - b[i].y) > 0.25) return false;
+  }
+  return true;
+}
+
+/** Re-anchor bound arrows/lines cleanly while preserving curves, manual waypoints, and obstacle-aware elbows. */
 export function syncBoundConnectors(elements: DrawElement[], changedIds: Set<string>): DrawElement[] {
   if (changedIds.size === 0) return elements;
   const byId = new Map(elements.map((el) => [el.id, el]));
+  const changedHasObstacle = Array.from(changedIds).some((id) => {
+    const item = byId.get(id);
+    return Boolean(item && OBSTACLE_TYPES.has(item.type));
+  });
 
   return elements.map((el) => {
     if ((el.type !== 'arrow' && el.type !== 'line') || !el.points || el.points.length < 2) {
@@ -507,8 +869,11 @@ export function syncBoundConnectors(elements: DrawElement[], changedIds: Set<str
     const endTarget = el.endBinding ? byId.get(el.endBinding.elementId) : undefined;
     const touchesStart = Boolean(startTarget && changedIds.has(startTarget.id));
     const touchesEnd = Boolean(endTarget && changedIds.has(endTarget.id));
+    const hasManualWaypoints = Boolean(el.waypoints && el.waypoints.length > 0);
+    const shouldCheckObstacleReroute =
+      Boolean(el.elbowed) && !hasManualWaypoints && changedHasObstacle && !changedIds.has(el.id);
 
-    if (!touchesStart && !touchesEnd) return el;
+    if (!touchesStart && !touchesEnd && !shouldCheckObstacleReroute) return el;
 
     const currStart: Point = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
     const currEnd: Point = {
@@ -516,18 +881,32 @@ export function syncBoundConnectors(elements: DrawElement[], changedIds: Set<str
       y: el.y + el.points[el.points.length - 1].y,
     };
 
-    const refForStart = endTarget ? getElementCenter(endTarget) : currEnd;
-    const refForEnd = startTarget ? getElementCenter(startTarget) : currStart;
+    const nextWaypointsAbs = hasManualWaypoints
+      ? el.waypoints!.map((wp) => ({ x: el.x + wp.x, y: el.y + wp.y }))
+      : null;
 
-    const nextStart = startTarget
-      ? getPerimeterPoint(startTarget, refForStart, el.startBinding?.gap ?? 6, el.startBinding?.focus ?? 0)
-      : currStart;
-    const nextEnd = endTarget
-      ? getPerimeterPoint(endTarget, refForEnd, el.endBinding?.gap ?? 6, el.endBinding?.focus ?? Math.PI)
-      : currEnd;
+    const refForStart = nextWaypointsAbs
+      ? nextWaypointsAbs[0]
+      : endTarget
+        ? getElementCenter(endTarget)
+        : currEnd;
+    const refForEnd = nextWaypointsAbs
+      ? nextWaypointsAbs[nextWaypointsAbs.length - 1]
+      : startTarget
+        ? getElementCenter(startTarget)
+        : currStart;
+
+    const nextStart =
+      startTarget && (touchesStart || touchesEnd)
+        ? getPerimeterPoint(startTarget, refForStart, el.startBinding?.gap ?? 6, el.startBinding?.focus ?? 0)
+        : currStart;
+    const nextEnd =
+      endTarget && (touchesStart || touchesEnd)
+        ? getPerimeterPoint(endTarget, refForEnd, el.endBinding?.gap ?? 6, el.endBinding?.focus ?? Math.PI)
+        : currEnd;
 
     let nextCurve = el.curvePoint ?? null;
-    if (nextCurve && !el.elbowed) {
+    if (nextCurve && !el.elbowed && !hasManualWaypoints) {
       nextCurve = projectCurvePointAcrossChord(
         nextCurve,
         { x: el.x, y: el.y },
@@ -538,17 +917,42 @@ export function syncBoundConnectors(elements: DrawElement[], changedIds: Set<str
       );
     }
 
+    const nextWaypointsRel = nextWaypointsAbs
+      ? nextWaypointsAbs.map((wp) => ({ x: wp.x - nextStart.x, y: wp.y - nextStart.y }))
+      : undefined;
+
+    const excludeObstacles = new Set<string>([el.id]);
+    if (startTarget) excludeObstacles.add(startTarget.id);
+    if (endTarget) excludeObstacles.add(endTarget.id);
+    const obstacles =
+      el.elbowed && !hasManualWaypoints
+        ? collectRoutingObstacles(elements, excludeObstacles)
+        : undefined;
+
     const routed = buildConnectorPoints(nextStart, nextEnd, Boolean(el.elbowed), {
       startNormal: startTarget ? getShapeAnchorNormal(startTarget, nextStart) : null,
       endNormal: endTarget ? getShapeAnchorNormal(endTarget, nextEnd) : null,
       prevPoints: el.points,
+      obstacles,
+      waypoints: nextWaypointsRel,
     });
+
+    if (
+      !touchesStart &&
+      !touchesEnd &&
+      Math.abs(routed.x - el.x) < 0.25 &&
+      Math.abs(routed.y - el.y) < 0.25 &&
+      arePointsEqual(el.points, routed.points)
+    ) {
+      return el;
+    }
 
     return {
       ...el,
       x: routed.x,
       y: routed.y,
       points: routed.points,
+      waypoints: nextWaypointsRel,
       curvePoint: nextCurve,
       updatedAt: Date.now(),
     };

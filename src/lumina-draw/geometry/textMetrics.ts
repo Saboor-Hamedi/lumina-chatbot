@@ -85,7 +85,7 @@ export function measureTextBlock(
   };
 }
 
-import { buildConnectorPoints } from './arrows';
+import { buildConnectorPoints, collectRoutingObstacles, getShapeAnchorNormal } from './arrows';
 import type { DrawElement, StyleConfig } from '../types/draw';
 
 export function resolveCommittedTextElements(
@@ -152,6 +152,7 @@ export function applyStylePatchToElements(
 ): DrawElement[] {
   const { curved, ...stylePatch } = patch;
   const selSet = new Set(selectedIds);
+  const byId = new Map(elements.map((e) => [e.id, e]));
   return elements.map((el) => {
     if (!selSet.has(el.id) || el.isLocked) return el;
     const next: DrawElement = { ...el, ...stylePatch, updatedAt: Date.now() };
@@ -169,13 +170,24 @@ export function applyStylePatchToElements(
         const len = Math.max(1, Math.hypot(dx, dy));
         const offset = Math.min(80, Math.max(24, len * 0.2));
         next.elbowed = false;
+        next.waypoints = undefined;
         next.points = [{ x: 0, y: 0 }, { x: dx, y: dy }];
         next.curvePoint = { x: dx / 2 - (dy / len) * offset, y: dy / 2 + (dx / len) * offset };
       } else if (curved === false || 'elbowed' in stylePatch) {
-        const routed = buildConnectorPoints(p0, p1, Boolean(next.elbowed));
+        const startTarget = el.startBinding ? byId.get(el.startBinding.elementId) : undefined;
+        const endTarget = el.endBinding ? byId.get(el.endBinding.elementId) : undefined;
+        const excludeObs = new Set<string>([el.id]);
+        if (startTarget) excludeObs.add(startTarget.id);
+        if (endTarget) excludeObs.add(endTarget.id);
+        const routed = buildConnectorPoints(p0, p1, Boolean(next.elbowed), {
+          startNormal: startTarget ? getShapeAnchorNormal(startTarget, p0) : null,
+          endNormal: endTarget ? getShapeAnchorNormal(endTarget, p1) : null,
+          obstacles: next.elbowed ? collectRoutingObstacles(elements, excludeObs) : undefined,
+        });
         next.x = routed.x;
         next.y = routed.y;
         next.points = routed.points;
+        next.waypoints = undefined;
         next.curvePoint = null;
       }
     }

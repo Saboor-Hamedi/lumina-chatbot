@@ -13,6 +13,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
         "title": "Lumina Chatbot",
         "width": 1440,
         "height": 850,
@@ -58,6 +59,11 @@
     "category": "Education",
     "macOS": {
       "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico"
+      }
     },
     "shortDescription": "Offline AI research assistant and hybrid-search desktop workspace",
     "longDescription": "Lumina Chatbot combines a flat desktop shell, arXiv PDF reader, PostgreSQL pgvector + BM25 hybrid retrieval, and unified Cloud/Local LLM inference."
