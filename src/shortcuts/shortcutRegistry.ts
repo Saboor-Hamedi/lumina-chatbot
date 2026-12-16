@@ -11,6 +11,7 @@ export type ShortcutCommandId =
   | 'switchTabLibrary'
   | 'switchTabDatabase'
   | 'switchTabSearch'
+  | 'switchTabDraw'
   | 'cycleTheme'
   | 'toggleVoiceInput'
   | 'stopGeneration'
@@ -130,6 +131,14 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     defaultBinding: 'Mod+4',
     allowInInputs: true,
     developOnly: true,
+  },
+  {
+    id: 'switchTabDraw',
+    label: 'Switch to Whiteboard',
+    description: 'Open the hand-drawn Excalidraw-style Whiteboard workspace tab.',
+    category: 'Navigation',
+    defaultBinding: 'Mod+5',
+    allowInInputs: true,
   },
   {
     id: 'cycleTheme',

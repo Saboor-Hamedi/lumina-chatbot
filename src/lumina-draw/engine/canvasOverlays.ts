@@ -1,0 +1,214 @@
+import { GRID_SIZE } from '../constants/defaults';
+import { getElementBounds, getSelectionBounds, getSelectionHandles, rotatePoint } from '../geometry/math';
+import type { Bounds, Camera, DrawElement, LaserPoint } from '../types/draw';
+
+export function renderBackgroundAndGrid(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  camera: Camera,
+  isDark: boolean,
+  gridEnabled: boolean
+) {
+  ctx.fillStyle = isDark ? '#12151c' : '#fcfcfd';
+  ctx.fillRect(0, 0, width, height);
+
+  if (!gridEnabled) return;
+
+  const step = GRID_SIZE;
+  const screenStep = step * camera.zoom;
+  if (screenStep < 8) return;
+
+  const leftScene = -camera.x / camera.zoom;
+  const topScene = -camera.y / camera.zoom;
+  const rightScene = leftScene + width / camera.zoom;
+  const bottomScene = topScene + height / camera.zoom;
+
+  const startX = Math.floor(leftScene / step) * step;
+  const startY = Math.floor(topScene / step) * step;
+
+  ctx.save();
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(15, 23, 42, 0.06)';
+  ctx.lineWidth = 1;
+
+  for (let gx = startX; gx <= rightScene; gx += step) {
+    const sx = Math.round(gx * camera.zoom + camera.x) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, height);
+    ctx.stroke();
+  }
+  for (let gy = startY; gy <= bottomScene; gy += step) {
+    const sy = Math.round(gy * camera.zoom + camera.y) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, sy);
+    ctx.lineTo(width, sy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function renderSelectionAndGuides(
+  ctx: CanvasRenderingContext2D,
+  selectedElements: DrawElement[],
+  marqueeBox: Bounds | null,
+  snapBindTarget: DrawElement | null,
+  zoom: number,
+  isDark: boolean
+) {
+  const accent = isDark ? '#60a5fa' : '#2563eb';
+  const fillBg = isDark ? '#16181f' : '#ffffff';
+
+  // Binding target halo when drawing/dragging an arrow endpoint near a shape
+  if (snapBindTarget) {
+    const b = getElementBounds(snapBindTarget);
+    const pad = 6 / zoom;
+    const center = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    ctx.save();
+    if (snapBindTarget.angle) {
+      ctx.translate(center.x, center.y);
+      ctx.rotate(snapBindTarget.angle);
+      ctx.translate(-center.x, -center.y);
+    }
+    ctx.strokeStyle = accent;
+    ctx.fillStyle = isDark ? 'rgba(96, 165, 250, 0.12)' : 'rgba(37, 99, 235, 0.09)';
+    ctx.lineWidth = 2 / zoom;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2, 6 / zoom);
+    } else {
+      ctx.rect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Marquee selection box
+  if (marqueeBox) {
+    ctx.save();
+    ctx.fillStyle = isDark ? 'rgba(96, 165, 250, 0.14)' : 'rgba(37, 99, 235, 0.09)';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.2 / zoom;
+    ctx.fillRect(marqueeBox.x, marqueeBox.y, marqueeBox.width, marqueeBox.height);
+    ctx.strokeRect(marqueeBox.x, marqueeBox.y, marqueeBox.width, marqueeBox.height);
+    ctx.restore();
+  }
+
+  if (selectedElements.length === 0) return;
+
+  const single = selectedElements.length === 1 ? selectedElements[0] : null;
+  const bounds = single ? getElementBounds(single) : getSelectionBounds(selectedElements);
+  if (!bounds) return;
+
+  const isSingleConnector =
+    single && (single.type === 'arrow' || single.type === 'line') && (single.points?.length ?? 0) >= 2;
+  const angle = single ? single.angle : 0;
+  const handles = getSelectionHandles(bounds, zoom, angle, isSingleConnector ? single : null);
+
+  ctx.save();
+
+  if (!isSingleConnector) {
+    const pad = 6 / zoom;
+    const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+
+    ctx.save();
+    if (angle) {
+      ctx.translate(center.x, center.y);
+      ctx.rotate(angle);
+      ctx.translate(-center.x, -center.y);
+    }
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.25 / zoom;
+    ctx.setLineDash(selectedElements.length > 1 ? [5 / zoom, 4 / zoom] : []);
+    ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
+    ctx.setLineDash([]);
+
+    // Rotation stem
+    const topMid = { x: bounds.x + bounds.width / 2, y: bounds.y - pad };
+    const rotPos = { x: topMid.x, y: topMid.y - 24 / zoom };
+    ctx.beginPath();
+    ctx.moveTo(topMid.x, topMid.y);
+    ctx.lineTo(rotPos.x, rotPos.y);
+    ctx.stroke();
+    ctx.restore();
+  } else if (single && single.points && single.points.length >= 2) {
+    // Highlight individual connector box lightly
+    ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.35)' : 'rgba(37, 99, 235, 0.32)';
+    ctx.lineWidth = 1 / zoom;
+    ctx.setLineDash([4 / zoom, 4 / zoom]);
+    ctx.strokeRect(bounds.x - 4 / zoom, bounds.y - 4 / zoom, bounds.width + 8 / zoom, bounds.height + 8 / zoom);
+    ctx.setLineDash([]);
+  }
+
+  // Draw crisp handles
+  const hs = 8 / zoom;
+  for (const h of handles) {
+    ctx.beginPath();
+    if (h.id === 'rotate' || h.id === 'start' || h.id === 'end') {
+      ctx.arc(h.x, h.y, hs * 0.56, 0, Math.PI * 2);
+    } else {
+      const boxCenter = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+      const p = angle ? rotatePoint({ x: h.x, y: h.y }, boxCenter, -angle) : { x: h.x, y: h.y };
+      ctx.save();
+      if (angle) {
+        ctx.translate(boxCenter.x, boxCenter.y);
+        ctx.rotate(angle);
+        ctx.translate(-boxCenter.x, -boxCenter.y);
+      }
+      ctx.rect(p.x - hs / 2, p.y - hs / 2, hs, hs);
+      ctx.fillStyle = fillBg;
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.4 / zoom;
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
+    ctx.fillStyle = h.id === 'start' || h.id === 'end' ? accent : fillBg;
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.4 / zoom;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+export function renderLaserTrail(ctx: CanvasRenderingContext2D, points: LaserPoint[], now: number, zoom: number) {
+  if (points.length < 2) return;
+  const maxAge = 650;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (let i = 1; i < points.length; i += 1) {
+    const p0 = points[i - 1];
+    const p1 = points[i];
+    const age = now - p1.createdAt;
+    if (age > maxAge) continue;
+    const life = 1 - age / maxAge;
+
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.strokeStyle = `rgba(239, 68, 68, ${life * 0.9})`;
+    ctx.lineWidth = (2 + 4 * life) / zoom;
+    ctx.stroke();
+  }
+
+  const head = points[points.length - 1];
+  const headAge = now - head.createdAt;
+  if (headAge < maxAge) {
+    const life = 1 - headAge / maxAge;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, (4.5 * life) / zoom, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(248, 113, 113, ${life})`;
+    ctx.fill();
+  }
+
+  ctx.restore();
+}

@@ -6,6 +6,7 @@ import { ArxivLibrary } from './components/ArxivLibrary';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { DatabaseExplorer } from './components/DatabaseExplorer';
 import { HybridSearchLab } from './components/HybridSearchLab';
+import { LuminaDrawWorkspace } from './lumina-draw';
 import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
 import { RightActivitybar } from './components/rightactivitybar/RightActivitybar';
@@ -818,6 +819,10 @@ function LuminaWorkspace() {
       setShowSettings(false);
       selectTab('search');
     },
+    switchTabDraw: () => {
+      setShowSettings(false);
+      selectTab('draw');
+    },
     cycleTheme: () => {
       const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
       setTheme(next);
@@ -856,6 +861,7 @@ function LuminaWorkspace() {
     search: 'Search Lab',
     library: 'arXiv & PDFs',
     database: 'Database Explorer',
+    draw: 'Whiteboard',
   };
 
   // Island window shell: unified atmospheric gradient canvas behind
@@ -982,6 +988,21 @@ function LuminaWorkspace() {
                 activeDatabaseName={activeDatabaseName}
                 refreshToken={dbGeneration}
                 onCorpusChanged={() => void loadBootstrap()}
+                onNotify={notify}
+              />
+            </div>
+          )}
+
+          {visitedTabs.has('draw') && (
+            <div
+              className={
+                activeTab === 'draw'
+                  ? 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  : 'hidden'
+              }
+            >
+              <LuminaDrawWorkspace
+                isActive={activeTab === 'draw' && !showSettings && !showErrorModal}
                 onNotify={notify}
               />
             </div>

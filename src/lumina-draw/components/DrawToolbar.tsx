@@ -1,0 +1,99 @@
+import { memo, type ReactNode } from 'react';
+import {
+  ArrowRight,
+  Circle,
+  Diamond,
+  Eraser,
+  Hand,
+  Lock,
+  LockOpen,
+  Minus,
+  MousePointer,
+  Pencil,
+  Sparkles,
+  Square,
+  Type,
+} from 'lucide-react';
+import { TOOL_LIST } from '../constants/defaults';
+import type { ToolId } from '../types/draw';
+
+const TOOL_ICONS: Record<ToolId, ReactNode> = {
+  hand: <Hand className="w-4 h-4" strokeWidth={1.8} />,
+  select: <MousePointer className="w-4 h-4" strokeWidth={1.8} />,
+  rectangle: <Square className="w-4 h-4" strokeWidth={1.8} />,
+  diamond: <Diamond className="w-4 h-4" strokeWidth={1.8} />,
+  ellipse: <Circle className="w-4 h-4" strokeWidth={1.8} />,
+  arrow: <ArrowRight className="w-4 h-4" strokeWidth={1.8} />,
+  line: <Minus className="w-4 h-4" strokeWidth={1.8} />,
+  freedraw: <Pencil className="w-4 h-4" strokeWidth={1.8} />,
+  text: <Type className="w-4 h-4" strokeWidth={1.8} />,
+  eraser: <Eraser className="w-4 h-4" strokeWidth={1.8} />,
+  laser: <Sparkles className="w-4 h-4" strokeWidth={1.8} />,
+};
+
+interface DrawToolbarProps {
+  activeTool: ToolId;
+  toolLocked: boolean;
+  onSelectTool: (tool: ToolId) => void;
+  onToggleLock: () => void;
+}
+
+export const DrawToolbar = memo(function DrawToolbar({
+  activeTool,
+  toolLocked,
+  onSelectTool,
+  onToggleLock,
+}: DrawToolbarProps) {
+  return (
+    <div
+      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-white/95 dark:bg-[#191d26]/95 border border-black/[0.09] dark:border-white/[0.1] shadow-md backdrop-blur-sm select-none"
+      role="toolbar"
+      aria-label="Drawing tools"
+    >
+      <button
+        type="button"
+        onClick={onToggleLock}
+        data-lumina-tooltip={toolLocked ? 'Unlock active tool (Q)' : 'Keep selected tool active after drawing (Q)'}
+        aria-label="Keep selected tool active"
+        aria-pressed={toolLocked}
+        className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+          toolLocked
+            ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
+            : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+        }`}
+      >
+        {toolLocked ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
+      </button>
+
+      <div className="w-px h-5 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+
+      {TOOL_LIST.map((tool) => {
+        const isActive = activeTool === tool.id;
+        return (
+          <button
+            key={tool.id}
+            type="button"
+            onClick={() => onSelectTool(tool.id)}
+            data-lumina-tooltip={`${tool.label} (${tool.numericKey ? `${tool.numericKey} or ${tool.shortcut}` : tool.shortcut})`}
+            aria-label={tool.label}
+            aria-pressed={isActive}
+            className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              isActive
+                ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-xs'
+                : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+            }`}
+          >
+            {TOOL_ICONS[tool.id]}
+            <span
+              className={`absolute bottom-0.5 right-0.5 text-[8.5px] leading-none font-mono ${
+                isActive ? 'text-white/80' : 'text-[#94A3B8] dark:text-[#64748B]'
+              }`}
+            >
+              {tool.numericKey ?? tool.shortcut}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+});
