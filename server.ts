@@ -5,7 +5,7 @@ import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, or, sql } from 'drizzle-orm';
 import { db, pool } from './src/db/index.ts';
 import { chatMessages, chatSessions, papers, searchLogs } from './src/db/schema.ts';
 import { dbAdmin, dbOptionalAuth, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
@@ -39,7 +39,9 @@ import { cleanText } from './src/services/textPipeline.ts';
 import {
   ARXIV_FACULTIES,
   fetchAndCacheArxivPdf,
+  getLocalPaperPdfBuffer,
   ingestArxivPaper,
+  ingestLocalUploadedFile,
   ingestRawDocumentText,
   sanitizeArxivId,
   searchAcademicPapers,
@@ -593,6 +595,51 @@ async function startServer() {
     }
   });
 
+  app.delete('/api/sessions/:id/messages-from/:messageId', dbOptionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const sessionId = Number(req.params.id);
+      const messageId = Number(req.params.messageId);
+      if (!Number.isInteger(sessionId) || sessionId <= 0 || !Number.isInteger(messageId) || messageId <= 0) {
+        return res.status(400).json({ error: 'Valid positive sessionId and messageId are required.' });
+      }
+      if (!req.dbUser) {
+        return res.json({ truncated: true, persisted: false });
+      }
+
+      const owned = await db
+        .select({ id: chatSessions.id })
+        .from(chatSessions)
+        .where(eq(chatSessions.id, sessionId))
+        .limit(1);
+
+      if (!owned[0]) {
+        return res.status(404).json({ error: 'Session not found.' });
+      }
+
+      await db
+        .delete(chatMessages)
+        .where(and(eq(chatMessages.sessionId, sessionId), gte(chatMessages.id, messageId)));
+
+      const remaining = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(chatMessages)
+        .where(eq(chatMessages.sessionId, sessionId));
+
+      await db
+        .update(chatSessions)
+        .set({
+          messageCount: remaining[0]?.count ?? 0,
+          updatedAt: new Date(),
+        })
+        .where(eq(chatSessions.id, sessionId));
+
+      res.json({ truncated: true, persisted: true, remainingCount: remaining[0]?.count ?? 0 });
+    } catch (error) {
+      logError('Truncate session messages failed:', error);
+      res.status(500).json({ error: 'Unable to update conversation messages.' });
+    }
+  });
+
   // ------------------------------------------------------------------
   // AISourceOfTruth Unified Streaming Chat Endpoint (SSE)
   // ------------------------------------------------------------------
@@ -1047,6 +1094,31 @@ async function startServer() {
     }
   });
 
+  app.get('/api/papers/local-pdf/:key', async (req, res) => {
+    try {
+      const rawKey = String(req.params.key ?? '').trim();
+      if (!rawKey) {
+        return res.status(400).json({ error: 'Paper identifier is required.' });
+      }
+      const numericId = /^\d+$/.test(rawKey) ? Number(rawKey) : null;
+      const { buffer, arxivId } = await getLocalPaperPdfBuffer(numericId ?? rawKey);
+      const isDownload = req.query.download === '1';
+      const safeFileName = arxivId.replace(/[^a-zA-Z0-9._-]/g, '_') || 'document';
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="${safeFileName}.pdf"`
+      );
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(buffer);
+    } catch (error) {
+      logError('Local PDF stream failed:', error);
+      res.status(404).json({ error: 'Local PDF document not found.' });
+    }
+  });
+
   app.get('/api/papers', dbOptionalAuth, async (req: AuthRequest, res) => {
     try {
       const tables = await inspectCorpusTables();
@@ -1152,6 +1224,39 @@ async function startServer() {
     } catch (error) {
       logError('Raw text ingestion failed:', error);
       res.status(500).json({ error: 'Unable to ingest research note.' });
+    }
+  });
+
+  app.post('/api/papers/ingest-file', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const fileName = String(req.body?.fileName ?? '').trim();
+      const base64Data = typeof req.body?.base64Data === 'string' ? req.body.base64Data : undefined;
+      const textContent = typeof req.body?.textContent === 'string' ? req.body.textContent : undefined;
+      const faculty = String(req.body?.faculty ?? 'Local Uploads').trim();
+
+      if (!fileName) {
+        return res.status(400).json({ error: 'File name is required.' });
+      }
+
+      const summary = await ingestLocalUploadedFile({
+        fileName,
+        base64Data,
+        textContent,
+        faculty,
+        userId: req.dbUser!.id,
+      });
+
+      res.json({ summary });
+    } catch (error) {
+      logError('Local file ingestion failed:', error);
+      const msg = error instanceof Error ? error.message : 'Unable to ingest uploaded file.';
+      const isValidation =
+        msg.includes('Unsupported file type') ||
+        msg.includes('not a valid PDF') ||
+        msg.includes('exceeds the') ||
+        msg.includes('too short') ||
+        msg.includes('payload is empty');
+      res.status(isValidation ? 400 : 500).json({ error: msg });
     }
   });
 

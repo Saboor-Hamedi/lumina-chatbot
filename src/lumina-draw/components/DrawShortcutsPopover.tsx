@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { TOOL_LIST } from '../constants/defaults';
 
 interface DrawShortcutsPopoverProps {
@@ -9,7 +10,6 @@ interface DrawShortcutsPopoverProps {
 }
 
 const CANVAS_ACTIONS: { label: string; keys: string }[] = [
-  { label: 'Toggle Zen Mode', keys: 'Ctrl + .' },
   { label: 'Present Frames (Slideshow)', keys: 'Shift + P' },
   { label: 'Icons & Reusable Stamps Library', keys: 'Shift + L' },
   { label: 'Command Palette', keys: '/  or  Ctrl + Shift + K' },
@@ -41,6 +41,9 @@ const CANVAS_ACTIONS: { label: string; keys: string }[] = [
 ];
 
 export function DrawShortcutsPopover({ open, onClose }: DrawShortcutsPopoverProps) {
+  const { getShortcutLabel } = useShortcuts();
+  const zenShortcutLabel = getShortcutLabel('toggleZenMode') ?? 'Unbound';
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -105,6 +108,12 @@ export function DrawShortcutsPopover({ open, onClose }: DrawShortcutsPopoverProp
               Touch, Stylus & Editing
             </h4>
             <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+              <div className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                <span className="text-[#181B20] dark:text-[#ECEFF4]">Toggle Zen Mode</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] font-mono text-[10.5px] text-[#475569] dark:text-[#CBD5E1] whitespace-nowrap">
+                  {zenShortcutLabel}
+                </kbd>
+              </div>
               {CANVAS_ACTIONS.map((item) => (
                 <div key={item.label} className="py-1.5 flex items-center justify-between gap-2 text-xs">
                   <span className="text-[#181B20] dark:text-[#ECEFF4]">{item.label}</span>

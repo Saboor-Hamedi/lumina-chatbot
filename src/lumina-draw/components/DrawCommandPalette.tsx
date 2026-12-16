@@ -31,6 +31,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { ARCH_ICON_PRESETS, type ArchIconPreset } from '../constants/archIcons';
 import { TOOL_LIST } from '../constants/defaults';
 import { getElementDisplayName } from '../geometry/align';
@@ -166,6 +167,9 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
     };
   }, [open, onClose]);
 
+  const { getShortcutTokens } = useShortcuts();
+  const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+') || undefined;
+
   const commands = useMemo<CommandPaletteItem[]>(() => {
     const surfaceLabel = !gridEnabled
       ? 'Clean'
@@ -180,7 +184,7 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
         id: 'zen',
         label: zenMode ? 'Exit Zen Mode' : 'Enter Zen Mode',
         category: 'View',
-        shortcut: 'Ctrl+.',
+        shortcut: zenShortcutBadge,
         keywords: 'focus distraction free fullscreen minimal',
         icon: zenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />,
         onRun: onToggleZenMode,
@@ -540,6 +544,7 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
     selectedCount,
     snapToGrid,
     zenMode,
+    zenShortcutBadge,
   ]);
 
   const filteredItems = useMemo(() => {

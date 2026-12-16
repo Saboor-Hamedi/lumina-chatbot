@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { eq, sql } from 'drizzle-orm';
@@ -721,6 +722,238 @@ export async function ingestRawDocumentText(params: {
     noiseRemoved,
     embeddingEngine: engine,
     elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
+  };
+}
+
+const ALLOWED_LOCAL_EXTENSIONS = new Set(['.pdf', '.md', '.markdown', '.txt']);
+const MAX_LOCAL_PDF_BYTES = 15 * 1024 * 1024;
+const MAX_LOCAL_TEXT_BYTES = 2 * 1024 * 1024;
+
+export async function ingestLocalUploadedFile(params: {
+  fileName: string;
+  base64Data?: string;
+  textContent?: string;
+  faculty?: string;
+  userId?: number | null;
+}): Promise<IngestionSummary> {
+  const startedAt = performance.now();
+  const baseName = path.basename(String(params.fileName || '').trim());
+  const ext = path.extname(baseName).toLowerCase();
+
+  if (!baseName || !ALLOWED_LOCAL_EXTENSIONS.has(ext)) {
+    throw new Error('Unsupported file type. Upload .pdf, .md, .markdown, or .txt files only.');
+  }
+
+  const cleanTitle =
+    baseName
+      .slice(0, baseName.length - ext.length)
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180) || 'Uploaded Local Document';
+
+  const faculty = String(params.faculty || 'Local Uploads').trim().slice(0, 80) || 'Local Uploads';
+  const uniqueSuffix = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+
+  let slug: string;
+  let pages: string[] = [];
+  let localPdfPath: string | null = null;
+  let authors = 'Local Upload';
+  let categories = 'local.upload';
+  let abstract = '';
+
+  if (ext === '.pdf') {
+    const rawBase64 = String(params.base64Data || '').replace(/^data:[^;]+;base64,/i, '').trim();
+    if (!rawBase64) {
+      throw new Error('PDF upload payload is empty.');
+    }
+    const buffer = Buffer.from(rawBase64, 'base64');
+    if (buffer.length === 0 || buffer.length > MAX_LOCAL_PDF_BYTES) {
+      throw new Error('PDF file exceeds the 15 MB local upload limit.');
+    }
+    if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      throw new Error('Uploaded file is not a valid PDF document.');
+    }
+
+    slug = sanitizeArxivId(`localpdf-${uniqueSuffix}`);
+    localPdfPath = getSafeCachedPdfPath(slug);
+    fs.writeFileSync(localPdfPath, buffer);
+    authors = 'Local PDF Upload';
+    categories = 'local.pdf';
+
+    try {
+      const extracted = await extractText(new Uint8Array(buffer), { mergePages: false });
+      pages = Array.isArray(extracted.text)
+        ? extracted.text.map((p) => String(p ?? '')).filter((p) => p.trim().length > 0)
+        : [String(extracted.text ?? '')].filter((p) => p.trim().length > 0);
+    } catch (pdfErr) {
+      console.warn(`Local PDF text extraction warning for ${cleanTitle}:`, pdfErr);
+    }
+
+    if (pages.length === 0) {
+      pages = [
+        `${cleanTitle}\n\nUploaded local PDF cached offline. No selectable text layer was detected in this PDF (it may be scanned images).`,
+      ];
+    }
+    abstract = pages[0].replace(/\s+/g, ' ').trim().slice(0, 420);
+  } else {
+    let decodedText = typeof params.textContent === 'string' ? params.textContent : '';
+    if (!decodedText && params.base64Data) {
+      const rawBase64 = String(params.base64Data).replace(/^data:[^;]+;base64,/i, '').trim();
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (buffer.length > MAX_LOCAL_TEXT_BYTES) {
+        throw new Error('Markdown or text file exceeds the 2 MB local upload limit.');
+      }
+      decodedText = buffer.toString('utf-8');
+    } else if (Buffer.byteLength(decodedText, 'utf-8') > MAX_LOCAL_TEXT_BYTES) {
+      throw new Error('Markdown or text file exceeds the 2 MB local upload limit.');
+    }
+
+    const trimmedText = decodedText.trim();
+    if (trimmedText.length < 20) {
+      throw new Error('Document text is too short (minimum 20 characters required).');
+    }
+
+    slug = sanitizeArxivId(`localdoc-${uniqueSuffix}`);
+    authors = ext === '.txt' ? 'Local Text Document' : 'Local Markdown Document';
+    categories = ext === '.txt' ? 'local.txt' : 'local.markdown';
+
+    // Partition long text into logical ~4,000-character sections for clean page/section indexing
+    const SECTION_SIZE = 4000;
+    for (let offset = 0; offset < trimmedText.length && pages.length < 60; offset += SECTION_SIZE) {
+      pages.push(trimmedText.slice(offset, offset + SECTION_SIZE));
+    }
+    abstract = trimmedText.replace(/\s+/g, ' ').slice(0, 420);
+  }
+
+  const boundedPages = pages.slice(0, 60);
+  const { chunks, language, skippedShort, noiseRemoved } = processPagesIntoChunks(boundedPages);
+  const boundedChunks = chunks.slice(0, 220);
+
+  if (boundedChunks.length === 0) {
+    boundedChunks.push({
+      chunkIndex: 0,
+      pageNumber: 1,
+      rawContent: abstract || cleanTitle,
+      normalizedContent: abstract || cleanTitle,
+    });
+  }
+
+  const { vectors, engine } = await generateEmbeddings384(
+    boundedChunks.map((c) => c.normalizedContent),
+    false
+  );
+
+  const insertedPaper = await db
+    .insert(papers)
+    .values({
+      userId: params.userId ?? null,
+      arxivId: slug,
+      title: cleanTitle,
+      authors,
+      abstract: abstract || cleanTitle,
+      faculty,
+      categories,
+      publishedAt: new Date().toISOString().slice(0, 10),
+      pdfUrl: '',
+      localPdfPath,
+      chunkCount: boundedChunks.length,
+    })
+    .returning();
+
+  const paperId = insertedPaper[0].id;
+
+  const hasEmbRes = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'document_embedding'
+     ) AS exists`
+  );
+  const canStoreVectors = Boolean(hasEmbRes.rows[0]?.exists);
+
+  let successfulInserts = 0;
+  for (let i = 0; i < boundedChunks.length; i++) {
+    const chunk = boundedChunks[i];
+    const docRow = await db
+      .insert(document)
+      .values({
+        paperId,
+        userId: params.userId ?? null,
+        content: chunk.normalizedContent,
+        rawContent: chunk.rawContent,
+        language,
+        chunkIndex: chunk.chunkIndex,
+        pageNumber: chunk.pageNumber,
+      })
+      .returning({ id: document.id });
+
+    await pool.query(
+      `UPDATE document SET content_tsvector = to_tsvector('simple', content) WHERE id = $1`,
+      [docRow[0].id]
+    );
+    if (canStoreVectors) {
+      await db.insert(documentEmbedding).values({
+        docId: docRow[0].id,
+        embedding: vectors[i],
+      });
+    }
+    successfulInserts++;
+  }
+
+  await db
+    .update(papers)
+    .set({ chunkCount: successfulInserts })
+    .where(eq(papers.id, paperId));
+
+  bm25Engine.markDirty();
+
+  return {
+    paperId,
+    arxivId: slug,
+    title: cleanTitle,
+    language,
+    totalPages: boundedPages.length,
+    chunksCreated: boundedChunks.length,
+    successfulInserts,
+    skippedShort,
+    noiseRemoved,
+    embeddingEngine: engine,
+    elapsedMs: Number((performance.now() - startedAt).toFixed(1)),
+  };
+}
+
+export async function getLocalPaperPdfBuffer(
+  idOrSlug: number | string
+): Promise<{ buffer: Buffer; title: string; arxivId: string }> {
+  let row: typeof papers.$inferSelect | undefined;
+
+  if (typeof idOrSlug === 'number' && Number.isInteger(idOrSlug) && idOrSlug > 0) {
+    const found = await db.select().from(papers).where(eq(papers.id, idOrSlug)).limit(1);
+    row = found[0];
+  } else {
+    const safeSlug = sanitizeArxivId(String(idOrSlug));
+    const found = await db.select().from(papers).where(eq(papers.arxivId, safeSlug)).limit(1);
+    row = found[0];
+  }
+
+  if (!row || !row.localPdfPath) {
+    throw new Error('Local PDF file not found for this document.');
+  }
+
+  ensurePdfCacheDir();
+  const resolved = path.resolve(row.localPdfPath);
+  if (!resolved.startsWith(PDF_CACHE_DIR + path.sep)) {
+    throw new Error('Blocked unsafe PDF cache path.');
+  }
+  if (!fs.existsSync(resolved)) {
+    throw new Error('Cached PDF file is missing on disk.');
+  }
+
+  const buffer = fs.readFileSync(resolved);
+  return {
+    buffer,
+    title: row.title,
+    arxivId: row.arxivId,
   };
 }
 

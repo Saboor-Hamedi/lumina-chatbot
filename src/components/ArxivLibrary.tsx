@@ -6,12 +6,14 @@ import {
   ExternalLink,
   FileText,
   GraduationCap,
+  Layers,
   Loader2,
   Plus,
   RefreshCw,
   Search,
   Settings2,
   Trash2,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
@@ -44,6 +46,7 @@ const QUICK_KEYWORDS = [
 ];
 
 interface ActivePdfState {
+  paperId?: number;
   arxivId: string;
   title: string;
   authors: string;
@@ -58,6 +61,16 @@ interface ActivePdfState {
 
 type LibraryDbStatus = 'ready' | 'unconnected' | 'unmigrated' | 'auth_required';
 
+export interface PaperCanvasCardPayload {
+  paperId?: number;
+  arxivId: string;
+  title: string;
+  authors: string;
+  faculty: string;
+  abstract: string;
+  publishedAt?: string | null;
+}
+
 interface ArxivLibraryProps {
   faculties: FacultyOption[];
   activeDatabaseName?: string | null;
@@ -66,6 +79,7 @@ interface ArxivLibraryProps {
   onClearInitialPdf: () => void;
   onCorpusChanged: () => void;
   onOpenSettings?: () => void;
+  onSendPaperToCanvas?: (paper: PaperCanvasCardPayload) => void;
   onNotify: (
     title: string,
     description: string,
@@ -74,7 +88,11 @@ interface ArxivLibraryProps {
   ) => void;
 }
 
-function buildPdfSrc(arxivId: string, pdfUrl?: string, download = false): string {
+function buildPdfSrc(arxivId: string, pdfUrl?: string, download = false, paperId?: number): string {
+  if (arxivId.startsWith('localpdf-')) {
+    const key = paperId ? String(paperId) : arxivId;
+    return `${API_BASE}/api/papers/local-pdf/${encodeURIComponent(key)}${download ? '?download=1' : ''}`;
+  }
   const isExternal = arxivId.startsWith('oa-') || arxivId.startsWith('s2-');
   if (isExternal && pdfUrl) {
     return `${API_BASE}/api/papers/pdf-proxy?url=${encodeURIComponent(pdfUrl)}${download ? '&download=1' : ''}`;
@@ -90,6 +108,7 @@ export function ArxivLibrary({
   onClearInitialPdf,
   onCorpusChanged,
   onOpenSettings,
+  onSendPaperToCanvas,
   onNotify,
 }: ArxivLibraryProps) {
   const [subTab, setSubTab] = useState<'arxiv' | 'library' | 'note'>('arxiv');
@@ -112,6 +131,12 @@ export function ArxivLibrary({
   const [noteFaculty, setNoteFaculty] = useState('Research Notes');
   const [noteBody, setNoteBody] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+
+  const [uploadFaculty, setUploadFaculty] = useState('Local Uploads');
+  const [uploadingStatus, setUploadingStatus] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragDepthRef = useRef(0);
 
   const pdfResize = useIslandResize({
     storageKey: 'lumina:pdf-pane-width',
@@ -184,9 +209,12 @@ export function ArxivLibrary({
 
   useEffect(() => {
     if (initialPdfArxivId) {
-      const matched = libraryPapers.find((p) => p.arxivId === initialPdfArxivId);
+      const matched = libraryPapers.find(
+        (p) => p.arxivId === initialPdfArxivId || String(p.id) === initialPdfArxivId
+      );
       setActivePdfPaper({
-        arxivId: initialPdfArxivId,
+        paperId: matched?.id,
+        arxivId: matched?.arxivId || initialPdfArxivId,
         title: matched?.title || `arXiv:${initialPdfArxivId}`,
         authors: matched?.authors || 'arXiv Preprint',
         faculty: matched?.faculty || 'Research',
@@ -436,13 +464,198 @@ export function ArxivLibrary({
     }
   };
 
+  const readFileAsBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error(`Unable to read "${file.name}".`));
+      reader.readAsDataURL(file);
+    });
+
+  const handleUploadFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList).filter((f) => {
+        const lower = f.name.toLowerCase();
+        return (
+          lower.endsWith('.pdf') ||
+          lower.endsWith('.md') ||
+          lower.endsWith('.markdown') ||
+          lower.endsWith('.txt')
+        );
+      });
+
+      if (files.length === 0) {
+        onNotify(
+          'Unsupported file format',
+          'Drop or select .pdf, .md, .markdown, or .txt files to index locally.',
+          'warning'
+        );
+        return;
+      }
+
+      let successCount = 0;
+      let totalChunks = 0;
+      let lastPdfSummary: IngestionSummary | null = null;
+
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const lower = file.name.toLowerCase();
+          setUploadingStatus(`Indexing ${i + 1}/${files.length}: ${file.name}…`);
+
+          const payload: {
+            fileName: string;
+            faculty: string;
+            base64Data?: string;
+            textContent?: string;
+          } = {
+            fileName: file.name,
+            faculty: uploadFaculty.trim() || 'Local Uploads',
+          };
+
+          if (lower.endsWith('.pdf')) {
+            if (file.size > 15 * 1024 * 1024) {
+              onNotify(
+                'PDF exceeds 15 MB limit',
+                `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(1)} MB. Max local PDF size is 15 MB.`,
+                'warning'
+              );
+              continue;
+            }
+            payload.base64Data = await readFileAsBase64(file);
+          } else {
+            if (file.size > 2 * 1024 * 1024) {
+              onNotify(
+                'Text file exceeds 2 MB limit',
+                `"${file.name}" is too large. Max Markdown/TXT size is 2 MB.`,
+                'warning'
+              );
+              continue;
+            }
+            payload.textContent = await file.text();
+          }
+
+          const data = await apiJson<{ summary: IngestionSummary }>('/api/papers/ingest-file', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          successCount++;
+          totalChunks += data.summary.successfulInserts;
+          if (data.summary.arxivId.startsWith('localpdf-')) {
+            lastPdfSummary = data.summary;
+          }
+        }
+
+        if (successCount > 0) {
+          onNotify(
+            `Indexed ${successCount} local ${successCount === 1 ? 'file' : 'files'}`,
+            `${totalChunks} clean chunks stored in local PostgreSQL and ready for RAG & hybrid search.`,
+            'success'
+          );
+          setSubTab('library');
+          await loadLibrary();
+          onCorpusChanged();
+          if (lastPdfSummary) {
+            setActivePdfPaper({
+              paperId: lastPdfSummary.paperId,
+              arxivId: lastPdfSummary.arxivId,
+              title: lastPdfSummary.title,
+              authors: 'Local PDF Upload',
+              faculty: uploadFaculty.trim() || 'Local Uploads',
+              abstract: '',
+              categories: ['local.pdf'],
+              publishedAt: new Date().toISOString().slice(0, 10),
+              ingested: true,
+            });
+          }
+        }
+      } catch (err) {
+        onNotify(
+          'Local file upload failed',
+          err instanceof Error
+            ? err.message
+            : 'Unable to parse and store file (verify PostgreSQL is connected in Settings).',
+          'error',
+          onOpenSettings ? { label: 'Open Database Settings', onClick: onOpenSettings } : undefined
+        );
+      } finally {
+        setUploadingStatus(null);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+    },
+    [loadLibrary, onCorpusChanged, onNotify, onOpenSettings, uploadFaculty]
+  );
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    void handleUploadFiles(e.dataTransfer.files);
+  };
+
   const handleGoogleScholarLookup = () => {
     const q = query.trim() || 'retrieval augmented generation';
     void openExternalUrl(`https://scholar.google.com/scholar?q=${encodeURIComponent(q)}`);
   };
 
   return (
-    <div className="flex-1 min-w-0 h-full flex overflow-hidden">
+    <div
+      className="flex-1 min-w-0 h-full flex overflow-hidden relative"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.md,.markdown,.txt"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleUploadFiles(e.target.files);
+          }
+        }}
+        className="hidden"
+      />
+
+      {isDragOver && (
+        <div className="absolute inset-0 z-30 bg-[#2563EB]/12 dark:bg-[#2563EB]/18 backdrop-blur-[2px] border-2 border-dashed border-[#2563EB] flex items-center justify-center pointer-events-none">
+          <div className="px-6 py-4 rounded-xl bg-white/95 dark:bg-[#161922]/95 border border-[#2563EB]/40 shadow-lg text-center space-y-1.5">
+            <Upload className="w-7 h-7 text-[#2563EB] dark:text-[#60A5FA] mx-auto" />
+            <p className="text-sm font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+              Drop PDF, Markdown, or TXT files to ingest offline
+            </p>
+            <p className="text-xs text-[#6B7280] dark:text-[#8E95A5]">
+              Parsed locally, chunked, and embedded directly into PostgreSQL
+            </p>
+          </div>
+        </div>
+      )}
+
       <section className="flex-1 min-w-0 h-full flex flex-col bg-white dark:bg-[#1B1D22] overflow-hidden">
         <header className="px-6 py-3.5 border-b border-black/[0.05] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div>
@@ -450,31 +663,54 @@ export function ArxivLibrary({
               Free Academic Papers &amp; Offline PDF Library
             </h1>
             <p className="text-xs text-[#6B7280] dark:text-[#8E95A5] mt-0.5">
-              Search arXiv, OpenAlex, Semantic Scholar &amp; Google Scholar for free — press <kbd className="px-1 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.08] font-mono text-[10px]">/</kbd> to search, <kbd className="px-1 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.08] font-mono text-[10px]">↑↓</kbd> to navigate.
+              Search online or drop local <span className="font-mono">.pdf</span>, <span className="font-mono">.md</span>, and <span className="font-mono">.txt</span> files anywhere here — press <kbd className="px-1 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.08] font-mono text-[10px]">/</kbd> to search.
             </p>
           </div>
 
-          <div className="inline-flex items-center p-0.5 rounded-[5px] bg-[#F1F3F7] dark:bg-[#14161B] border border-black/[0.05] dark:border-white/[0.06]">
-            {[
-              { id: 'arxiv', label: 'Paper Search' },
-              { id: 'library', label: `Offline Library (${libraryPapers.length})` },
-              { id: 'note', label: 'Add Local Note' },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSubTab(t.id as typeof subTab)}
-                className={`px-3 py-1.5 rounded-[4px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  subTab === t.id
-                    ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4]'
-                    : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={Boolean(uploadingStatus)}
+              onClick={() => fileInputRef.current?.click()}
+              className="h-8 px-3 rounded-[5px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#23262F] hover:border-[#2563EB] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              {uploadingStatus ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />
+              ) : (
+                <Upload className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+              )}
+              <span>{uploadingStatus ? 'Indexing…' : 'Upload PDF / MD'}</span>
+            </button>
+
+            <div className="inline-flex items-center p-0.5 rounded-[5px] bg-[#F1F3F7] dark:bg-[#14161B] border border-black/[0.05] dark:border-white/[0.06]">
+              {[
+                { id: 'arxiv', label: 'Paper Search' },
+                { id: 'library', label: `Offline Library (${libraryPapers.length})` },
+                { id: 'note', label: 'Upload & Notes' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSubTab(t.id as typeof subTab)}
+                  className={`px-3 py-1.5 rounded-[4px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    subTab === t.id
+                      ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4]'
+                      : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
         </header>
+
+        {uploadingStatus && (
+          <div className="px-6 py-2 bg-[#EFF6FF] dark:bg-[#1E293B]/60 border-b border-[#2563EB]/20 flex items-center gap-2 text-xs text-[#1D4ED8] dark:text-[#93C5FD] shrink-0">
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span className="truncate">{uploadingStatus}</span>
+          </div>
+        )}
 
         {subTab === 'arxiv' && (
           <>
@@ -804,8 +1040,11 @@ export function ArxivLibrary({
               </div>
             ) : (
               libraryPapers.map((paper) => {
-                const isArxiv = !paper.arxivId.startsWith('local-');
-                const downloadHref = buildPdfSrc(paper.arxivId, paper.pdfUrl, true);
+                const isLocalPdf = paper.arxivId.startsWith('localpdf-');
+                const isLocalNoteOnly =
+                  paper.arxivId.startsWith('local-') || paper.arxivId.startsWith('localdoc-');
+                const hasReadablePdf = isLocalPdf || !isLocalNoteOnly || Boolean(paper.hasLocalPdf);
+                const downloadHref = buildPdfSrc(paper.arxivId, paper.pdfUrl, true, paper.id);
                 return (
                   <article
                     key={paper.id}
@@ -835,38 +1074,62 @@ export function ArxivLibrary({
                       {paper.abstract}
                     </p>
 
-                    {isArxiv && (
-                      <div className="flex items-center gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {hasReadablePdf && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActivePdfPaper({
+                                paperId: paper.id,
+                                arxivId: paper.arxivId,
+                                title: paper.title,
+                                authors: paper.authors,
+                                faculty: paper.faculty,
+                                abstract: paper.abstract,
+                                categories: paper.categories.split(',').map((s) => s.trim()),
+                                publishedAt: paper.publishedAt || '',
+                                pdfUrl: paper.pdfUrl || undefined,
+                                ingested: true,
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] text-xs font-medium text-[#111318] dark:text-[#ECEFF4] hover:border-[#1D4ED8] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Open Offline PDF Reader</span>
+                          </button>
+                          <a
+                            href={downloadHref}
+                            download={`${paper.arxivId}.pdf`}
+                            className="px-3 py-1.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] text-xs font-medium text-[#111318] dark:text-[#ECEFF4] hover:border-[#1D4ED8] inline-flex items-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Save PDF</span>
+                          </a>
+                        </>
+                      )}
+
+                      {onSendPaperToCanvas && (
                         <button
                           type="button"
                           onClick={() =>
-                            setActivePdfPaper({
+                            onSendPaperToCanvas({
+                              paperId: paper.id,
                               arxivId: paper.arxivId,
                               title: paper.title,
                               authors: paper.authors,
                               faculty: paper.faculty,
                               abstract: paper.abstract,
-                              categories: paper.categories.split(',').map((s) => s.trim()),
-                              publishedAt: paper.publishedAt || '',
-                              pdfUrl: paper.pdfUrl || undefined,
-                              ingested: true,
+                              publishedAt: paper.publishedAt,
                             })
                           }
-                          className="px-3 py-1.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] text-xs font-medium text-[#111318] dark:text-[#ECEFF4] hover:border-[#1D4ED8] inline-flex items-center gap-1.5 cursor-pointer"
+                          className="px-3 py-1.5 rounded-[5px] border border-[#2563EB]/30 bg-[#2563EB]/[0.07] dark:bg-[#2563EB]/15 text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD] hover:bg-[#2563EB]/15 inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>Open Offline PDF Reader</span>
+                          <Layers className="w-3.5 h-3.5" />
+                          <span>Send to Canvas</span>
                         </button>
-                        <a
-                          href={downloadHref}
-                          download={`${paper.arxivId}.pdf`}
-                          className="px-3 py-1.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] text-xs font-medium text-[#111318] dark:text-[#ECEFF4] hover:border-[#1D4ED8] inline-flex items-center gap-1.5"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Save PDF</span>
-                        </a>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </article>
                 );
               })
@@ -875,56 +1138,105 @@ export function ArxivLibrary({
         )}
 
         {subTab === 'note' && (
-          <form onSubmit={handleSaveNote} className="p-6 max-w-2xl space-y-4 overflow-y-auto island-scroll">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#111318] dark:text-[#ECEFF4]">
-                Document / Chapter Title
-              </label>
-              <input
-                type="text"
-                required
-                value={noteTitle}
-                onChange={(e) => setNoteTitle(e.target.value)}
-                placeholder="e.g., Chapter 3: Hybrid Retrieval Evaluation Methodology"
-                className="w-full px-3.5 py-2 text-sm rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30"
-              />
+          <div className="flex-1 overflow-y-auto island-scroll p-6 space-y-6 max-w-3xl">
+            <div className="rounded-xl border-2 border-dashed border-black/[0.12] dark:border-white/[0.14] bg-[#F8F9FB] dark:bg-[#14171F] p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="text-sm font-semibold text-[#111318] dark:text-[#ECEFF4] flex items-center gap-2">
+                    <Upload className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span>Upload Local PDF, Markdown, or TXT Files</span>
+                  </h2>
+                  <p className="text-xs text-[#525A69] dark:text-[#8B94A7]">
+                    Drop files anywhere or browse your computer. PDFs are cached offline for the built-in reader and chunked into PostgreSQL for RAG.
+                  </p>
+                </div>
+                <div className="w-44">
+                  <input
+                    type="text"
+                    value={uploadFaculty}
+                    onChange={(e) => setUploadFaculty(e.target.value)}
+                    placeholder="Collection / Faculty"
+                    aria-label="Upload collection name"
+                    className="w-full h-8 px-2.5 text-xs rounded-[5px] bg-white dark:bg-[#1B1F29] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={Boolean(uploadingStatus)}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-4 py-2 rounded-[5px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {uploadingStatus ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>{uploadingStatus || 'Choose .pdf, .md, or .txt Files'}</span>
+                </button>
+                <span className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+                  Up to 15 MB per PDF · 2 MB per Markdown / TXT
+                </span>
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#111318] dark:text-[#ECEFF4]">
-                Faculty / Collection
-              </label>
-              <input
-                type="text"
-                value={noteFaculty}
-                onChange={(e) => setNoteFaculty(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30"
-              />
-            </div>
+            <form onSubmit={handleSaveNote} className="space-y-4">
+              <div className="text-xs font-semibold text-[#525A69] dark:text-[#8B94A7] uppercase tracking-wider">
+                Or Paste a Research Note Directly
+              </div>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#111318] dark:text-[#ECEFF4]">
-                Research Text (500/50 Recursive Splitter &amp; 384-d pgvector Embedding)
-              </label>
-              <textarea
-                rows={10}
-                required
-                value={noteBody}
-                onChange={(e) => setNoteBody(e.target.value)}
-                placeholder="Paste abstract, thesis chapter, or paper excerpts..."
-                className="w-full px-3.5 py-2.5 text-sm rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30"
-              />
-            </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[#111318] dark:text-[#ECEFF4]">
+                  Document / Chapter Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  placeholder="e.g., Chapter 3: Hybrid Retrieval Evaluation Methodology"
+                  className="w-full px-3.5 py-2 text-sm rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30"
+                />
+              </div>
 
-            <button
-              type="submit"
-              disabled={savingNote || !noteTitle.trim() || noteBody.trim().length < 30}
-              className="px-4 py-2 rounded-[5px] bg-[#111318] dark:bg-[#1D4ED8] text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {savingNote ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-              <span>Tokenize &amp; Embed into PostgreSQL</span>
-            </button>
-          </form>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[#111318] dark:text-[#ECEFF4]">
+                  Faculty / Collection
+                </label>
+                <input
+                  type="text"
+                  value={noteFaculty}
+                  onChange={(e) => setNoteFaculty(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[#111318] dark:text-[#ECEFF4]">
+                  Research Text (500/50 Recursive Splitter &amp; 384-d pgvector Embedding)
+                </label>
+                <textarea
+                  rows={8}
+                  required
+                  value={noteBody}
+                  onChange={(e) => setNoteBody(e.target.value)}
+                  placeholder="Paste abstract, thesis chapter, or paper excerpts..."
+                  className="w-full px-3.5 py-2.5 text-sm rounded-[5px] bg-[#F5F6F8] dark:bg-[#11141A] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingNote || !noteTitle.trim() || noteBody.trim().length < 30}
+                className="px-4 py-2 rounded-[5px] bg-[#111318] dark:bg-[#1D4ED8] text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {savingNote ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                <span>Tokenize &amp; Embed into PostgreSQL</span>
+              </button>
+            </form>
+          </div>
         )}
       </section>
 
@@ -959,8 +1271,30 @@ export function ArxivLibrary({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {onSendPaperToCanvas && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSendPaperToCanvas({
+                          paperId: activePdfPaper.paperId,
+                          arxivId: activePdfPaper.arxivId,
+                          title: activePdfPaper.title,
+                          authors: activePdfPaper.authors,
+                          faculty: activePdfPaper.faculty,
+                          abstract: activePdfPaper.abstract,
+                          publishedAt: activePdfPaper.publishedAt,
+                        })
+                      }
+                      title="Place linked knowledge card on Lumina Draw canvas"
+                      className="px-2.5 py-1.5 rounded-[5px] border border-[#2563EB]/30 bg-[#2563EB]/[0.07] dark:bg-[#2563EB]/15 text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD] hover:bg-[#2563EB]/15 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Canvas</span>
+                    </button>
+                  )}
+
                   <a
-                    href={buildPdfSrc(activePdfPaper.arxivId, activePdfPaper.pdfUrl, true)}
+                    href={buildPdfSrc(activePdfPaper.arxivId, activePdfPaper.pdfUrl, true, activePdfPaper.paperId)}
                     download={`${activePdfPaper.arxivId}.pdf`}
                     className="px-2.5 py-1.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] text-xs font-medium text-[#111318] dark:text-[#ECEFF4] hover:border-[#1D4ED8] inline-flex items-center gap-1 whitespace-nowrap"
                   >
@@ -968,30 +1302,32 @@ export function ArxivLibrary({
                     <span>Save</span>
                   </a>
 
-                  <button
-                    type="button"
-                    disabled={ingestingId === activePdfPaper.arxivId}
-                    onClick={() =>
-                      void handleIngestPaper({
-                        arxivId: activePdfPaper.arxivId,
-                        title: activePdfPaper.title,
-                        authors: activePdfPaper.authors,
-                        abstract: activePdfPaper.abstract,
-                        categories: activePdfPaper.categories,
-                        faculty: activePdfPaper.faculty,
-                        publishedAt: activePdfPaper.publishedAt,
-                        pdfUrl: activePdfPaper.pdfUrl,
-                      })
-                    }
-                    className="px-2.5 py-1.5 rounded-[5px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                  >
-                    {ingestingId === activePdfPaper.arxivId ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Database className="w-3.5 h-3.5" />
-                    )}
-                    <span>{activePdfPaper.ingested ? 'Re-Embed' : 'Ingest & Embed'}</span>
-                  </button>
+                  {!activePdfPaper.arxivId.startsWith('localpdf-') && (
+                    <button
+                      type="button"
+                      disabled={ingestingId === activePdfPaper.arxivId}
+                      onClick={() =>
+                        void handleIngestPaper({
+                          arxivId: activePdfPaper.arxivId,
+                          title: activePdfPaper.title,
+                          authors: activePdfPaper.authors,
+                          abstract: activePdfPaper.abstract,
+                          categories: activePdfPaper.categories,
+                          faculty: activePdfPaper.faculty,
+                          publishedAt: activePdfPaper.publishedAt,
+                          pdfUrl: activePdfPaper.pdfUrl,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-[5px] bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      {ingestingId === activePdfPaper.arxivId ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Database className="w-3.5 h-3.5" />
+                      )}
+                      <span>{activePdfPaper.ingested ? 'Re-Embed' : 'Ingest & Embed'}</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1006,8 +1342,8 @@ export function ArxivLibrary({
 
               <div className="flex-1 bg-[#EAECEF] dark:bg-[#0E1014] relative">
                 <iframe
-                  key={activePdfPaper.arxivId}
-                  src={buildPdfSrc(activePdfPaper.arxivId, activePdfPaper.pdfUrl, false)}
+                  key={`${activePdfPaper.arxivId}:${activePdfPaper.paperId ?? ''}`}
+                  src={buildPdfSrc(activePdfPaper.arxivId, activePdfPaper.pdfUrl, false, activePdfPaper.paperId)}
                   title={`PDF Viewer — ${activePdfPaper.title}`}
                   className={`w-full h-full border-0 ${pdfResize.isDragging ? 'pointer-events-none' : ''}`}
                 />

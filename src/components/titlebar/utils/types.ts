@@ -18,4 +18,5 @@ export interface TitlebarProps {
   onSwitchVaultRoot?: (vaultPath: string) => void;
   onOpenChangeVaultDir?: () => void;
   onOpenVaultFile?: (target: { relativePath?: string; absPath?: string }) => void;
+  onOpenCommandPalette?: () => void;
 }

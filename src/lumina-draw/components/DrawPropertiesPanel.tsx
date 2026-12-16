@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FileText,
   FolderInput,
   FolderOutput,
   Group,
@@ -69,6 +70,7 @@ interface DrawPropertiesPanelProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onReorder: (direction: 'front' | 'forward' | 'backward' | 'back') => void;
+  onOpenPaperPdf?: (arxivId: string) => void;
 }
 
 function MiniSeg({
@@ -206,6 +208,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   onDuplicate,
   onDelete,
   onReorder,
+  onOpenPaperPdf,
 }: DrawPropertiesPanelProps) {
   const first = selectedElements[0];
   const single = selectedElements.length === 1 ? selectedElements[0] : null;
@@ -535,13 +538,39 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
             ))}
           </div>
           {first?.type === 'card' && (
-            <input
-              type="text"
-              value={first.cardSource ?? ''}
-              onChange={(e) => onChangeStyle({ cardSource: e.target.value })}
-              placeholder="Source (e.g. arXiv:2501…)"
-              className="w-full h-6 px-2 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.025] dark:bg-white/[0.04] text-[10px] font-mono text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB]"
-            />
+            <>
+              <input
+                type="text"
+                value={first.cardSource ?? ''}
+                onChange={(e) => onChangeStyle({ cardSource: e.target.value })}
+                placeholder="Source (e.g. arXiv:2501…)"
+                className="w-full h-6 px-2 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.025] dark:bg-white/[0.04] text-[10px] font-mono text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB]"
+              />
+              {onOpenPaperPdf &&
+                (() => {
+                  const ref =
+                    first.cardRefId?.trim() ||
+                    first.cardSource?.trim().replace(/^arxiv:/i, '') ||
+                    '';
+                  const isReadableRef =
+                    Boolean(ref) &&
+                    !ref.startsWith('local-') &&
+                    !ref.startsWith('localdoc-') &&
+                    ref !== 'Local Corpus' &&
+                    ref !== 'Local Note';
+                  if (!isReadableRef) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPaperPdf(ref)}
+                      className="w-full h-6 px-2 rounded-md bg-[#2563EB]/10 hover:bg-[#2563EB]/18 dark:bg-[#2563EB]/20 dark:hover:bg-[#2563EB]/30 text-[#1D4ED8] dark:text-[#93C5FD] text-[10.5px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>Open Offline PDF</span>
+                    </button>
+                  );
+                })()}
+            </>
           )}
         </div>
       )}

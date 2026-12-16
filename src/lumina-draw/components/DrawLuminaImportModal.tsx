@@ -113,7 +113,13 @@ export function DrawLuminaImportModal({
   const handleInsertPaperCard = (paper: PaperSummary) => {
     const cleanAbstract = paper.abstract.replace(/\s+/g, ' ').trim();
     const snippet = cleanAbstract.length > 155 ? `${cleanAbstract.slice(0, 152)}…` : cleanAbstract;
-    const sourceTag = paper.arxivId ? `arXiv:${paper.arxivId}` : 'Local Corpus';
+    const sourceTag = paper.arxivId
+      ? paper.arxivId.startsWith('localpdf-')
+        ? 'Local PDF'
+        : paper.arxivId.startsWith('local')
+          ? 'Local Note'
+          : `arXiv:${paper.arxivId}`
+      : 'Local Corpus';
     const card: DrawElement = {
       id: uid(),
       type: 'card',
@@ -134,7 +140,7 @@ export function DrawLuminaImportModal({
       cardKind: 'paper',
       cardTitle: paper.title.trim(),
       cardSource: sourceTag,
-      cardRefId: paper.arxivId,
+      cardRefId: paper.arxivId || (paper.id ? String(paper.id) : undefined),
       text: snippet,
       fontFamily: 'sans',
       fontSize: 15,

@@ -1,6 +1,7 @@
 export type ShortcutCategory = 'Navigation' | 'Panels' | 'Chat & Voice' | 'Research & Modes';
 
 export type ShortcutCommandId =
+  | 'openCommandPalette'
   | 'openSettings'
   | 'openShortcuts'
   | 'newThread'
@@ -36,6 +37,14 @@ export type ShortcutResolvedMap = Record<ShortcutCommandId, string>;
 
 export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   {
+    id: 'openCommandPalette',
+    label: 'Open Command Palette',
+    description: 'Search chats, vault drawings, offline papers, tabs, and quick actions from anywhere.',
+    category: 'Navigation',
+    defaultBinding: 'Mod+K',
+    allowInInputs: true,
+  },
+  {
     id: 'openSettings',
     label: 'Open Settings',
     description: 'Open the application preferences and configuration dialog.',
@@ -48,7 +57,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: 'Open Keyboard Shortcuts',
     description: 'Jump directly to the customizable Keyboard Shortcuts editor.',
     category: 'Navigation',
-    defaultBinding: 'Mod+K',
+    defaultBinding: 'Mod+Shift+K',
     allowInInputs: true,
   },
   {

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Minimize2, RotateCcw } from 'lucide-react';
+import { FileText, Minimize2, RotateCcw } from 'lucide-react';
+import type { PaperCanvasCardPayload } from '../components/ArxivLibrary';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { useShortcuts } from '../contexts/ShortcutsContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
 import { DrawCommandPalette } from './components/DrawCommandPalette';
@@ -54,7 +56,7 @@ import {
 import { syncBoundConnectors } from './geometry/arrows';
 import { autoLayoutElements } from './geometry/autoLayout';
 import { pickElementAtPoint } from './geometry/hitTest';
-import { getElementCenter, getSelectionBounds } from './geometry/math';
+import { getElementCenter, getSelectionBounds, randomSeed, uid } from './geometry/math';
 import { applyStylePatchToElements, resolveCommittedTextElements } from './geometry/textMetrics';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useDrawHistory } from './hooks/useDrawHistory';
@@ -84,6 +86,9 @@ export interface LuminaDrawWorkspaceProps {
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
   pendingMermaidImport?: { code: string; id: number } | null;
   onClearPendingMermaid?: () => void;
+  pendingPaperCardImport?: { paper: PaperCanvasCardPayload; id: number } | null;
+  onClearPendingPaperCard?: () => void;
+  onOpenPaperPdf?: (arxivId: string) => void;
   // Local Drawing Vault integration
   vaultTree?: VaultTreePayload | null;
   activeVaultFile?: VaultFileEntry | null;
@@ -122,6 +127,9 @@ export function LuminaDrawWorkspace({
   onNotify,
   pendingMermaidImport,
   onClearPendingMermaid,
+  pendingPaperCardImport,
+  onClearPendingPaperCard,
+  onOpenPaperPdf,
   vaultTree,
   activeVaultFile,
   vaultSaveStatus = 'unsaved',
@@ -139,6 +147,9 @@ export function LuminaDrawWorkspace({
 }: LuminaDrawWorkspaceProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
+  const { getShortcutLabel, getShortcutTokens } = useShortcuts();
+  const zenShortcutLabel = getShortcutLabel('toggleZenMode');
+  const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -154,6 +165,8 @@ export function LuminaDrawWorkspace({
   onSendToChatRef.current = onSendToChat;
   const onClearPendingMermaidRef = useRef(onClearPendingMermaid);
   onClearPendingMermaidRef.current = onClearPendingMermaid;
+  const onClearPendingPaperCardRef = useRef(onClearPendingPaperCard);
+  onClearPendingPaperCardRef.current = onClearPendingPaperCard;
   const onSaveToVaultRef = useRef(onSaveToVault);
   onSaveToVaultRef.current = onSaveToVault;
   const onMarkVaultDirtyRef = useRef(onMarkVaultDirty);
@@ -812,6 +825,54 @@ export function LuminaDrawWorkspace({
     onClearPendingMermaidRef.current?.();
   }, [handleInsertImportedElements, pendingMermaidImport]);
 
+  const handledPaperCardIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pendingPaperCardImport) return;
+    if (handledPaperCardIdRef.current === pendingPaperCardImport.id) return;
+    handledPaperCardIdRef.current = pendingPaperCardImport.id;
+
+    const p = pendingPaperCardImport.paper;
+    const cleanAbstract = (p.abstract || '').replace(/\s+/g, ' ').trim();
+    const snippet = cleanAbstract.length > 165 ? `${cleanAbstract.slice(0, 162)}…` : cleanAbstract;
+    const sourceTag = p.arxivId
+      ? p.arxivId.startsWith('localpdf-')
+        ? 'Local PDF'
+        : p.arxivId.startsWith('local')
+          ? 'Local Note'
+          : `arXiv:${p.arxivId}`
+      : 'Local Corpus';
+
+    const card: DrawElement = {
+      id: uid(),
+      type: 'card',
+      x: 120,
+      y: 120,
+      width: 310,
+      height: 164,
+      angle: 0,
+      seed: randomSeed(),
+      strokeColor: '#2563eb',
+      backgroundColor: 'transparent',
+      fillStyle: 'tint',
+      strokeWidth: 1.5,
+      strokeStyle: 'solid',
+      roughness: 0,
+      roundness: 'round',
+      opacity: 100,
+      cardKind: 'paper',
+      cardTitle: p.title.trim(),
+      cardSource: sourceTag,
+      cardRefId: p.arxivId || (p.paperId ? String(p.paperId) : undefined),
+      text: snippet || (p.authors ? `Authors: ${p.authors}` : p.faculty),
+      fontFamily: 'sans',
+      fontSize: 15,
+      textAlign: 'left',
+      updatedAt: Date.now(),
+    };
+    handleInsertImportedElements([card], `Added paper card "${p.title.slice(0, 40)}"`);
+    onClearPendingPaperCardRef.current?.();
+  }, [handleInsertImportedElements, pendingPaperCardImport]);
+
   const handleTriggerRename = useCallback(() => {
     if (selectedElements.length === 0) return;
     if (viewportSize.width < 840) {
@@ -1270,6 +1331,21 @@ export function LuminaDrawWorkspace({
           singleEl.type !== 'image'
       );
 
+      const singleSelectedCard =
+        selEls.length === 1 && selEls[0].type === 'card' ? selEls[0] : null;
+      const cardRef =
+        singleSelectedCard?.cardRefId?.trim() ||
+        singleSelectedCard?.cardSource?.trim().replace(/^arxiv:/i, '') ||
+        '';
+      const paperRefId =
+        cardRef &&
+        !cardRef.startsWith('local-') &&
+        !cardRef.startsWith('localdoc-') &&
+        cardRef !== 'Local Corpus' &&
+        cardRef !== 'Local Note'
+          ? cardRef
+          : null;
+
       setContextMenu({
         x: e.clientX,
         y: e.clientY,
@@ -1282,6 +1358,7 @@ export function LuminaDrawWorkspace({
         isInGroup: Boolean(editingGroupId),
         anyLocked: selEls.some((el) => el.isLocked),
         canResetLayout,
+        paperRefId,
       });
     },
     [
@@ -1839,12 +1916,17 @@ export function LuminaDrawWorkspace({
             <button
               type="button"
               onClick={handleToggleZenMode}
-              title="Exit Zen Mode (Ctrl+.)"
+              data-lumina-tooltip="Exit Zen Mode"
+              data-tooltip-shortcut={zenShortcutLabel}
               className="h-6 px-2 rounded-lg text-[11px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 cursor-pointer transition-colors"
             >
               <Minimize2 className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
               <span>Exit Zen</span>
-              <kbd className="text-[9.5px] font-mono text-[#64748B] dark:text-[#8E95A5]">Ctrl+.</kbd>
+              {zenShortcutBadge && (
+                <kbd className="text-[9.5px] font-mono text-[#64748B] dark:text-[#8E95A5]">
+                  {zenShortcutBadge}
+                </kbd>
+              )}
             </button>
           </div>
         )}
@@ -1890,6 +1972,7 @@ export function LuminaDrawWorkspace({
               onDuplicate={() => duplicateSelection()}
               onDelete={deleteSelection}
               onReorder={reorderSelection}
+              onOpenPaperPdf={onOpenPaperPdf}
             />
           </div>
         )}
@@ -1938,6 +2021,38 @@ export function LuminaDrawWorkspace({
           onClose={closeSearch}
           onFocusElement={handleFocusElement}
         />
+
+        {/* Floating 1-click Open PDF chip when a linked paper Knowledge Card is selected */}
+        {onOpenPaperPdf &&
+          !presentMode &&
+          selectedElements.length === 1 &&
+          selectedElements[0].type === 'card' &&
+          (() => {
+            const card = selectedElements[0];
+            const ref =
+              card.cardRefId?.trim() ||
+              card.cardSource?.trim().replace(/^arxiv:/i, '') ||
+              '';
+            const validRef =
+              Boolean(ref) &&
+              !ref.startsWith('local-') &&
+              !ref.startsWith('localdoc-') &&
+              ref !== 'Local Corpus' &&
+              ref !== 'Local Note';
+            if (!validRef) return null;
+            return (
+              <div className="pointer-events-none absolute bottom-14 inset-x-0 z-20 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => onOpenPaperPdf(ref)}
+                  className="pointer-events-auto h-8 px-3.5 rounded-xl bg-white/95 dark:bg-[#171b25]/95 border border-[#2563EB]/35 shadow-lg backdrop-blur-md text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD] hover:bg-[#2563EB]/10 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Open Linked PDF</span>
+                </button>
+              </div>
+            );
+          })()}
 
         {/* Floating 1-click Reset bar when a layout change is active and Properties panel isn't visible */}
         {canResetLayout && !showProperties && !presentMode && (
@@ -2026,6 +2141,7 @@ export function LuminaDrawWorkspace({
         onSendSelectionToChat={onSendToChat ? handleSendToChatMode : undefined}
         onToggleZenMode={handleToggleZenMode}
         onOpenCommandPalette={handleOpenCommandPalette}
+        onOpenPaperPdf={onOpenPaperPdf}
       />
 
       <DrawCommandPalette

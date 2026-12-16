@@ -1,5 +1,6 @@
 import React from 'react';
 import { FileUp, GitBranch, Maximize2, Terminal } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { getFontCss, resolveStrokeForTheme } from '../constants/defaults';
 import { getConnectorLabelCenter } from '../geometry/arrows';
 import { measureTextBlock } from '../geometry/textMetrics';
@@ -22,11 +23,14 @@ export function DrawEmptyState({
   onImportExcalidraw,
   onToggleZenMode,
 }: DrawEmptyStateProps) {
+  const { getShortcutTokens } = useShortcuts();
+  const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
+
   if (zenMode) {
     return (
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
         <p className="text-[11px] font-mono tracking-wide text-[#94A3B8]/55 dark:text-[#64748B]/55 select-none">
-          Draw anywhere · / commands · Ctrl+. exit zen
+          Draw anywhere · / commands{zenShortcutBadge ? ` · ${zenShortcutBadge} exit zen` : ''}
         </p>
       </div>
     );
@@ -44,11 +48,17 @@ export function DrawEmptyState({
             <kbd className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] font-mono text-[10px]">
               /
             </kbd>{' '}
-            for commands ·{' '}
-            <kbd className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] font-mono text-[10px]">
-              Ctrl+.
-            </kbd>{' '}
-            for Zen
+            for commands
+            {zenShortcutBadge && (
+              <>
+                {' '}
+                ·{' '}
+                <kbd className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] font-mono text-[10px]">
+                  {zenShortcutBadge}
+                </kbd>{' '}
+                for Zen
+              </>
+            )}
           </p>
         </div>
 

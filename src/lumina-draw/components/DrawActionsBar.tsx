@@ -36,6 +36,7 @@ import {
   Undo2,
   Workflow,
 } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { STARTER_TEMPLATES, type DiagramTemplate } from '../templates/starterDiagrams';
 import type { AskLuminaMode, DrawBoard, GridStyleMode } from '../types/draw';
 import type { VaultFileEntry, VaultSaveStatus, VaultTreePayload } from '../../types/vault';
@@ -149,6 +150,9 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   onSwitchVaultRoot,
   onOpenChangeVaultDir,
 }: DrawStudioHeaderProps) {
+  const { getShortcutLabel, getShortcutTokens } = useShortcuts();
+  const zenShortcutLabel = getShortcutLabel('toggleZenMode');
+  const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
   const [menuOpen, setMenuOpen] = useState(false);
   const [boardsOpen, setBoardsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -318,7 +322,9 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                     <Maximize2 className="w-3.5 h-3.5 text-[#64748B]" />
                   )}
                   <span className="flex-1">{zenMode ? 'Exit Zen Mode' : 'Zen Mode'}</span>
-                  <kbd className="text-[10px] font-mono text-[#8E95A5]">Ctrl+.</kbd>
+                  {zenShortcutBadge && (
+                    <kbd className="text-[10px] font-mono text-[#8E95A5]">{zenShortcutBadge}</kbd>
+                  )}
                 </button>
               )}
               <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
@@ -706,7 +712,8 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           <button
             type="button"
             onClick={onToggleZenMode}
-            data-lumina-tooltip="Zen Mode — distraction-free canvas (Ctrl+.)"
+            data-lumina-tooltip={zenMode ? 'Exit Zen Mode' : 'Zen Mode — distraction-free canvas'}
+            data-tooltip-shortcut={zenShortcutLabel}
             aria-label="Toggle Zen Mode"
             aria-pressed={zenMode}
             className={iconOnlyBtnCls}
@@ -850,6 +857,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   onZoomToFit,
   onToggleShortcuts,
 }: DrawBottomBarProps) {
+  const { getShortcutLabel } = useShortcuts();
+  const zenShortcutLabel = getShortcutLabel('toggleZenMode');
   const ultraNarrow = containerWidth < 460;
   const dockCls =
     'flex items-center gap-0.5 p-1 rounded-xl bg-white/92 dark:bg-[#161a23]/92 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_18px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_22px_-6px_rgba(0,0,0,0.48)] backdrop-blur-md';
@@ -929,7 +938,8 @@ export const DrawBottomBar = memo(function DrawBottomBar({
           <button
             type="button"
             onClick={onToggleZenMode}
-            data-lumina-tooltip="Zen Mode (Ctrl+.)"
+            data-lumina-tooltip={zenMode ? 'Exit Zen Mode' : 'Zen Mode'}
+            data-tooltip-shortcut={zenShortcutLabel}
             aria-label="Toggle Zen Mode"
             aria-pressed={zenMode}
             className={btnCls}

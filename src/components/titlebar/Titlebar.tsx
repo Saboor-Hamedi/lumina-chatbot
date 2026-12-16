@@ -1,7 +1,8 @@
 import { memo, useEffect, useState } from 'react';
-import { Copy, Download, Loader2, Minus, RotateCw, Square, X } from 'lucide-react';
+import { Copy, Download, Loader2, Minus, RotateCw, Search, Square, X } from 'lucide-react';
 import './css/titlebar.css';
 import luminaLogo3d from '../../assets/lumina-logo-3d.png';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { useUpdater } from '../../contexts/UpdaterContext';
 import { TitlebarVaultDropdown } from './TitlebarVaultDropdown';
 import type { TitlebarProps } from './utils/types';
@@ -30,10 +31,14 @@ export const Titlebar = memo(function Titlebar({
   onSwitchVaultRoot,
   onOpenChangeVaultDir,
   onOpenVaultFile,
+  onOpenCommandPalette,
 }: TitlebarProps) {
   const [maximized, setMaximized] = useState(false);
   const desktop = isTauriRuntime();
   const updater = useUpdater();
+  const { getShortcutLabel, getShortcutTokens } = useShortcuts();
+  const commandPaletteShortcut = getShortcutLabel('openCommandPalette');
+  const commandPaletteBadge = getShortcutTokens('openCommandPalette').join('+');
   const closeOnly = controls === 'close-only';
 
   useEffect(() => {
@@ -81,8 +86,29 @@ export const Titlebar = memo(function Titlebar({
         )}
       </div>
 
-      <div className="titlebar__center" aria-hidden={title ? undefined : true}>
-        {title ?? ''}
+      <div className="titlebar__center" aria-hidden={title || onOpenCommandPalette ? undefined : true}>
+        {!closeOnly && onOpenCommandPalette ? (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            onDoubleClick={(e) => e.stopPropagation()}
+            data-lumina-tooltip="Open Global Command Palette"
+            data-tooltip-shortcut={commandPaletteShortcut}
+            data-tooltip-side="bottom"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            className="h-6 px-2.5 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[11px] text-[#525A69] dark:text-[#9CA3B4] inline-flex items-center gap-2 transition-colors cursor-pointer max-w-[260px]"
+          >
+            <Search className="w-3 h-3 shrink-0 opacity-80" />
+            <span className="truncate">{title || 'Search workspace…'}</span>
+            {commandPaletteBadge && (
+              <kbd className="px-1 py-0.2 rounded bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[9.5px] opacity-80 shrink-0">
+                {commandPaletteBadge}
+              </kbd>
+            )}
+          </button>
+        ) : (
+          title ?? ''
+        )}
       </div>
 
       <div className="titlebar__controls">

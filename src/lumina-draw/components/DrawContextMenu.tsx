@@ -6,6 +6,7 @@ import {
   Boxes,
   Copy,
   EyeOff,
+  FileText,
   FlipHorizontal2,
   FlipVertical2,
   FolderInput,
@@ -30,6 +31,7 @@ import {
   Type,
   Ungroup,
 } from 'lucide-react';
+import { useShortcuts } from '../../contexts/ShortcutsContext';
 import type { AskLuminaMode } from '../types/draw';
 
 export interface CanvasContextMenuState {
@@ -44,6 +46,7 @@ export interface CanvasContextMenuState {
   isInGroup: boolean;
   anyLocked: boolean;
   canResetLayout: boolean;
+  paperRefId?: string | null;
 }
 
 interface DrawContextMenuProps {
@@ -76,6 +79,7 @@ interface DrawContextMenuProps {
   onSendSelectionToChat?: (mode: AskLuminaMode) => void;
   onToggleZenMode?: () => void;
   onOpenCommandPalette?: () => void;
+  onOpenPaperPdf?: (arxivId: string) => void;
 }
 
 export function DrawContextMenu({
@@ -108,7 +112,10 @@ export function DrawContextMenu({
   onSendSelectionToChat,
   onToggleZenMode,
   onOpenCommandPalette,
+  onOpenPaperPdf,
 }: DrawContextMenuProps) {
+  const { getShortcutTokens } = useShortcuts();
+  const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
@@ -170,6 +177,22 @@ export function DrawContextMenu({
     >
       {menu.hasSelection ? (
         <>
+          {menu.paperRefId && onOpenPaperPdf && (
+            <>
+              <button
+                type="button"
+                onClick={() => run(() => onOpenPaperPdf(menu.paperRefId!))}
+                className={`${itemCls} text-[#1D4ED8] dark:text-[#93C5FD] font-medium`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Open linked PDF</span>
+                </span>
+              </button>
+              <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
+            </>
+          )}
+
           <button type="button" onClick={() => run(onRename)} className={itemCls}>
             <span className="inline-flex items-center gap-2">
               <Pencil className="w-3.5 h-3.5 text-[#64748B]" />
@@ -447,7 +470,9 @@ export function DrawContextMenu({
                 )}
                 <span>{zenMode ? 'Exit Zen Mode' : 'Zen Mode'}</span>
               </span>
-              <kbd className="text-[10px] font-mono text-[#64748B]">Ctrl+.</kbd>
+              {zenShortcutBadge && (
+                <kbd className="text-[10px] font-mono text-[#64748B]">{zenShortcutBadge}</kbd>
+              )}
             </button>
           )}
           {menu.canResetLayout && (

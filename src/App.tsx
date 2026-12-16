@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { ShortcutsProvider } from './contexts/ShortcutsContext';
 import { UpdaterProvider } from './contexts/UpdaterContext';
-import { ArxivLibrary } from './components/ArxivLibrary';
+import { ArxivLibrary, type PaperCanvasCardPayload } from './components/ArxivLibrary';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { DatabaseExplorer } from './components/DatabaseExplorer';
+import { GlobalCommandPalette, type PaletteVaultFileItem } from './components/GlobalCommandPalette';
 import { HybridSearchLab } from './components/HybridSearchLab';
 import { LuminaDrawWorkspace } from './lumina-draw';
 import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
@@ -189,6 +190,11 @@ function LuminaWorkspace() {
 
   const [pendingPdfArxivId, setPendingPdfArxivId] = useState<string | null>(null);
   const [pendingMermaidImport, setPendingMermaidImport] = useState<{ code: string; id: number } | null>(null);
+  const [pendingPaperCardImport, setPendingPaperCardImport] = useState<{
+    paper: PaperCanvasCardPayload;
+    id: number;
+  } | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   // Global error log (shown as a single small pill on the Statusbar; click to open modal & copy error code).
   const [globalErrors, setGlobalErrors] = useState<GlobalErrorEntry[]>([]);
   const [showErrorModal, setShowErrorModal] = useState(false);
@@ -221,6 +227,7 @@ function LuminaWorkspace() {
   const closeSettings = useCallback(() => setShowSettings(false), []);
   const clearPendingPdf = useCallback(() => setPendingPdfArxivId(null), []);
   const clearPendingMermaid = useCallback(() => setPendingMermaidImport(null), []);
+  const clearPendingPaperCard = useCallback(() => setPendingPaperCardImport(null), []);
   const openShortcutsSettings = useCallback(() => {
     setSettingsInitialSection('shortcuts');
     setShowSettings(true);
@@ -679,7 +686,11 @@ function LuminaWorkspace() {
     }
   };
 
-  const handleSendPrompt = async (prompt: string, quotedText?: string) => {
+  const handleSendPrompt = async (
+    prompt: string,
+    quotedText?: string,
+    historyOverride?: ChatMessageRecord[]
+  ) => {
     // Only require a configured AI provider key when RAG (AI generation) is ON.
     // When RAG is OFF, Lumina queries your local PostgreSQL database directly with zero AI.
     let activeProv = providers.find((p) => p.id === selectedProvider);
@@ -713,7 +724,8 @@ function LuminaWorkspace() {
       createdAt: new Date().toISOString(),
     };
 
-    setMessages((prev) => [...prev, optimisticUserMsg]);
+    const baseMessages = historyOverride ?? messages;
+    setMessages([...baseMessages, optimisticUserMsg]);
     setIsStreaming(true);
     setStreamingStatus('Thinking…');
     setStreamingText('');
@@ -734,7 +746,7 @@ function LuminaWorkspace() {
     let accScraped: ScrapedPageMeta[] = [];
     let accTokens = 0;
     let accLatency = 0;
-    const clientHistory = messages
+    const clientHistory = baseMessages
       .slice(-15)
       .map((m) => ({ role: m.role, content: m.content }));
 
@@ -907,7 +919,40 @@ function LuminaWorkspace() {
     abortRef.current?.abort();
   };
 
+  const truncateMessagesFromIndex = async (startIdx: number) => {
+    const kept = messages.slice(0, startIdx);
+    const targetMsg = messages[startIdx];
+    if (activeSessionId && activeSessionId > 0 && targetMsg && targetMsg.id > 0) {
+      await apiJson(`/api/sessions/${activeSessionId}/messages-from/${targetMsg.id}`, {
+        method: 'DELETE',
+      }).catch(() => {});
+    }
+    return kept;
+  };
+
+  const handleEditMessage = async (messageId: number, newPrompt: string, quotedText?: string) => {
+    if (isStreaming) return;
+    const idx = messages.findIndex((m) => m.id === messageId);
+    if (idx < 0) return;
+    const kept = await truncateMessagesFromIndex(idx);
+    void handleSendPrompt(newPrompt, quotedText, kept);
+  };
+
+  const handleRegenerateMessage = async (
+    assistantMessageId: number,
+    prompt: string,
+    quotedText?: string
+  ) => {
+    if (isStreaming) return;
+    const idx = messages.findIndex((m) => m.id === assistantMessageId);
+    if (idx < 0) return;
+    const startIdx = idx > 0 && messages[idx - 1].role === 'user' ? idx - 1 : idx;
+    const kept = await truncateMessagesFromIndex(startIdx);
+    void handleSendPrompt(prompt, quotedText, kept);
+  };
+
   useGlobalShortcuts({
+    openCommandPalette: () => setCommandPaletteOpen((prev) => !prev),
     openSettings: () => setShowSettings((prev) => {
       if (!prev) setSettingsInitialSection('ai');
       return !prev;
@@ -983,6 +1028,22 @@ function LuminaWorkspace() {
     selectTab('library');
   };
 
+  const handleSendPaperToCanvas = useCallback(
+    (paper: PaperCanvasCardPayload) => {
+      setPendingPaperCardImport({ paper, id: Date.now() });
+      selectTab('draw');
+    },
+    [selectTab]
+  );
+
+  const paletteVaultFiles = useMemo<PaletteVaultFileItem[]>(() => {
+    return (vault.vaultTree?.files ?? []).map((f) => ({
+      path: f.relativePath,
+      name: f.displayName || f.name,
+      folder: f.folder,
+    }));
+  }, [vault.vaultTree]);
+
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
   const tabTitles: Record<WorkspaceTab, string> = {
@@ -1008,6 +1069,7 @@ function LuminaWorkspace() {
         }}
         onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
         onOpenVaultFile={handleOpenVaultFileFromUi}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
       <div className={`flex-1 min-h-0 flex ${zenMode ? 'px-0 pb-0' : 'px-1 pb-0.5'}`}>
@@ -1117,6 +1179,8 @@ function LuminaWorkspace() {
               onSaveMessageJudge={handleSaveMessageJudgeVerdict}
               onOpenSettings={openSettings}
               onSendPrompt={handleSendPrompt}
+              onEditMessage={handleEditMessage}
+              onRegenerateMessage={handleRegenerateMessage}
               onStopStreaming={handleStopStreaming}
               onOpenCitationPaper={handleOpenPaperPdf}
               onScrapedPageSaved={handleScrapedPageSaved}
@@ -1161,6 +1225,7 @@ function LuminaWorkspace() {
                 onClearInitialPdf={clearPendingPdf}
                 onCorpusChanged={() => void loadBootstrap()}
                 onOpenSettings={openDatabaseSettings}
+                onSendPaperToCanvas={handleSendPaperToCanvas}
                 onNotify={notify}
               />
             </div>
@@ -1195,11 +1260,20 @@ function LuminaWorkspace() {
               }
             >
               <LuminaDrawWorkspace
-                isActive={activeTab === 'draw' && !showSettings && !showErrorModal && !vaultDialog.open}
+                isActive={
+                  activeTab === 'draw' &&
+                  !showSettings &&
+                  !showErrorModal &&
+                  !vaultDialog.open &&
+                  !commandPaletteOpen
+                }
                 zenMode={zenMode}
                 onToggleZenMode={toggleZenMode}
                 pendingMermaidImport={pendingMermaidImport}
                 onClearPendingMermaid={clearPendingMermaid}
+                pendingPaperCardImport={pendingPaperCardImport}
+                onClearPendingPaperCard={clearPendingPaperCard}
+                onOpenPaperPdf={handleOpenPaperPdf}
                 vaultTree={vault.vaultTree}
                 activeVaultFile={vault.activeFile}
                 vaultSaveStatus={vault.saveStatus}
@@ -1294,6 +1368,45 @@ function LuminaWorkspace() {
           if (!tree) return false;
           notify('Vault directory switched', tree.displayRoot, 'info');
           return true;
+        }}
+      />
+
+      <GlobalCommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        vaultFiles={paletteVaultFiles}
+        activeTab={activeTab}
+        developMode={developMode}
+        zenMode={zenMode}
+        onSelectTab={selectTab}
+        onSelectSession={handleSelectSession}
+        onNewThread={() => {
+          selectTab('chat');
+          handleCreateSession();
+          window.setTimeout(() => window.dispatchEvent(new CustomEvent('lumina:focus-composer')), 0);
+        }}
+        onOpenVaultFile={(relativePath) => handleOpenVaultFileFromUi({ relativePath })}
+        onNewVaultFile={() => handleCreateVaultDrawingFromUi('')}
+        onOpenPaperPdf={handleOpenPaperPdf}
+        onSendPaperToCanvas={handleSendPaperToCanvas}
+        onToggleZenMode={toggleZenMode}
+        onCycleTheme={() => {
+          const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
+          setTheme(next);
+          notify('Theme updated', `Switched to ${next} theme`, 'info');
+        }}
+        onToggleLeftSidebar={toggleLeftSidebar}
+        onToggleDevelopMode={() => {
+          const next = !developMode;
+          handleToggleDevelopMode(next);
+          notify('Develop Mode', next ? 'Develop Mode enabled' : 'Clean Smart Mode enabled', 'info');
+        }}
+        onOpenSettings={(section) => {
+          if (section === 'database') openDatabaseSettings();
+          else if (section === 'shortcuts') openShortcutsSettings();
+          else openSettings();
         }}
       />
 

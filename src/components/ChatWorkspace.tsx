@@ -5,10 +5,16 @@ import {
   BookmarkCheck,
   Bot,
   Check,
+  Copy,
   CornerDownRight,
+  Download,
+  Pencil,
   Quote,
   RefreshCw,
+  RotateCcw,
+  Send,
   User,
+  X,
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
 import { useIslandResize } from '../hooks/useIslandResize';
@@ -57,6 +63,8 @@ interface ChatWorkspaceProps {
   onSaveMessageJudge: (messageId: number, verdict: JudgeVerdict) => Promise<void>;
   onOpenSettings: () => void;
   onSendPrompt: (prompt: string, quotedText?: string) => void;
+  onEditMessage?: (messageId: number, newPrompt: string, quotedText?: string) => void;
+  onRegenerateMessage?: (assistantMessageId: number, prompt: string, quotedText?: string) => void;
   onStopStreaming: () => void;
   onOpenCitationPaper: (arxivId: string) => void;
   onScrapedPageSaved?: (messageId: number | undefined, url: string, paperId: number) => void;
@@ -68,6 +76,45 @@ interface ChatWorkspaceProps {
   /** Controlled right-sidebar (Retrieval Analytics) visibility; falls back to internal state when omitted. */
   showAnalytics?: boolean;
   onShowAnalyticsChange?: (show: boolean) => void;
+}
+
+function buildThreadMarkdown(title: string, messages: ChatMessageRecord[]): string {
+  const lines: string[] = [
+    `# ${title || 'Lumina Research Conversation'}`,
+    '',
+    `> Exported from Lumina Chatbot on ${new Date().toLocaleString()}`,
+    '',
+  ];
+
+  for (const msg of messages) {
+    if (msg.role === 'user') {
+      lines.push('---', '', '## You', '');
+      if (msg.quotedText) {
+        lines.push(`> ${msg.quotedText.replace(/\n/g, '\n> ')}`, '');
+      }
+      lines.push(msg.content.trim(), '');
+    } else {
+      const metaParts = [msg.model, msg.searchAlgorithm ? `retrieval: ${msg.searchAlgorithm}` : ''].filter(Boolean);
+      lines.push('## Lumina', '');
+      if (metaParts.length > 0) {
+        lines.push(`*${metaParts.join(' · ')}*`, '');
+      }
+      lines.push(msg.content.trim(), '');
+      if (msg.citations && msg.citations.length > 0) {
+        lines.push('### Citations', '');
+        for (const c of msg.citations) {
+          const refParts = [c.arxivId, c.pageNumber ? `p.${c.pageNumber}` : ''].filter(Boolean).join(', ');
+          lines.push(`- **[${c.index}] ${c.paperTitle}**${refParts ? ` (${refParts})` : ''}`);
+          if (c.snippet) {
+            lines.push(`  > ${c.snippet.replace(/\s+/g, ' ').trim()}`);
+          }
+        }
+        lines.push('');
+      }
+    }
+  }
+
+  return lines.join('\n').trim() + '\n';
 }
 
 const ALGORITHM_DROPDOWN_OPTIONS: LuminaSelectOption<SearchAlgorithm>[] = [
@@ -109,6 +156,8 @@ export function ChatWorkspace({
   onChangeJudgeMode,
   onSaveMessageJudge,
   onSendPrompt,
+  onEditMessage,
+  onRegenerateMessage,
   onStopStreaming,
   onOpenCitationPaper,
   onScrapedPageSaved,
@@ -117,6 +166,9 @@ export function ChatWorkspace({
   onShowAnalyticsChange,
 }: ChatWorkspaceProps) {
   const [quotedSelection, setQuotedSelection] = useState('');
+  const [editingMsgId, setEditingMsgId] = useState<number | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selectionReplyAnchor, setSelectionReplyAnchor] = useState<{
     text: string;
     top: number;
@@ -370,8 +422,54 @@ export function ChatWorkspace({
 
   const handleComposerSend = (promptText: string, quoteText?: string) => {
     setSelectionReplyAnchor(null);
+    setEditingMsgId(null);
     setAnalyticsQuery(promptText);
     onSendPrompt(promptText, quoteText);
+  };
+
+  const markCopied = (key: string) => {
+    setCopiedKey(key);
+    window.setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? null : prev));
+    }, 1600);
+  };
+
+  const handleCopyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      markCopied(key);
+    } catch {
+      onNotify?.('Copy failed', 'Unable to access the system clipboard.', 'warning');
+    }
+  };
+
+  const handleExportThreadMarkdown = () => {
+    if (messages.length === 0) return;
+    const title = session?.title || 'lumina-conversation';
+    const md = buildThreadMarkdown(title, messages);
+    const safeSlug =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60) || 'lumina-conversation';
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${safeSlug}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify?.('Exported Markdown', `Saved "${safeSlug}.md" with full citations and diagrams.`, 'success');
+  };
+
+  const handleCopyThreadMarkdown = async () => {
+    if (messages.length === 0) return;
+    const md = buildThreadMarkdown(session?.title || 'Lumina Conversation', messages);
+    await handleCopyText(md, 'thread-md');
+    onNotify?.('Copied Markdown', 'Conversation and citations copied to clipboard.', 'success');
   };
 
   const toggleSelectDocForMsg = (msgKey: number, docId: number) => {
@@ -595,38 +693,67 @@ export function ChatWorkspace({
             </h1>
           </div>
 
-          {developMode && (
-            <div
-              role="group"
-              aria-label="Retrieval Judge Mode"
-              className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F3F7] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06] shrink-0"
-            >
-              <button
-                type="button"
-                onClick={() => onChangeJudgeMode('ai')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                  judgeMode === 'ai'
-                    ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
-                    : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
-                }`}
+          <div className="flex items-center gap-2 shrink-0">
+            {messages.length > 0 && !isStreaming && (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyThreadMarkdown()}
+                  title="Copy full thread as Markdown"
+                  className="h-7 px-2 rounded-md border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1D2027] hover:border-[#2563EB] text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  {copiedKey === 'thread-md' ? (
+                    <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span className="hidden sm:inline">Copy MD</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportThreadMarkdown}
+                  title="Download thread as Markdown (.md) with citations"
+                  className="h-7 px-2 rounded-md border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1D2027] hover:border-[#2563EB] text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  <span className="hidden sm:inline">Export .md</span>
+                </button>
+              </div>
+            )}
+
+            {developMode && (
+              <div
+                role="group"
+                aria-label="Retrieval Judge Mode"
+                className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F3F7] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06] shrink-0"
               >
-                <Bot className="w-3 h-3" />
-                <span>AI Judge</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeJudgeMode('human')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                  judgeMode === 'human'
-                    ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
-                    : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
-                }`}
-              >
-                <User className="w-3 h-3" />
-                <span>Human</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => onChangeJudgeMode('ai')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    judgeMode === 'ai'
+                      ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
+                      : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                  }`}
+                >
+                  <Bot className="w-3 h-3" />
+                  <span>AI Judge</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeJudgeMode('human')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    judgeMode === 'human'
+                      ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
+                      : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                  }`}
+                >
+                  <User className="w-3 h-3" />
+                  <span>Human</span>
+                </button>
+              </div>
+            )}
+          </div>
         </header>
 
         {/* Conversational Stream (Claude.ai calm editorial width) */}
@@ -682,8 +809,9 @@ export function ChatWorkspace({
                 {messages.map((msg, idx) => {
                   const isUser = msg.role === 'user';
                   if (isUser) {
+                    const isEditing = editingMsgId === msg.id;
                     return (
-                      <div key={msg.id} className="flex flex-col items-end gap-1.5">
+                      <div key={msg.id} className="group flex flex-col items-end gap-1.5">
                         {msg.quotedText && (
                           <div className="max-w-[82%] px-3 py-1.5 rounded-[5px] border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-[#F8F9FB] dark:bg-[#161922] text-[12px] text-[#525A69] dark:text-[#9CA3B4] line-clamp-3">
                             <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] mr-1.5">
@@ -693,18 +821,108 @@ export function ChatWorkspace({
                             “{msg.quotedText}”
                           </div>
                         )}
-                        <div className="max-w-[82%] rounded-[5px] bg-[#F3F4F7] dark:bg-[#23262F] px-4 py-2.5 text-sm text-[#181B20] dark:text-[#ECEFF4] leading-relaxed whitespace-pre-wrap break-words">
-                          {msg.content}
-                        </div>
+
+                        {isEditing ? (
+                          <div className="w-full max-w-[86%] rounded-lg border border-[#2563EB]/50 bg-[#F8F9FB] dark:bg-[#161922] p-3 space-y-2.5">
+                            <textarea
+                              rows={3}
+                              autoFocus
+                              value={editingDraft}
+                              onChange={(e) => setEditingDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setEditingMsgId(null);
+                                } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                                  e.preventDefault();
+                                  const trimmed = editingDraft.trim();
+                                  if (trimmed && onEditMessage) {
+                                    setEditingMsgId(null);
+                                    setAnalyticsQuery(trimmed);
+                                    onEditMessage(msg.id, trimmed, msg.quotedText);
+                                  }
+                                }
+                              }}
+                              className="w-full rounded-md bg-white dark:bg-[#1D2027] border border-black/[0.1] dark:border-white/[0.12] px-3 py-2 text-sm text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 resize-y"
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+                                Re-runs from this message forward
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingMsgId(null)}
+                                  className="h-7 px-2.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] text-xs font-medium text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                  <span>Cancel</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!editingDraft.trim()}
+                                  onClick={() => {
+                                    const trimmed = editingDraft.trim();
+                                    if (!trimmed || !onEditMessage) return;
+                                    setEditingMsgId(null);
+                                    setAnalyticsQuery(trimmed);
+                                    onEditMessage(msg.id, trimmed, msg.quotedText);
+                                  }}
+                                  className="h-7 px-3 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                                >
+                                  <Send className="w-3 h-3" />
+                                  <span>Save &amp; Resend</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="max-w-[82%] rounded-[5px] bg-[#F3F4F7] dark:bg-[#23262F] px-4 py-2.5 text-sm text-[#181B20] dark:text-[#ECEFF4] leading-relaxed whitespace-pre-wrap break-words">
+                              {msg.content}
+                            </div>
+                            {!isStreaming && (
+                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(msg.content, `msg-${msg.id}`)}
+                                  title="Copy message"
+                                  className="h-6 px-2 rounded text-[11px] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  {copiedKey === `msg-${msg.id}` ? (
+                                    <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>Copy</span>
+                                </button>
+                                {onEditMessage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingMsgId(msg.id);
+                                      setEditingDraft(msg.content);
+                                    }}
+                                    title="Edit and resend from here"
+                                    className="h-6 px-2 rounded text-[11px] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </>
+                        )}
                       </div>
                     );
                   }
 
-                  const prevUser =
-                    idx > 0 && messages[idx - 1].role === 'user' ? messages[idx - 1].content : '';
+                  const prevUserMsg = idx > 0 && messages[idx - 1].role === 'user' ? messages[idx - 1] : null;
+                  const prevUser = prevUserMsg?.content ?? '';
 
                   return (
-                    <article key={msg.id} className="space-y-2.5">
+                    <article key={msg.id} className="group space-y-2.5">
                       <RichMarkdown content={msg.content} />
 
                       {msg.scrapedPages && msg.scrapedPages.length > 0 && (
@@ -716,21 +934,50 @@ export function ChatWorkspace({
                         />
                       )}
 
-                      {!isStreaming &&
-                        memoryBadge &&
-                        idx === messages.length - 1 && (
-                          <div className="mt-1">
+                      {!isStreaming && (
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(msg.content, `msg-${msg.id}`)}
+                            title="Copy response"
+                            className="h-6 px-2 rounded text-[11px] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            {copiedKey === `msg-${msg.id}` ? (
+                              <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedKey === `msg-${msg.id}` ? 'Copied' : 'Copy'}</span>
+                          </button>
+
+                          {onRegenerateMessage && prevUser && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAnalyticsQuery(prevUser);
+                                onRegenerateMessage(msg.id, prevUser, prevUserMsg?.quotedText);
+                              }}
+                              title="Regenerate this response"
+                              className="h-6 px-2 rounded text-[11px] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Regenerate</span>
+                            </button>
+                          )}
+
+                          {memoryBadge && idx === messages.length - 1 && (
                             <span
                               data-lumina-tooltip={memoryBadge.summary}
-                              className="inline-flex items-center gap-1 text-[12px] text-[#8E95A5] dark:text-[#7E8696] select-none cursor-default hover:text-[#525A69] dark:hover:text-[#B0B7C5] transition-colors"
+                              className="ml-1 inline-flex items-center gap-1 text-[11.5px] text-[#8E95A5] dark:text-[#7E8696] select-none cursor-default hover:text-[#525A69] dark:hover:text-[#B0B7C5] transition-colors"
                             >
                               <BookmarkCheck className="w-3 h-3 opacity-75 shrink-0" />
                               <span>
                                 {memoryBadge.action === 'deleted' ? 'Forgotten' : 'Remembered'}
                               </span>
                             </span>
-                          </div>
-                        )}
+                          )}
+                        </div>
+                      )}
 
                       {developMode &&
                         renderRetrievedResultsBlock({
