@@ -2,6 +2,7 @@ import {
   DEFAULT_STYLE,
   RESEARCH_CARD_META,
   resolveBgForTheme,
+  resolveLabelColorForFill,
   resolveStrokeForTheme,
 } from '../constants/defaults';
 import { buildArchIconSvgMarkup, getArchIconPreset } from '../constants/archIcons';
@@ -785,8 +786,9 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
         const startY = topY + fSize * 0.85;
         const tx = isShape ? cx : el.textAlign === 'center' ? cx : el.textAlign === 'right' ? el.x + el.width : el.x;
         const anchor = isShape || el.textAlign === 'center' ? 'middle' : el.textAlign === 'right' ? 'end' : 'start';
+        const labelFill = isShape ? resolveLabelColorForFill(stroke, fill, el.fillStyle) : stroke;
         lines.forEach((ln, idx) => {
-          body.push(`<text x="${tx.toFixed(1)}" y="${(startY + idx * lh).toFixed(1)}" fill="${stroke}" font-size="${fSize}" font-family="${ff}" text-anchor="${anchor}">${escapeXml(ln)}</text>`);
+          body.push(`<text x="${tx.toFixed(1)}" y="${(startY + idx * lh).toFixed(1)}" fill="${labelFill}" font-size="${fSize}" font-family="${ff}" text-anchor="${anchor}">${escapeXml(ln)}</text>`);
         });
       }
     }

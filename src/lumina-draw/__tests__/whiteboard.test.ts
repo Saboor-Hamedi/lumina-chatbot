@@ -41,7 +41,8 @@ import {
   serializeExcalidrawScene,
   serializeScene,
 } from '../engine/exportScene.ts';
-import { DEFAULT_STYLE } from '../constants/defaults.ts';
+import { DEFAULT_STYLE, resolveLabelColorForFill } from '../constants/defaults.ts';
+import { hexToHsv, hsvToHex } from '../components/DrawColorPicker.tsx';
 import { createArchIconElement, getArchIconPreset } from '../constants/archIcons.ts';
 import { parseDiagramTextToElements } from '../engine/mermaidImport.ts';
 import { parseSmartPasteText } from '../engine/smartPaste.ts';
@@ -898,3 +899,90 @@ test('computeAlignmentSnap ignores bound arrows, lines, freedraw strokes, and en
   assert.equal(snap.snapDy, 0);
   assert.equal(snap.guides.length, 0);
 });
+
+test('Ctrl+Click toggles individual shapes, Shift+Click spans multiple shapes at once, and Ctrl/Shift empty drag is additive marquee', () => {
+  const s1 = makeRect('s1', 0, 0, 80, 60);
+  const s2 = makeRect('s2', 120, 0, 80, 60);
+  const s3 = makeRect('s3', 240, 0, 80, 60);
+  const far = makeRect('far', 600, 400, 80, 60);
+  const all = [s1, s2, s3, far];
+
+  // Ctrl+Click s3 while s1 is selected adds s3 without selecting s2
+  const ctrlAdd = resolveSelectPointerDown({
+    currentEls: all,
+    selectedIds: ['s1'],
+    scenePt: { x: 280, y: 30 },
+    clientX: 280,
+    clientY: 30,
+    shiftKey: false,
+    altKey: false,
+    deepSelectKey: true,
+    zoom: 1,
+    touchScale: 1,
+  });
+  assert.deepEqual(ctrlAdd.nextSelectedIds, ['s1', 's3']);
+
+  // Ctrl+Click s1 again toggles s1 off, leaving s3 selected
+  const ctrlToggleOff = resolveSelectPointerDown({
+    currentEls: all,
+    selectedIds: ['s1', 's3'],
+    scenePt: { x: 40, y: 30 },
+    clientX: 40,
+    clientY: 30,
+    shiftKey: false,
+    altKey: false,
+    deepSelectKey: true,
+    zoom: 1,
+    touchScale: 1,
+  });
+  assert.deepEqual(ctrlToggleOff.nextSelectedIds, ['s3']);
+
+  // Shift+Click s3 while s1 is selected spans s1..s3 (including s2 in between), excluding far
+  const shiftSpan = resolveSelectPointerDown({
+    currentEls: all,
+    selectedIds: ['s1'],
+    scenePt: { x: 280, y: 30 },
+    clientX: 280,
+    clientY: 30,
+    shiftKey: true,
+    altKey: false,
+    deepSelectKey: false,
+    zoom: 1,
+    touchScale: 1,
+  });
+  assert.deepEqual(new Set(shiftSpan.nextSelectedIds), new Set(['s1', 's2', 's3']));
+
+  // Ctrl+Drag on empty space initiates additive marquee preserving baseSelected
+  const ctrlMarquee = resolveSelectPointerDown({
+    currentEls: all,
+    selectedIds: ['s1'],
+    scenePt: { x: 450, y: 30 },
+    clientX: 450,
+    clientY: 30,
+    shiftKey: false,
+    altKey: false,
+    deepSelectKey: true,
+    zoom: 1,
+    touchScale: 1,
+  });
+  assert.equal(ctrlMarquee.drag.mode, 'marquee');
+  if (ctrlMarquee.drag.mode === 'marquee') {
+    assert.equal(ctrlMarquee.drag.additive, true);
+    assert.deepEqual(ctrlMarquee.drag.baseSelected, ['s1']);
+  }
+});
+
+test('Lightweight HSV/Hex color conversion and filled-shape text contrast resolution work accurately', () => {
+  for (const hex of ['#2563eb', '#059669', '#e11d48', '#ffffff', '#000000']) {
+    const hsv = hexToHsv(hex);
+    assert.equal(hsvToHex(hsv.h, hsv.s, hsv.v), hex);
+  }
+  // Dark ink on dark cobalt/slate solid fill flips to crisp white for legibility
+  assert.equal(resolveLabelColorForFill('#181b20', '#2563eb', 'solid'), '#ffffff');
+  assert.equal(resolveLabelColorForFill('#181b20', '#334155', 'solid'), '#ffffff');
+  // Light ink on white solid fill flips to dark obsidian ink
+  assert.equal(resolveLabelColorForFill('#eceff4', '#ffffff', 'solid'), '#181b20');
+  // High-contrast dark ink on pastel mist stays unchanged
+  assert.equal(resolveLabelColorForFill('#181b20', '#dbeafe', 'tint'), '#181b20');
+});
+

@@ -625,7 +625,11 @@ export function LuminaDrawWorkspace({
       const keys = Object.keys(patch);
       const coalesceKey =
         keys.length === 1 &&
-        (keys[0] === 'opacity' || keys[0] === 'strokeWidth' || keys[0] === 'fontSize')
+        (keys[0] === 'opacity' ||
+          keys[0] === 'strokeWidth' ||
+          keys[0] === 'fontSize' ||
+          keys[0] === 'strokeColor' ||
+          keys[0] === 'backgroundColor')
           ? `style:${keys[0]}`
           : undefined;
       applyChange((prev) => applyStylePatchToElements(prev, selectedIds, patch), coalesceKey);

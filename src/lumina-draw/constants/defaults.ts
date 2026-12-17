@@ -149,6 +149,50 @@ export function resolveBgForTheme(color: string, isDark: boolean): string {
   return DARK_FILL_MAP[color.toLowerCase()] ?? color;
 }
 
+function hexRelativeLuminance(hex: string): number | null {
+  const clean = hex.trim().replace(/^#/, '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return null;
+  const toLin = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const r = toLin(parseInt(full.slice(0, 2), 16));
+  const g = toLin(parseInt(full.slice(2, 4), 16));
+  const b = toLin(parseInt(full.slice(4, 6), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Ensure interior shape text & icons stay crisp and legible when a shape has
+ * a solid or tinted fill color (e.g. white text on cobalt/slate fills, dark text on white/yellow fills).
+ */
+export function resolveLabelColorForFill(
+  strokeColor: string,
+  resolvedBgColor: string,
+  fillStyle?: string
+): string {
+  if (
+    !resolvedBgColor ||
+    resolvedBgColor === 'transparent' ||
+    (fillStyle !== 'solid' && fillStyle !== 'tint')
+  ) {
+    return strokeColor;
+  }
+  const bgLum = hexRelativeLuminance(resolvedBgColor);
+  const fgLum = hexRelativeLuminance(strokeColor);
+  if (bgLum === null || fgLum === null) return strokeColor;
+  const contrast = (Math.max(bgLum, fgLum) + 0.05) / (Math.min(bgLum, fgLum) + 0.05);
+  if (contrast >= 4.5) return strokeColor;
+  return bgLum < 0.36 ? '#ffffff' : DEFAULT_INK_LIGHT;
+}
+
 export function getFontCss(family: StyleConfig['fontFamily'], fontSize: number, weight = 500): string {
   switch (family) {
     case 'hand':

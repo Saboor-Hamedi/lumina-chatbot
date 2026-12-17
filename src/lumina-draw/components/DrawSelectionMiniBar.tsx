@@ -20,6 +20,7 @@ import { FILL_SWATCHES, resolveBgForTheme, resolveStrokeForTheme } from '../cons
 import type { SwappableShapeType } from '../geometry/align';
 import { getSelectionBounds } from '../geometry/math';
 import type { DrawElement, FillStyle, Point, StyleConfig } from '../types/draw';
+import { DrawColorPad, DrawColorPopoverButton } from './DrawColorPicker';
 
 const QUICK_STROKES = [
   { color: '#181b20', label: 'Ink' },
@@ -41,6 +42,9 @@ const FILL_STYLE_OPTIONS: Array<{ value: FillStyle; label: string }> = [
   { value: 'hachure', label: 'Hatch' },
   { value: 'cross-hatch', label: 'Cross' },
 ];
+
+const RAINBOW_CONIC =
+  'conic-gradient(from 0deg, #ef4444, #f59e0b, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)';
 
 interface DrawSelectionMiniBarProps {
   selectedElements: DrawElement[];
@@ -76,6 +80,7 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
   onToggleInspector,
 }) => {
   const [fillPickerOpen, setFillPickerOpen] = useState(false);
+  const [showCustomFillPad, setShowCustomFillPad] = useState(false);
   const fillBtnRef = useRef<HTMLButtonElement>(null);
   const fillPopoverRef = useRef<HTMLDivElement>(null);
   const [popoverPos, setPopoverPos] = useState<{ left: number; top: number; flipUp: boolean } | null>(null);
@@ -83,6 +88,7 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
   const selectionKey = selectedElements.map((e) => e.id).join(',');
   useEffect(() => {
     setFillPickerOpen(false);
+    setShowCustomFillPad(false);
   }, [selectionKey]);
 
   useLayoutEffect(() => {
@@ -94,8 +100,8 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
       const btn = fillBtnRef.current;
       if (!btn) return;
       const rect = btn.getBoundingClientRect();
-      const popW = 224;
-      const popH = 160;
+      const popW = 208;
+      const popH = showCustomFillPad ? 276 : 138;
       const margin = 10;
       const left = Math.max(
         margin,
@@ -113,7 +119,7 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
-  }, [fillPickerOpen]);
+  }, [fillPickerOpen, showCustomFillPad]);
 
   useEffect(() => {
     if (!fillPickerOpen) return;
@@ -181,14 +187,18 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
   const isStraight = !isElbow && !isCurved;
   const isRounded = primary.roundness !== 'sharp';
   const activeStroke = primary.strokeColor.toLowerCase();
+  const isCustomStroke = !QUICK_STROKES.some((s) => s.color === activeStroke);
   const activeFill = primary.backgroundColor || 'transparent';
   const activeFillDisplay =
     activeFill === 'transparent' ? 'transparent' : resolveBgForTheme(activeFill, isDark);
   const activeFillStyle = primary.fillStyle ?? 'tint';
+  const isCustomFill =
+    activeFill !== 'transparent' &&
+    !FILL_SWATCHES.some((s) => s.value.toLowerCase() === activeFill.toLowerCase());
 
   // Anchor centered above selection; flip below if too close to top toolbar
   const estimatedWidth =
-    hasSwappableShape ? 428 : allConnectors ? 396 : hasFillableShape ? 336 : 264;
+    hasSwappableShape ? 448 : allConnectors ? 416 : hasFillableShape ? 356 : 284;
   const barHeight = 36;
   const minTop = 64;
   const maxTop = Math.max(minTop, viewportHeight - 92);
@@ -214,7 +224,7 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
         className="pointer-events-auto absolute z-20 max-w-[calc(100%-24px)] flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-white/95 dark:bg-[#171b25]/95 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_8px_24px_-4px_rgba(0,0,0,0.14),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-4px_rgba(0,0,0,0.55)] backdrop-blur-xl select-none"
       >
-        {/* Quick Stroke Swatches */}
+        {/* Quick Stroke Swatches + Lightweight Visual Custom Picker */}
         <div className="flex items-center gap-1 px-1">
           {QUICK_STROKES.map((swatch) => {
             const display = resolveStrokeForTheme(swatch.color, isDark);
@@ -235,6 +245,15 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
               />
             );
           })}
+          <DrawColorPopoverButton
+            value={primary.strokeColor.startsWith('#') ? primary.strokeColor : '#181b20'}
+            onChange={(hex) => onChangeStyle({ strokeColor: hex })}
+            title="Custom stroke color"
+            ariaLabel="Custom stroke color"
+            isCustomActive={isCustomStroke}
+            size="sm"
+            shape="circle"
+          />
         </div>
 
         {/* Shape Fill Color Picker Trigger */}
@@ -452,25 +471,10 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
               left: `${Math.round(popoverPos.left)}px`,
               top: `${Math.round(popoverPos.top)}px`,
               transform: popoverPos.flipUp ? 'translateY(-100%)' : undefined,
-              width: 224,
+              width: 208,
             }}
-            className="z-[9999] rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_14px_34px_-6px_rgba(15,23,42,0.22)] dark:shadow-[0_16px_38px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl p-2.5 space-y-2 select-none"
+            className="z-[9999] rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_30px_-6px_rgba(15,23,42,0.2)] dark:shadow-[0_14px_34px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl p-2.5 space-y-2 select-none"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[10.5px] font-semibold text-[#475569] dark:text-[#CBD5E1]">
-                Fill Color
-              </span>
-              {activeFill !== 'transparent' && (
-                <button
-                  type="button"
-                  onClick={() => onChangeStyle({ backgroundColor: 'transparent' })}
-                  className="text-[10px] font-medium text-[#64748B] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
             <div className="grid grid-cols-7 gap-1.5">
               {FILL_SWATCHES.map((swatch) => {
                 const isSelected = activeFill.toLowerCase() === swatch.value.toLowerCase();
@@ -491,7 +495,7 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
                     }}
                     title={swatch.label}
                     aria-label={`Fill ${swatch.label}`}
-                    className={`w-6 h-6 rounded-md border cursor-pointer transition-transform ${
+                    className={`w-[22px] h-[22px] rounded-md border cursor-pointer transition-transform ${
                       isSelected
                         ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#171b25] scale-105'
                         : 'border-black/15 dark:border-white/15 hover:scale-105'
@@ -505,25 +509,42 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
                   />
                 );
               })}
-              <label
+              <button
+                type="button"
+                onClick={() => setShowCustomFillPad((v) => !v)}
                 title="Custom fill color"
-                className="w-6 h-6 rounded-md border border-black/15 dark:border-white/15 overflow-hidden cursor-pointer flex items-center justify-center hover:scale-105 transition-transform"
+                aria-label="Custom fill color"
+                aria-expanded={showCustomFillPad}
+                style={{ background: RAINBOW_CONIC }}
+                className={`w-[22px] h-[22px] rounded-md border relative inline-flex items-center justify-center cursor-pointer transition-transform ${
+                  showCustomFillPad || isCustomFill
+                    ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#171b25] scale-105 border-white/60'
+                    : 'border-black/15 dark:border-white/20 hover:scale-105'
+                }`}
               >
-                <input
-                  type="color"
-                  aria-label="Custom fill color"
+                {isCustomFill && activeFill.startsWith('#') && (
+                  <span
+                    style={{ backgroundColor: activeFill }}
+                    className="w-2.5 h-2.5 rounded-[2px] ring-1 ring-white"
+                  />
+                )}
+              </button>
+            </div>
+
+            {showCustomFillPad && (
+              <div className="pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
+                <DrawColorPad
                   value={activeFill.startsWith('#') ? activeFill : '#2563eb'}
-                  onChange={(e) => {
-                    const patch: Partial<StyleConfig> = { backgroundColor: e.target.value };
+                  onChange={(hex) => {
+                    const patch: Partial<StyleConfig> = { backgroundColor: hex };
                     if (activeFill === 'transparent' && activeFillStyle === 'tint') {
                       patch.fillStyle = 'solid';
                     }
                     onChangeStyle(patch);
                   }}
-                  className="w-8 h-8 -m-1 border-0 p-0 bg-transparent cursor-pointer"
                 />
-              </label>
-            </div>
+              </div>
+            )}
 
             {hasGeometricShape && activeFill !== 'transparent' && (
               <div className="pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">

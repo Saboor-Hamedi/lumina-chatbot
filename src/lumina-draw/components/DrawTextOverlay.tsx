@@ -1,7 +1,12 @@
 import React from 'react';
 import { FileUp, GitBranch, LayoutGrid, Maximize2, Terminal } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
-import { getFontCss, resolveStrokeForTheme } from '../constants/defaults';
+import {
+  getFontCss,
+  resolveBgForTheme,
+  resolveLabelColorForFill,
+  resolveStrokeForTheme,
+} from '../constants/defaults';
 import { getConnectorLabelCenter } from '../geometry/arrows';
 import { measureTextBlock } from '../geometry/textMetrics';
 import type { DrawElement, Point } from '../types/draw';
@@ -242,6 +247,7 @@ export function DrawTextOverlay({
     }
   }
 
+  const resolvedStroke = resolveStrokeForTheme(element.strokeColor, isDark);
   const textColor = isSticky
     ? isDark
       ? '#f8fafc'
@@ -250,7 +256,13 @@ export function DrawTextOverlay({
       ? isDark
         ? '#f1f5f9'
         : '#0f172a'
-      : resolveStrokeForTheme(element.strokeColor, isDark);
+      : isShape
+        ? resolveLabelColorForFill(
+            resolvedStroke,
+            resolveBgForTheme(element.backgroundColor, isDark),
+            element.fillStyle
+          )
+        : resolvedStroke;
 
   return (
     <textarea

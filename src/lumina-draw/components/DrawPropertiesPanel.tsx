@@ -28,6 +28,7 @@ import {
 import { LuminaSelect, type LuminaSelectOption } from '../../components/LuminaSelect';
 import { FILL_SWATCHES, RESEARCH_CARD_META, STROKE_SWATCHES } from '../constants/defaults';
 import { getElementDisplayName, getOutermostGroupId } from '../geometry/align';
+import { DrawColorPopoverButton } from './DrawColorPicker';
 import type {
   AlignMode,
   ArrowheadType,
@@ -595,12 +596,16 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
                 style={{ backgroundColor: s.value }}
               />
             ))}
-            <input
-              type="color"
-              aria-label="Custom stroke color"
+            <DrawColorPopoverButton
               value={current.strokeColor.startsWith('#') ? current.strokeColor : '#181b20'}
-              onChange={(e) => onChangeStyle({ strokeColor: e.target.value })}
-              className="w-[18px] h-[18px] rounded-[5px] border border-black/15 dark:border-white/15 p-0 bg-transparent cursor-pointer"
+              onChange={(hex) => onChangeStyle({ strokeColor: hex })}
+              title="Custom stroke color"
+              ariaLabel="Custom stroke color"
+              isCustomActive={
+                !STROKE_SWATCHES.some(
+                  (s) => s.value.toLowerCase() === current.strokeColor.toLowerCase()
+                )
+              }
             />
           </div>
         </div>
@@ -609,17 +614,10 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
       {/* Fill Color & Pattern */}
       {hasFillBg && (
         <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-medium text-[#64748B] dark:text-[#8E95A5]">
-              {isStickyTool || (hasSelection && selectedElements.every((e) => e.type === 'sticky'))
-                ? 'Paper'
-                : 'Fill'}
-            </span>
-            {current.backgroundColor !== 'transparent' && (
-              <span className="text-[9.5px] font-mono text-[#64748B] dark:text-[#8E95A5] uppercase">
-                {current.backgroundColor}
-              </span>
-            )}
+          <div className="text-[10px] font-medium text-[#64748B] dark:text-[#8E95A5]">
+            {isStickyTool || (hasSelection && selectedElements.every((e) => e.type === 'sticky'))
+              ? 'Paper'
+              : 'Fill'}
           </div>
           <div className="flex items-center gap-1 flex-wrap">
             {FILL_SWATCHES.map((s) => (
@@ -648,19 +646,23 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
                 }}
               />
             ))}
-            <input
-              type="color"
-              aria-label="Custom fill color"
-              title="Custom fill color"
+            <DrawColorPopoverButton
               value={current.backgroundColor.startsWith('#') ? current.backgroundColor : '#2563eb'}
-              onChange={(e) => {
-                const patch: Partial<StyleConfig> = { backgroundColor: e.target.value };
+              onChange={(hex) => {
+                const patch: Partial<StyleConfig> = { backgroundColor: hex };
                 if (current.backgroundColor === 'transparent' && current.fillStyle === 'tint') {
                   patch.fillStyle = 'solid';
                 }
                 onChangeStyle(patch);
               }}
-              className="w-[18px] h-[18px] rounded-[5px] border border-black/15 dark:border-white/15 p-0 bg-transparent cursor-pointer"
+              title="Custom fill color"
+              ariaLabel="Custom fill color"
+              isCustomActive={
+                current.backgroundColor !== 'transparent' &&
+                !FILL_SWATCHES.some(
+                  (s) => s.value.toLowerCase() === current.backgroundColor.toLowerCase()
+                )
+              }
             />
           </div>
 

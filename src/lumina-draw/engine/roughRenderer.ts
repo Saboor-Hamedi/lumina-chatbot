@@ -2,6 +2,7 @@ import {
   getFontCss,
   RESEARCH_CARD_META,
   resolveBgForTheme,
+  resolveLabelColorForFill,
   resolveStrokeForTheme,
 } from '../constants/defaults';
 import { drawArchIconCanvas } from '../constants/archIcons';
@@ -876,14 +877,15 @@ export function renderDrawElement(
     if (el.type === 'rectangle') drawRoughRectangle(ctx, el, rng);
     else if (el.type === 'diamond') drawRoughDiamond(ctx, el, rng);
     else drawRoughEllipse(ctx, el, rng);
+    const shapeFg = resolveLabelColorForFill(stroke, bg, el.fillStyle);
     if (el.iconName) {
       const iconSize = Math.min(26, Math.max(16, Math.min(el.width, el.height) * 0.3));
       const iconCy = el.text?.trim()
         ? el.y + Math.max(16 + iconSize / 2, el.height * 0.34)
         : el.y + el.height / 2;
-      drawArchIconCanvas(ctx, el.iconName, el.x + el.width / 2, iconCy, iconSize, stroke);
+      drawArchIconCanvas(ctx, el.iconName, el.x + el.width / 2, iconCy, iconSize, shapeFg);
     }
-    if (!hideText && el.text) drawElementText(ctx, el, stroke, true);
+    if (!hideText && el.text) drawElementText(ctx, el, shapeFg, true);
   } else if (el.type === 'arrow' || el.type === 'line') {
     applyStrokeDash(ctx, el.strokeStyle, el.strokeWidth);
     drawConnector(ctx, el);
