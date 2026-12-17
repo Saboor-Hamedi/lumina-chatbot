@@ -1,24 +1,36 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
+  AtSign,
+  BookOpen,
   ChevronDown,
   ChevronUp,
   CornerDownRight,
   FileCode2,
   FileText,
+  PenTool,
   Square,
   X,
 } from 'lucide-react';
+import { apiJson } from '../lib/apiClient';
 import { useShortcuts } from '../contexts/ShortcutsContext';
+import {
+  ComposerQuickMenu,
+  formatPaperContextBlock,
+  SLASH_COMMANDS,
+  summarizeVaultCanvasJson,
+  type ComposerQuickItem,
+} from './ComposerQuickMenu';
 import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
 import { VoiceInputButton } from './VoiceInputButton';
-import type { AIProviderId, SearchAlgorithm } from '../types/lumina';
+import type { AIProviderId, PaperRecord, SearchAlgorithm } from '../types/lumina';
+import type { VaultFileEntry } from '../types/vault';
 
 export interface ComposerAttachment {
   id: string;
   label: string;
   content: string;
-  kind: 'paste' | 'file';
+  kind: 'paste' | 'file' | 'canvas' | 'pdf';
   lang?: string;
   lineCount: number;
   charCount: number;
@@ -38,6 +50,8 @@ interface ChatComposerProps {
   algorithmOptions: LuminaSelectOption<SearchAlgorithm>[];
   useRag: boolean;
   developMode?: boolean;
+  vaultFiles?: VaultFileEntry[];
+  libraryPapers?: PaperRecord[];
   quotedSelection: string;
   onClearQuotedSelection: () => void;
   onChangeAlgorithm: (alg: SearchAlgorithm) => void;
@@ -118,6 +132,8 @@ export function ChatComposer({
   algorithmOptions,
   useRag,
   developMode = false,
+  vaultFiles = [],
+  libraryPapers = [],
   quotedSelection,
   onClearQuotedSelection,
   onChangeAlgorithm,
@@ -130,6 +146,7 @@ export function ChatComposer({
   const { getShortcutLabel } = useShortcuts();
   const focusShortcut = getShortcutLabel('focusComposer');
 
+  const formRef = useRef<HTMLFormElement | null>(null);
   const internalRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = externalComposerRef ?? internalRef;
 
@@ -140,6 +157,13 @@ export function ChatComposer({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [expandedAttachmentId, setExpandedAttachmentId] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [quickMenu, setQuickMenu] = useState<{
+    mode: 'slash' | 'mention';
+    query: string;
+    tokenStart: number;
+    tokenEnd: number;
+  } | null>(null);
+  const [quickMenuIndex, setQuickMenuIndex] = useState(0);
 
   // Prompt history navigation via ArrowUp / ArrowDown
   const historyIdxRef = useRef<number>(-1);
@@ -284,10 +308,17 @@ export function ChatComposer({
     if (attachments.length === 0) return typed;
 
     const blocks = attachments.map((att) => {
-      const header = att.kind === 'file' ? `File: ${att.label}` : `Pasted ${att.label} (${att.lineCount} lines)`;
+      const header =
+        att.kind === 'canvas'
+          ? `Canvas Context: ${att.label}`
+          : att.kind === 'pdf'
+            ? `Paper Context: ${att.label}`
+            : att.kind === 'file'
+              ? `File: ${att.label}`
+              : `Pasted ${att.label} (${att.lineCount} lines)`;
       const fence = att.lang ? att.lang : att.kind === 'file' ? 'text' : '';
-      if (fence || att.kind === 'file') {
-        return `${header}:\n\`\`\`${fence}\n${att.content.trim()}\n\`\`\``;
+      if (fence || att.kind === 'file' || att.kind === 'canvas' || att.kind === 'pdf') {
+        return `${header}:\n\`\`\`${fence || 'markdown'}\n${att.content.trim()}\n\`\`\``;
       }
       return `${header}:\n"""\n${att.content.trim()}\n"""`;
     });
@@ -381,6 +412,145 @@ export function ChatComposer({
     insertAtSelection(`${prefix}${snippet}`);
   };
 
+  const quickMenuItems = useMemo<ComposerQuickItem[]>(() => {
+    if (!quickMenu) return [];
+    const q = quickMenu.query.trim().toLowerCase();
+    if (quickMenu.mode === 'slash') {
+      return SLASH_COMMANDS.filter(
+        (cmd) =>
+          !q ||
+          cmd.command.toLowerCase().includes(q) ||
+          cmd.label.toLowerCase().includes(q) ||
+          cmd.description.toLowerCase().includes(q)
+      ).map((command) => ({ kind: 'slash' as const, command }));
+    }
+
+    const canvasMatches: ComposerQuickItem[] = vaultFiles
+      .filter(
+        (f) =>
+          !q ||
+          f.displayName.toLowerCase().includes(q) ||
+          f.folder.toLowerCase().includes(q) ||
+          'canvas'.includes(q)
+      )
+      .slice(0, 6)
+      .map((file) => ({ kind: 'canvas' as const, file }));
+
+    const paperMatches: ComposerQuickItem[] = libraryPapers
+      .filter(
+        (p) =>
+          !q ||
+          p.title.toLowerCase().includes(q) ||
+          (p.authors || '').toLowerCase().includes(q) ||
+          (p.arxivId || '').toLowerCase().includes(q) ||
+          'pdf'.includes(q)
+      )
+      .slice(0, 6)
+      .map((paper) => ({ kind: 'paper' as const, paper }));
+
+    return [...canvasMatches, ...paperMatches];
+  }, [quickMenu, vaultFiles, libraryPapers]);
+
+  useEffect(() => {
+    setQuickMenuIndex(0);
+  }, [quickMenu?.mode, quickMenu?.query]);
+
+  const detectQuickTrigger = useCallback((value: string, caret: number) => {
+    const beforeCaret = value.slice(0, caret);
+    const match = beforeCaret.match(/(?:^|\s)([/@])([^\s]*)$/);
+    if (!match) {
+      setQuickMenu(null);
+      return;
+    }
+    const triggerChar = match[1];
+    const queryText = match[2] ?? '';
+    const tokenStart = caret - queryText.length - 1;
+    // Slash commands only trigger at the very start of the message (or after newline)
+    if (triggerChar === '/' && tokenStart > 0 && value[tokenStart - 1] !== '\n') {
+      setQuickMenu(null);
+      return;
+    }
+    setQuickMenu({
+      mode: triggerChar === '/' ? 'slash' : 'mention',
+      query: queryText,
+      tokenStart,
+      tokenEnd: caret,
+    });
+  }, []);
+
+  const handleSelectQuickItem = useCallback(
+    async (item: ComposerQuickItem) => {
+      const active = quickMenu;
+      setQuickMenu(null);
+
+      const stripToken = (replacement = '') => {
+        if (!active) {
+          if (replacement) setInput((prev) => `${prev}${replacement}`);
+          return;
+        }
+        const before = input.slice(0, active.tokenStart);
+        const after = input.slice(active.tokenEnd);
+        const nextVal = `${before}${replacement}${after}`;
+        const nextCaret = before.length + replacement.length;
+        setInput(nextVal);
+        window.requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (el) {
+            el.focus();
+            el.setSelectionRange(nextCaret, nextCaret);
+            adjustTextareaHeight();
+          }
+        });
+      };
+
+      if (item.kind === 'slash') {
+        if (item.command.action === 'clear') {
+          setInput('');
+          setAttachments([]);
+          setExpandedAttachmentId(null);
+          draftsRef.current.delete(threadKey);
+          window.requestAnimationFrame(() => textareaRef.current?.focus());
+          return;
+        }
+        stripToken(item.command.template);
+        return;
+      }
+
+      if (item.kind === 'paper') {
+        stripToken('');
+        addAttachment({
+          label: item.paper.title,
+          content: formatPaperContextBlock(item.paper),
+          kind: 'pdf',
+          lang: 'markdown',
+        });
+        return;
+      }
+
+      // item.kind === 'canvas'
+      stripToken('');
+      try {
+        const res = await apiJson<{ content: string }>(
+          `/api/vault/file?path=${encodeURIComponent(item.file.relativePath)}`
+        );
+        const summary = summarizeVaultCanvasJson(item.file.displayName, res.content || '{}');
+        addAttachment({
+          label: `${item.file.displayName}.canvas`,
+          content: summary,
+          kind: 'canvas',
+          lang: 'markdown',
+        });
+      } catch {
+        onNotify?.(
+          'Could not attach canvas',
+          `Unable to read "${item.file.displayName}" from your local vault.`,
+          'warning'
+        );
+      }
+    },
+    [quickMenu, input, textareaRef, adjustTextareaHeight, threadKey, addAttachment, onNotify]
+  );
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Never submit while an IME composition (CJK, accented chars) is active
     if (
@@ -389,6 +559,30 @@ export function ChatComposer({
       e.keyCode === 229
     ) {
       return;
+    }
+
+    if (quickMenu) {
+      if (e.key === 'ArrowDown' && quickMenuItems.length > 0) {
+        e.preventDefault();
+        setQuickMenuIndex((i) => (i + 1) % quickMenuItems.length);
+        return;
+      }
+      if (e.key === 'ArrowUp' && quickMenuItems.length > 0) {
+        e.preventDefault();
+        setQuickMenuIndex((i) => (i - 1 + quickMenuItems.length) % quickMenuItems.length);
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && quickMenuItems.length > 0) {
+        e.preventDefault();
+        const chosen = quickMenuItems[quickMenuIndex] ?? quickMenuItems[0];
+        if (chosen) void handleSelectQuickItem(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setQuickMenu(null);
+        return;
+      }
     }
 
     if (e.key === 'Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey)) {
@@ -481,6 +675,7 @@ export function ChatComposer({
         className="pointer-events-none absolute -top-7 inset-x-0 h-7 bg-gradient-to-t from-white/95 dark:from-[#161922]/95 to-transparent"
       />
       <form
+        ref={formRef}
         onSubmit={handleSubmit}
         onDragOver={(e) => {
           if (e.dataTransfer?.types?.includes('Files')) {
@@ -528,7 +723,7 @@ export function ChatComposer({
           </div>
         )}
 
-        {/* Smart Pasted Snippets & Dropped Text Files */}
+        {/* Smart Pasted Snippets, Dropped Text Files & @ Workspace Context Chips */}
         {attachments.length > 0 && (
           <div className="mb-2 space-y-1.5">
             <div className="flex flex-wrap gap-1.5">
@@ -539,7 +734,11 @@ export function ChatComposer({
                     key={att.id}
                     className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-[9px] bg-[#F5F7FB] dark:bg-[#13161E] border border-black/[0.07] dark:border-white/[0.08] text-[11px] text-[#181B20] dark:text-[#ECEFF4] max-w-full"
                   >
-                    {att.kind === 'file' ? (
+                    {att.kind === 'canvas' ? (
+                      <PenTool className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                    ) : att.kind === 'pdf' ? (
+                      <BookOpen className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    ) : att.kind === 'file' ? (
                       <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
                     ) : (
                       <FileText className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
@@ -616,7 +815,18 @@ export function ChatComposer({
           value={input}
           onChange={(e) => {
             historyIdxRef.current = -1;
-            setInput(e.target.value);
+            const nextVal = e.target.value;
+            setInput(nextVal);
+            detectQuickTrigger(nextVal, e.target.selectionStart ?? nextVal.length);
+          }}
+          onClick={(e) => {
+            detectQuickTrigger(
+              e.currentTarget.value,
+              e.currentTarget.selectionStart ?? e.currentTarget.value.length
+            );
+          }}
+          onBlur={() => {
+            window.setTimeout(() => setQuickMenu(null), 120);
           }}
           onPaste={handlePaste}
           onKeyDown={handleKeyDown}
@@ -632,17 +842,55 @@ export function ChatComposer({
               : quotedSelection
                 ? 'Ask or reply based on the selected text…'
                 : attachments.length > 0
-                  ? 'Add instructions for your pasted content (or press Enter to send)…'
+                  ? 'Add instructions for your attached context (or press Enter to send)…'
                   : focusShortcut
-                    ? `Ask anything, paste code/text, or drop a file… (${focusShortcut})`
-                    : 'Ask anything, paste code/text, or drop a file…'
+                    ? `Ask anything, type / for commands or @ to attach a Canvas/PDF… (${focusShortcut})`
+                    : 'Ask anything, type / for commands or @ to attach a Canvas/PDF…'
           }
           className="w-full resize-none bg-transparent px-1 py-1.5 text-sm text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none min-h-[44px] max-h-[240px] leading-relaxed [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
         />
 
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-          {/* Developer controls (only shown when Develop Mode is ON in Settings) */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Context trigger + Developer controls */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(vaultFiles.length > 0 || libraryPapers.length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (quickMenu?.mode === 'mention') {
+                    setQuickMenu(null);
+                    return;
+                  }
+                  const el = textareaRef.current;
+                  const caret = el?.selectionStart ?? input.length;
+                  const needsSpace = caret > 0 && !/\s/.test(input[caret - 1] ?? '');
+                  const insert = `${needsSpace ? ' ' : ''}@`;
+                  const nextVal = `${input.slice(0, caret)}${insert}${input.slice(caret)}`;
+                  const nextCaret = caret + insert.length;
+                  setInput(nextVal);
+                  setQuickMenu({
+                    mode: 'mention',
+                    query: '',
+                    tokenStart: nextCaret - 1,
+                    tokenEnd: nextCaret,
+                  });
+                  window.requestAnimationFrame(() => {
+                    el?.focus();
+                    el?.setSelectionRange(nextCaret, nextCaret);
+                  });
+                }}
+                data-lumina-tooltip="Attach a Canvas or PDF (@)"
+                aria-label="Attach workspace context"
+                className={`h-[30px] px-2 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1 transition-all active:scale-[0.96] cursor-pointer ${
+                  quickMenu?.mode === 'mention'
+                    ? 'bg-[#2563EB]/[0.1] dark:bg-[#60A5FA]/[0.16] text-[#2563EB] dark:text-[#60A5FA]'
+                    : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#F3F5FA] hover:bg-black/[0.045] dark:hover:bg-white/[0.065]'
+                }`}
+              >
+                <AtSign className="w-3.5 h-3.5" strokeWidth={1.9} />
+                <span className="hidden sm:inline">Context</span>
+              </button>
+            )}
             {developMode && (
               <>
                 <LuminaSelect
@@ -744,6 +992,18 @@ export function ChatComposer({
           </div>
         </div>
       </form>
+
+      <ComposerQuickMenu
+        open={Boolean(quickMenu)}
+        mode={quickMenu?.mode ?? 'slash'}
+        query={quickMenu?.query ?? ''}
+        items={quickMenuItems}
+        activeIndex={quickMenuIndex}
+        anchorRef={formRef}
+        onHoverIndex={setQuickMenuIndex}
+        onSelect={(item) => void handleSelectQuickItem(item)}
+        onClose={() => setQuickMenu(null)}
+      />
     </div>
   );
 }

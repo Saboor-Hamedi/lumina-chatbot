@@ -7,6 +7,7 @@ import {
   Check,
   Code2,
   Copy,
+  Download,
   ExternalLink,
   Film,
   Globe,
@@ -14,6 +15,7 @@ import {
   Maximize2,
   PenSquare,
   Play,
+  Workflow,
   X,
   ZoomIn,
   ZoomOut,
@@ -403,28 +405,61 @@ const MermaidDiagram = memo(function MermaidDiagram({
     window.setTimeout(() => setCopied(false), 1600);
   };
 
+  const downloadSvg = () => {
+    if (!svgMarkup) return;
+    try {
+      const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'lumina-diagram.svg';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore fallback error
+    }
+  };
+
+  const openInCanvas = () => {
+    window.dispatchEvent(new CustomEvent('lumina:open-mermaid-in-canvas', { detail: { code } }));
+  };
+
   return (
-    <div className="my-3.5 rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] bg-[#F8F9FB] dark:bg-[#11141A] overflow-hidden">
-      <div className="px-3 py-1.5 border-b border-[#E3E7EE] dark:border-[#222732] flex items-center justify-between text-[11px] font-mono text-[#525A69] dark:text-[#8B94A7]">
-        <span>mermaid diagram</span>
-        <div className="flex items-center gap-2.5">
+    <div className="my-4 rounded-[13px] border border-black/[0.085] dark:border-white/[0.085] bg-[#FAFBFD] dark:bg-[#0F121B] overflow-hidden shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:shadow-[0_8px_22px_-8px_rgba(0,0,0,0.5)]">
+      <div className="h-9 px-3.5 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F2F5FA] dark:bg-[#161B26] flex items-center justify-between gap-2 text-[11px] font-mono text-[#525A69] dark:text-[#94A3B8]">
+        <span className="inline-flex items-center gap-1.5 font-sans font-medium text-[#181B20] dark:text-[#E6EAF2]">
+          <Workflow className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+          <span>Diagram</span>
+        </span>
+        <div className="flex items-center gap-1">
           {!isStreaming && (
             <button
               type="button"
-              onClick={() =>
-                window.dispatchEvent(new CustomEvent('lumina:open-mermaid-in-canvas', { detail: { code } }))
-              }
-              className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#60A5FA] hover:text-[#1D4ED8] dark:hover:text-[#93C5FD] cursor-pointer font-medium"
+              onClick={openInCanvas}
+              className="h-6 px-2 rounded-[6px] bg-[#2563EB]/[0.1] dark:bg-[#60A5FA]/[0.15] hover:bg-[#2563EB]/[0.18] dark:hover:bg-[#60A5FA]/[0.24] text-[#1D4ED8] dark:text-[#93C5FD] inline-flex items-center gap-1 font-sans text-[11px] font-medium transition-colors cursor-pointer"
               title="Insert this Mermaid diagram directly onto your Lumina Canvas"
             >
               <PenSquare className="w-3 h-3" />
-              <span>Insert into Canvas</span>
+              <span>Open in Canvas</span>
+            </button>
+          )}
+          {svgMarkup && !isStreaming && (
+            <button
+              type="button"
+              onClick={downloadSvg}
+              data-lumina-tooltip="Download SVG"
+              aria-label="Download SVG"
+              className="w-6 h-6 rounded-[6px] inline-flex items-center justify-center hover:bg-black/[0.055] dark:hover:bg-white/[0.08] text-[#374151] dark:text-[#CBD5E1] transition-colors cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
             </button>
           )}
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}
-            className="inline-flex items-center gap-1 hover:text-[#111318] dark:hover:text-[#ECEFF4] cursor-pointer"
+            className="h-6 px-2 rounded-[6px] inline-flex items-center gap-1 hover:bg-black/[0.055] dark:hover:bg-white/[0.08] text-[#374151] dark:text-[#CBD5E1] font-sans text-[11px] font-medium transition-colors cursor-pointer"
           >
             <Code2 className="w-3 h-3" />
             <span>{showSource ? 'Preview' : 'Source'}</span>
@@ -432,9 +467,13 @@ const MermaidDiagram = memo(function MermaidDiagram({
           <button
             type="button"
             onClick={copyCode}
-            className="inline-flex items-center gap-1 hover:text-[#111318] dark:hover:text-[#ECEFF4] cursor-pointer"
+            className={`h-6 px-2 rounded-[6px] inline-flex items-center gap-1 font-sans text-[11px] font-medium transition-colors cursor-pointer ${
+              copied
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                : 'hover:bg-black/[0.055] dark:hover:bg-white/[0.08] text-[#374151] dark:text-[#CBD5E1]'
+            }`}
           >
-            {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+            {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </button>
         </div>
@@ -491,7 +530,7 @@ const MermaidDiagram = memo(function MermaidDiagram({
         createPortal(
           <div
             style={{ touchAction: 'none' }}
-            className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-xs flex items-center justify-center p-5"
+            className="lumina-backdrop-enter fixed inset-0 z-[100] bg-black/68 backdrop-blur-[4px] flex items-center justify-center p-5"
             onClick={() => setZoomOpen(false)}
             role="dialog"
             aria-modal="true"
@@ -524,10 +563,32 @@ const MermaidDiagram = memo(function MermaidDiagram({
               onPointerCancel={() => {
                 dragRef.current = null;
               }}
-              className="relative max-w-6xl w-full h-[88vh] rounded-2xl bg-[#F8F9FB] dark:bg-[#11141A] border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
+              className="lumina-modal-enter relative max-w-6xl w-full h-[88vh] rounded-[18px] bg-[#F8F9FB] dark:bg-[#11141A] border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
             >
-              {/* Integrated floating icon-only controls (no separate titlebar) */}
-              <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1 p-1 rounded-full bg-white/90 dark:bg-[#1A1E29]/90 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] shadow-sm">
+              {/* Integrated floating controls */}
+              <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1 p-1 rounded-full bg-white/92 dark:bg-[#1A1E29]/92 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZoomOpen(false);
+                    openInCanvas();
+                  }}
+                  data-lumina-tooltip="Edit in Lumina Canvas"
+                  className="h-7 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <PenSquare className="w-3 h-3" />
+                  <span>Open in Canvas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadSvg}
+                  data-lumina-tooltip="Download SVG"
+                  aria-label="Download SVG"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#374151] dark:text-[#D1D5DB] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                </button>
+                <div className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.1] mx-0.5" />
                 <button
                   type="button"
                   onClick={() => setZoomScale((s) => Math.max(0.4, Number((s - 0.25).toFixed(2))))}
@@ -877,7 +938,7 @@ export const RichMarkdown = memo(function RichMarkdown({
       {lightboxItem &&
         createPortal(
           <div
-            className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-[3px] flex items-center justify-center p-6"
+            className="lumina-backdrop-enter fixed inset-0 z-[110] bg-black/72 backdrop-blur-[4px] flex items-center justify-center p-6"
             onClick={() => setLightboxItem(null)}
             role="presentation"
           >
@@ -885,7 +946,7 @@ export const RichMarkdown = memo(function RichMarkdown({
               role="dialog"
               aria-modal="true"
               aria-label={lightboxItem.title}
-              className="lumina-select-menu max-w-4xl w-full rounded-[15px] bg-[#161922] border border-white/[0.1] shadow-2xl overflow-hidden"
+              className="lumina-modal-enter max-w-4xl w-full rounded-[16px] bg-[#161922] border border-white/[0.1] shadow-2xl overflow-hidden"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between text-xs text-[#ECEFF4]">

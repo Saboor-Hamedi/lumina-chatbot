@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
   ArrowUpRight,
   BarChart2,
   BookmarkCheck,
@@ -35,9 +36,11 @@ import type {
   ChatSessionRecord,
   JudgeMode,
   JudgeVerdict,
+  PaperRecord,
   ScrapedPageMeta,
   SearchAlgorithm,
 } from '../types/lumina';
+import type { VaultFileEntry } from '../types/vault';
 
 interface ChatWorkspaceProps {
   session: ChatSessionRecord | null;
@@ -79,6 +82,9 @@ interface ChatWorkspaceProps {
   /** Controlled right-sidebar (Retrieval Analytics) visibility; falls back to internal state when omitted. */
   showAnalytics?: boolean;
   onShowAnalyticsChange?: (show: boolean) => void;
+  /** Workspace canvases and offline papers available for @ context mentions in the composer. */
+  vaultFiles?: VaultFileEntry[];
+  libraryPapers?: PaperRecord[];
 }
 
 function buildThreadMarkdown(title: string, messages: ChatMessageRecord[]): string {
@@ -181,11 +187,14 @@ export function ChatWorkspace({
   onNotify,
   showAnalytics: controlledShowAnalytics,
   onShowAnalyticsChange,
+  vaultFiles = [],
+  libraryPapers = [],
 }: ChatWorkspaceProps) {
   const [quotedSelection, setQuotedSelection] = useState('');
   const [editingMsgId, setEditingMsgId] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showScrollToLatest, setShowScrollToLatest] = useState(false);
   const [selectionReplyAnchor, setSelectionReplyAnchor] = useState<{
     text: string;
     top: number;
@@ -278,18 +287,24 @@ export function ChatWorkspace({
       setSelectionReplyAnchor({ text: rawText, top, left });
     };
 
-    const handleClearOnScroll = () => setSelectionReplyAnchor(null);
+    const handleScroll = () => {
+      setSelectionReplyAnchor(null);
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      setShowScrollToLatest(distFromBottom > 180);
+    };
     const scroller = scrollContainerRef.current;
 
     document.addEventListener('mouseup', updateSelectionAnchor);
     document.addEventListener('keyup', updateSelectionAnchor);
     document.addEventListener('selectionchange', updateSelectionAnchor);
-    scroller?.addEventListener('scroll', handleClearOnScroll, { passive: true });
+    scroller?.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       document.removeEventListener('mouseup', updateSelectionAnchor);
       document.removeEventListener('keyup', updateSelectionAnchor);
       document.removeEventListener('selectionchange', updateSelectionAnchor);
-      scroller?.removeEventListener('scroll', handleClearOnScroll);
+      scroller?.removeEventListener('scroll', handleScroll);
     };
   }, []);
 
@@ -1019,6 +1034,48 @@ export function ChatWorkspace({
                         </div>
                       )}
 
+                      {!developMode && msg.citations && msg.citations.length > 0 && (() => {
+                        const seen = new Set<string>();
+                        const uniqueSources = msg.citations.filter((c) => {
+                          const key = c.arxivId || c.paperTitle;
+                          if (seen.has(key)) return false;
+                          seen.add(key);
+                          return true;
+                        });
+                        if (uniqueSources.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {uniqueSources.slice(0, 6).map((c) => (
+                              <button
+                                key={`${msg.id}-src-${c.docId}-${c.index}`}
+                                type="button"
+                                onClick={() => {
+                                  if (c.arxivId) onOpenCitationPaper(c.arxivId);
+                                }}
+                                disabled={!c.arxivId}
+                                data-lumina-tooltip={
+                                  c.arxivId
+                                    ? `Open PDF: ${c.paperTitle}${c.pageNumber ? ` (p.${c.pageNumber})` : ''}`
+                                    : c.paperTitle
+                                }
+                                className="h-[26px] max-w-[230px] px-2 rounded-[8px] border border-black/[0.075] dark:border-white/[0.085] bg-[#F7F8FB] dark:bg-[#191D28] hover:bg-white dark:hover:bg-[#222736] hover:border-[#2563EB]/40 dark:hover:border-[#60A5FA]/45 text-[11px] text-[#374151] dark:text-[#C5CBD8] hover:text-[#111318] dark:hover:text-[#F5F7FC] inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:cursor-default"
+                              >
+                                <span className="font-mono text-[10px] font-semibold text-[#2563EB] dark:text-[#60A5FA] shrink-0">
+                                  [{c.index}]
+                                </span>
+                                <BookOpen className="w-3 h-3 text-[#7A8291] dark:text-[#8E95A5] shrink-0" />
+                                <span className="truncate">{c.paperTitle}</span>
+                                {c.pageNumber && (
+                                  <span className="font-mono text-[10px] text-[#7A8291] dark:text-[#7D8596] shrink-0">
+                                    p.{c.pageNumber}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
+
                       {developMode &&
                         renderRetrievedResultsBlock({
                           msg,
@@ -1117,24 +1174,45 @@ export function ChatWorkspace({
             document.body
           )}
 
-        <ChatComposer
-          threadKey={session ? String(session.id) : 'new'}
-          sentHistory={sentHistory}
-          isStreaming={isStreaming}
-          selectedProvider={selectedProvider}
-          searchAlgorithm={searchAlgorithm}
-          algorithmOptions={ALGORITHM_DROPDOWN_OPTIONS}
-          useRag={useRag}
-          developMode={developMode}
-          quotedSelection={quotedSelection}
-          onClearQuotedSelection={() => setQuotedSelection('')}
-          onChangeAlgorithm={handleAlgorithmSwitch}
-          onToggleRag={onToggleRag}
-          onSendPrompt={handleComposerSend}
-          onStopStreaming={onStopStreaming}
-          onNotify={onNotify}
-          composerRef={composerRef}
-        />
+        <div className="relative shrink-0">
+          {showScrollToLatest && messages.length > 0 && (
+            <div className="pointer-events-none absolute -top-11 inset-x-0 flex justify-center z-20">
+              <button
+                type="button"
+                onClick={() => {
+                  const el = scrollContainerRef.current;
+                  if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+                }}
+                aria-label="Scroll to latest message"
+                className="pointer-events-auto lumina-modal-enter h-8 px-3 rounded-full bg-white/95 dark:bg-[#1E2331]/95 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_6px_20px_-6px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)] text-[11.5px] font-medium text-[#181B20] dark:text-[#F3F5FA] hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/45 inline-flex items-center gap-1.5 transition-all active:scale-[0.95] cursor-pointer"
+              >
+                <ArrowDown className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Jump to latest</span>
+              </button>
+            </div>
+          )}
+
+          <ChatComposer
+            threadKey={session ? String(session.id) : 'new'}
+            sentHistory={sentHistory}
+            isStreaming={isStreaming}
+            selectedProvider={selectedProvider}
+            searchAlgorithm={searchAlgorithm}
+            algorithmOptions={ALGORITHM_DROPDOWN_OPTIONS}
+            useRag={useRag}
+            developMode={developMode}
+            vaultFiles={vaultFiles}
+            libraryPapers={libraryPapers}
+            quotedSelection={quotedSelection}
+            onClearQuotedSelection={() => setQuotedSelection('')}
+            onChangeAlgorithm={handleAlgorithmSwitch}
+            onToggleRag={onToggleRag}
+            onSendPrompt={handleComposerSend}
+            onStopStreaming={onStopStreaming}
+            onNotify={onNotify}
+            composerRef={composerRef}
+          />
+        </div>
       </section>
 
       {/* 8px interactive resize gap + Right Analytics island */}

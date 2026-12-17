@@ -1266,6 +1266,8 @@ function LuminaWorkspace() {
               onNotify={notify}
               showAnalytics={showRightSidebar}
               onShowAnalyticsChange={setShowRightSidebar}
+              vaultFiles={vault.vaultTree?.files ?? []}
+              libraryPapers={libraryPapers}
             />
           </div>
 
