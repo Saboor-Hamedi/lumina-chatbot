@@ -43,12 +43,21 @@ export const Titlebar = memo(function Titlebar({
   onOpenCommandPalette,
 }: TitlebarProps) {
   const [maximized, setMaximized] = useState(false);
+  const [logoReversed, setLogoReversed] = useState(false);
+  const [logoPop, setLogoPop] = useState<'none' | 'a' | 'b'>('none');
   const desktop = isTauriRuntime();
   const updater = useUpdater();
   const { getShortcutLabel, getShortcutTokens } = useShortcuts();
   const commandPaletteShortcut = getShortcutLabel('openCommandPalette');
   const commandPaletteTokens = getShortcutTokens('openCommandPalette');
   const closeOnly = controls === 'close-only';
+
+  const handleLogoClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const nextReversed = !logoReversed;
+    setLogoReversed(nextReversed);
+    setLogoPop(nextReversed ? 'a' : 'b');
+  };
 
   useEffect(() => {
     if (desktop) {
@@ -78,14 +87,26 @@ export const Titlebar = memo(function Titlebar({
           ) : null
         ) : (
           <>
-            <span className="titlebar__logo3d shrink-0 pr-0.5" title={appName}>
-              <img
-                src={luminaLogo3d}
-                alt={appName}
-                draggable={false}
-                className="titlebar__logo3d-img"
-              />
-            </span>
+            <button
+              type="button"
+              className="titlebar__logo3d shrink-0"
+              data-reversed={logoReversed ? 'true' : 'false'}
+              data-pop={logoPop !== 'none' ? logoPop : undefined}
+              onClick={handleLogoClick}
+              onAnimationEnd={() => setLogoPop('none')}
+              onDoubleClick={(e) => e.stopPropagation()}
+              title={appName}
+              aria-label={appName}
+            >
+              <span className="titlebar__logo3d-stage">
+                <img
+                  src={luminaLogo3d}
+                  alt={appName}
+                  draggable={false}
+                  className="titlebar__logo3d-img"
+                />
+              </span>
+            </button>
 
             {onToggleSidebar && (
               <button
@@ -98,13 +119,13 @@ export const Titlebar = memo(function Titlebar({
                 aria-label="Toggle sidebar"
                 aria-pressed={sidebarOpen}
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                className={`w-[28px] h-[28px] rounded-[8px] flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 border active:scale-[0.95] ${
+                className={`w-[32px] h-[32px] rounded-[8px] flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 bg-transparent hover:bg-black/[0.055] dark:hover:bg-white/[0.075] active:scale-[0.94] ${
                   sidebarOpen
-                    ? 'text-[#181B20] dark:text-[#F4F6FA] bg-white/90 dark:bg-white/[0.1] border-black/[0.08] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.06)]'
-                    : 'text-[#64748B] dark:text-[#8E95A5] border-transparent hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                    ? 'text-[#181B20] dark:text-[#F4F6FA]'
+                    : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                 }`}
               >
-                <PanelLeft className="w-[14.5px] h-[14.5px]" strokeWidth={1.8} />
+                <PanelLeft className="w-[17px] h-[17px]" strokeWidth={1.85} />
               </button>
             )}
 
@@ -112,7 +133,7 @@ export const Titlebar = memo(function Titlebar({
               <>
                 <span
                   aria-hidden="true"
-                  className="h-3.5 w-[1px] mx-0.5 bg-black/[0.1] dark:bg-white/[0.12] shrink-0"
+                  className="h-4 w-[1px] mx-0.5 bg-black/[0.09] dark:bg-white/[0.11] shrink-0"
                 />
                 <TitlebarVaultDropdown
                   vaultTree={vaultTree ?? null}

@@ -262,31 +262,30 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
         aria-controls={menuId}
         data-lumina-tooltip={`Vault: ${displayRoot} (${totalFiles.toLocaleString()} canvases)`}
         data-tooltip-side="bottom"
-        className={`h-[28px] pl-1.5 pr-2 rounded-[8px] border transition-all duration-150 flex items-center gap-1.5 cursor-pointer min-w-[96px] max-w-[165px] sm:max-w-[230px] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/25 ${
+        className={`h-[32px] px-2.5 rounded-[8px] transition-all duration-150 flex items-center gap-2 cursor-pointer min-w-[104px] max-w-[190px] sm:max-w-[260px] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/25 ${
           open
-            ? 'border-[#2563EB]/50 dark:border-[#60A5FA]/50 bg-white dark:bg-[#1E222D] ring-2 ring-[#2563EB]/10 dark:ring-[#60A5FA]/15 text-[#181B20] dark:text-[#ECEFF4]'
-            : 'border-black/[0.08] dark:border-white/[0.09] bg-white/80 dark:bg-white/[0.05] hover:bg-white dark:hover:bg-white/[0.085] hover:border-black/[0.15] dark:hover:border-white/[0.16] text-[#181B20] dark:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.04),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.05)]'
+            ? 'bg-black/[0.06] dark:bg-white/[0.09] text-[#181B20] dark:text-[#F4F6FA]'
+            : 'bg-transparent hover:bg-black/[0.055] dark:hover:bg-white/[0.075] text-[#181B20] dark:text-[#ECEFF4]'
         }`}
       >
-        <span
+        <FolderOpen
           aria-hidden="true"
-          className="w-[19px] h-[19px] rounded-[5px] bg-[#2563EB]/[0.09] dark:bg-[#60A5FA]/[0.14] text-[#2563EB] dark:text-[#60A5FA] flex items-center justify-center shrink-0"
-        >
-          <FolderOpen className="w-3 h-3" strokeWidth={1.9} />
-        </span>
-        <span className="text-[12px] font-medium tracking-[-0.01em] truncate leading-none flex-1 text-left">
+          className="w-[15.5px] h-[15.5px] text-[#2563EB] dark:text-[#60A5FA] shrink-0"
+          strokeWidth={1.9}
+        />
+        <span className="text-[13px] font-medium tracking-[-0.01em] truncate leading-none flex-1 text-left">
           {folderName}
         </span>
         {totalFiles > 0 && (
-          <span className="hidden sm:inline text-[10px] font-mono tabular-nums text-[#7A8291] dark:text-[#7D8596] shrink-0">
+          <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-[#7A8291] dark:text-[#8E95A5] shrink-0">
             {formatCompactCount(totalFiles)}
           </span>
         )}
         <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+          className={`w-4 h-4 shrink-0 transition-transform duration-150 ${
             open
               ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]'
-              : 'text-[#7A8291] dark:text-[#7D8596]'
+              : 'text-[#7A8291] dark:text-[#8E95A5]'
           }`}
         />
       </button>
