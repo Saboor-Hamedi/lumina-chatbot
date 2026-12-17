@@ -705,8 +705,8 @@ export function ChatWorkspace({
         {/* Clean, airy header — session title, plus Judge switch only in Develop Mode */}
         <header className="h-11 px-5 border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-4 shrink-0">
           <div className="min-w-0 flex items-center gap-2.5">
-            <h1 className="font-display font-semibold text-[13.5px] tracking-[-0.01em] text-[#181B20] dark:text-[#ECEFF4] truncate">
-              {session ? session.title : 'New Conversation'}
+            <h1 className="font-display font-semibold text-[13.5px] tracking-[-0.015em] text-[#181B20] dark:text-[#F3F5FA] truncate">
+              {session ? session.title : 'New conversation'}
             </h1>
           </div>
 
@@ -717,20 +717,20 @@ export function ChatWorkspace({
                   type="button"
                   onClick={() => void handleCopyThreadMarkdown()}
                   title="Copy full thread as Markdown"
-                  className="h-7 px-2 rounded-[7px] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] text-[11.5px] font-medium text-[#6B7280] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-7 px-2 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] active:scale-[0.96] text-[11.5px] font-medium text-[#6B7280] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#F3F5FA] inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   {copiedKey === 'thread-md' ? (
                     <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
-                  <span className="hidden sm:inline">Copy</span>
+                  <span className="hidden sm:inline">{copiedKey === 'thread-md' ? 'Copied' : 'Copy'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleExportThreadMarkdown}
                   title="Download thread as Markdown (.md) with citations"
-                  className="h-7 px-2 rounded-[7px] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] text-[11.5px] font-medium text-[#6B7280] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-7 px-2 rounded-[7px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] active:scale-[0.96] text-[11.5px] font-medium text-[#6B7280] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#F3F5FA] inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Export</span>
@@ -742,14 +742,14 @@ export function ChatWorkspace({
               <div
                 role="group"
                 aria-label="Retrieval Judge Mode"
-                className="inline-flex items-center p-0.5 rounded-[9px] bg-[#F1F3F7] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.07] shrink-0"
+                className="inline-flex items-center p-0.5 rounded-[9px] bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.07] shrink-0"
               >
                 <button
                   type="button"
                   onClick={() => onChangeJudgeMode('ai')}
                   className={`h-6 px-2.5 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                     judgeMode === 'ai'
-                      ? 'bg-white dark:bg-[#232734] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
+                      ? 'bg-white dark:bg-[#232836] text-[#181B20] dark:text-[#F3F5FA] shadow-[0_1px_2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)]'
                       : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
@@ -761,7 +761,7 @@ export function ChatWorkspace({
                   onClick={() => onChangeJudgeMode('human')}
                   className={`h-6 px-2.5 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                     judgeMode === 'human'
-                      ? 'bg-white dark:bg-[#232734] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
+                      ? 'bg-white dark:bg-[#232836] text-[#181B20] dark:text-[#F3F5FA] shadow-[0_1px_2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)]'
                       : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
@@ -777,18 +777,18 @@ export function ChatWorkspace({
         <div ref={scrollContainerRef} className="flex-1 overflow-y-auto island-scroll px-6 py-7">
           <div className="max-w-[740px] mx-auto min-h-full flex flex-col">
             {messages.length === 0 && !isStreaming ? (
-              <div className="flex-1 flex flex-col justify-center py-6 space-y-8">
-                <div className="space-y-2.5 max-w-xl">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.11em] text-[#2563EB] dark:text-[#60A5FA]">
+              <div className="flex-1 flex flex-col justify-center py-8 space-y-9">
+                <div className="space-y-3 max-w-[540px]">
+                  <p className="text-[12.5px] font-medium tracking-[-0.005em] text-[#2563EB] dark:text-[#60A5FA]">
                     {developMode ? 'Local Research & Retrieval' : 'Lumina Workspace'}
                   </p>
-                  <h2 className="font-display text-[26px] sm:text-[28px] font-semibold tracking-[-0.028em] text-[#14171F] dark:text-[#F3F5FA] leading-[1.18]">
+                  <h2 className="font-display text-[28px] sm:text-[32px] font-semibold tracking-[-0.032em] text-[#111318] dark:text-[#F5F7FC] leading-[1.15]">
                     What would you like to explore?
                   </h2>
-                  <p className="text-[13.5px] text-[#5B6373] dark:text-[#969EAE] leading-relaxed">
+                  <p className="text-[14px] text-[#5B6373] dark:text-[#949DB0] leading-[1.6]">
                     {developMode
-                      ? 'Search your local PostgreSQL index with hybrid retrieval, inspect ranked passages, and judge grounded answers.'
-                      : 'Ask questions, dictate with voice, sketch architecture diagrams, or analyze papers from your local library.'}
+                      ? 'Search your local PostgreSQL index with hybrid retrieval, inspect ranked passages, and evaluate grounded answers.'
+                      : 'Ask questions, dictate with voice, turn ideas into interactive canvases, or analyze papers from your local library.'}
                   </p>
                 </div>
 
@@ -803,16 +803,18 @@ export function ChatWorkspace({
                           setAnalyticsQuery(item.prompt);
                           onSendPrompt(item.prompt);
                         }}
-                        className="group text-left p-4 rounded-[14px] border border-black/[0.07] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#191C26] hover:bg-white dark:hover:bg-[#1F2330] hover:border-black/[0.14] dark:hover:border-white/[0.15] hover:-translate-y-[1px] hover:shadow-[0_8px_22px_-10px_rgba(15,23,42,0.14)] dark:hover:shadow-[0_10px_24px_-10px_rgba(0,0,0,0.55)] transition-all duration-150 flex flex-col justify-between gap-3 cursor-pointer"
+                        className="group text-left p-4 rounded-[15px] border border-black/[0.075] dark:border-white/[0.08] bg-white/80 dark:bg-[#191D28]/90 hover:bg-white dark:hover:bg-[#1F2433] hover:border-black/[0.15] dark:hover:border-white/[0.16] shadow-[0_1px_3px_rgba(15,23,42,0.035),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] hover:-translate-y-[1.5px] hover:shadow-[0_12px_28px_-12px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.95)] dark:hover:shadow-[0_14px_30px_-12px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.06)] active:translate-y-0 transition-all duration-150 flex flex-col justify-between gap-3.5 cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#525A69] dark:text-[#9CA3B4] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] transition-colors">
-                            <CardIcon className="w-3.5 h-3.5" strokeWidth={1.85} />
+                          <span className="inline-flex items-center gap-2 text-[12px] font-medium text-[#374151] dark:text-[#C5CBD8] group-hover:text-[#111318] dark:group-hover:text-[#F5F7FC] transition-colors">
+                            <span className="w-6 h-6 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.06] group-hover:bg-[#2563EB]/[0.1] dark:group-hover:bg-[#60A5FA]/[0.16] text-[#525A69] dark:text-[#9CA3B4] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] flex items-center justify-center transition-colors">
+                              <CardIcon className="w-3.5 h-3.5" strokeWidth={1.85} />
+                            </span>
                             <span>{item.kicker}</span>
                           </span>
-                          <ArrowUpRight className="w-3.5 h-3.5 text-[#9CA3AF] dark:text-[#5E6676] opacity-60 group-hover:opacity-100 group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] group-hover:translate-x-[1px] group-hover:-translate-y-[1px] transition-all" />
+                          <ArrowUpRight className="w-3.5 h-3.5 text-[#9CA3AF] dark:text-[#5E6676] opacity-55 group-hover:opacity-100 group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] group-hover:translate-x-[1.5px] group-hover:-translate-y-[1.5px] transition-all" />
                         </div>
-                        <p className="text-[12.5px] text-[#242935] dark:text-[#E2E6F0] leading-[1.5]">
+                        <p className="text-[12.5px] text-[#333A48] dark:text-[#D5DBE8] leading-[1.55]">
                           {item.prompt}
                         </p>
                       </button>
@@ -821,7 +823,7 @@ export function ChatWorkspace({
                 </div>
               </div>
             ) : (
-              <div ref={threadFeedRef} className="space-y-7 pb-6">
+              <div ref={threadFeedRef} className="space-y-7 pb-8">
                 {messages.map((msg, idx) => {
                   const isUser = msg.role === 'user';
                   if (isUser) {
@@ -829,7 +831,7 @@ export function ChatWorkspace({
                     return (
                       <div key={msg.id} className="group flex flex-col items-end gap-1.5">
                         {msg.quotedText && (
-                          <div className="max-w-[82%] px-3 py-1.5 rounded-[10px] border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-[#F7F8FB] dark:bg-[#171A23] text-[12px] text-[#525A69] dark:text-[#9CA3B4] line-clamp-3">
+                          <div className="max-w-[82%] px-3 py-1.5 rounded-[11px] border border-black/[0.065] dark:border-white/[0.08] bg-[#F7F8FB] dark:bg-[#171A23] text-[12px] text-[#525A69] dark:text-[#9CA3B4] line-clamp-3">
                             <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] mr-1.5">
                               <CornerDownRight className="w-3 h-3" />
                               Quoted
@@ -894,7 +896,7 @@ export function ChatWorkspace({
                           </div>
                         ) : (
                           <>
-                            <div className="max-w-[82%] rounded-[18px] rounded-br-[5px] bg-[#F1F3F8] dark:bg-[#222633] border border-black/[0.045] dark:border-white/[0.05] px-4 py-2.5 text-[14px] text-[#181B20] dark:text-[#ECEFF4] leading-relaxed whitespace-pre-wrap break-words">
+                            <div className="max-w-[82%] rounded-[18px] rounded-br-[6px] bg-[#F2F4F9] dark:bg-[#212533] border border-black/[0.055] dark:border-white/[0.065] shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] px-4 py-2.5 text-[14px] text-[#181B20] dark:text-[#F0F3F8] leading-relaxed whitespace-pre-wrap break-words">
                               {msg.content}
                             </div>
                             {!isStreaming && (
@@ -1048,12 +1050,13 @@ export function ChatWorkspace({
                     {streamingText ? (
                       <RichMarkdown content={streamingText} isStreaming />
                     ) : (
-                      <div className="inline-flex items-center gap-2 py-1 text-[13.5px] text-[#6B7280] dark:text-[#9CA3B4] select-none">
-                        <span className="relative flex h-2 w-2">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2563EB] dark:bg-[#60A5FA] opacity-60" />
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-[#2563EB] dark:bg-[#60A5FA]" />
+                      <div className="inline-flex items-center gap-2.5 py-1.5 text-[13px] text-[#5B6373] dark:text-[#9CA3B4] select-none">
+                        <span className="lumina-thinking-bars" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
                         </span>
-                        <span className="animate-pulse font-medium tracking-[-0.01em]">
+                        <span className="font-medium tracking-[-0.01em]">
                           {streamingStatus || 'Thinking…'}
                         </span>
                       </div>

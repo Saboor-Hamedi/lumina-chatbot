@@ -475,7 +475,11 @@ export function ChatComposer({
   const showFooterCounter = input.length >= 240 || attachments.length > 0;
 
   return (
-    <div className="px-6 pb-4 pt-2 shrink-0">
+    <div className="relative px-6 pb-4 pt-3 shrink-0">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-7 inset-x-0 h-7 bg-gradient-to-t from-white/95 dark:from-[#161922]/95 to-transparent"
+      />
       <form
         onSubmit={handleSubmit}
         onDragOver={(e) => {
@@ -496,14 +500,14 @@ export function ChatComposer({
             void ingestTextFiles(e.dataTransfer.files);
           }
         }}
-        className={`max-w-[740px] mx-auto rounded-[18px] bg-white dark:bg-[#1B1F2A] shadow-[0_4px_22px_-6px_rgba(15,23,42,0.10),0_1px_3px_rgba(15,23,42,0.04)] dark:shadow-[0_10px_30px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.04)] px-3.5 py-2.5 transition-all duration-150 border ${
+        className={`max-w-[740px] mx-auto rounded-[20px] bg-white dark:bg-[#1B1F2B] shadow-[0_8px_28px_-10px_rgba(15,23,42,0.12),0_1px_3px_rgba(15,23,42,0.045),inset_0_1px_0_rgba(255,255,255,0.92)] dark:shadow-[0_14px_38px_-10px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.06)] px-3.5 py-2.5 transition-all duration-150 border ${
           isDragOver
             ? 'border-[#2563EB] dark:border-[#60A5FA] ring-[3px] ring-[#2563EB]/20'
-            : 'border-black/[0.1] dark:border-white/[0.1] focus-within:border-[#2563EB]/50 dark:focus-within:border-[#60A5FA]/50 focus-within:ring-[3px] focus-within:ring-[#2563EB]/[0.08] dark:focus-within:ring-[#60A5FA]/[0.12]'
+            : 'border-black/[0.095] dark:border-white/[0.1] hover:border-black/[0.14] dark:hover:border-white/[0.14] focus-within:border-[#2563EB]/55 dark:focus-within:border-[#60A5FA]/55 focus-within:ring-[3px] focus-within:ring-[#2563EB]/[0.08] dark:focus-within:ring-[#60A5FA]/[0.12]'
         }`}
       >
         {quotedSelection && (
-          <div className="mb-2 px-3 py-2 rounded-[11px] border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-[#F5F7FB] dark:bg-[#13161E] flex items-start justify-between gap-2.5">
+          <div className="mb-2 px-3 py-2 rounded-[12px] border border-black/[0.07] dark:border-white/[0.08] bg-[#F5F7FB] dark:bg-[#13161E] flex items-start justify-between gap-2.5">
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex items-center gap-1 text-[10.5px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
                 <CornerDownRight className="w-3 h-3 shrink-0" />
@@ -662,18 +666,14 @@ export function ChatComposer({
                       : 'RAG is OFF: fetches matching results directly from PostgreSQL only'
                   }
                   data-tooltip-shortcut={getShortcutLabel('toggleRag')}
-                  className={`h-[30px] px-2.5 rounded-[8px] text-[11.5px] font-medium border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  className={`h-[30px] px-2.5 rounded-[8px] text-[11.5px] font-medium border transition-all active:scale-[0.97] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                     useRag
                       ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.16] border-[#2563EB]/35 dark:border-[#60A5FA]/40 text-[#1D4ED8] dark:text-[#93C5FD]'
-                      : 'bg-[#F7F8FB] dark:bg-[#151822] border-black/[0.08] dark:border-white/[0.09] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                      : 'bg-black/[0.03] dark:bg-white/[0.04] border-black/[0.08] dark:border-white/[0.09] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      useRag ? 'bg-[#2563EB] dark:bg-[#60A5FA]' : 'bg-[#9CA3AF] dark:bg-[#6B7280]'
-                    }`}
-                  />
-                  <span>RAG {useRag ? 'ON' : 'OFF'}</span>
+                  <span>RAG</span>
+                  <span className="font-mono text-[10px] opacity-80">{useRag ? 'On' : 'Off'}</span>
                 </button>
               </>
             )}
@@ -725,7 +725,7 @@ export function ChatComposer({
                 data-lumina-tooltip="Stop generating"
                 data-tooltip-shortcut={getShortcutLabel('stopGeneration')}
                 aria-label="Stop generating"
-                className="w-8 h-8 rounded-[10px] bg-rose-600 hover:bg-rose-700 active:scale-[0.96] text-white shadow-xs inline-flex items-center justify-center transition-all cursor-pointer"
+                className="w-8 h-8 rounded-[10px] bg-rose-600 hover:bg-rose-700 active:scale-[0.94] text-white shadow-[0_2px_6px_rgba(225,29,72,0.32),inset_0_1px_0_rgba(255,255,255,0.2)] inline-flex items-center justify-center transition-all cursor-pointer"
               >
                 <Square className="w-3 h-3 fill-current" />
               </button>
@@ -736,7 +736,7 @@ export function ChatComposer({
                 data-lumina-tooltip="Send message"
                 data-tooltip-shortcut="Enter"
                 aria-label="Send message"
-                className="w-8 h-8 rounded-[10px] bg-[#181B20] dark:bg-[#F3F5FA] hover:bg-[#2563EB] dark:hover:bg-[#60A5FA] active:scale-[0.96] text-white dark:text-[#0F1218] shadow-xs disabled:opacity-25 disabled:cursor-not-allowed inline-flex items-center justify-center transition-all cursor-pointer"
+                className="w-8 h-8 rounded-[10px] bg-[#181B20] dark:bg-[#F3F5FA] hover:bg-[#2563EB] dark:hover:bg-[#60A5FA] hover:scale-[1.03] active:scale-[0.94] text-white dark:text-[#0F1218] shadow-[0_2px_6px_rgba(15,23,42,0.18),inset_0_1px_0_rgba(255,255,255,0.16)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.7)] disabled:opacity-25 disabled:hover:scale-100 disabled:cursor-not-allowed inline-flex items-center justify-center transition-all cursor-pointer"
               >
                 <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
               </button>

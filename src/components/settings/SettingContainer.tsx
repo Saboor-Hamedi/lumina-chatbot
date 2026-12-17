@@ -125,7 +125,7 @@ export function SettingContainer(props: SettingContainerProps) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-3 sm:p-4"
+      className="lumina-backdrop-enter fixed inset-0 z-[110] flex items-center justify-center bg-black/42 dark:bg-black/62 backdrop-blur-[4px] p-3 sm:p-4"
       onClick={onClose}
       role="presentation"
     >
@@ -133,7 +133,7 @@ export function SettingContainer(props: SettingContainerProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="lumina-shell w-full max-w-5xl h-[min(760px,92vh)] rounded-2xl flex flex-col border border-black/[0.12] dark:border-white/[0.11] shadow-[0_24px_64px_-12px_rgba(15,23,42,0.38)] dark:shadow-[0_28px_72px_-12px_rgba(0,0,0,0.75)] overflow-hidden"
+        className="lumina-modal-enter lumina-shell w-full max-w-5xl h-[min(760px,92vh)] rounded-[18px] flex flex-col border border-black/[0.11] dark:border-white/[0.11] shadow-[0_28px_72px_-14px_rgba(15,23,42,0.38),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_32px_84px_-14px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.06)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Clean close-only modal titlebar (no app logo) */}
@@ -149,7 +149,7 @@ export function SettingContainer(props: SettingContainerProps) {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search settings…"
               aria-label="Search settings"
-              className="w-full h-8 pl-8 pr-7 rounded-[8px] text-xs bg-white/90 dark:bg-[#16181F]/90 border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25"
+              className="w-full h-8 pl-8 pr-7 rounded-[9px] text-xs bg-white/90 dark:bg-[#16181F]/90 border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25"
             />
             {searchQuery && (
               <button
@@ -170,16 +170,20 @@ export function SettingContainer(props: SettingContainerProps) {
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition-all cursor-pointer border ${
                     isActive
-                      ? 'bg-white dark:bg-[#1E222E] text-[#1D4ED8] dark:text-[#93C5FD] shadow-xs border border-black/[0.06] dark:border-white/[0.08]'
-                      : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                      ? 'bg-white dark:bg-[#1E2330] text-[#111318] dark:text-[#F4F6FA] border-black/[0.075] dark:border-white/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+                      : 'border-transparent text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                   }`}
                 >
-                  <span className="opacity-85">{item.icon}</span>
+                  <span className={isActive ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'opacity-80'}>
+                    {item.icon}
+                  </span>
                   <span>{item.shortLabel}</span>
                   {item.id === 'updates' && hasUpdate && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] dark:bg-[#60A5FA]" />
+                    <span className="px-1 py-0.5 rounded bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] text-[9.5px] font-semibold leading-none">
+                      New
+                    </span>
                   )}
                 </button>
               );
@@ -200,7 +204,7 @@ export function SettingContainer(props: SettingContainerProps) {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search settings…"
                 aria-label="Search settings"
-                className="w-full h-[32px] pl-8 pr-6 rounded-[9px] text-[12px] bg-white dark:bg-[#181C26] border border-black/[0.08] dark:border-white/[0.09] focus:border-[#2563EB]/45 dark:focus:border-[#60A5FA]/45 text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none transition-colors"
+                className="w-full h-[32px] pl-8 pr-6 rounded-[9px] text-[12px] bg-black/[0.03] dark:bg-white/[0.04] focus:bg-white dark:focus:bg-[#181C26] border border-black/[0.06] dark:border-white/[0.07] focus:border-[#2563EB]/45 dark:focus:border-[#60A5FA]/45 text-[#181B20] dark:text-[#F3F5FA] placeholder:text-[#8E95A5] focus:outline-none transition-all"
               />
               {searchQuery && (
                 <button
@@ -227,27 +231,23 @@ export function SettingContainer(props: SettingContainerProps) {
                     type="button"
                     onClick={() => setSection(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative flex items-center gap-2.5 h-[34px] px-2.5 rounded-[9px] text-[12.5px] text-left transition-all whitespace-nowrap cursor-pointer border ${
+                    className={`flex items-center gap-2.5 h-[34px] px-2.5 rounded-[9px] text-[12.5px] text-left transition-all whitespace-nowrap cursor-pointer border ${
                       isActive
-                        ? 'bg-white dark:bg-[#1D212D] border-black/[0.07] dark:border-white/[0.08] text-[#111318] dark:text-[#F4F6FA] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
-                        : 'border-transparent text-[#525A69] dark:text-[#9CA3B4] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                        ? 'bg-white dark:bg-[#1E2330] border-black/[0.075] dark:border-white/[0.09] text-[#111318] dark:text-[#F4F6FA] font-medium shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.05)]'
+                        : 'border-transparent text-[#525A69] dark:text-[#9CA3B4] font-normal hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                     }`}
                   >
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-r-full bg-[#2563EB] dark:bg-[#60A5FA]"
-                      />
-                    )}
                     <span className={`shrink-0 ${isActive ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'opacity-75'}`}>
                       {item.icon}
                     </span>
                     <span className="truncate flex-1">{item.label}</span>
                     {item.id === 'updates' && hasUpdate && (
                       <span
-                        className="w-2 h-2 rounded-full bg-[#2563EB] dark:bg-[#60A5FA] shrink-0"
+                        className="px-1.5 py-[2px] rounded-[5px] bg-[#2563EB]/12 dark:bg-[#60A5FA]/18 text-[#2563EB] dark:text-[#93C5FD] text-[10px] font-medium leading-none shrink-0"
                         aria-label="Update available"
-                      />
+                      >
+                        New
+                      </span>
                     )}
                   </button>
                 );
