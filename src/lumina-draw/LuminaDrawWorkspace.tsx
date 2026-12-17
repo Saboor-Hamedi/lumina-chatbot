@@ -22,7 +22,6 @@ import { DrawMinimap } from './components/DrawMinimap';
 import { DrawPresentationHud } from './components/DrawPresentationHud';
 import { DrawPropertiesPanel } from './components/DrawPropertiesPanel';
 import { DrawSearchOverlay } from './components/DrawSearchOverlay';
-import { DrawSelectionMiniBar } from './components/DrawSelectionMiniBar';
 import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
 import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
 import { DrawToolbar } from './components/DrawToolbar';
@@ -246,7 +245,7 @@ export function LuminaDrawWorkspace({
   const [toolLocked, setToolLocked] = useState(false);
   const [penOnlyDraw, setPenOnlyDraw] = useState(false);
   const [compactPropsOpen, setCompactPropsOpen] = useState(false);
-  const [inspectorDismissed, setInspectorDismissed] = useState(true);
+  const [inspectorDismissed, setInspectorDismissed] = useState(false);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
   const styleConfigRef = useRef(styleConfig);
   styleConfigRef.current = styleConfig;
@@ -1296,7 +1295,10 @@ export function LuminaDrawWorkspace({
 
   const handleTriggerRename = useCallback(() => {
     if (selectedElements.length === 0) return;
-    if (viewportSize.width < 840) {
+    setLayersOpen(false);
+    setLibraryOpen(false);
+    setInspectorDismissed(false);
+    if (viewportSize.width < 520) {
       setCompactPropsOpen(true);
     }
     setRenameRequestTick((t) => t + 1);
@@ -2017,12 +2019,23 @@ export function LuminaDrawWorkspace({
   ]);
 
   const handleToggleInspector = useCallback(() => {
-    if (viewportSize.width < 840) {
-      setCompactPropsOpen((v) => !v);
+    if (viewportSize.width < 520) {
+      setCompactPropsOpen((v) => {
+        const next = !v;
+        if (next) {
+          setLayersOpen(false);
+          setLibraryOpen(false);
+        }
+        return next;
+      });
+    } else if (layersOpen || libraryOpen) {
+      setLayersOpen(false);
+      setLibraryOpen(false);
+      setInspectorDismissed(false);
     } else {
       setInspectorDismissed((v) => !v);
     }
-  }, [viewportSize.width]);
+  }, [layersOpen, libraryOpen, viewportSize.width]);
 
   const handleCopyStyle = useCallback(() => {
     const src = selectedElements[0];
@@ -3087,9 +3100,13 @@ export function LuminaDrawWorkspace({
       activeTool !== 'hand' &&
       activeTool !== 'eraser' &&
       activeTool !== 'laser');
-  const isCompactViewport = viewportSize.width < 840;
+  const isCompactViewport = viewportSize.width < 520;
   const showProperties =
-    hasStyleContext && !inspectorDismissed && (!isCompactViewport || compactPropsOpen);
+    hasStyleContext &&
+    !inspectorDismissed &&
+    (!isCompactViewport || compactPropsOpen) &&
+    !layersOpen &&
+    !libraryOpen;
   const activeStrokeColor = selectedElements[0]?.strokeColor ?? styleConfig.strokeColor;
 
   const singleOuterGroupIdForCtx = useMemo(() => {
@@ -3121,7 +3138,7 @@ export function LuminaDrawWorkspace({
         selectedCount={selectedElements.length}
         frameCount={elements.filter((el) => el.type === 'frame' && !el.isHidden).length}
         activeStrokeColor={activeStrokeColor}
-        showStyleToggle={(isCompactViewport || inspectorDismissed) && hasStyleContext}
+        showStyleToggle={(isCompactViewport || inspectorDismissed || layersOpen || libraryOpen) && hasStyleContext}
         propertiesOpen={showProperties}
         libraryOpen={libraryOpen}
         zenMode={effectiveZen}
@@ -3430,31 +3447,6 @@ export function LuminaDrawWorkspace({
           />
         )}
 
-        {!presentMode &&
-          !editingText &&
-          !interaction.isInteracting &&
-          !contextMenu &&
-          selectedElements.length > 0 && (
-            <DrawSelectionMiniBar
-              selectedElements={selectedElements}
-              viewportWidth={viewportSize.width}
-              viewportHeight={viewportSize.height}
-              isDark={isDark}
-              inspectorOpen={showProperties}
-              sceneToScreen={sceneToScreen}
-              onChangeStyle={handleStyleChange}
-              onSwapShapeType={handleSwapShapeType}
-              onUpdateTableStructure={handleUpdateTableStructure}
-              onReverseConnectors={handleReverseConnectors}
-              onRotateSelection={handleRotateSelection}
-              onDuplicate={() => duplicateSelection()}
-              onBringToFront={() => reorderSelection('front')}
-              onToggleLock={handleToggleLockElements}
-              onDelete={deleteSelection}
-              onToggleInspector={handleToggleInspector}
-            />
-          )}
-
         {!presentMode && (
           <div className="pointer-events-none absolute top-3 inset-x-3 z-20 flex justify-center">
             <DrawToolbar
@@ -3557,7 +3549,7 @@ export function LuminaDrawWorkspace({
         )}
 
         {showProperties && !presentMode && (
-          <div className="pointer-events-none absolute top-[62px] left-3 bottom-14 z-20 flex items-start">
+          <div className="pointer-events-none absolute top-[62px] right-3 bottom-14 z-20 flex items-start">
             <DrawPropertiesPanel
               activeTool={activeTool}
               styleConfig={styleConfig}
@@ -3574,6 +3566,8 @@ export function LuminaDrawWorkspace({
               onUpdateGeometry={handleUpdateGeometry}
               onUpdateTableStructure={handleUpdateTableStructure}
               onRotateSelection={handleRotateSelection}
+              onSwapShapeType={handleSwapShapeType}
+              onReverseConnectors={handleReverseConnectors}
               onAlign={handleAlign}
               onAutoLayout={handleAutoLayout}
               onResetLayout={handleResetLayout}
@@ -3683,7 +3677,7 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {!presentMode && minimapOpen && !layersOpen && !libraryOpen && elements.length > 0 && viewportSize.width >= 560 && (
+        {!presentMode && minimapOpen && !layersOpen && !libraryOpen && !showProperties && elements.length > 0 && viewportSize.width >= 560 && (
           <div className="pointer-events-none absolute bottom-14 right-3 z-20">
             <DrawMinimap
               elements={elements}

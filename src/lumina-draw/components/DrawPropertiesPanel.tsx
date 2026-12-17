@@ -7,21 +7,30 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowUpToLine,
   Check,
   ChevronDown,
   ChevronUp,
+  Circle,
+  Cloud,
   Copy,
+  Database,
+  Diamond,
   FileText,
   FolderInput,
   FolderOutput,
   Group,
   Lock,
   LockOpen,
+  MessageSquare,
   Pencil,
+  RectangleHorizontal,
   RotateCcw,
   RotateCw,
+  Square,
   Trash2,
+  Triangle,
   Ungroup,
   Workflow,
   X,
@@ -29,7 +38,11 @@ import {
 import { LuminaSelect, type LuminaSelectOption } from '../../components/LuminaSelect';
 import { RESEARCH_CARD_META } from '../constants/defaults';
 import type { TableStructureAction } from '../engine/dragTransforms';
-import { getElementDisplayName, getOutermostGroupId } from '../geometry/align';
+import {
+  getElementDisplayName,
+  getOutermostGroupId,
+  type SwappableShapeType,
+} from '../geometry/align';
 import { DrawColorPicker } from './DrawColorPicker';
 import type {
   AlignMode,
@@ -64,6 +77,8 @@ interface DrawPropertiesPanelProps {
     patch: Partial<{ x: number; y: number; width: number; height: number; angleDeg: number }>
   ) => void;
   onRotateSelection?: (deltaDeg: number) => void;
+  onSwapShapeType?: (targetType: SwappableShapeType) => void;
+  onReverseConnectors?: () => void;
   onUpdateTableStructure?: (
     elementId: string,
     action: TableStructureAction,
@@ -194,6 +209,33 @@ const END_ARROWHEAD_OPTIONS: LuminaSelectOption<ArrowheadType>[] = ARROWHEAD_MET
 
 const CARD_KINDS: ResearchCardKind[] = ['paper', 'claim', 'query', 'metric', 'code'];
 
+const PRIMARY_SHAPE_SWAP_OPTIONS: Array<{
+  type: SwappableShapeType;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { type: 'rectangle', label: 'Rectangle', icon: <Square className="w-3 h-3" /> },
+  { type: 'diamond', label: 'Diamond', icon: <Diamond className="w-3 h-3" /> },
+  { type: 'ellipse', label: 'Ellipse', icon: <Circle className="w-3 h-3" /> },
+  { type: 'triangle', label: 'Triangle', icon: <Triangle className="w-3 h-3" /> },
+  { type: 'pill', label: 'Terminator', icon: <RectangleHorizontal className="w-3 h-3" /> },
+];
+
+const EXTRA_SHAPE_SWAP_OPTIONS: Array<{
+  type: SwappableShapeType;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { type: 'cylinder', label: 'Database', icon: <Database className="w-3 h-3" /> },
+  {
+    type: 'parallelogram',
+    label: 'Data I/O',
+    icon: <Square className="w-3 h-3 -skew-x-12" />,
+  },
+  { type: 'cloud', label: 'Cloud', icon: <Cloud className="w-3 h-3" /> },
+  { type: 'callout', label: 'Callout', icon: <MessageSquare className="w-3 h-3" /> },
+];
+
 export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   activeTool,
   styleConfig,
@@ -209,6 +251,8 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   onRenameGroup,
   onUpdateGeometry,
   onRotateSelection,
+  onSwapShapeType,
+  onReverseConnectors,
   onUpdateTableStructure,
   onAlign,
   onAutoLayout,
@@ -239,6 +283,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   const [isRenamingHeader, setIsRenamingHeader] = useState(false);
   const [headerNameDraft, setHeaderNameDraft] = useState('');
   const [geomExpanded, setGeomExpanded] = useState(false);
+  const [moreShapesOpen, setMoreShapesOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const lastRenameTickRef = useRef(renameRequestTick);
 
@@ -389,7 +434,8 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   return (
     <aside
       aria-label="Shape properties"
-      className="pointer-events-auto w-[188px] sm:w-[196px] max-w-[calc(100vw-24px)] max-h-full overflow-y-auto island-scroll rounded-xl bg-white/94 dark:bg-[#151923]/94 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_20px_-6px_rgba(15,23,42,0.14)] dark:shadow-[0_8px_24px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md p-2.5 space-y-2 select-none"
+      onPointerDown={(e) => e.stopPropagation()}
+      className="pointer-events-auto w-[196px] sm:w-[206px] max-w-[calc(100vw-24px)] max-h-full overflow-y-auto island-scroll rounded-xl bg-white/95 dark:bg-[#151923]/95 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_20px_-6px_rgba(15,23,42,0.14)] dark:shadow-[0_8px_24px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md p-2.5 space-y-2 select-none"
     >
       {/* Compact Header with Inline Rename + Dimensions Chip */}
       <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
@@ -691,6 +737,60 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         );
       })()}
 
+      {/* Shape Swapper (1-row quick switcher + expandable flowchart shapes) */}
+      {hasSelection && hasShapes && !anyLocked && onSwapShapeType && (() => {
+        const hasExtraSelected = selectedElements.some((el) =>
+          EXTRA_SHAPE_SWAP_OPTIONS.some((opt) => opt.type === el.type)
+        );
+        const showExtra = moreShapesOpen || hasExtraSelected;
+        return (
+          <div className="space-y-1">
+            <div className={`${trackCls} grid-cols-6`} title="Swap shape">
+              {PRIMARY_SHAPE_SWAP_OPTIONS.map((opt) => (
+                <MiniSeg
+                  key={opt.type}
+                  active={
+                    selectedElements.every((el) => !isGeoShape(el.type) || el.type === opt.type) &&
+                    selectedElements.some((el) => el.type === opt.type)
+                  }
+                  onClick={() => onSwapShapeType(opt.type)}
+                  title={`Switch to ${opt.label}`}
+                  className="px-0"
+                >
+                  {opt.icon}
+                </MiniSeg>
+              ))}
+              <MiniSeg
+                active={showExtra}
+                onClick={() => setMoreShapesOpen((v) => !v)}
+                title={showExtra ? 'Hide extra shapes' : 'More flowchart shapes'}
+                className="px-0"
+              >
+                {showExtra ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              </MiniSeg>
+            </div>
+            {showExtra && (
+              <div className={`${trackCls} grid-cols-4`} title="Flowchart shapes">
+                {EXTRA_SHAPE_SWAP_OPTIONS.map((opt) => (
+                  <MiniSeg
+                    key={opt.type}
+                    active={
+                      selectedElements.every((el) => !isGeoShape(el.type) || el.type === opt.type) &&
+                      selectedElements.some((el) => el.type === opt.type)
+                    }
+                    onClick={() => onSwapShapeType(opt.type)}
+                    title={`Switch to ${opt.label}`}
+                    className="px-0"
+                  >
+                    {opt.icon}
+                  </MiniSeg>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Unified Standalone Stroke & Fill Color Pickers */}
       {(() => {
         const isOnlySticky =
@@ -838,31 +938,44 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       )}
 
-      {/* Connectors: Routing & Arrowheads */}
+      {/* Connectors: Routing, Flip Direction & Arrowheads */}
       {hasConnectors && (
         <div className="space-y-1">
-          <div className={`${trackCls} grid-cols-3`}>
-            <MiniSeg
-              active={!current.elbowed && !isCurved}
-              onClick={() => onChangeStyle({ elbowed: false, curved: false })}
-              title="Straight line"
-            >
-              Direct
-            </MiniSeg>
-            <MiniSeg
-              active={isCurved}
-              onClick={() => onChangeStyle({ elbowed: false, curved: true })}
-              title="Curved Bezier"
-            >
-              Curved
-            </MiniSeg>
-            <MiniSeg
-              active={current.elbowed}
-              onClick={() => onChangeStyle({ elbowed: true, curved: false })}
-              title="Orthogonal elbow"
-            >
-              Elbow
-            </MiniSeg>
+          <div className="flex items-center gap-1">
+            <div className={`${trackCls} grid-cols-3 flex-1`}>
+              <MiniSeg
+                active={!current.elbowed && !isCurved}
+                onClick={() => onChangeStyle({ elbowed: false, curved: false })}
+                title="Straight line"
+              >
+                Direct
+              </MiniSeg>
+              <MiniSeg
+                active={isCurved}
+                onClick={() => onChangeStyle({ elbowed: false, curved: true })}
+                title="Curved Bezier"
+              >
+                Curved
+              </MiniSeg>
+              <MiniSeg
+                active={current.elbowed}
+                onClick={() => onChangeStyle({ elbowed: true, curved: false })}
+                title="Orthogonal elbow"
+              >
+                Elbow
+              </MiniSeg>
+            </div>
+            {hasSelection && !anyLocked && onReverseConnectors && (
+              <button
+                type="button"
+                onClick={onReverseConnectors}
+                title="Flip arrow direction"
+                aria-label="Flip arrow direction"
+                className="h-[26px] w-[26px] shrink-0 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-1">
             <LuminaSelect
@@ -874,6 +987,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
               iconOnly
               menuColumns={2}
               minMenuWidth={112}
+              align="right"
               className="w-full"
             />
             <LuminaSelect
