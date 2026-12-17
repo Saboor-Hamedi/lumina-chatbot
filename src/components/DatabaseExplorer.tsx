@@ -379,40 +379,49 @@ export function DatabaseExplorer({
     <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
       {/* Header + Stats */}
       <header className="px-5 py-3 border-b border-black/[0.06] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Database className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
-          <h1 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
-            Database Explorer
-          </h1>
-          {activeDatabaseName && (
-            <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.16] text-[#2563EB] dark:text-[#60A5FA] font-mono text-[11px] font-medium truncate max-w-[160px]">
-              {activeDatabaseName}
-            </span>
-          )}
-          <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
-            <span className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Database className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+            <h1 className="font-display font-semibold text-[14px] tracking-[-0.01em] text-[#181B20] dark:text-[#ECEFF4] whitespace-nowrap">
+              Database Explorer
+            </h1>
+            {activeDatabaseName && (
+              <span className="px-2 py-0.5 rounded-[6px] bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.15] text-[#2563EB] dark:text-[#60A5FA] font-mono text-[11px] font-medium truncate max-w-[160px]">
+                {activeDatabaseName}
+              </span>
+            )}
+          </div>
+
+          <div className="hidden sm:flex items-center gap-2 text-[11.5px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+            <span className="text-black/[0.15] dark:text-white/[0.15]">|</span>
+            <span>
               {stats.approx ? '~' : ''}
               {formatNumber(stats.totalChunks)} chunks
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
+            <span className="opacity-45">·</span>
+            <span>
               {stats.approx ? '~' : ''}
               {formatNumber(stats.totalEmbeddings)} vectors
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06]">
-              {formatNumber(stats.totalPapers)} papers
-            </span>
+            <span className="opacity-45">·</span>
+            <span>{formatNumber(stats.totalPapers)} papers</span>
             {latencyMs !== null && (
-              <span className="text-emerald-600 dark:text-emerald-400">{latencyMs.toFixed(1)} ms</span>
+              <>
+                <span className="opacity-45">·</span>
+                <span className="text-emerald-600 dark:text-emerald-400">
+                  {latencyMs.toFixed(1)} ms
+                </span>
+              </>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             disabled={reindexingAll || dbStatus !== 'ready'}
             onClick={() => void handleReembedAll()}
-            className="h-8 px-3 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+            className="h-[32px] px-3 rounded-[9px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1A1E28] hover:border-black/[0.18] dark:hover:border-white/[0.2] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
           >
             {reindexingAll ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -427,10 +436,10 @@ export function DatabaseExplorer({
             disabled={truncating || dbStatus !== 'ready'}
             onClick={() => void handleTruncateData()}
             title="Truncates chunks, embeddings, papers, and search logs while keeping user profile & chat threads"
-            className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+            className={`h-[32px] px-3 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
               confirmTruncate
                 ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                : 'border border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+                : 'border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
             }`}
           >
             {truncating ? (
@@ -446,7 +455,7 @@ export function DatabaseExplorer({
             onClick={() => void fetchPage({ q: activeQuery, alg: algorithm })}
             title="Refresh"
             aria-label="Refresh database table"
-            className="h-8 w-8 rounded-lg border border-black/[0.09] dark:border-white/[0.1] flex items-center justify-center text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+            className="h-[32px] w-[32px] rounded-[9px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1A1E28] hover:border-black/[0.18] dark:hover:border-white/[0.2] flex items-center justify-center text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -456,7 +465,7 @@ export function DatabaseExplorer({
       {/* Search Bar */}
       <form
         onSubmit={handleSearchSubmit}
-        className="px-5 py-2.5 border-b border-black/[0.05] dark:border-white/[0.06] bg-[#F8F9FB] dark:bg-[#101218] flex flex-wrap items-center gap-2 shrink-0"
+        className="px-5 py-2.5 border-b border-black/[0.05] dark:border-white/[0.06] bg-[#F7F8FB] dark:bg-[#11131A] flex flex-wrap items-center gap-2 shrink-0"
       >
         <div className="relative flex-1 min-w-[220px]">
           <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -466,7 +475,7 @@ export function DatabaseExplorer({
             disabled={dbStatus !== 'ready'}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by text, semantic query, or #id (scored with Cosine, RRF, BM25)…"
-            className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg bg-white dark:bg-[#16181F] border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 disabled:opacity-50"
+            className="w-full h-[34px] pl-8 pr-8 text-[12.5px] rounded-[9px] bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:border-[#2563EB]/50 dark:focus:border-[#60A5FA]/50 focus:ring-2 focus:ring-[#2563EB]/15 disabled:opacity-50 transition-all"
           />
           {query && (
             <button
@@ -488,14 +497,14 @@ export function DatabaseExplorer({
             setAlgorithm(nextAlg);
             if (activeQuery && dbStatus === 'ready') void fetchPage({ q: activeQuery, alg: nextAlg });
           }}
-          className="w-[140px]"
+          className="w-[144px]"
           menuClassName="w-48"
         />
 
         <button
           type="submit"
           disabled={loading || dbStatus !== 'ready'}
-          className="h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+          className="h-[34px] px-4 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-40"
         >
           <Search className="w-3.5 h-3.5" />
           <span>Search</span>

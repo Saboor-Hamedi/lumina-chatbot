@@ -600,15 +600,18 @@ export function ArxivLibrary({
         </div>
       )}
 
-      <section className="flex-1 min-w-0 h-full flex flex-col bg-white dark:bg-[#1B1D22] overflow-hidden">
+      <section className="flex-1 min-w-0 h-full flex flex-col bg-transparent overflow-hidden">
         {/* Clean single-row header */}
-        <header className="px-6 h-13 border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-5 min-w-0">
-            <h1 className="font-display font-semibold text-[15px] text-[#181B20] dark:text-[#ECEFF4] whitespace-nowrap shrink-0">
+        <header className="px-6 h-12 border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <h1 className="font-display font-semibold text-[14px] tracking-[-0.01em] text-[#181B20] dark:text-[#ECEFF4] whitespace-nowrap shrink-0">
               Library
             </h1>
 
-            <nav className="flex items-center gap-1" aria-label="Library sections">
+            <nav
+              className="inline-flex items-center p-0.5 rounded-[9px] bg-[#F1F3F7] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.07]"
+              aria-label="Library sections"
+            >
               {(
                 [
                   { id: 'arxiv', label: 'Search' },
@@ -623,9 +626,9 @@ export function ArxivLibrary({
                   key={t.id}
                   type="button"
                   onClick={() => setSubTab(t.id)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-[26px] px-2.5 rounded-[7px] text-[12px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     subTab === t.id
-                      ? 'bg-black/[0.065] dark:bg-white/[0.09] text-[#111318] dark:text-[#F3F5F8]'
+                      ? 'bg-white dark:bg-[#232734] text-[#111318] dark:text-[#F3F5F8] shadow-2xs'
                       : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
@@ -639,7 +642,7 @@ export function ArxivLibrary({
             type="button"
             disabled={Boolean(uploadingStatus)}
             onClick={() => fileInputRef.current?.click()}
-            className="h-8 px-3 rounded-lg border border-black/[0.09] dark:border-white/[0.1] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition-colors"
+            className="h-[32px] px-3 rounded-[9px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1A1E28] hover:border-black/[0.18] dark:hover:border-white/[0.2] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 transition-colors"
           >
             {uploadingStatus ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />
@@ -662,18 +665,18 @@ export function ArxivLibrary({
           <>
             <form
               onSubmit={handleArxivSearch}
-              className="px-6 py-3 border-b border-black/[0.05] dark:border-white/[0.06] space-y-2.5 shrink-0"
+              className="px-6 py-3 border-b border-black/[0.05] dark:border-white/[0.06] bg-[#F7F8FB] dark:bg-[#11131A] space-y-2.5 shrink-0"
             >
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
-                  <Search className="w-4 h-4 text-[#8E95A5] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={searchInputRef}
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search academic papers by title, author, or DOI…"
-                    className="w-full h-9 pl-9 pr-8 text-[13px] rounded-lg bg-[#F5F6F8] dark:bg-[#14161B] border border-transparent focus:border-black/[0.12] dark:focus:border-white/[0.14] focus:bg-white dark:focus:bg-[#191C23] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none transition-colors"
+                    className="w-full h-[34px] pl-8.5 pr-8 text-[12.5px] rounded-[9px] bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] focus:border-[#2563EB]/50 dark:focus:border-[#60A5FA]/50 focus:ring-2 focus:ring-[#2563EB]/15 text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none transition-all"
                   />
                   {query && (
                     <button
@@ -695,10 +698,10 @@ export function ArxivLibrary({
                   onClick={() => setShowFilters((v) => !v)}
                   aria-expanded={showFilters}
                   title="Filter by source or field"
-                  className={`h-9 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`h-[34px] px-3 rounded-[9px] border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     showFilters || activeFilterCount > 0
-                      ? 'border-[#2563EB]/40 bg-[#2563EB]/[0.07] dark:bg-[#3B82F6]/15 text-[#1D4ED8] dark:text-[#93C5FD]'
-                      : 'border-black/[0.08] dark:border-white/[0.09] text-[#525A69] dark:text-[#9CA5B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                      ? 'border-[#2563EB]/40 bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/15 text-[#1D4ED8] dark:text-[#93C5FD]'
+                      : 'border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#181C26] text-[#525A69] dark:text-[#9CA5B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -713,7 +716,7 @@ export function ArxivLibrary({
                 <button
                   type="submit"
                   disabled={searching}
-                  className="h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  className="h-[34px] px-4 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium shadow-2xs disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                 >
                   {searching ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />

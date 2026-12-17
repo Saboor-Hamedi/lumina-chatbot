@@ -124,7 +124,7 @@ export function SettingContainer(props: SettingContainerProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-3 sm:p-4"
       onClick={onClose}
       role="presentation"
     >
@@ -132,10 +132,10 @@ export function SettingContainer(props: SettingContainerProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className="lumina-shell w-full max-w-5xl h-[min(760px,92vh)] rounded-2xl flex flex-col border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden"
+        className="lumina-shell w-full max-w-5xl h-[min(760px,92vh)] rounded-2xl flex flex-col border border-black/[0.12] dark:border-white/[0.11] shadow-[0_24px_64px_-12px_rgba(15,23,42,0.38)] dark:shadow-[0_28px_72px_-12px_rgba(0,0,0,0.75)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal titlebar = the main window titlebar (38px, close-only controls) */}
+        {/* Clean close-only modal titlebar (no app logo) */}
         <Titlebar title={`Settings — ${activeLabel}`} controls="close-only" onClose={onClose} />
 
         {/* Narrow-viewport horizontal tab bar + search */}
@@ -148,7 +148,7 @@ export function SettingContainer(props: SettingContainerProps) {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search settings…"
               aria-label="Search settings"
-              className="w-full h-8 pl-8 pr-7 rounded-lg text-xs bg-white/90 dark:bg-[#16181F]/90 border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+              className="w-full h-8 pl-8 pr-7 rounded-[8px] text-xs bg-white/90 dark:bg-[#16181F]/90 border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25"
             />
             {searchQuery && (
               <button
@@ -169,7 +169,7 @@ export function SettingContainer(props: SettingContainerProps) {
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-white dark:bg-[#1E222E] text-[#1D4ED8] dark:text-[#93C5FD] shadow-xs border border-black/[0.06] dark:border-white/[0.08]'
                       : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
@@ -188,10 +188,10 @@ export function SettingContainer(props: SettingContainerProps) {
 
         <div className="flex-1 min-h-0 flex gap-2 px-2 pb-2">
           <nav
-            className="hidden md:flex lumina-island w-56 shrink-0 flex-col gap-1 p-2.5 select-none"
+            className="hidden md:flex lumina-island w-56 shrink-0 flex-col gap-0.5 p-2 select-none"
             aria-label="Settings sections"
           >
-            <div className="relative mb-1.5">
+            <div className="relative mb-2">
               <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -199,14 +199,14 @@ export function SettingContainer(props: SettingContainerProps) {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search settings…"
                 aria-label="Search settings"
-                className="w-full h-7.5 pl-8 pr-6 rounded-lg text-[11.5px] bg-[#F4F6FA] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.07] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25"
+                className="w-full h-8 pl-8 pr-6 rounded-[8px] text-[12px] bg-[#F4F6FA] dark:bg-[#101218] border border-transparent focus:border-[#2563EB]/40 dark:focus:border-[#60A5FA]/40 text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear settings search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -214,7 +214,7 @@ export function SettingContainer(props: SettingContainerProps) {
             </div>
 
             {filteredSections.length === 0 ? (
-              <p className="px-2.5 py-3 text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+              <p className="px-2.5 py-3 text-[11.5px] text-[#7A8291] dark:text-[#7D8596]">
                 No settings match “{searchQuery}”.
               </p>
             ) : (
@@ -226,13 +226,15 @@ export function SettingContainer(props: SettingContainerProps) {
                     type="button"
                     onClick={() => setSection(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-left transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`flex items-center gap-2.5 h-[34px] px-2.5 rounded-[8px] text-[12.5px] font-medium text-left transition-colors whitespace-nowrap cursor-pointer ${
                       isActive
-                        ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.16] text-[#1D4ED8] dark:text-[#93C5FD]'
-                        : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                        ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.18] text-[#1D4ED8] dark:text-[#93C5FD]'
+                        : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                     }`}
                   >
-                    <span className="shrink-0 opacity-85">{item.icon}</span>
+                    <span className={`shrink-0 ${isActive ? 'opacity-100' : 'opacity-75'}`}>
+                      {item.icon}
+                    </span>
                     <span className="truncate flex-1">{item.label}</span>
                     {item.id === 'updates' && hasUpdate && (
                       <span

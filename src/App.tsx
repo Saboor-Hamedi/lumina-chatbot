@@ -135,10 +135,6 @@ function isBenignWebSocketNoise(msg: string): boolean {
 function LuminaWorkspace() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
   const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTab>>(() => new Set(['chat']));
-  const [tabHistory, setTabHistory] = useState<WorkspaceTab[]>(['chat']);
-  const [tabHistoryIdx, setTabHistoryIdx] = useState(0);
-  const tabHistoryIdxRef = useRef(0);
-  tabHistoryIdxRef.current = tabHistoryIdx;
 
   const markTabVisited = useCallback((tab: WorkspaceTab) => {
     setVisitedTabs((prev) => {
@@ -151,54 +147,11 @@ function LuminaWorkspace() {
 
   const selectTab = useCallback(
     (tab: WorkspaceTab) => {
-      setActiveTab((prevTab) => {
-        if (prevTab !== tab) {
-          setTabHistory((hist) => {
-            const truncated = hist.slice(0, tabHistoryIdxRef.current + 1);
-            const next = [...truncated, tab].slice(-30);
-            const nextIdx = next.length - 1;
-            tabHistoryIdxRef.current = nextIdx;
-            setTabHistoryIdx(nextIdx);
-            return next;
-          });
-        }
-        return tab;
-      });
+      setActiveTab(tab);
       markTabVisited(tab);
     },
     [markTabVisited]
   );
-
-  const canGoBack = tabHistoryIdx > 0;
-  const canGoForward = tabHistoryIdx < tabHistory.length - 1;
-
-  const handleGoBack = useCallback(() => {
-    setTabHistoryIdx((idx) => {
-      if (idx <= 0) return idx;
-      const nextIdx = idx - 1;
-      const target = tabHistory[nextIdx];
-      if (target) {
-        setActiveTab(target);
-        markTabVisited(target);
-      }
-      tabHistoryIdxRef.current = nextIdx;
-      return nextIdx;
-    });
-  }, [markTabVisited, tabHistory]);
-
-  const handleGoForward = useCallback(() => {
-    setTabHistoryIdx((idx) => {
-      if (idx >= tabHistory.length - 1) return idx;
-      const nextIdx = idx + 1;
-      const target = tabHistory[nextIdx];
-      if (target) {
-        setActiveTab(target);
-        markTabVisited(target);
-      }
-      tabHistoryIdxRef.current = nextIdx;
-      return nextIdx;
-    });
-  }, [markTabVisited, tabHistory]);
 
   const [activeDatabaseName, setActiveDatabaseName] = useState<string | null>(null);
   const activeDbRef = useRef<string | null | undefined>(undefined);
@@ -1183,10 +1136,8 @@ function LuminaWorkspace() {
       {!zenMode && (
         <Titlebar
           title={tabTitles[activeTab]}
-          canGoBack={canGoBack}
-          canGoForward={canGoForward}
-          onGoBack={handleGoBack}
-          onGoForward={handleGoForward}
+          sidebarOpen={showLeftSidebar}
+          onToggleSidebar={toggleLeftSidebar}
           vaultTree={vault.vaultTree}
           onSwitchVaultRoot={(dir) => {
             void flushPendingVaultEdit()
@@ -1206,8 +1157,6 @@ function LuminaWorkspace() {
           <Activitybar
             activeTab={activeTab}
             onSelectTab={selectTab}
-            sidebarOpen={showLeftSidebar}
-            onToggleSidebar={toggleLeftSidebar}
             onOpenSettings={openSettings}
             onToggleZenMode={toggleZenMode}
             developMode={developMode}

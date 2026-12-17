@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
 
 export interface LuminaSelectOption<T extends string = string> {
   value: T;
@@ -30,16 +30,16 @@ interface LuminaSelectProps<T extends string = string> {
 }
 
 const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
-  xs: 'h-6 px-1.5 text-[10.5px] gap-1 rounded-[6px]',
-  sm: 'h-7 px-2 text-[11.5px] gap-1.5 rounded-lg',
-  md: 'h-8 px-2.5 text-xs gap-2 rounded-lg',
+  xs: 'h-6 px-2 text-[10.5px] gap-1 rounded-[7px]',
+  sm: 'h-[30px] px-2.5 text-[11.5px] gap-1.5 rounded-[8px]',
+  md: 'h-[34px] px-2.5 text-[12px] gap-2 rounded-[9px]',
 };
 
 /**
- * Compact, portal-rendered option selector for lumina-chatbot.
- * Renders its menu into document.body with fixed viewport positioning so it
- * NEVER clips or hides inside modals or overflow-hidden islands, and auto-flips
- * upward whenever there isn't enough space below.
+ * Custom portal-rendered option selector for lumina-chatbot.
+ * Renders into document.body with fixed viewport positioning so it never clips
+ * inside modals or overflow-hidden islands, auto-flips upward when needed, and
+ * tracks keyboard highlight smoothly via inner scrollTop.
  */
 export function LuminaSelect<T extends string = string>({
   value,
@@ -66,6 +66,7 @@ export function LuminaSelect<T extends string = string>({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
 
@@ -91,12 +92,12 @@ export function LuminaSelect<T extends string = string>({
     const rect = trigger.getBoundingClientRect();
     const rowCount = Math.ceil(filtered.length / menuColumns);
     const rowHeight = iconOnly ? 30 : 34;
-    const estimatedHeight = Math.min(300, rowCount * rowHeight + (searchable ? 46 : 12));
+    const estimatedHeight = Math.min(308, rowCount * rowHeight + (searchable ? 46 : 12));
     const spaceBelow = window.innerHeight - rect.bottom - 10;
     const spaceAbove = rect.top - 10;
     const openUp = direction === 'up' || (spaceBelow < estimatedHeight && spaceAbove > spaceBelow);
 
-    const floorWidth = minMenuWidth ?? (iconOnly ? 116 : 180);
+    const floorWidth = minMenuWidth ?? (iconOnly ? 116 : 188);
     const desiredWidth = Math.max(rect.width, floorWidth);
     const clampedWidth = Math.min(desiredWidth, window.innerWidth - 16);
     const left = Math.round(
@@ -104,13 +105,15 @@ export function LuminaSelect<T extends string = string>({
         ? Math.max(8, Math.min(rect.right - clampedWidth, window.innerWidth - clampedWidth - 8))
         : Math.max(8, Math.min(rect.left, window.innerWidth - clampedWidth - 8))
     );
-    const minWidth = Math.round(Math.min(Math.max(rect.width, minMenuWidth ?? 0), window.innerWidth - 16));
-    const maxWidth = Math.round(Math.min(340, window.innerWidth - 16));
+    const minWidth = Math.round(
+      Math.min(Math.max(rect.width, minMenuWidth ?? 0), window.innerWidth - 16)
+    );
+    const maxWidth = Math.round(Math.min(350, window.innerWidth - 16));
     const nextStyle: React.CSSProperties = openUp
       ? {
           position: 'fixed',
           left,
-          bottom: Math.round(window.innerHeight - rect.top + 5),
+          bottom: Math.round(window.innerHeight - rect.top + 6),
           minWidth,
           maxWidth,
           zIndex: 9999,
@@ -118,7 +121,7 @@ export function LuminaSelect<T extends string = string>({
       : {
           position: 'fixed',
           left,
-          top: Math.round(rect.bottom + 5),
+          top: Math.round(rect.bottom + 6),
           minWidth,
           maxWidth,
           zIndex: 9999,
@@ -169,7 +172,10 @@ export function LuminaSelect<T extends string = string>({
       }
     };
     const onEscape = (evt: KeyboardEvent) => {
-      if (evt.key === 'Escape') setOpen(false);
+      if (evt.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onEscape);
@@ -194,6 +200,22 @@ export function LuminaSelect<T extends string = string>({
       setQuery((prev) => (prev === '' ? prev : ''));
     }
   }, [open, searchable, value, filtered.length]);
+
+  // Keep keyboard-highlighted item visible using container scrollTop (never scrollIntoView)
+  useEffect(() => {
+    if (!open) return;
+    const list = listRef.current;
+    if (!list) return;
+    const activeEl = list.querySelector<HTMLElement>(`[data-opt-idx="${highlightIndex}"]`);
+    if (!activeEl) return;
+    const itemTop = activeEl.offsetTop;
+    const itemBottom = itemTop + activeEl.offsetHeight;
+    if (itemTop < list.scrollTop + 4) {
+      list.scrollTop = Math.max(0, itemTop - 4);
+    } else if (itemBottom > list.scrollTop + list.clientHeight - 4) {
+      list.scrollTop = itemBottom - list.clientHeight + 4;
+    }
+  }, [highlightIndex, open]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (!open) {
@@ -244,19 +266,23 @@ export function LuminaSelect<T extends string = string>({
         aria-controls={listboxId}
         title={selected ? `${ariaLabel ? `${ariaLabel}: ` : ''}${selected.label}` : placeholder}
         onClick={() => setOpen((v) => !v)}
-        className={`w-full ${SIZE_CLASSES[size]} bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] border transition-colors flex items-center justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 ${
+        className={`w-full ${SIZE_CLASSES[size]} border transition-all duration-150 flex items-center justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/25 ${
           open
-            ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-[#23272F]'
-            : 'border-black/[0.08] dark:border-white/[0.09]'
+            ? 'border-[#2563EB]/55 dark:border-[#60A5FA]/55 bg-white dark:bg-[#1E222D] ring-2 ring-[#2563EB]/10 dark:ring-[#60A5FA]/15 shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+            : 'border-black/[0.09] dark:border-white/[0.09] bg-white/85 dark:bg-[#1B1E27] hover:bg-white dark:hover:bg-[#222632] hover:border-black/[0.14] dark:hover:border-white/[0.15] shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
         }`}
       >
         <span className="min-w-0 flex items-center gap-1.5 truncate text-[#181B20] dark:text-[#ECEFF4]">
           {prefix && (
-            <span className="text-[10.5px] font-mono text-[#6B7280] dark:text-[#8E95A5] shrink-0">
+            <span className="text-[10.5px] font-mono text-[#7A8291] dark:text-[#7D8596] shrink-0">
               {prefix}
             </span>
           )}
-          {selected?.icon && <span className="inline-flex items-center shrink-0">{selected.icon}</span>}
+          {selected?.icon && (
+            <span className="inline-flex items-center shrink-0 text-[#525A69] dark:text-[#9CA3B4]">
+              {selected.icon}
+            </span>
+          )}
           {!iconOnly && (
             <span className="font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
               {selected ? selected.label : placeholder}
@@ -264,15 +290,17 @@ export function LuminaSelect<T extends string = string>({
           )}
         </span>
 
-        <span className="flex items-center gap-1 shrink-0">
+        <span className="flex items-center gap-1.5 shrink-0">
           {!iconOnly && selected?.meta && (
-            <span className="hidden sm:inline text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+            <span className="hidden sm:inline text-[10px] font-mono tabular-nums text-[#7A8291] dark:text-[#7D8596]">
               {selected.meta}
             </span>
           )}
           <ChevronDown
-            className={`${size === 'xs' ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-[#6B7280] dark:text-[#8E95A5] transition-transform duration-150 ${
-              open ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
+            className={`${size === 'xs' ? 'w-3 h-3' : 'w-3.5 h-3.5'} transition-transform duration-150 ${
+              open
+                ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]'
+                : 'text-[#7A8291] dark:text-[#7D8596]'
             }`}
           />
         </span>
@@ -287,7 +315,7 @@ export function LuminaSelect<T extends string = string>({
             data-placement={openedUp ? 'top' : 'bottom'}
             style={menuStyle}
             onMouseDown={(e) => e.stopPropagation()}
-            className={`lumina-select-menu rounded-xl bg-white/96 dark:bg-[#161923]/96 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_16px_38px_-8px_rgba(0,0,0,0.65)] overflow-hidden ${menuClassName}`}
+            className={`lumina-select-menu lumina-popover rounded-[12px] overflow-hidden ${menuClassName}`}
           >
             {searchable && (
               <div className="p-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
@@ -297,17 +325,33 @@ export function LuminaSelect<T extends string = string>({
                     ref={searchRef}
                     type="text"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setHighlightIndex(0);
+                    }}
                     placeholder="Filter options…"
-                    className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-[#F4F5F8] dark:bg-[#12141A] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none"
+                    className="w-full h-7.5 pl-8 pr-7 text-[12px] rounded-[8px] bg-[#F4F6FA] dark:bg-[#101218] border border-transparent focus:border-[#2563EB]/40 dark:focus:border-[#60A5FA]/40 text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none transition-colors"
                   />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery('');
+                        searchRef.current?.focus();
+                      }}
+                      aria-label="Clear filter"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               </div>
             )}
 
-            <div className={`max-h-72 overflow-y-auto p-1 ${gridClass}`}>
+            <div ref={listRef} className={`relative max-h-72 overflow-y-auto p-1 ${gridClass}`}>
               {filtered.length === 0 ? (
-                <div className="col-span-full px-3 py-3 text-center text-xs text-[#6B7280] dark:text-[#8E95A5]">
+                <div className="col-span-full px-3 py-4 text-center text-[12px] text-[#7A8291] dark:text-[#7D8596]">
                   No matching options
                 </div>
               ) : (
@@ -317,6 +361,7 @@ export function LuminaSelect<T extends string = string>({
                   return (
                     <button
                       key={opt.value}
+                      data-opt-idx={idx}
                       type="button"
                       role="option"
                       aria-selected={isSelected}
@@ -333,12 +378,12 @@ export function LuminaSelect<T extends string = string>({
                         iconOnly
                           ? 'h-7 px-2 justify-center'
                           : 'px-2.5 py-1.5 justify-between gap-2.5 text-left'
-                      } rounded-lg transition-colors flex items-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      } rounded-[8px] transition-colors flex items-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         isSelected
-                          ? 'bg-[#2563EB]/[0.11] dark:bg-[#3B82F6]/[0.2] text-[#1D4ED8] dark:text-[#93C5FD] ring-1 ring-inset ring-[#2563EB]/25 dark:ring-[#60A5FA]/30'
+                          ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.18] text-[#1D4ED8] dark:text-[#93C5FD] font-medium'
                           : isHighlighted
-                            ? 'bg-black/[0.045] dark:bg-white/[0.06] text-[#181B20] dark:text-[#ECEFF4]'
-                            : 'text-[#374151] dark:text-[#D1D5DB]'
+                            ? 'bg-black/[0.045] dark:bg-white/[0.065] text-[#181B20] dark:text-[#ECEFF4]'
+                            : 'text-[#374151] dark:text-[#CBD5E1]'
                       }`}
                     >
                       {iconOnly ? (
@@ -348,20 +393,41 @@ export function LuminaSelect<T extends string = string>({
                       ) : (
                         <>
                           <div className="min-w-0 flex-1 flex items-center gap-2">
-                            {opt.icon && <span className="inline-flex items-center shrink-0">{opt.icon}</span>}
-                            <span className="text-xs font-medium leading-tight truncate block">
-                              {opt.label}
-                            </span>
+                            {opt.icon && (
+                              <span
+                                className={`inline-flex items-center shrink-0 ${
+                                  isSelected ? 'opacity-100' : 'opacity-75'
+                                }`}
+                              >
+                                {opt.icon}
+                              </span>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[12px] leading-snug truncate block">
+                                {opt.label}
+                              </span>
+                              {opt.description && (
+                                <span className="text-[10.5px] leading-tight text-[#7A8291] dark:text-[#7D8596] truncate block mt-0.5">
+                                  {opt.description}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
                             {opt.meta && (
-                              <span className="text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+                              <span
+                                className={`text-[10px] font-mono tabular-nums ${
+                                  isSelected
+                                    ? 'text-[#1D4ED8]/80 dark:text-[#93C5FD]/80'
+                                    : 'text-[#7A8291] dark:text-[#7D8596]'
+                                }`}
+                              >
                                 {opt.meta}
                               </span>
                             )}
                             {isSelected && (
-                              <Check className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                              <Check className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
                             )}
                           </div>
                         </>

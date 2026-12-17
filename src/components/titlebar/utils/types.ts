@@ -13,12 +13,10 @@ export interface TitlebarProps {
   controls?: 'window' | 'close-only';
   /** Close handler for `controls="close-only"`. */
   onClose?: () => void;
-  /** Back / forward workspace navigation history. */
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
-  /** Local Drawing Vault switcher displayed with avatar & folder name on the main titlebar. */
+  /** Left sidebar visibility toggle displayed beside the app logo. */
+  sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
+  /** Local Drawing Vault switcher displayed on the main titlebar. */
   vaultTree?: VaultTreePayload | null;
   onSwitchVaultRoot?: (vaultPath: string) => void;
   onOpenChangeVaultDir?: () => void;

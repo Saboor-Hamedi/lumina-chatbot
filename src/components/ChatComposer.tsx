@@ -496,14 +496,14 @@ export function ChatComposer({
             void ingestTextFiles(e.dataTransfer.files);
           }
         }}
-        className={`max-w-[740px] mx-auto rounded-2xl bg-[#F3F5F9] dark:bg-[#1A1D26] shadow-[0_2px_12px_-4px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_18px_-6px_rgba(0,0,0,0.45)] px-3.5 py-2.5 transition-all border ${
+        className={`max-w-[740px] mx-auto rounded-[18px] bg-white dark:bg-[#1B1F2A] shadow-[0_4px_22px_-6px_rgba(15,23,42,0.10),0_1px_3px_rgba(15,23,42,0.04)] dark:shadow-[0_10px_30px_-8px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.04)] px-3.5 py-2.5 transition-all duration-150 border ${
           isDragOver
-            ? 'border-[#2563EB] dark:border-[#60A5FA] ring-2 ring-[#2563EB]/25'
-            : 'border-transparent focus-within:border-black/[0.08] dark:focus-within:border-white/[0.1]'
+            ? 'border-[#2563EB] dark:border-[#60A5FA] ring-[3px] ring-[#2563EB]/20'
+            : 'border-black/[0.1] dark:border-white/[0.1] focus-within:border-[#2563EB]/50 dark:focus-within:border-[#60A5FA]/50 focus-within:ring-[3px] focus-within:ring-[#2563EB]/[0.08] dark:focus-within:ring-[#60A5FA]/[0.12]'
         }`}
       >
         {quotedSelection && (
-          <div className="mb-2 px-3 py-2 rounded-xl border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-white/80 dark:bg-[#12151D] flex items-start justify-between gap-2.5">
+          <div className="mb-2 px-3 py-2 rounded-[11px] border-l-2 border-[#2563EB] dark:border-[#60A5FA] bg-[#F5F7FB] dark:bg-[#13161E] flex items-start justify-between gap-2.5">
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex items-center gap-1 text-[10.5px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
                 <CornerDownRight className="w-3 h-3 shrink-0" />
@@ -533,7 +533,7 @@ export function ChatComposer({
                 return (
                   <div
                     key={att.id}
-                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-white/90 dark:bg-[#12151D] border border-black/[0.07] dark:border-white/[0.08] text-[11px] text-[#181B20] dark:text-[#ECEFF4] max-w-full"
+                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-[9px] bg-[#F5F7FB] dark:bg-[#13161E] border border-black/[0.07] dark:border-white/[0.08] text-[11px] text-[#181B20] dark:text-[#ECEFF4] max-w-full"
                   >
                     {att.kind === 'file' ? (
                       <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
@@ -662,10 +662,10 @@ export function ChatComposer({
                       : 'RAG is OFF: fetches matching results directly from PostgreSQL only'
                   }
                   data-tooltip-shortcut={getShortcutLabel('toggleRag')}
-                  className={`h-8 px-2.5 rounded-full text-[11px] font-medium border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  className={`h-[30px] px-2.5 rounded-[8px] text-[11.5px] font-medium border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                     useRag
-                      ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] border-[#2563EB]/45 dark:border-[#60A5FA]/45 text-[#1D4ED8] dark:text-[#93C5FD]'
-                      : 'bg-white dark:bg-[#1D2027] border-black/[0.09] dark:border-white/[0.1] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                      ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.16] border-[#2563EB]/35 dark:border-[#60A5FA]/40 text-[#1D4ED8] dark:text-[#93C5FD]'
+                      : 'bg-[#F7F8FB] dark:bg-[#151822] border-black/[0.08] dark:border-white/[0.09] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
                   <span
@@ -725,7 +725,7 @@ export function ChatComposer({
                 data-lumina-tooltip="Stop generating"
                 data-tooltip-shortcut={getShortcutLabel('stopGeneration')}
                 aria-label="Stop generating"
-                className="w-8 h-8 rounded-full bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-[10px] bg-rose-600 hover:bg-rose-700 active:scale-[0.96] text-white shadow-xs inline-flex items-center justify-center transition-all cursor-pointer"
               >
                 <Square className="w-3 h-3 fill-current" />
               </button>
@@ -736,7 +736,7 @@ export function ChatComposer({
                 data-lumina-tooltip="Send message"
                 data-tooltip-shortcut="Enter"
                 aria-label="Send message"
-                className="w-8 h-8 rounded-full bg-[#181B20] dark:bg-white hover:bg-[#2563EB] dark:hover:bg-[#60A5FA] text-white dark:text-[#0F1218] disabled:opacity-25 disabled:cursor-not-allowed inline-flex items-center justify-center transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-[10px] bg-[#181B20] dark:bg-[#F3F5FA] hover:bg-[#2563EB] dark:hover:bg-[#60A5FA] active:scale-[0.96] text-white dark:text-[#0F1218] shadow-xs disabled:opacity-25 disabled:cursor-not-allowed inline-flex items-center justify-center transition-all cursor-pointer"
               >
                 <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
               </button>

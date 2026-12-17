@@ -35,7 +35,7 @@
 .titlebar__brand {
   display: flex;
   align-items: center;
-  padding: 0 12px;
+  padding: 0 10px 0 12px;
   min-width: 0;
   flex-shrink: 0;
 }
@@ -43,28 +43,25 @@
 .titlebar__logo3d {
   display: inline-flex;
   align-items: center;
-  perspective: 320px;
   line-height: 0;
 }
 
 .titlebar__logo3d-img {
-  height: 30px;
+  height: 20px;
   width: auto;
   display: block;
   object-fit: contain;
   transform: translateZ(0);
-  filter: drop-shadow(0 1px 0 rgba(30, 58, 138, 0.42))
-    drop-shadow(0 2px 4px rgba(15, 23, 42, 0.32));
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 200ms ease;
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.16));
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
 }
 
 .dark .titlebar__logo3d-img {
-  filter: drop-shadow(0 1px 0 rgba(147, 197, 253, 0.25))
-    drop-shadow(0 3px 8px rgba(0, 0, 0, 0.65));
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
 }
 
-.titlebar__brand:hover .titlebar__logo3d-img {
-  transform: scale(1.04) translateZ(4px);
+.titlebar__logo3d:hover .titlebar__logo3d-img {
+  transform: scale(1.04);
 }
 
 .titlebar__center {

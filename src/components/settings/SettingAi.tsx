@@ -395,7 +395,7 @@ export function SettingAi({
           <span>AI Provider &amp; Model</span>
         </h2>
 
-        <div className="p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06] space-y-3.5">
+        <div className="p-4 rounded-[12px] bg-[#F7F8FB] dark:bg-[#11131A] border border-black/[0.06] dark:border-white/[0.07] space-y-3.5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-1">
               <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
@@ -503,14 +503,14 @@ export function SettingAi({
                     }}
                     placeholder={API_KEY_PLACEHOLDERS[selectedProvider] ?? 'Paste API key'}
                     aria-label={`${activeProviderObj?.name ?? selectedProvider} API key`}
-                    className="w-full h-8 pl-8 pr-8 text-xs font-mono rounded-lg bg-white dark:bg-[#16181F] border border-black/[0.09] dark:border-white/[0.09] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+                    className="w-full h-[34px] pl-8 pr-8 text-xs font-mono rounded-[9px] bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:border-[#2563EB]/50 dark:focus:border-[#60A5FA]/50 focus:ring-2 focus:ring-[#2563EB]/15 transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowKey((v) => !v)}
                     aria-label={showKey ? 'Hide API key' : 'Show API key'}
                     title={showKey ? 'Hide API key' : 'Show API key'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
                   >
                     {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
@@ -520,7 +520,7 @@ export function SettingAi({
                   type="button"
                   disabled={savingKey || !isDirty}
                   onClick={() => void handleSaveApiKey()}
-                  className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-[34px] px-3.5 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium shadow-2xs disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                 >
                   {savingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                   <span>{savingKey ? 'Saving…' : !isDirty && (currentSaved.trim() || activeProviderObj?.configured) ? 'Saved' : 'Save'}</span>
@@ -531,7 +531,7 @@ export function SettingAi({
                   disabled={testingKey || (!currentDraft.trim() && !activeProviderObj?.configured)}
                   onClick={() => void handleTestApiKey()}
                   title="Verify API key connection"
-                  className="h-8 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#16181F] hover:bg-black/[0.03] dark:hover:bg-white/[0.06] text-[#181B20] dark:text-[#ECEFF4] text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  className="h-[34px] px-3 rounded-[9px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#181C26] hover:border-black/[0.18] dark:hover:border-white/[0.2] text-[#181B20] dark:text-[#ECEFF4] text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
                 >
                   {testingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlugZap className="w-3.5 h-3.5" />}
                   <span>{testingKey ? 'Testing…' : 'Test'}</span>
@@ -563,7 +563,7 @@ export function SettingAi({
 
       {/* 2. Develop Mode & Retrieval / Judge Settings */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06]">
+        <div className="flex items-center justify-between gap-3 p-4 rounded-[12px] bg-[#F7F8FB] dark:bg-[#11131A] border border-black/[0.06] dark:border-white/[0.07]">
           <div className="space-y-0.5">
             <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
               Develop Mode
@@ -597,7 +597,7 @@ export function SettingAi({
               Retrieval &amp; Judge
             </h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.06]">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 rounded-[12px] bg-[#F7F8FB] dark:bg-[#11131A] border border-black/[0.06] dark:border-white/[0.07]">
           <div className="space-y-1">
             <span className="block text-[11px] font-medium text-[#525A69] dark:text-[#9CA3B4]">
               Default Search Algorithm
@@ -632,10 +632,10 @@ export function SettingAi({
               <button
                 type="button"
                 onClick={() => onChangeJudgeMode('ai')}
-                className={`h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`h-[34px] rounded-[9px] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   judgeMode === 'ai'
-                    ? 'bg-white dark:bg-[#23262F] border-[#2563EB]/60 text-[#1D4ED8] dark:text-[#93C5FD]'
-                    : 'border-black/[0.07] dark:border-white/[0.08] text-[#525A69] dark:text-[#9CA3B4]'
+                    ? 'bg-white dark:bg-[#1E2230] border-[#2563EB]/55 text-[#1D4ED8] dark:text-[#93C5FD] shadow-2xs'
+                    : 'border-black/[0.08] dark:border-white/[0.09] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                 }`}
               >
                 <Bot className="w-3.5 h-3.5" />
@@ -644,10 +644,10 @@ export function SettingAi({
               <button
                 type="button"
                 onClick={() => onChangeJudgeMode('human')}
-                className={`h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`h-[34px] rounded-[9px] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   judgeMode === 'human'
-                    ? 'bg-white dark:bg-[#23262F] border-emerald-600/60 text-emerald-700 dark:text-emerald-400'
-                    : 'border-black/[0.07] dark:border-white/[0.08] text-[#525A69] dark:text-[#9CA3B4]'
+                    ? 'bg-white dark:bg-[#1E2230] border-emerald-600/55 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                    : 'border-black/[0.08] dark:border-white/[0.09] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                 }`}
               >
                 <User className="w-3.5 h-3.5" />

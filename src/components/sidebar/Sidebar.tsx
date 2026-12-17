@@ -97,7 +97,8 @@ export const Sidebar = memo(function Sidebar({
   onDeleteVaultEntry,
   onImportExcalidrawFile,
 }: SidebarProps) {
-  const { getShortcutLabel } = useShortcuts();
+  const { getShortcutLabel, getShortcutTokens } = useShortcuts();
+  const newChatBadge = getShortcutTokens('newThread').join('+');
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -305,7 +306,7 @@ export const Sidebar = memo(function Sidebar({
     : rootDrawings.slice(0, VISIBLE_LIMIT);
   const visiblePdfs = expanded.pdfs ? pdfPapers : pdfPapers.slice(0, VISIBLE_LIMIT);
 
-  const renderCanvasRow = (file: VaultFileEntry, indented = false) => {
+  const renderCanvasRow = (file: VaultFileEntry) => {
     const isActive =
       activeTab === 'draw' &&
       activeVaultFile &&
@@ -344,14 +345,21 @@ export const Sidebar = memo(function Sidebar({
             onOpenVaultFile({ relativePath: file.relativePath, absPath: file.absPath });
           }
         }}
-        className={`group h-[34px] rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
-          indented ? 'pl-6 pr-2' : 'px-2.5'
-        } ${draggingVaultPath === file.relativePath ? 'opacity-40' : ''} ${
+        className={`group relative h-[32px] px-2.5 rounded-[9px] flex items-center gap-2 cursor-pointer transition-all duration-150 ${
+          draggingVaultPath === file.relativePath ? 'opacity-40' : ''
+        } ${
           isActive
-            ? 'bg-black/[0.065] dark:bg-white/[0.09] text-[#111318] dark:text-[#F4F6FA] font-medium'
-            : 'text-[#3B4252] dark:text-[#C8CDD8] hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
+            ? 'bg-white dark:bg-[#1D212D] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+            : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
         }`}
       >
+        {isActive && !isRenaming && (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
+          />
+        )}
+
         {isRenaming ? (
           <input
             type="text"
@@ -370,23 +378,27 @@ export const Sidebar = memo(function Sidebar({
               }
             }}
             onBlur={() => commitVaultRename(file.relativePath, file.displayName)}
-            className="flex-1 min-w-0 px-2 py-0.5 text-[12.5px] rounded-md bg-white dark:bg-[#101218] border border-black/20 dark:border-white/20 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+            className="flex-1 min-w-0 h-[24px] px-2 text-[12px] rounded-[6px] bg-white dark:bg-[#0F1117] border border-[#2563EB]/50 dark:border-[#60A5FA]/50 ring-2 ring-[#2563EB]/15 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
           />
         ) : (
           <>
-            <div className="min-w-0 flex-1 flex items-center gap-2">
-              <PenTool
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  isActive
-                    ? 'text-[#181B20] dark:text-[#F4F6FA]'
-                    : 'text-[#9098A9] dark:text-[#6E7687]'
-                }`}
-                strokeWidth={1.65}
-              />
-              <span className="text-[13px] truncate">{file.displayName}</span>
-            </div>
+            <PenTool
+              className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                isActive
+                  ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                  : 'text-[#8D95A5] dark:text-[#636C7E] group-hover:text-[#525A69] dark:group-hover:text-[#9CA3B4]'
+              }`}
+              strokeWidth={1.7}
+            />
+            <span className="text-[12.5px] leading-none truncate flex-1">{file.displayName}</span>
 
-            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+            <div
+              className={`absolute right-1 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-0.5 pl-3 rounded-r-[8px] ${
+                isActive
+                  ? 'bg-gradient-to-l from-white via-white to-transparent dark:from-[#1D212D] dark:via-[#1D212D]'
+                  : 'bg-gradient-to-l from-[#ECEFF5] via-[#ECEFF5] to-transparent dark:from-[#1B1E28] dark:via-[#1B1E28]'
+              }`}
+            >
               <button
                 type="button"
                 onClick={(e) => {
@@ -394,7 +406,7 @@ export const Sidebar = memo(function Sidebar({
                   onRequestMoveVaultFile(file);
                 }}
                 title="Move"
-                className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
               >
                 <FolderInput className="w-3 h-3" />
               </button>
@@ -405,7 +417,7 @@ export const Sidebar = memo(function Sidebar({
                   beginVaultRename(file.relativePath, file.displayName);
                 }}
                 title="Rename"
-                className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
               >
                 <Edit3 className="w-3 h-3" />
               </button>
@@ -416,7 +428,7 @@ export const Sidebar = memo(function Sidebar({
                   onDeleteVaultEntry(file.relativePath);
                 }}
                 title="Delete"
-                className="p-1 rounded text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -473,10 +485,10 @@ export const Sidebar = memo(function Sidebar({
             beginVaultRename(folder.relativePath, folder.name);
           }}
           style={{ paddingLeft: `${8 + Math.min(3, depth) * 10}px` }}
-          className={`group h-[32px] pr-2 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+          className={`group h-[30px] pr-1.5 rounded-[8px] flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
             isDropTarget
-              ? 'bg-black/[0.07] dark:bg-white/[0.1] ring-1 ring-black/15 dark:ring-white/20'
-              : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
+              ? 'bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.16] ring-1 ring-[#2563EB]/30'
+              : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
           }`}
         >
           {isRenaming ? (
@@ -497,18 +509,18 @@ export const Sidebar = memo(function Sidebar({
                 }
               }}
               onBlur={() => commitVaultRename(folder.relativePath, folder.name)}
-              className="flex-1 min-w-0 px-2 py-0.5 text-[12.5px] rounded-md bg-white dark:bg-[#101218] border border-black/20 dark:border-white/20 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+              className="flex-1 min-w-0 h-[24px] px-2 text-[12px] rounded-[6px] bg-white dark:bg-[#0F1117] border border-[#2563EB]/50 dark:border-[#60A5FA]/50 ring-2 ring-[#2563EB]/15 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
             />
           ) : (
             <>
-              <div className="flex items-center gap-1.5 min-w-0 flex-1 text-[#4B5563] dark:text-[#A4ACB9]">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 text-[#4B5563] dark:text-[#9CA3B4] group-hover:text-[#181B20] dark:group-hover:text-[#ECEFF4] transition-colors">
                 {isCollapsed ? (
                   <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
                 ) : (
                   <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
                 )}
-                <Folder className="w-3.5 h-3.5 shrink-0 opacity-70" strokeWidth={1.65} />
-                <span className="text-[12.5px] font-medium truncate">{folder.name}</span>
+                <Folder className="w-3.5 h-3.5 shrink-0 opacity-75" strokeWidth={1.7} />
+                <span className="text-[12.5px] font-medium leading-none truncate">{folder.name}</span>
               </div>
 
               <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
@@ -520,7 +532,7 @@ export const Sidebar = memo(function Sidebar({
                     onCreateVaultDrawing(folder.relativePath);
                   }}
                   title={`New canvas in ${folder.name}`}
-                  className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
@@ -531,7 +543,7 @@ export const Sidebar = memo(function Sidebar({
                     onDeleteVaultEntry(folder.relativePath);
                   }}
                   title="Delete folder"
-                  className="p-1 rounded text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -541,14 +553,14 @@ export const Sidebar = memo(function Sidebar({
         </div>
 
         {!isCollapsed && (
-          <div className="space-y-0.5">
-            {folderFiles.map((file) => renderCanvasRow(file, true))}
+          <div className="ml-3.5 pl-2 border-l border-black/[0.07] dark:border-white/[0.08] space-y-0.5">
+            {folderFiles.map((file) => renderCanvasRow(file))}
             {totalCount > folderFiles.length && (
               <button
                 type="button"
                 disabled={Boolean(loadingFolderPage[folder.relativePath])}
                 onClick={() => void loadMoreFolderFiles(folder.relativePath, folderFiles.length)}
-                className="w-full pl-7 pr-2 py-1 text-left text-[11.5px] text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                className="w-full px-2 py-1 text-left text-[11.5px] text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
               >
                 {loadingFolderPage[folder.relativePath]
                   ? 'Loading…'
@@ -564,7 +576,7 @@ export const Sidebar = memo(function Sidebar({
   return (
     <aside
       style={{ width: `${width}px` }}
-      className={`lumina-island shrink-0 h-full overflow-hidden select-none ${
+      className={`lumina-sidebar-island shrink-0 h-full overflow-hidden select-none ${
         isDragging ? '' : 'transition-[width] duration-150 ease-out'
       }`}
       aria-label="Sidebar"
@@ -578,67 +590,63 @@ export const Sidebar = memo(function Sidebar({
       />
 
       <div style={{ width: `${innerWidth}px` }} className="h-full flex flex-col">
-        {/* Claude-style minimal New Chat button */}
-        <div className="px-3 pt-3 pb-2 shrink-0">
+        {/* Signature New Chat action */}
+        <div className="px-2.5 pt-2.5 pb-2 shrink-0">
           <button
             type="button"
             onClick={() => {
               onSelectTab('chat');
               onCreateSession();
             }}
-            data-lumina-tooltip="New chat"
+            data-lumina-tooltip="Start a new chat"
             data-tooltip-shortcut={getShortcutLabel('newThread')}
             data-tooltip-side="right"
-            className="group w-full h-9 px-2.5 rounded-lg text-[13px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] transition-colors flex items-center gap-2.5 whitespace-nowrap cursor-pointer"
+            className="group w-full h-9 px-2 rounded-[10px] bg-white dark:bg-[#1A1D27] hover:bg-white dark:hover:bg-[#202432] border border-black/[0.08] dark:border-white/[0.09] hover:border-black/[0.14] dark:hover:border-white/[0.15] shadow-[0_1px_2px_rgba(15,23,42,0.05)] text-[12.5px] font-medium text-[#111318] dark:text-[#F4F6FA] transition-all duration-150 flex items-center justify-between gap-2 whitespace-nowrap cursor-pointer active:scale-[0.99]"
           >
-            <SquarePen
-              className="w-4 h-4 text-[#525A69] dark:text-[#9CA5B8] group-hover:text-[#181B20] dark:group-hover:text-[#ECEFF4] transition-colors shrink-0"
-              strokeWidth={1.75}
-            />
-            <span>New chat</span>
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <span className="w-[22px] h-[22px] rounded-[6px] bg-[#181B20] dark:bg-[#ECEFF4] text-white dark:text-[#111318] group-hover:bg-[#2563EB] dark:group-hover:bg-[#60A5FA] dark:group-hover:text-[#0B0E14] flex items-center justify-center shrink-0 transition-colors">
+                <SquarePen className="w-3 h-3" strokeWidth={2.1} />
+              </span>
+              <span className="tracking-[-0.01em]">New chat</span>
+            </span>
+            {newChatBadge && (
+              <kbd className="px-1.5 py-0.5 rounded-[5px] bg-black/[0.04] dark:bg-white/[0.07] font-mono text-[9.5px] leading-none text-[#7A8291] dark:text-[#7D8596] shrink-0">
+                {newChatBadge}
+              </kbd>
+            )}
           </button>
         </div>
 
         {/* Clean 3-section vertical flow */}
-        <div className="flex-1 min-h-0 overflow-y-auto island-scroll px-3 pb-4 space-y-4">
-          {/* 1. CHATS (Agent Sessions) */}
+        <div className="flex-1 min-h-0 overflow-y-auto island-scroll px-2.5 pb-4 space-y-4">
+          {/* 1. CHATS (Agent Sessions — no redundant + button) */}
           <section aria-label="Chats">
             <div className="group/hdr flex items-center justify-between px-2 py-1">
               <button
                 type="button"
                 onClick={() => toggleSection('chats')}
-                className="flex items-center gap-1 text-[11.5px] font-medium text-[#7A8291] dark:text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#838B9C] dark:text-[#6B7486] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
               >
                 <span>Chats</span>
-                {collapsed.chats && <ChevronRight className="w-3 h-3 opacity-70" />}
+                <ChevronRight
+                  className={`w-3 h-3 transition-transform duration-150 ${
+                    collapsed.chats ? 'opacity-70' : 'rotate-90 opacity-0 group-hover/hdr:opacity-70'
+                  }`}
+                />
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectTab('chat');
-                  onCreateSession();
-                }}
-                title="New chat"
-                className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] opacity-0 group-hover/hdr:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
+              {collapsed.chats && orderedSessions.length > 0 && (
+                <span className="text-[10px] font-mono tabular-nums text-[#949CAE] dark:text-[#626B7C]">
+                  {orderedSessions.length}
+                </span>
+              )}
             </div>
 
             {!collapsed.chats && (
               <div className="mt-0.5 space-y-0.5">
                 {orderedSessions.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectTab('chat');
-                      onCreateSession();
-                    }}
-                    className="w-full h-[32px] px-2.5 rounded-lg text-left text-[12.5px] text-[#8E95A5] hover:text-[#3B4252] dark:hover:text-[#C8CDD8] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
-                  >
-                    Start a conversation
-                  </button>
+                  <p className="px-2.5 py-2 text-[12px] text-[#8E95A5] dark:text-[#666F80]">
+                    No conversations yet
+                  </p>
                 ) : (
                   <>
                     {visibleSessions.map((session) => {
@@ -664,12 +672,19 @@ export const Sidebar = memo(function Sidebar({
                               onSelectSession(session);
                             }
                           }}
-                          className={`group h-[34px] px-2.5 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+                          className={`group relative h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 cursor-pointer transition-all duration-150 ${
                             isSelected
-                              ? 'bg-black/[0.065] dark:bg-white/[0.09] text-[#111318] dark:text-[#F4F6FA] font-medium'
-                              : 'text-[#3B4252] dark:text-[#C8CDD8] hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
+                              ? 'bg-white dark:bg-[#1D212D] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+                              : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
                           }`}
                         >
+                          {isSelected && !isEditing && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
+                            />
+                          )}
+
                           {isEditing ? (
                             <input
                               type="text"
@@ -687,7 +702,7 @@ export const Sidebar = memo(function Sidebar({
                                 }
                               }}
                               onBlur={() => commitSessionRename(session)}
-                              className="flex-1 min-w-0 px-2 py-0.5 text-[12.5px] rounded-md bg-white dark:bg-[#101218] border border-black/20 dark:border-white/20 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+                              className="flex-1 min-w-0 h-[24px] px-2 text-[12px] rounded-[6px] bg-white dark:bg-[#0F1117] border border-[#2563EB]/50 dark:border-[#60A5FA]/50 ring-2 ring-[#2563EB]/15 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
                             />
                           ) : (
                             <>
@@ -695,10 +710,18 @@ export const Sidebar = memo(function Sidebar({
                                 {session.pinned && (
                                   <Pin className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
                                 )}
-                                <span className="text-[13px] truncate">{session.title}</span>
+                                <span className="text-[12.5px] leading-none truncate">
+                                  {session.title}
+                                </span>
                               </div>
 
-                              <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                              <div
+                                className={`absolute right-1 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-0.5 pl-3 rounded-r-[8px] ${
+                                  isSelected
+                                    ? 'bg-gradient-to-l from-white via-white to-transparent dark:from-[#1D212D] dark:via-[#1D212D]'
+                                    : 'bg-gradient-to-l from-[#ECEFF5] via-[#ECEFF5] to-transparent dark:from-[#1B1E28] dark:via-[#1B1E28]'
+                                }`}
+                              >
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -706,7 +729,7 @@ export const Sidebar = memo(function Sidebar({
                                     beginSessionRename(session);
                                   }}
                                   title="Rename"
-                                  className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
                                 >
                                   <Edit3 className="w-3 h-3" />
                                 </button>
@@ -717,7 +740,11 @@ export const Sidebar = memo(function Sidebar({
                                     onTogglePinSession(session);
                                   }}
                                   title={session.pinned ? 'Unpin' : 'Pin'}
-                                  className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                                  className={`w-6 h-6 rounded-[6px] flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer ${
+                                    session.pinned
+                                      ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                                      : 'text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                                  }`}
                                 >
                                   <Pin className="w-3 h-3" />
                                 </button>
@@ -728,7 +755,7 @@ export const Sidebar = memo(function Sidebar({
                                     onDeleteSession(session.id);
                                   }}
                                   title="Delete"
-                                  className="p-1 rounded text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -743,7 +770,7 @@ export const Sidebar = memo(function Sidebar({
                       <button
                         type="button"
                         onClick={() => toggleExpanded('chats')}
-                        className="w-full px-2.5 py-1 text-left text-[11.5px] text-[#7A8291] dark:text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                        className="w-full px-2.5 py-1 text-left text-[11.5px] font-medium text-[#7D8596] dark:text-[#747D8E] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
                       >
                         {expanded.chats ? 'Show less' : `View all (${orderedSessions.length})`}
                       </button>
@@ -775,18 +802,22 @@ export const Sidebar = memo(function Sidebar({
             onDrop={(e) => {
               if (dragOverFolder === '') handleDropOnFolder(e, '');
             }}
-            className={`pt-3.5 border-t border-black/[0.05] dark:border-white/[0.06] transition-colors ${
-              dragOverFolder === '' ? 'bg-black/[0.04] dark:bg-white/[0.05] rounded-lg' : ''
+            className={`pt-3 border-t border-black/[0.06] dark:border-white/[0.065] transition-colors ${
+              dragOverFolder === '' ? 'bg-[#2563EB]/[0.06] dark:bg-[#3B82F6]/[0.1] rounded-[8px]' : ''
             }`}
           >
             <div className="group/hdr flex items-center justify-between px-2 py-1">
               <button
                 type="button"
                 onClick={() => toggleSection('canvas')}
-                className="flex items-center gap-1 text-[11.5px] font-medium text-[#7A8291] dark:text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#838B9C] dark:text-[#6B7486] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
               >
                 <span>Canvas</span>
-                {collapsed.canvas && <ChevronRight className="w-3 h-3 opacity-70" />}
+                <ChevronRight
+                  className={`w-3 h-3 transition-transform duration-150 ${
+                    collapsed.canvas ? 'opacity-70' : 'rotate-90 opacity-0 group-hover/hdr:opacity-70'
+                  }`}
+                />
               </button>
 
               <div className="flex items-center gap-0.5 opacity-0 group-hover/hdr:opacity-100 focus-within:opacity-100 transition-opacity">
@@ -797,7 +828,7 @@ export const Sidebar = memo(function Sidebar({
                     onCreateVaultDrawing('');
                   }}
                   title="New canvas"
-                  className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -808,7 +839,7 @@ export const Sidebar = memo(function Sidebar({
                     setCreatingFolder((v) => !v);
                   }}
                   title="New folder"
-                  className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
                 >
                   <FolderPlus className="w-3 h-3" />
                 </button>
@@ -816,7 +847,7 @@ export const Sidebar = memo(function Sidebar({
                   type="button"
                   onClick={() => excalidrawInputRef.current?.click()}
                   title="Import .excalidraw"
-                  className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                  className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
                 >
                   <FileUp className="w-3 h-3" />
                 </button>
@@ -826,7 +857,7 @@ export const Sidebar = memo(function Sidebar({
             {!collapsed.canvas && (
               <div className="mt-0.5 space-y-0.5">
                 {creatingFolder && (
-                  <div className="px-1 pb-1.5 flex items-center gap-1">
+                  <div className="px-0.5 pb-1.5 flex items-center gap-1">
                     <input
                       type="text"
                       autoFocus
@@ -843,13 +874,13 @@ export const Sidebar = memo(function Sidebar({
                         }
                       }}
                       placeholder="Folder name…"
-                      className="flex-1 min-w-0 px-2 py-1 text-xs rounded-md bg-black/[0.04] dark:bg-white/[0.06] border border-black/15 dark:border-white/15 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+                      className="flex-1 min-w-0 h-[28px] px-2 text-[12px] rounded-[7px] bg-white dark:bg-[#0F1117] border border-[#2563EB]/50 dark:border-[#60A5FA]/50 ring-2 ring-[#2563EB]/15 text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={commitNewFolder}
                       title="Create"
-                      className="p-1 rounded text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                      className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />
                     </button>
@@ -860,7 +891,7 @@ export const Sidebar = memo(function Sidebar({
                         setNewFolderName('');
                       }}
                       title="Cancel"
-                      className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                      className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -874,7 +905,7 @@ export const Sidebar = memo(function Sidebar({
                       onSelectTab('draw');
                       onCreateVaultDrawing('');
                     }}
-                    className="w-full h-[32px] px-2.5 rounded-lg flex items-center gap-2 text-left text-[12.5px] text-[#8E95A5] hover:text-[#3B4252] dark:hover:text-[#C8CDD8] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                    className="w-full h-[30px] px-2.5 rounded-[8px] flex items-center gap-2 text-left text-[12px] text-[#8E95A5] hover:text-[#3B4252] dark:hover:text-[#C8CDD8] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5 shrink-0 opacity-75" />
                     <span>New canvas</span>
@@ -882,12 +913,12 @@ export const Sidebar = memo(function Sidebar({
                 ) : (
                   <>
                     {vaultFolders.map((folder) => renderFolderBlock(folder))}
-                    {visibleRootDrawings.map((file) => renderCanvasRow(file, false))}
+                    {visibleRootDrawings.map((file) => renderCanvasRow(file))}
                     {rootDrawings.length > VISIBLE_LIMIT && (
                       <button
                         type="button"
                         onClick={() => toggleExpanded('canvas')}
-                        className="w-full px-2.5 py-1 text-left text-[11.5px] text-[#7A8291] dark:text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                        className="w-full px-2.5 py-1 text-left text-[11.5px] font-medium text-[#7D8596] dark:text-[#747D8E] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
                       >
                         {expanded.canvas ? 'Show less' : `View all (${rootDrawings.length})`}
                       </button>
@@ -901,23 +932,27 @@ export const Sidebar = memo(function Sidebar({
           {/* 3. PDFs (Saved Offline PDFs) */}
           <section
             aria-label="PDFs"
-            className="pt-3.5 border-t border-black/[0.05] dark:border-white/[0.06]"
+            className="pt-3 border-t border-black/[0.06] dark:border-white/[0.065]"
           >
             <div className="group/hdr flex items-center justify-between px-2 py-1">
               <button
                 type="button"
                 onClick={() => toggleSection('pdfs')}
-                className="flex items-center gap-1 text-[11.5px] font-medium text-[#7A8291] dark:text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#838B9C] dark:text-[#6B7486] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
               >
                 <span>PDFs</span>
-                {collapsed.pdfs && <ChevronRight className="w-3 h-3 opacity-70" />}
+                <ChevronRight
+                  className={`w-3 h-3 transition-transform duration-150 ${
+                    collapsed.pdfs ? 'opacity-70' : 'rotate-90 opacity-0 group-hover/hdr:opacity-70'
+                  }`}
+                />
               </button>
 
               <button
                 type="button"
                 onClick={onOpenLibraryBrowse}
                 title="Browse or upload PDFs"
-                className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] opacity-0 group-hover/hdr:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] opacity-0 group-hover/hdr:opacity-100 focus:opacity-100 transition-all cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -929,7 +964,7 @@ export const Sidebar = memo(function Sidebar({
                   <button
                     type="button"
                     onClick={onOpenLibraryBrowse}
-                    className="w-full h-[32px] px-2.5 rounded-lg flex items-center gap-2 text-left text-[12.5px] text-[#8E95A5] hover:text-[#3B4252] dark:hover:text-[#C8CDD8] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                    className="w-full h-[30px] px-2.5 rounded-[8px] flex items-center gap-2 text-left text-[12px] text-[#8E95A5] hover:text-[#3B4252] dark:hover:text-[#C8CDD8] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5 shrink-0 opacity-75" />
                     <span>Add PDF</span>
@@ -945,21 +980,29 @@ export const Sidebar = memo(function Sidebar({
                           type="button"
                           onClick={() => onOpenLibraryPdf(paper.arxivId)}
                           title={paper.title}
-                          className={`w-full h-[34px] px-2.5 rounded-lg flex items-center gap-2 text-left transition-colors cursor-pointer ${
+                          className={`group relative w-full h-[32px] px-2.5 rounded-[9px] flex items-center gap-2 text-left transition-all duration-150 cursor-pointer ${
                             isActive
-                              ? 'bg-black/[0.065] dark:bg-white/[0.09] text-[#111318] dark:text-[#F4F6FA] font-medium'
-                              : 'text-[#3B4252] dark:text-[#C8CDD8] hover:bg-black/[0.035] dark:hover:bg-white/[0.05]'
+                              ? 'bg-white dark:bg-[#1D212D] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+                              : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
                           }`}
                         >
+                          {isActive && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
+                            />
+                          )}
                           <FileText
-                            className={`w-3.5 h-3.5 shrink-0 ${
+                            className={`w-3.5 h-3.5 shrink-0 transition-colors ${
                               isActive
-                                ? 'text-[#181B20] dark:text-[#F4F6FA]'
-                                : 'text-[#9098A9] dark:text-[#6E7687]'
+                                ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                                : 'text-[#8D95A5] dark:text-[#636C7E] group-hover:text-[#525A69] dark:group-hover:text-[#9CA3B4]'
                             }`}
-                            strokeWidth={1.65}
+                            strokeWidth={1.7}
                           />
-                          <span className="text-[13px] truncate flex-1">{paper.title}</span>
+                          <span className="text-[12.5px] leading-none truncate flex-1">
+                            {paper.title}
+                          </span>
                         </button>
                       );
                     })}
@@ -967,7 +1010,7 @@ export const Sidebar = memo(function Sidebar({
                       <button
                         type="button"
                         onClick={() => toggleExpanded('pdfs')}
-                        className="w-full px-2.5 py-1 text-left text-[11.5px] text-[#7A8291] dark:text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                        className="w-full px-2.5 py-1 text-left text-[11.5px] font-medium text-[#7D8596] dark:text-[#747D8E] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
                       >
                         {expanded.pdfs ? 'Show less' : `View all (${pdfPapers.length})`}
                       </button>
