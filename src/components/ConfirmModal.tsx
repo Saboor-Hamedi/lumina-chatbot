@@ -88,7 +88,7 @@ export function ConfirmModal({
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl bg-white dark:bg-[#171A21] border border-black/[0.1] dark:border-white/[0.12] shadow-2xl p-5 space-y-4"
+        className="lumina-select-menu lumina-popover w-full max-w-md rounded-[16px] p-5 space-y-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
@@ -134,7 +134,7 @@ export function ConfirmModal({
               value={typedText}
               onChange={(e) => setTypedText(e.target.value)}
               placeholder={requireMatchText}
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.1] dark:border-white/[0.1] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-rose-500/35"
+              className="w-full h-[34px] px-3 text-xs font-mono rounded-[9px] bg-[#F7F8FB] dark:bg-[#11131A] border border-black/[0.1] dark:border-white/[0.1] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-rose-500/35"
             />
           </label>
         )}
@@ -144,7 +144,7 @@ export function ConfirmModal({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="px-3.5 py-1.5 rounded-lg border border-black/[0.1] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-xs font-medium text-[#374151] dark:text-[#D1D5DB] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] cursor-pointer disabled:opacity-40"
+            className="h-[34px] px-3.5 rounded-[9px] border border-black/[0.1] dark:border-white/[0.1] bg-white dark:bg-[#1A1E28] text-xs font-medium text-[#374151] dark:text-[#D1D5DB] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors cursor-pointer disabled:opacity-40"
           >
             {cancelLabel}
           </button>
@@ -152,7 +152,7 @@ export function ConfirmModal({
             type="button"
             disabled={busy || !matchSatisfied}
             onClick={() => void onConfirm()}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${confirmBtnStyle}`}
+            className={`h-[34px] px-3.5 rounded-[9px] text-xs font-medium shadow-2xs inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${confirmBtnStyle}`}
           >
             {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>{confirmLabel}</span>

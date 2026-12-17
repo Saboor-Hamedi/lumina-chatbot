@@ -188,7 +188,7 @@ export function SettingContainer(props: SettingContainerProps) {
 
         <div className="flex-1 min-h-0 flex gap-2 px-2 pb-2">
           <nav
-            className="hidden md:flex lumina-island w-56 shrink-0 flex-col gap-0.5 p-2 select-none"
+            className="hidden md:flex lumina-sidebar-island w-56 shrink-0 flex-col gap-0.5 p-2 select-none"
             aria-label="Settings sections"
           >
             <div className="relative mb-2">
@@ -199,7 +199,7 @@ export function SettingContainer(props: SettingContainerProps) {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search settings…"
                 aria-label="Search settings"
-                className="w-full h-8 pl-8 pr-6 rounded-[8px] text-[12px] bg-[#F4F6FA] dark:bg-[#101218] border border-transparent focus:border-[#2563EB]/40 dark:focus:border-[#60A5FA]/40 text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none transition-colors"
+                className="w-full h-[32px] pl-8 pr-6 rounded-[9px] text-[12px] bg-white dark:bg-[#181C26] border border-black/[0.08] dark:border-white/[0.09] focus:border-[#2563EB]/45 dark:focus:border-[#60A5FA]/45 text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none transition-colors"
               />
               {searchQuery && (
                 <button
@@ -226,13 +226,19 @@ export function SettingContainer(props: SettingContainerProps) {
                     type="button"
                     onClick={() => setSection(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center gap-2.5 h-[34px] px-2.5 rounded-[8px] text-[12.5px] font-medium text-left transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`relative flex items-center gap-2.5 h-[34px] px-2.5 rounded-[9px] text-[12.5px] text-left transition-all whitespace-nowrap cursor-pointer border ${
                       isActive
-                        ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.18] text-[#1D4ED8] dark:text-[#93C5FD]'
-                        : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                        ? 'bg-white dark:bg-[#1D212D] border-black/[0.07] dark:border-white/[0.08] text-[#111318] dark:text-[#F4F6FA] font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                        : 'border-transparent text-[#525A69] dark:text-[#9CA3B4] font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
                     }`}
                   >
-                    <span className={`shrink-0 ${isActive ? 'opacity-100' : 'opacity-75'}`}>
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-r-full bg-[#2563EB] dark:bg-[#60A5FA]"
+                      />
+                    )}
+                    <span className={`shrink-0 ${isActive ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'opacity-75'}`}>
                       {item.icon}
                     </span>
                     <span className="truncate flex-1">{item.label}</span>

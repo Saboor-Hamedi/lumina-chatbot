@@ -448,7 +448,7 @@ export function GlobalCommandPalette({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[95] flex items-start justify-center pt-[11vh] px-4 bg-black/45 dark:bg-black/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[95] flex items-start justify-center pt-[10vh] px-4 bg-black/45 dark:bg-black/65 backdrop-blur-[3px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -457,17 +457,17 @@ export function GlobalCommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Global Command Palette"
-        className="w-full max-w-[600px] rounded-xl bg-white dark:bg-[#181B22] border border-black/[0.1] dark:border-white/[0.11] shadow-2xl overflow-hidden flex flex-col max-h-[72vh]"
+        className="lumina-select-menu lumina-popover w-full max-w-[600px] rounded-[16px] overflow-hidden flex flex-col max-h-[72vh]"
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-black/[0.07] dark:border-white/[0.08]">
+        <div className="flex items-center gap-2.5 px-4 h-12 border-b border-black/[0.06] dark:border-white/[0.07] shrink-0">
           <Search className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats, vault drawings, offline papers, tabs, or actions…"
-            className="flex-1 bg-transparent text-sm text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none"
+            placeholder="Search chats, canvases, offline papers, tabs, or actions…"
+            className="flex-1 bg-transparent text-[13.5px] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none"
           />
           {query && (
             <button
@@ -477,12 +477,12 @@ export function GlobalCommandPalette({
                 inputRef.current?.focus();
               }}
               aria-label="Clear filter"
-              className="p-1 rounded text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+              className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
-          <kbd className="px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] font-mono text-[10px] text-[#6B7280] dark:text-[#9CA3B4]">
+          <kbd className="px-1.5 py-[2px] rounded-[5px] bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.08] font-mono text-[10px] text-[#6B7280] dark:text-[#9CA3B4]">
             Esc
           </kbd>
         </div>
@@ -492,74 +492,92 @@ export function GlobalCommandPalette({
             <div className="px-6 py-10 text-center text-xs text-[#6B7280] dark:text-[#8E95A5]">
               {loadingPapers
                 ? 'Searching workspace & offline library…'
-                : `No matching commands, chats, drawings, or papers for "${query}".`}
+                : `No matching commands, chats, canvases, or papers for "${query}".`}
             </div>
           ) : (
             Array.from(grouped.entries()).map(([groupName, entries]) => (
-              <div key={groupName} className="mb-1.5 last:mb-0">
-                <div className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
+              <div key={groupName} className="mb-2 last:mb-0">
+                <div className="px-4 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#8A92A2] dark:text-[#667084]">
                   {groupName}
                 </div>
-                {entries.map(({ item, flatIndex }) => {
-                  const isActive = flatIndex === activeIndex;
-                  return (
-                    <div
-                      key={item.id}
-                      ref={(el) => {
-                        itemRefs.current[flatIndex] = el;
-                      }}
-                      onMouseEnter={() => setActiveIndex(flatIndex)}
-                      onClick={() => item.onSelect()}
-                      className={`mx-2 px-3 py-2 rounded-lg flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-[#2563EB]/10 dark:bg-[#2563EB]/20 text-[#181B20] dark:text-[#ECEFF4]'
-                          : 'text-[#333845] dark:text-[#D5DAE5] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="shrink-0">{item.icon}</span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium truncate">{item.title}</div>
-                          {item.subtitle && (
-                            <div className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate">
-                              {item.subtitle}
+                <div className="space-y-0.5">
+                  {entries.map(({ item, flatIndex }) => {
+                    const isActive = flatIndex === activeIndex;
+                    return (
+                      <div
+                        key={item.id}
+                        ref={(el) => {
+                          itemRefs.current[flatIndex] = el;
+                        }}
+                        onMouseEnter={() => setActiveIndex(flatIndex)}
+                        onClick={() => item.onSelect()}
+                        className={`relative mx-2 px-2.5 py-2 rounded-[10px] flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                          isActive
+                            ? 'bg-[#2563EB]/[0.085] dark:bg-[#3B82F6]/[0.16] text-[#181B20] dark:text-[#ECEFF4]'
+                            : 'text-[#333845] dark:text-[#D5DAE5] hover:bg-black/[0.035] dark:hover:bg-white/[0.045]'
+                        }`}
+                      >
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-5 rounded-r-full bg-[#2563EB] dark:bg-[#60A5FA]"
+                          />
+                        )}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-7 h-7 rounded-[8px] flex items-center justify-center shrink-0 transition-colors ${
+                              isActive
+                                ? 'bg-white dark:bg-[#222736] shadow-2xs'
+                                : 'bg-black/[0.04] dark:bg-white/[0.05]'
+                            }`}
+                          >
+                            {item.icon}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-medium truncate leading-tight">
+                              {item.title}
                             </div>
+                            {item.subtitle && (
+                              <div className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate mt-0.5">
+                                {item.subtitle}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {item.secondaryAction && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                item.secondaryAction!.onClick();
+                              }}
+                              className="px-2 py-0.5 rounded-[6px] bg-[#2563EB]/12 hover:bg-[#2563EB]/22 text-[#1D4ED8] dark:text-[#93C5FD] text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Layers className="w-3 h-3" />
+                              <span>{item.secondaryAction.label}</span>
+                            </button>
+                          )}
+                          {item.shortcut && (
+                            <kbd className="px-1.5 py-[2px] rounded-[5px] bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.08] font-mono text-[10px] text-[#6B7280] dark:text-[#9CA3B4]">
+                              {item.shortcut}
+                            </kbd>
                           )}
                         </div>
                       </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {item.secondaryAction && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              item.secondaryAction!.onClick();
-                            }}
-                            className="px-2 py-0.5 rounded bg-[#2563EB]/12 hover:bg-[#2563EB]/22 text-[#1D4ED8] dark:text-[#93C5FD] text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Layers className="w-3 h-3" />
-                            <span>{item.secondaryAction.label}</span>
-                          </button>
-                        )}
-                        {item.shortcut && (
-                          <kbd className="px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] font-mono text-[10px] text-[#6B7280] dark:text-[#9CA3B4]">
-                            {item.shortcut}
-                          </kbd>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             ))
           )}
         </div>
 
-        <div className="px-4 py-2 border-t border-black/[0.06] dark:border-white/[0.07] bg-[#F8F9FB] dark:bg-[#14161D] flex items-center justify-between text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
-          <span className="inline-flex items-center gap-1.5">
+        <div className="px-4 py-2 border-t border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB]/85 dark:bg-white/[0.025] flex items-center justify-between text-[11px] text-[#6B7280] dark:text-[#8E95A5] shrink-0">
+          <span className="inline-flex items-center gap-1.5 font-medium">
             <Command className="w-3 h-3" />
-            <span>Global Command Palette</span>
+            <span>Command Palette</span>
           </span>
           <span className="inline-flex items-center gap-3 font-mono text-[10px]">
             <span>↑↓ Navigate</span>

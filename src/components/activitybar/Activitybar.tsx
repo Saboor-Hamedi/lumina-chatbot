@@ -118,16 +118,23 @@ export const Activitybar = memo(function Activitybar({
             aria-current={isActive ? 'page' : undefined}
             className={`relative w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer transition-all duration-150 ${
               isActive
-                ? 'text-[#1D4ED8] dark:text-[#60A5FA] bg-white/90 dark:bg-white/[0.11] border border-black/[0.06] dark:border-white/[0.09] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+                ? 'text-[#1D4ED8] dark:text-[#60A5FA] bg-white/95 dark:bg-[#1E2230] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_4px_rgba(15,23,42,0.07)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.35)]'
                 : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] border border-transparent'
             }`}
           >
+            {isActive && (
+              <span
+                aria-hidden="true"
+                className="absolute -left-[5px] top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
+              />
+            )}
             {item.icon}
           </button>
         );
       })}
 
       <div className="flex-1" />
+      <span aria-hidden="true" className="w-5 h-px bg-black/[0.07] dark:bg-white/[0.08] mb-0.5" />
 
       {onToggleZenMode && (
         <button

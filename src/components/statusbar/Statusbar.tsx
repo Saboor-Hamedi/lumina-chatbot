@@ -219,10 +219,10 @@ export const Statusbar = memo(function Statusbar({
             data-error-trigger="true"
             onClick={onOpenErrorModal}
             title={`${latestError.code}: ${latestError.title} — click to open notification menu`}
-            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium transition-colors cursor-pointer max-w-[240px] ${
+            className={`inline-flex items-center gap-1.5 px-2 py-[2px] rounded-[6px] border text-[10px] font-mono font-medium transition-colors cursor-pointer max-w-[240px] ${
               latestError.variant === 'warning'
-                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
-                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-500/25'
+                ? 'bg-amber-500/12 border-amber-500/25 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+                : 'bg-rose-500/12 border-rose-500/25 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
             }`}
           >
             {latestError.variant === 'warning' ? (

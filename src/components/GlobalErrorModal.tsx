@@ -71,7 +71,8 @@ export function GlobalErrorModal({
       ref={menuRef}
       role="menu"
       aria-label="Global error notifications"
-      className="lumina-island lumina-select-menu fixed bottom-8 right-3 z-50 w-[390px] max-w-[calc(100vw-24px)] max-h-[340px] flex flex-col overflow-hidden"
+      data-placement="top"
+      className="lumina-popover lumina-select-menu rounded-[14px] fixed bottom-8 right-3 z-50 w-[390px] max-w-[calc(100vw-24px)] max-h-[340px] flex flex-col overflow-hidden"
     >
       <header className="px-3.5 py-2 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5">

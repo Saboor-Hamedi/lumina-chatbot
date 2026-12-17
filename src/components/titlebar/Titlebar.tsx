@@ -98,10 +98,10 @@ export const Titlebar = memo(function Titlebar({
                 aria-label="Toggle sidebar"
                 aria-pressed={sidebarOpen}
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                className={`w-[29px] h-[29px] rounded-[8px] flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 border ${
                   sidebarOpen
-                    ? 'text-[#181B20] dark:text-[#ECEFF4] bg-black/[0.06] dark:bg-white/[0.09]'
-                    : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                    ? 'text-[#181B20] dark:text-[#ECEFF4] bg-white/80 dark:bg-white/[0.09] border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+                    : 'text-[#64748B] dark:text-[#8E95A5] border-transparent hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
                 }`}
               >
                 <PanelLeft className="w-[15px] h-[15px]" strokeWidth={1.8} />
@@ -140,14 +140,14 @@ export const Titlebar = memo(function Titlebar({
             data-tooltip-side="bottom"
             aria-label="Open Command Palette"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            className="group h-[30px] w-8 sm:w-auto sm:px-2.5 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-white/65 dark:bg-white/[0.04] hover:bg-white/95 dark:hover:bg-white/[0.08] hover:border-black/[0.13] dark:hover:border-white/[0.14] text-[12px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.03)] inline-flex items-center justify-center sm:justify-between gap-2.5 transition-all cursor-pointer sm:min-w-[200px] md:min-w-[260px] max-w-[360px]"
+            className="group h-[29px] w-8 sm:w-auto sm:px-2.5 rounded-[9px] border border-black/[0.08] dark:border-white/[0.09] bg-white/75 dark:bg-white/[0.045] hover:bg-white dark:hover:bg-white/[0.08] hover:border-black/[0.14] dark:hover:border-white/[0.15] text-[12px] text-[#5B6373] dark:text-[#969EAE] hover:text-[#181B20] dark:hover:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.03)] inline-flex items-center justify-center sm:justify-between gap-2.5 transition-all duration-150 cursor-pointer sm:min-w-[210px] md:min-w-[270px] max-w-[360px]"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
-              <Search className="w-3.5 h-3.5 shrink-0 text-[#7A8291] dark:text-[#7D8596] group-hover:text-[#181B20] dark:group-hover:text-[#ECEFF4] transition-colors" />
-              <span className="hidden sm:inline truncate">{title || 'Search workspace…'}</span>
+              <Search className="w-3.5 h-3.5 shrink-0 text-[#7A8291] dark:text-[#7D8596] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] transition-colors" />
+              <span className="hidden sm:inline truncate tracking-[-0.005em]">{title || 'Search workspace…'}</span>
             </span>
             {commandPaletteBadge && (
-              <kbd className="hidden md:inline-block px-1.5 py-0.5 rounded-[5px] bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.08] font-mono text-[10px] leading-none text-[#64748B] dark:text-[#94A3B8] shrink-0">
+              <kbd className="hidden md:inline-block px-1.5 py-[2px] rounded-[5px] bg-black/[0.045] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.08] font-mono text-[9.5px] leading-none text-[#64748B] dark:text-[#94A3B8] shrink-0">
                 {commandPaletteBadge}
               </kbd>
             )}
