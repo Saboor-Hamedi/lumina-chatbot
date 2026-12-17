@@ -413,15 +413,15 @@ export const DrawBoardHub = memo(function DrawBoardHub({
 
   useEffect(() => {
     if (!bulkMoveOpen) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (bulkMoveBtnRef.current?.contains(target) || bulkMoveMenuRef.current?.contains(target)) {
         return;
       }
       setBulkMoveOpen(false);
     };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
   }, [bulkMoveOpen]);
 
   // Paginated server-backed state for massive projects

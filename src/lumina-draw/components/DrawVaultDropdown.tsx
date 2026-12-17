@@ -176,7 +176,7 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
       return;
     }
     // Pre-focus current project folder filter only if user hasn't picked one yet
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         containerRef.current &&
@@ -193,12 +193,12 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
         setCreatingFolder(false);
       }
     };
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('keydown', onKey);
     const id = requestAnimationFrame(() => searchInputRef.current?.focus());
     return () => {
       cancelAnimationFrame(id);
-      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);

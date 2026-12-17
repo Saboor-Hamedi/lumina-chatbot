@@ -1337,6 +1337,70 @@ test('Targeted table row/column deletion, insertion, and cell hit-testing work a
   assert.equal(afterInsCol.tableData?.[0]?.[2], 'H3');
 });
 
+test('Touch-screen ergonomics pick nearest overlapping handle, tag touch drag sessions, and honor pen-only palm rejection', () => {
+  const smallBox = createElementFromStyle('rectangle', 100, 100, DEFAULT_STYLE);
+  smallBox.width = 24;
+  smallBox.height = 24;
+
+  // On a small 24x24 shape with touchScale=1.85 (hit radius 22.2px), all corners are within radius;
+  // nearest-handle picking must choose 'se' when finger taps closest to bottom-right corner (124, 124).
+  const hitSe = hitTestSelectionHandle([smallBox], { x: 126, y: 125 }, 1, 1.85);
+  assert.equal(hitSe?.id, 'se');
+
+  // Tapping closest to top-left corner (100, 100) must pick 'nw'.
+  const hitNw = hitTestSelectionHandle([smallBox], { x: 98, y: 99 }, 1, 1.85);
+  assert.equal(hitNw?.id, 'nw');
+
+  // Touch select-down on a shape tags drag.isTouch = true for finger-jitter forgiveness; mouse sets isTouch = false.
+  const touchMove = resolveSelectPointerDown({
+    currentEls: [smallBox],
+    selectedIds: [],
+    scenePt: { x: 112, y: 112 },
+    clientX: 112,
+    clientY: 112,
+    shiftKey: false,
+    altKey: false,
+    zoom: 1,
+    touchScale: 1.85,
+  });
+  assert.equal(touchMove.drag.mode, 'move');
+  assert.equal(touchMove.drag.mode === 'move' && touchMove.drag.isTouch, true);
+
+  const mouseMarquee = resolveSelectPointerDown({
+    currentEls: [smallBox],
+    selectedIds: [],
+    scenePt: { x: 400, y: 400 },
+    clientX: 400,
+    clientY: 400,
+    shiftKey: false,
+    altKey: false,
+    zoom: 1,
+    touchScale: 1,
+  });
+  assert.equal(mouseMarquee.drag.mode, 'marquee');
+  assert.equal(mouseMarquee.drag.mode === 'marquee' && mouseMarquee.drag.isTouch, false);
+
+  const touchMarquee = resolveSelectPointerDown({
+    currentEls: [smallBox],
+    selectedIds: [],
+    scenePt: { x: 400, y: 400 },
+    clientX: 400,
+    clientY: 400,
+    shiftKey: false,
+    altKey: false,
+    zoom: 1,
+    touchScale: 1.85,
+  });
+  assert.equal(touchMarquee.drag.mode, 'marquee');
+  assert.equal(touchMarquee.drag.mode === 'marquee' && touchMarquee.drag.isTouch, true);
+
+  // Palm-rejection mode: finger touch pans ('grab'), stylus pen stays in draw ('crosshair')
+  const fingerHover = resolveHoverState('freedraw', false, true, 'touch', [smallBox], [], { x: 0, y: 0 }, 1);
+  const penHover = resolveHoverState('freedraw', false, true, 'pen', [smallBox], [], { x: 0, y: 0 }, 1);
+  assert.equal(fingerHover.cursor, 'grab');
+  assert.equal(penHover.cursor, 'crosshair');
+});
+
 
 
 

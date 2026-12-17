@@ -155,7 +155,7 @@ export const DrawMinimap = memo(function DrawMinimap({
     >
       <canvas
         ref={canvasRef}
-        style={{ width: MAP_W, height: MAP_H }}
+        style={{ width: MAP_W, height: MAP_H, touchAction: 'none' }}
         onPointerDown={(e) => {
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -173,7 +173,13 @@ export const DrawMinimap = memo(function DrawMinimap({
             e.currentTarget.releasePointerCapture(e.pointerId);
           }
         }}
-        className="block rounded-lg cursor-crosshair bg-[#f8fafc] dark:bg-[#10131a]"
+        onPointerCancel={(e) => {
+          draggingRef.current = false;
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        }}
+        className="block rounded-lg cursor-crosshair touch-none bg-[#f8fafc] dark:bg-[#10131a]"
       />
     </div>
   );

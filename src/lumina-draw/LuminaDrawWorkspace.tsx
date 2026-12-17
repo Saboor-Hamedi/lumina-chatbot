@@ -293,6 +293,16 @@ export function LuminaDrawWorkspace({
     color: string;
     points: Point[];
   } | null>(null);
+  const presentTouchSwipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    time: number;
+  } | null>(null);
+  const eyedropperTouchActiveRef = useRef<number | null>(null);
+  const openContextMenuAtRef = useRef<
+    ((clientX: number, clientY: number, touchScale: number) => void) | null
+  >(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [projectDisplaySession, setProjectDisplaySession] = useState<ProjectDisplaySession | null>(null);
   const projectSlideCacheRef = useRef<Map<string, DrawElement[]>>(new Map());
@@ -392,6 +402,7 @@ export function LuminaDrawWorkspace({
     screenToScene,
     sceneToScreen,
     panBy,
+    pinchTransform,
     centerOnPoint,
     zoomAtPoint,
     zoomByFactor,
@@ -638,6 +649,13 @@ export function LuminaDrawWorkspace({
   const closeLayers = useCallback(() => setLayersOpen(false), []);
   const closeLibrary = useCallback(() => setLibraryOpen(false), []);
 
+  const handleLongPressContextMenu = useCallback(
+    (clientX: number, clientY: number, touchScale: number) => {
+      openContextMenuAtRef.current?.(clientX, clientY, touchScale);
+    },
+    []
+  );
+
   const interaction = useDrawInteraction({
     canvasRef,
     elementsRef,
@@ -655,6 +673,7 @@ export function LuminaDrawWorkspace({
     cameraRef,
     screenToScene,
     panBy,
+    pinchTransform,
     zoomAtPoint,
     setLiveElements,
     commitSnapshot,
@@ -662,6 +681,7 @@ export function LuminaDrawWorkspace({
     onStartEditText: startEditText,
     onManualEdit: clearLayoutResetBaseline,
     onCloseContextMenu: closeContextMenu,
+    onOpenContextMenuAt: handleLongPressContextMenu,
   });
 
   useEffect(() => {
@@ -2254,17 +2274,15 @@ export function LuminaDrawWorkspace({
     onNotify: onNotifyRef.current,
   });
 
-  const handleCanvasContextMenu = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
-      e.preventDefault();
-      e.stopPropagation();
+  const openContextMenuAt = useCallback(
+    (clientX: number, clientY: number, touchScale = 1) => {
       if (editingText) return;
 
       const rect = canvasRef.current?.getBoundingClientRect();
-      const sx = rect ? e.clientX - rect.left : e.clientX;
-      const sy = rect ? e.clientY - rect.top : e.clientY;
+      const sx = rect ? clientX - rect.left : clientX;
+      const sy = rect ? clientY - rect.top : clientY;
       const scenePt = screenToScene(sx, sy);
-      const tol = 8 / cameraRef.current.zoom;
+      const tol = (8 * touchScale) / cameraRef.current.zoom;
       const hit = pickElementAtPoint(elementsRef.current, scenePt, tol, selectedIds);
 
       let activeSelIds = selectedIds;
@@ -2338,8 +2356,8 @@ export function LuminaDrawWorkspace({
           : null;
 
       setContextMenu({
-        x: e.clientX,
-        y: e.clientY,
+        x: clientX,
+        y: clientY,
         hasSelection: selEls.length > 0,
         selectionCount: selEls.length,
         canEditText,
@@ -2364,6 +2382,17 @@ export function LuminaDrawWorkspace({
       screenToScene,
       selectedIds,
     ]
+  );
+
+  openContextMenuAtRef.current = openContextMenuAt;
+
+  const handleCanvasContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openContextMenuAt(e.clientX, e.clientY, 1);
+    },
+    [openContextMenuAt]
   );
 
   const insertImageFileAt = useCallback(
@@ -3268,9 +3297,17 @@ export function LuminaDrawWorkspace({
         <canvas
           ref={canvasRef}
           onPointerDown={(e) => {
-            if (presentMode && presentAnnotateActive && e.button === 0) {
+            if (
+              presentMode &&
+              presentAnnotateActive &&
+              (e.pointerType !== 'mouse' || e.button === 0)
+            ) {
               e.preventDefault();
-              e.currentTarget.setPointerCapture(e.pointerId);
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore uncapturable pointer
+              }
               const rect = e.currentTarget.getBoundingClientRect();
               const pt = screenToScene(e.clientX - rect.left, e.clientY - rect.top);
               activePresentStrokeRef.current = {
@@ -3280,6 +3317,20 @@ export function LuminaDrawWorkspace({
               };
               paintCanvasRef.current();
               return;
+            }
+            if (
+              presentMode &&
+              !presentAnnotateActive &&
+              activeTool !== 'laser' &&
+              e.pointerType === 'touch' &&
+              activeDisplaySlideCount > 1
+            ) {
+              presentTouchSwipeRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                time: Date.now(),
+              };
             }
             interaction.handlePointerDown(e);
           }}
@@ -3315,15 +3366,46 @@ export function LuminaDrawWorkspace({
               }
               return;
             }
+            const swipe = presentTouchSwipeRef.current;
+            if (swipe && swipe.pointerId === e.pointerId) {
+              presentTouchSwipeRef.current = null;
+              const dx = e.clientX - swipe.startX;
+              const dy = e.clientY - swipe.startY;
+              const dt = Date.now() - swipe.time;
+              if (
+                presentMode &&
+                !presentOverview &&
+                dt < 600 &&
+                Math.abs(dx) >= 56 &&
+                Math.abs(dx) > Math.abs(dy) * 1.4
+              ) {
+                interaction.handlePointerCancel(e);
+                setPresentSlideIndex((i) =>
+                  dx < 0
+                    ? i + 1 < activeDisplaySlideCount
+                      ? i + 1
+                      : presentLoop
+                        ? 0
+                        : i
+                    : i > 0
+                      ? i - 1
+                      : presentLoop
+                        ? Math.max(0, activeDisplaySlideCount - 1)
+                        : 0
+                );
+                return;
+              }
+            }
             interaction.handlePointerUp(e);
           }}
           onPointerCancel={(e) => {
+            presentTouchSwipeRef.current = null;
             if (activePresentStrokeRef.current) {
               activePresentStrokeRef.current = null;
               paintCanvasRef.current();
               return;
             }
-            interaction.handlePointerUp(e);
+            interaction.handlePointerCancel(e);
           }}
           onDoubleClick={interaction.handleDoubleClick}
           onContextMenu={handleCanvasContextMenu}
@@ -3342,7 +3424,7 @@ export function LuminaDrawWorkspace({
                 ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out'
                 : 'none',
           }}
-          className="absolute inset-0 block w-full h-full"
+          className="absolute inset-0 block w-full h-full touch-none"
         />
 
         {eyedropperState && (
@@ -3357,27 +3439,57 @@ export function LuminaDrawWorkspace({
               e.preventDefault();
               e.stopPropagation();
               if (e.button === 2) {
+                eyedropperTouchActiveRef.current = null;
                 setEyedropperState(null);
                 return;
+              }
+              const hex = sampleCanvasPixelHex(e.clientX, e.clientY) ?? eyedropperState.hoverHex;
+              if (e.pointerType === 'touch') {
+                // Touch slide-to-preview: hold & drag finger to inspect color, lift to pick
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore uncapturable pointer
+                }
+                eyedropperTouchActiveRef.current = e.pointerId;
+                setEyedropperState((prev) =>
+                  prev ? { ...prev, hoverHex: hex, clientX: e.clientX, clientY: e.clientY } : null
+                );
+                return;
+              }
+              const cb = eyedropperState.callback;
+              setEyedropperState(null);
+              if (hex) cb(hex);
+            }}
+            onPointerUp={(e) => {
+              if (eyedropperTouchActiveRef.current !== e.pointerId) return;
+              eyedropperTouchActiveRef.current = null;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
               }
               const hex = sampleCanvasPixelHex(e.clientX, e.clientY) ?? eyedropperState.hoverHex;
               const cb = eyedropperState.callback;
               setEyedropperState(null);
               if (hex) cb(hex);
             }}
-            onContextMenu={(e) => {
-              e.preventDefault();
+            onPointerCancel={() => {
+              eyedropperTouchActiveRef.current = null;
               setEyedropperState(null);
             }}
-            style={{ cursor: 'crosshair' }}
-            className="absolute inset-0 z-50 bg-transparent"
+            onContextMenu={(e) => {
+              e.preventDefault();
+              eyedropperTouchActiveRef.current = null;
+              setEyedropperState(null);
+            }}
+            style={{ cursor: 'crosshair', touchAction: 'none' }}
+            className="absolute inset-0 z-50 bg-transparent touch-none"
           >
             {eyedropperState.hoverHex && eyedropperState.clientX >= 0 && (
               <div
                 style={{
                   position: 'fixed',
-                  left: Math.min(window.innerWidth - 68, eyedropperState.clientX + 16),
-                  top: Math.max(12, eyedropperState.clientY - 46),
+                  left: Math.min(window.innerWidth - 68, Math.max(12, eyedropperState.clientX - 20)),
+                  top: Math.max(12, eyedropperState.clientY - 62),
                 }}
                 className="pointer-events-none flex items-center gap-1.5 px-2 py-1 rounded-full bg-white/95 dark:bg-[#141822]/95 border border-black/15 dark:border-white/20 shadow-lg backdrop-blur-md"
               >

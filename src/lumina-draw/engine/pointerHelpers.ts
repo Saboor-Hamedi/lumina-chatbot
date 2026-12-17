@@ -37,6 +37,7 @@ export type DragSession =
       startClientX: number;
       startClientY: number;
       didMove: boolean;
+      isTouch?: boolean;
       isModifierClick?: boolean;
       pendingClickIds?: string[];
       altClone: boolean;
@@ -69,6 +70,7 @@ export type DragSession =
       startScene: Point;
       startClientX: number;
       startClientY: number;
+      isTouch?: boolean;
       additive: boolean;
       baseSelected: string[];
     }
@@ -81,7 +83,7 @@ export type DragSession =
       quickLinkSourceId?: string;
       quickLinkPortId?: AnchorPortId;
     }
-  | { mode: 'erase'; snapshot: DrawElement[]; markedIds: Set<string> }
+  | { mode: 'erase'; snapshot: DrawElement[]; markedIds: Set<string>; touchScale?: number }
   | { mode: 'laser' };
 
 const CORNER_HANDLE_IDS = new Set<HandleId>(['nw', 'ne', 'se', 'sw']);
@@ -216,10 +218,17 @@ export function hitTestSelectionHandle(
 
   const isConn = single && (single.type === 'arrow' || single.type === 'line');
   const handles = getSelectionHandles(selBounds, zoom, single?.angle ?? 0, isConn ? single : null);
-  const hit = handles.find(
-    (h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= (12 * touchScale) / zoom
-  );
-  if (hit) return { id: hit.id, single, selBounds };
+  const hitRadius = (12 * touchScale) / zoom;
+  let bestHandle: (typeof handles)[number] | null = null;
+  let bestDist = hitRadius;
+  for (const h of handles) {
+    const dist = Math.hypot(scenePt.x - h.x, scenePt.y - h.y);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      bestHandle = h;
+    }
+  }
+  if (bestHandle) return { id: bestHandle.id, single, selBounds };
 
   // Quick-connect ports on a single shape take precedence over corner-outer rotation when shapes are small
   if (hitTestQuickPort(selectedEls, scenePt, zoom, touchScale)) {
@@ -575,6 +584,7 @@ export function resolveSelectPointerDown(params: {
           startClientX: clientX,
           startClientY: clientY,
           didMove: false,
+          isTouch: touchScale > 1.2,
           isModifierClick,
           pendingClickIds,
           altClone: altKey,
@@ -602,6 +612,7 @@ export function resolveSelectPointerDown(params: {
       startScene: scenePt,
       startClientX: clientX,
       startClientY: clientY,
+      isTouch: touchScale > 1.2,
       additive,
       baseSelected: additive ? selectedIds : [],
     },

@@ -264,15 +264,15 @@ export const DrawPresentationHud = memo(function DrawPresentationHud({
 
   useEffect(() => {
     if (!filmstripOpen && !speedOpen && !moreOpen) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       if (hudRef.current && !hudRef.current.contains(e.target as Node)) {
         setFilmstripOpen(false);
         setSpeedOpen(false);
         setMoreOpen(false);
       }
     };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
   }, [filmstripOpen, speedOpen, moreOpen]);
 
   // Keep current slide visible inside horizontal filmstrip without using scrollIntoView (avoids viewport jumps)

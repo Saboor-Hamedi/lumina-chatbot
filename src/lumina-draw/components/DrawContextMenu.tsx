@@ -247,7 +247,7 @@ export function DrawContextMenu({
 
   useEffect(() => {
     if (!menu) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (rootRef.current?.contains(target) || subRef.current?.contains(target)) return;
       onClose();
@@ -259,10 +259,10 @@ export function DrawContextMenu({
         onClose();
       }
     };
-    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('keydown', onKey, true);
       clearSubTimer();
     };
@@ -296,11 +296,20 @@ export function DrawContextMenu({
     return (
       <button
         type="button"
-        onMouseEnter={(e) => openSubMenu(id, e.currentTarget)}
-        onMouseLeave={scheduleCloseSub}
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'mouse') openSubMenu(id, e.currentTarget);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') scheduleCloseSub();
+        }}
         onClick={(e) => {
           e.stopPropagation();
-          openSubMenu(id, e.currentTarget);
+          if (isOpen) {
+            clearSubTimer();
+            setActiveSub(null);
+          } else {
+            openSubMenu(id, e.currentTarget);
+          }
         }}
         className={`${ITEM_CLS} ${isOpen ? 'bg-black/[0.06] dark:bg-white/[0.09]' : ''}`}
       >
@@ -977,8 +986,12 @@ export function DrawContextMenu({
         <div
           ref={subRef}
           role="menu"
-          onMouseEnter={clearSubTimer}
-          onMouseLeave={scheduleCloseSub}
+          onPointerEnter={(e) => {
+            if (e.pointerType === 'mouse') clearSubTimer();
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType === 'mouse') scheduleCloseSub();
+          }}
           onContextMenu={(e) => e.preventDefault()}
           style={{
             left: `${subPos?.left ?? activeSub.anchorRect.right + 4}px`,

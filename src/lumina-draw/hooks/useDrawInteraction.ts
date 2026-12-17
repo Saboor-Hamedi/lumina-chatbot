@@ -64,6 +64,7 @@ interface UseDrawInteractionArgs {
   cameraRef: React.MutableRefObject<Camera>;
   screenToScene: (sx: number, sy: number) => Point;
   panBy: (dx: number, dy: number) => void;
+  pinchTransform: (dx: number, dy: number, screenX: number, screenY: number, scaleFactor: number) => void;
   zoomAtPoint: (sx: number, sy: number, nextZoom: number) => void;
   setLiveElements: (updater: DrawElement[] | ((prev: DrawElement[]) => DrawElement[])) => void;
   commitSnapshot: (prev: DrawElement[], next: DrawElement[]) => void;
@@ -71,6 +72,7 @@ interface UseDrawInteractionArgs {
   onStartEditText: (state: EditingTextState) => void;
   onManualEdit?: () => void;
   onCloseContextMenu?: () => void;
+  onOpenContextMenuAt?: (clientX: number, clientY: number, touchScale: number) => void;
 }
 
 interface ActivePointer {
@@ -78,6 +80,12 @@ interface ActivePointer {
   clientY: number;
   pointerType: string;
 }
+
+const TOUCH_LONG_PRESS_MS = 520;
+const TOUCH_LONG_PRESS_MAX_MOVE = 10;
+const TOUCH_DOUBLE_TAP_MS = 380;
+const TOUCH_DOUBLE_TAP_MAX_DIST = 36;
+const TOUCH_TAP_MAX_MOVE = 14;
 
 export function useDrawInteraction({
   canvasRef,
@@ -96,6 +104,7 @@ export function useDrawInteraction({
   cameraRef,
   screenToScene,
   panBy,
+  pinchTransform,
   zoomAtPoint,
   setLiveElements,
   commitSnapshot,
@@ -103,9 +112,22 @@ export function useDrawInteraction({
   onStartEditText,
   onManualEdit,
   onCloseContextMenu,
+  onOpenContextMenuAt,
 }: UseDrawInteractionArgs) {
   const dragRef = useRef<DragSession>({ mode: 'none' });
   const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ pointerId: number; clientX: number; clientY: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const touchDownMetaRef = useRef<{
+    pointerId: number;
+    time: number;
+    clientX: number;
+    clientY: number;
+    pointerType: string;
+  } | null>(null);
+  const lastTouchTapRef = useRef<{ time: number; clientX: number; clientY: number } | null>(null);
+  const lastTouchDoubleTapAtRef = useRef<number>(0);
   const pendingMoveRef = useRef<{
     clientX: number;
     clientY: number;
@@ -144,7 +166,20 @@ export function useDrawInteraction({
     }
   }, []);
 
-  useEffect(() => cancelScheduledMove, [cancelScheduledMove]);
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelScheduledMove();
+      cancelLongPress();
+    };
+  }, [cancelLongPress, cancelScheduledMove]);
 
   const clearTransientOverlays = useCallback(() => {
     setMarqueeBox(null);
@@ -164,8 +199,15 @@ export function useDrawInteraction({
       // Let clicking canvas while a text editor is open finish committing via blur cleanly without spawning duplicates
       if (editingTextId) return;
 
+      cancelLongPress();
+      longPressTriggeredRef.current = false;
+
       if (activeTool !== 'text') {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic or uncapturable pointers
+        }
       }
       pointersRef.current.set(e.pointerId, {
         clientX: e.clientX,
@@ -175,6 +217,8 @@ export function useDrawInteraction({
 
       if (pointersRef.current.size === 2) {
         cancelScheduledMove();
+        touchDownMetaRef.current = null;
+        lastTouchTapRef.current = null;
         const prevDrag = dragRef.current;
         if ('snapshot' in prevDrag) setLiveElements(prevDrag.snapshot);
         clearTransientOverlays();
@@ -200,9 +244,56 @@ export function useDrawInteraction({
       setHoveredElementId(null);
       setHoveredQuickPort(null);
 
+      touchDownMetaRef.current = {
+        pointerId: e.pointerId,
+        time: Date.now(),
+        clientX: e.clientX,
+        clientY: e.clientY,
+        pointerType: e.pointerType,
+      };
+
+      const armTouchLongPress = () => {
+        if (!isTouch || !onOpenContextMenuAt) return;
+        const origin = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY };
+        longPressOriginRef.current = origin;
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          if (!longPressOriginRef.current || longPressOriginRef.current.pointerId !== origin.pointerId) {
+            return;
+          }
+          const currDrag = dragRef.current;
+          const canTrigger =
+            currDrag.mode === 'none' ||
+            currDrag.mode === 'pan' ||
+            currDrag.mode === 'marquee' ||
+            (currDrag.mode === 'move' && !currDrag.didMove);
+          if (!canTrigger) return;
+          cancelScheduledMove();
+          if (currDrag.mode === 'move' && currDrag.altClone) {
+            setLiveElements(currDrag.snapshot);
+          }
+          dragRef.current = { mode: 'none' };
+          clearTransientOverlays();
+          longPressOriginRef.current = null;
+          longPressTriggeredRef.current = true;
+          lastTouchTapRef.current = null;
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            try {
+              navigator.vibrate(12);
+            } catch {
+              // Ignore vibration restrictions
+            }
+          }
+          onOpenContextMenuAt(origin.clientX, origin.clientY, 1.85);
+        }, TOUCH_LONG_PRESS_MS);
+      };
+
       if (e.button === 1 || activeTool === 'hand' || spacePressed || (penOnlyDraw && isTouch)) {
         dragRef.current = { mode: 'pan', lastClientX: e.clientX, lastClientY: e.clientY };
         setCursorStyle('grabbing');
+        if (isTouch && (activeTool === 'hand' || penOnlyDraw)) {
+          armTouchLongPress();
+        }
         return;
       }
 
@@ -217,7 +308,7 @@ export function useDrawInteraction({
         const marked = new Set<string>();
         const hit = pickElementAtPoint(snapshot, scenePt, (10 * touchScale) / cameraRef.current.zoom, []);
         if (hit && !hit.isLocked) marked.add(hit.id);
-        dragRef.current = { mode: 'erase', snapshot, markedIds: marked };
+        dragRef.current = { mode: 'erase', snapshot, markedIds: marked, touchScale };
         setEraseHoverIds(new Set(marked));
         return;
       }
@@ -325,6 +416,8 @@ export function useDrawInteraction({
             setRotationPivot(res.drag.center);
             setCursorStyle('grabbing');
           }
+        } else {
+          armTouchLongPress();
         }
         return;
       }
@@ -343,7 +436,7 @@ export function useDrawInteraction({
           scenePt,
           snapshot,
           new Set([newEl.id]),
-          24 / Math.max(0.25, zoom)
+          (24 * touchScale) / Math.max(0.25, zoom)
         );
         const magPort = bind ? findMagneticPortSnap(scenePt, bind.element, zoom, 6) : null;
         const startAnchor = magPort
@@ -381,6 +474,7 @@ export function useDrawInteraction({
     [
       activeTool,
       cameraRef,
+      cancelLongPress,
       cancelScheduledMove,
       clearTransientOverlays,
       editingGroupId,
@@ -388,6 +482,7 @@ export function useDrawInteraction({
       elementsRef,
       getLocalScreenPoint,
       onCloseContextMenu,
+      onOpenContextMenuAt,
       onStartEditText,
       penOnlyDraw,
       screenToScene,
@@ -416,7 +511,11 @@ export function useDrawInteraction({
       const scenePt = screenToScene(screenPt.x, screenPt.y);
 
       if (drag.mode === 'marquee') {
-        if (Math.hypot(sample.clientX - drag.startClientX, sample.clientY - drag.startClientY) < 3) {
+        const marqueeThreshold = drag.isTouch ? 8 : 3;
+        if (
+          Math.hypot(sample.clientX - drag.startClientX, sample.clientY - drag.startClientY) <
+          marqueeThreshold
+        ) {
           return;
         }
         const box = normalizeRect(drag.startScene.x, drag.startScene.y, scenePt.x, scenePt.y);
@@ -432,7 +531,7 @@ export function useDrawInteraction({
       }
 
       if (drag.mode === 'move') {
-        const moveThreshold = drag.isModifierClick ? 8 : 3;
+        const moveThreshold = drag.isModifierClick || drag.isTouch ? 8 : 3;
         if (
           !drag.didMove &&
           Math.hypot(sample.clientX - drag.startClientX, sample.clientY - drag.startClientY) <
@@ -629,6 +728,16 @@ export function useDrawInteraction({
         });
       }
 
+      const lpOrigin = longPressOriginRef.current;
+      if (
+        lpOrigin &&
+        lpOrigin.pointerId === e.pointerId &&
+        Math.hypot(e.clientX - lpOrigin.clientX, e.clientY - lpOrigin.clientY) >
+          TOUCH_LONG_PRESS_MAX_MOVE
+      ) {
+        cancelLongPress();
+      }
+
       const drag = dragRef.current;
       if (drag.mode === 'pinch' && pointersRef.current.size >= 2) {
         const pts = Array.from(pointersRef.current.values());
@@ -638,14 +747,18 @@ export function useDrawInteraction({
         );
         const midX = (pts[0].clientX + pts[1].clientX) / 2;
         const midY = (pts[0].clientY + pts[1].clientY) / 2;
-        panBy(midX - drag.lastMidX, midY - drag.lastMidY);
         const rect = canvasRef.current?.getBoundingClientRect();
-        if (rect && Math.abs(dist - drag.lastDist) > 1) {
-          zoomAtPoint(
+        const scaleFactor = Math.abs(dist - drag.lastDist) > 0.5 ? dist / drag.lastDist : 1;
+        if (rect) {
+          pinchTransform(
+            midX - drag.lastMidX,
+            midY - drag.lastMidY,
             midX - rect.left,
             midY - rect.top,
-            cameraRef.current.zoom * (dist / drag.lastDist)
+            scaleFactor
           );
+        } else {
+          panBy(midX - drag.lastMidX, midY - drag.lastMidY);
         }
         drag.lastDist = dist;
         drag.lastMidX = midX;
@@ -657,6 +770,7 @@ export function useDrawInteraction({
       const scenePt = screenToScene(screenPt.x, screenPt.y);
 
       if (drag.mode === 'none') {
+        if (e.pointerType === 'touch') return;
         const hover = resolveHoverState(
           activeTool,
           spacePressed,
@@ -699,7 +813,12 @@ export function useDrawInteraction({
 
       if (drag.mode === 'erase') {
         const curr = elementsRef.current;
-        const hit = pickElementAtPoint(curr, scenePt, 10 / cameraRef.current.zoom, []);
+        const hit = pickElementAtPoint(
+          curr,
+          scenePt,
+          (10 * (drag.touchScale ?? 1)) / cameraRef.current.zoom,
+          []
+        );
         if (hit && !hit.isLocked && !drag.markedIds.has(hit.id)) {
           drag.markedIds.add(hit.id);
           setEraseHoverIds(new Set(drag.markedIds));
@@ -779,11 +898,13 @@ export function useDrawInteraction({
       activeTool,
       applyCoalescedDragSample,
       cameraRef,
+      cancelLongPress,
       canvasRef,
       elementsRef,
       getLocalScreenPoint,
       panBy,
       penOnlyDraw,
+      pinchTransform,
       screenToScene,
       selectedIds,
       setLiveElements,
@@ -793,183 +914,19 @@ export function useDrawInteraction({
     ]
   );
 
-  const handlePointerUp = useCallback(
-    (e: React.PointerEvent<HTMLCanvasElement>) => {
-      flushPendingMove();
-      pointersRef.current.delete(e.pointerId);
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-
-      const drag = dragRef.current;
-      if (drag.mode === 'pinch' && pointersRef.current.size > 0) return;
-
-      dragRef.current = { mode: 'none' };
-      clearTransientOverlays();
-
-      if (drag.mode === 'pan' || drag.mode === 'pinch') {
-        setCursorStyle(activeTool === 'hand' || spacePressed ? 'grab' : 'default');
-        return;
-      }
-
-      if (drag.mode === 'erase') {
-        if (drag.markedIds.size > 0) {
-          const next = drag.snapshot.filter((el) => !drag.markedIds.has(el.id));
-          commitSnapshot(drag.snapshot, next);
-          onManualEdit?.();
-          setSelectedIds((prev) => prev.filter((id) => !drag.markedIds.has(id)));
-        }
-        setEraseHoverIds(new Set());
-        return;
-      }
-
-      if (drag.mode === 'move') {
-        if (!drag.didMove) {
-          if (drag.altClone) setLiveElements(drag.snapshot);
-          if (drag.pendingClickIds) setSelectedIds(drag.pendingClickIds);
-          return;
-        }
-        const curr = elementsRef.current;
-        if (curr !== drag.snapshot) {
-          commitSnapshot(drag.snapshot, curr);
-          onManualEdit?.();
-        }
-        return;
-      }
-
-      if (
-        drag.mode === 'resize' ||
-        drag.mode === 'rotate' ||
-        drag.mode === 'endpoint' ||
-        drag.mode === 'curve' ||
-        drag.mode === 'waypoint'
-      ) {
-        if (drag.mode === 'rotate') {
-          setCursorStyle('default');
-        }
-        const curr = elementsRef.current;
-        if (curr !== drag.snapshot) {
-          commitSnapshot(drag.snapshot, curr);
-          onManualEdit?.();
-        }
-        return;
-      }
-
-      if (drag.mode === 'create') {
-        const created = elementsRef.current.find((el) => el.id === drag.elementId);
-        let tooTiny = !created;
-        if (created) {
-          if (created.type === 'freedraw') tooTiny = (created.points?.length ?? 0) < 2;
-          else if (created.type === 'arrow' || created.type === 'line') {
-            const pts = created.points ?? [];
-            const p0 = pts[0] ?? { x: 0, y: 0 };
-            const pN = pts[pts.length - 1] ?? p0;
-            tooTiny = Math.hypot(pN.x - p0.x, pN.y - p0.y) < 8;
-          } else {
-            tooTiny = created.width < 8 && created.height < 8;
-          }
-        }
-        if (
-          drag.fromQuickLink &&
-          tooTiny &&
-          drag.quickLinkSourceId &&
-          drag.quickLinkPortId
-        ) {
-          // Rapid Flowchart / Mind-Map Mode: 1-click on any cardinal port spawns & connects a matching node!
-          const spawned = spawnConnectedNodeFromPort(
-            drag.snapshot,
-            drag.quickLinkSourceId,
-            drag.quickLinkPortId,
-            styleConfig
-          );
-          if (spawned) {
-            commitSnapshot(drag.snapshot, spawned.nextElements);
-            onManualEdit?.();
-            setSelectedIds([spawned.newNode.id]);
-            onStartEditText({
-              elementId: spawned.newNode.id,
-              initialText: '',
-              isNewTextElement: false,
-            });
-          } else {
-            setLiveElements(drag.snapshot);
-          }
-        } else if (
-          created &&
-          (created.type === 'sticky' || created.type === 'card' || created.type === 'table') &&
-          tooTiny
-        ) {
-          const defW = created.type === 'sticky' ? 210 : created.type === 'table' ? 320 : 256;
-          const defH = created.type === 'sticky' ? 150 : created.type === 'table' ? 136 : 124;
-          const sized = elementsRef.current.map((item) =>
-            item.id === created.id ? { ...item, width: defW, height: defH } : item
-          );
-          commitSnapshot(drag.snapshot, sized);
-          onManualEdit?.();
-          setSelectedIds([created.id]);
-          if (!toolLocked) setActiveTool('select');
-          if (created.type === 'table') {
-            onStartEditText({
-              elementId: created.id,
-              initialText: created.tableData?.[0]?.[0] ?? 'Column 1',
-              isNewTextElement: false,
-              tableCell: { row: 0, col: 0 },
-            });
-          } else {
-            onStartEditText({
-              elementId: created.id,
-              initialText: created.type === 'card' ? `${created.cardTitle ?? 'Research Insight'}\n` : '',
-              isNewTextElement: false,
-            });
-          }
-        } else if (tooTiny || !created) {
-          setLiveElements(drag.snapshot);
-          if (!drag.fromQuickLink) setSelectedIds([]);
-        } else {
-          commitSnapshot(drag.snapshot, elementsRef.current);
-          onManualEdit?.();
-          if (drag.fromQuickLink) {
-            setSelectedIds([created.id]);
-          } else if (activeTool === 'freedraw') {
-            setSelectedIds([]);
-          } else if (!toolLocked) {
-            setSelectedIds([created.id]);
-            setActiveTool('select');
-          } else {
-            setSelectedIds([]);
-          }
-        }
-      }
-    },
-    [
-      activeTool,
-      clearTransientOverlays,
-      commitSnapshot,
-      elementsRef,
-      flushPendingMove,
-      onManualEdit,
-      onStartEditText,
-      setActiveTool,
-      setLiveElements,
-      setSelectedIds,
-      spacePressed,
-      styleConfig,
-      toolLocked,
-    ]
-  );
-
-  const handleDoubleClick = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const runDoubleActionAt = useCallback(
+    (clientX: number, clientY: number, touchScale: number) => {
       if (editingTextId) return;
-      const screenPt = getLocalScreenPoint(e);
+      const screenPt = getLocalScreenPoint({ clientX, clientY });
       const scenePt = screenToScene(screenPt.x, screenPt.y);
-      const tol = 8 / cameraRef.current.zoom;
+      const tol = (8 * touchScale) / cameraRef.current.zoom;
       const list = elementsRef.current;
 
-      // Double-clicking a connector waypoint diamond removes that waypoint; double-clicking rotate knob resets angle to 0°
+      // Double-clicking/double-tapping a connector waypoint diamond removes that waypoint;
+      // double-clicking/double-tapping rotate knob resets angle to 0°
       const selectedObjs = list.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
       if (selectedObjs.length === 1 && !selectedObjs[0].isLocked) {
-        const hitHandle = hitTestSelectionHandle(selectedObjs, scenePt, cameraRef.current.zoom, 1);
+        const hitHandle = hitTestSelectionHandle(selectedObjs, scenePt, cameraRef.current.zoom, touchScale);
         if (hitHandle && hitHandle.id.startsWith('wp:') && hitHandle.single) {
           const wpIdx = Number(hitHandle.id.slice(3));
           const next = removeWaypointAt(list, hitHandle.single.id, wpIdx);
@@ -992,15 +949,14 @@ export function useDrawInteraction({
       const standardHit = pickElementAtPoint(list, scenePt, tol, selectedIds);
       let hit = standardHit;
       if (!hit) {
-        const connectorTol = Math.max(12, 16 / cameraRef.current.zoom);
+        const connectorTol = Math.max(12 * touchScale, (16 * touchScale) / cameraRef.current.zoom);
         const connectorsOnly = list.filter((el) => el.type === 'arrow' || el.type === 'line');
         hit = pickElementAtPoint(connectorsOnly, scenePt, connectorTol, selectedIds);
       }
       if (hit) {
         if (hit.isLocked) return;
 
-        // Figma / Excalidraw-grade group drill-in: double-click enters the effective group
-        // so you can cleanly select, move, resize, or style individual children without ungrouping!
+        // Figma / Excalidraw-grade group drill-in: double-click/tap enters the effective group
         const effGroup = getEffectiveGroupId(hit, editingGroupId);
         if (effGroup && selectedIds.length > 1) {
           setEditingGroupId(effGroup);
@@ -1083,6 +1039,279 @@ export function useDrawInteraction({
     ]
   );
 
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      cancelLongPress();
+      flushPendingMove();
+      pointersRef.current.delete(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+
+      if (longPressTriggeredRef.current) {
+        if (pointersRef.current.size === 0) {
+          longPressTriggeredRef.current = false;
+        }
+        touchDownMetaRef.current = null;
+        dragRef.current = { mode: 'none' };
+        clearTransientOverlays();
+        return;
+      }
+
+      const drag = dragRef.current;
+      if (drag.mode === 'pinch') {
+        if (pointersRef.current.size >= 2) {
+          const pts = Array.from(pointersRef.current.values());
+          drag.lastDist = Math.max(
+            10,
+            Math.hypot(pts[1].clientX - pts[0].clientX, pts[1].clientY - pts[0].clientY)
+          );
+          drag.lastMidX = (pts[0].clientX + pts[1].clientX) / 2;
+          drag.lastMidY = (pts[0].clientY + pts[1].clientY) / 2;
+          return;
+        }
+        if (pointersRef.current.size > 0) return;
+      }
+
+      dragRef.current = { mode: 'none' };
+      clearTransientOverlays();
+
+      const downMeta = touchDownMetaRef.current;
+      touchDownMetaRef.current = null;
+
+      if (drag.mode === 'pan' || drag.mode === 'pinch') {
+        setCursorStyle(activeTool === 'hand' || spacePressed ? 'grab' : 'default');
+        return;
+      }
+
+      if (drag.mode === 'erase') {
+        if (drag.markedIds.size > 0) {
+          const next = drag.snapshot.filter((el) => !drag.markedIds.has(el.id));
+          commitSnapshot(drag.snapshot, next);
+          onManualEdit?.();
+          setSelectedIds((prev) => prev.filter((id) => !drag.markedIds.has(id)));
+        }
+        setEraseHoverIds(new Set());
+        return;
+      }
+
+      const maybeTriggerTouchDoubleTap = () => {
+        if (activeTool !== 'select' || e.pointerType === 'mouse' || !downMeta) return false;
+        if (downMeta.pointerId !== e.pointerId) return false;
+        const now = Date.now();
+        const moveDist = Math.hypot(e.clientX - downMeta.clientX, e.clientY - downMeta.clientY);
+        if (now - downMeta.time > 360 || moveDist > TOUCH_TAP_MAX_MOVE) {
+          lastTouchTapRef.current = null;
+          return false;
+        }
+        const prev = lastTouchTapRef.current;
+        if (
+          prev &&
+          now - prev.time <= TOUCH_DOUBLE_TAP_MS &&
+          Math.hypot(e.clientX - prev.clientX, e.clientY - prev.clientY) <= TOUCH_DOUBLE_TAP_MAX_DIST
+        ) {
+          lastTouchTapRef.current = null;
+          lastTouchDoubleTapAtRef.current = now;
+          runDoubleActionAt(e.clientX, e.clientY, e.pointerType === 'touch' ? 1.85 : 1.25);
+          return true;
+        }
+        lastTouchTapRef.current = { time: now, clientX: e.clientX, clientY: e.clientY };
+        return false;
+      };
+
+      if (drag.mode === 'marquee') {
+        maybeTriggerTouchDoubleTap();
+        return;
+      }
+
+      if (drag.mode === 'none') {
+        maybeTriggerTouchDoubleTap();
+        return;
+      }
+
+      if (drag.mode === 'move') {
+        if (!drag.didMove) {
+          if (drag.altClone) setLiveElements(drag.snapshot);
+          if (drag.pendingClickIds) setSelectedIds(drag.pendingClickIds);
+          maybeTriggerTouchDoubleTap();
+          return;
+        }
+        lastTouchTapRef.current = null;
+        const curr = elementsRef.current;
+        if (curr !== drag.snapshot) {
+          commitSnapshot(drag.snapshot, curr);
+          onManualEdit?.();
+        }
+        return;
+      }
+
+      if (
+        drag.mode === 'resize' ||
+        drag.mode === 'rotate' ||
+        drag.mode === 'endpoint' ||
+        drag.mode === 'curve' ||
+        drag.mode === 'waypoint'
+      ) {
+        if (drag.mode === 'rotate') {
+          setCursorStyle('default');
+        }
+        const curr = elementsRef.current;
+        if (curr !== drag.snapshot) {
+          commitSnapshot(drag.snapshot, curr);
+          onManualEdit?.();
+        }
+        return;
+      }
+
+      if (drag.mode === 'create') {
+        const created = elementsRef.current.find((el) => el.id === drag.elementId);
+        let tooTiny = !created;
+        if (created) {
+          if (created.type === 'freedraw') tooTiny = (created.points?.length ?? 0) < 2;
+          else if (created.type === 'arrow' || created.type === 'line') {
+            const pts = created.points ?? [];
+            const p0 = pts[0] ?? { x: 0, y: 0 };
+            const pN = pts[pts.length - 1] ?? p0;
+            tooTiny = Math.hypot(pN.x - p0.x, pN.y - p0.y) < 8;
+          } else {
+            tooTiny = created.width < 8 && created.height < 8;
+          }
+        }
+        if (
+          drag.fromQuickLink &&
+          tooTiny &&
+          drag.quickLinkSourceId &&
+          drag.quickLinkPortId
+        ) {
+          // Rapid Flowchart / Mind-Map Mode: 1-tap/click on any cardinal port spawns & connects a matching node!
+          const spawned = spawnConnectedNodeFromPort(
+            drag.snapshot,
+            drag.quickLinkSourceId,
+            drag.quickLinkPortId,
+            styleConfig
+          );
+          if (spawned) {
+            commitSnapshot(drag.snapshot, spawned.nextElements);
+            onManualEdit?.();
+            setSelectedIds([spawned.newNode.id]);
+            onStartEditText({
+              elementId: spawned.newNode.id,
+              initialText: '',
+              isNewTextElement: false,
+            });
+          } else {
+            setLiveElements(drag.snapshot);
+          }
+        } else if (
+          created &&
+          (created.type === 'sticky' || created.type === 'card' || created.type === 'table') &&
+          tooTiny
+        ) {
+          const defW = created.type === 'sticky' ? 210 : created.type === 'table' ? 320 : 256;
+          const defH = created.type === 'sticky' ? 150 : created.type === 'table' ? 136 : 124;
+          const sized = elementsRef.current.map((item) =>
+            item.id === created.id ? { ...item, width: defW, height: defH } : item
+          );
+          commitSnapshot(drag.snapshot, sized);
+          onManualEdit?.();
+          setSelectedIds([created.id]);
+          if (!toolLocked) setActiveTool('select');
+          if (created.type === 'table') {
+            onStartEditText({
+              elementId: created.id,
+              initialText: created.tableData?.[0]?.[0] ?? 'Column 1',
+              isNewTextElement: false,
+              tableCell: { row: 0, col: 0 },
+            });
+          } else {
+            onStartEditText({
+              elementId: created.id,
+              initialText: created.type === 'card' ? `${created.cardTitle ?? 'Research Insight'}\n` : '',
+              isNewTextElement: false,
+            });
+          }
+        } else if (tooTiny || !created) {
+          setLiveElements(drag.snapshot);
+          if (!drag.fromQuickLink) setSelectedIds([]);
+        } else {
+          commitSnapshot(drag.snapshot, elementsRef.current);
+          onManualEdit?.();
+          if (drag.fromQuickLink) {
+            setSelectedIds([created.id]);
+          } else if (activeTool === 'freedraw') {
+            setSelectedIds([]);
+          } else if (!toolLocked) {
+            setSelectedIds([created.id]);
+            setActiveTool('select');
+          } else {
+            setSelectedIds([]);
+          }
+        }
+      }
+    },
+    [
+      activeTool,
+      cancelLongPress,
+      clearTransientOverlays,
+      commitSnapshot,
+      elementsRef,
+      flushPendingMove,
+      onManualEdit,
+      onStartEditText,
+      runDoubleActionAt,
+      setActiveTool,
+      setLiveElements,
+      setSelectedIds,
+      spacePressed,
+      styleConfig,
+      toolLocked,
+    ]
+  );
+
+  const handlePointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      cancelLongPress();
+      cancelScheduledMove();
+      pointersRef.current.delete(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      touchDownMetaRef.current = null;
+      lastTouchTapRef.current = null;
+      if (pointersRef.current.size === 0) {
+        longPressTriggeredRef.current = false;
+      }
+
+      const drag = dragRef.current;
+      if (drag.mode === 'pinch' && pointersRef.current.size > 0) return;
+
+      if ('snapshot' in drag) {
+        setLiveElements(drag.snapshot);
+      }
+      dragRef.current = { mode: 'none' };
+      clearTransientOverlays();
+      setEraseHoverIds(new Set());
+      setCursorStyle(activeTool === 'hand' || spacePressed ? 'grab' : 'default');
+    },
+    [
+      activeTool,
+      cancelLongPress,
+      cancelScheduledMove,
+      clearTransientOverlays,
+      setLiveElements,
+      spacePressed,
+    ]
+  );
+
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      // Suppress browser-synthesized dblclick right after our native touch double-tap handler ran
+      if (Date.now() - lastTouchDoubleTapAtRef.current < 480) return;
+      runDoubleActionAt(e.clientX, e.clientY, 1);
+    },
+    [runDoubleActionAt]
+  );
+
   return useMemo(
     () => ({
       marqueeBox,
@@ -1101,6 +1330,7 @@ export function useDrawInteraction({
       handlePointerDown,
       handlePointerMove,
       handlePointerUp,
+      handlePointerCancel,
       handleDoubleClick,
     }),
     [
@@ -1108,6 +1338,7 @@ export function useDrawInteraction({
       cursorStyle,
       eraseHoverIds,
       handleDoubleClick,
+      handlePointerCancel,
       handlePointerDown,
       handlePointerMove,
       handlePointerUp,

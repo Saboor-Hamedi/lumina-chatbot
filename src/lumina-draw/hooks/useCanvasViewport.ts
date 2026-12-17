@@ -74,11 +74,15 @@ export function useCanvasViewport() {
   const panBy = useCallback(
     (dx: number, dy: number) => {
       cancelAnimation();
-      setCamera((prev) => ({
-        ...prev,
-        x: prev.x + dx,
-        y: prev.y + dy,
-      }));
+      setCamera((prev) => {
+        const next = {
+          ...prev,
+          x: prev.x + dx,
+          y: prev.y + dy,
+        };
+        cameraRef.current = next;
+        return next;
+      });
     },
     [cancelAnimation]
   );
@@ -91,11 +95,44 @@ export function useCanvasViewport() {
         if (Math.abs(nextZoom - prev.zoom) < 1e-4) return prev;
         const sceneX = (screenX - prev.x) / prev.zoom;
         const sceneY = (screenY - prev.y) / prev.zoom;
-        return {
+        const next = {
           x: screenX - sceneX * nextZoom,
           y: screenY - sceneY * nextZoom,
           zoom: nextZoom,
         };
+        cameraRef.current = next;
+        return next;
+      });
+    },
+    [cancelAnimation]
+  );
+
+  /**
+   * Atomic simultaneous two-finger pan + zoom around the live pinch midpoint.
+   * Uses functional previous state so 120Hz dual-touch events never overwrite each other.
+   */
+  const pinchTransform = useCallback(
+    (dx: number, dy: number, screenX: number, screenY: number, scaleFactor: number) => {
+      cancelAnimation();
+      setCamera((prev) => {
+        const pannedX = prev.x + dx;
+        const pannedY = prev.y + dy;
+        const nextZoom = clamp(prev.zoom * scaleFactor, MIN_ZOOM, MAX_ZOOM);
+        if (Math.abs(nextZoom - prev.zoom) < 1e-5) {
+          if (dx === 0 && dy === 0) return prev;
+          const next = { x: pannedX, y: pannedY, zoom: prev.zoom };
+          cameraRef.current = next;
+          return next;
+        }
+        const sceneX = (screenX - pannedX) / prev.zoom;
+        const sceneY = (screenY - pannedY) / prev.zoom;
+        const next = {
+          x: screenX - sceneX * nextZoom,
+          y: screenY - sceneY * nextZoom,
+          zoom: nextZoom,
+        };
+        cameraRef.current = next;
+        return next;
       });
     },
     [cancelAnimation]
@@ -121,11 +158,13 @@ export function useCanvasViewport() {
         if (Math.abs(nextZoom - prev.zoom) < 1e-4) return prev;
         const sceneX = (screenX - prev.x) / prev.zoom;
         const sceneY = (screenY - prev.y) / prev.zoom;
-        return {
+        const next = {
           x: screenX - sceneX * nextZoom,
           y: screenY - sceneY * nextZoom,
           zoom: nextZoom,
         };
+        cameraRef.current = next;
+        return next;
       });
     },
     [cancelAnimation]
@@ -263,6 +302,7 @@ export function useCanvasViewport() {
     screenToScene,
     sceneToScreen,
     panBy,
+    pinchTransform,
     centerOnPoint,
     zoomAtPoint,
     stepZoom,
