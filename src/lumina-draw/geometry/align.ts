@@ -548,3 +548,69 @@ export function swapShapeType(
   return syncBoundConnectors(next, changedIds);
 }
 
+/**
+ * Reverse the direction of unlocked selected connectors (arrows/lines), flipping their
+ * polyline points, waypoints, and start/end bindings while keeping curve geometry intact.
+ */
+export function reverseConnectors(
+  elements: DrawElement[],
+  selectedIds: string[]
+): DrawElement[] {
+  if (selectedIds.length === 0) return elements;
+  const selSet = new Set(selectedIds);
+  const now = Date.now();
+  let changed = false;
+
+  const next = elements.map((el) => {
+    if (
+      !selSet.has(el.id) ||
+      el.isLocked ||
+      el.isHidden ||
+      (el.type !== 'arrow' && el.type !== 'line') ||
+      !el.points ||
+      el.points.length < 2
+    ) {
+      return el;
+    }
+
+    changed = true;
+    const absPoints = el.points.map((p) => ({ x: el.x + p.x, y: el.y + p.y })).reverse();
+    const origin = absPoints[0];
+    const relPoints = absPoints.map((p) => ({ x: p.x - origin.x, y: p.y - origin.y }));
+    const xs = relPoints.map((p) => p.x);
+    const ys = relPoints.map((p) => p.y);
+
+    const nextCurvePoint = el.curvePoint
+      ? {
+          x: el.x + el.curvePoint.x - origin.x,
+          y: el.y + el.curvePoint.y - origin.y,
+        }
+      : el.curvePoint;
+
+    const nextWaypoints =
+      el.waypoints && el.waypoints.length > 0
+        ? el.waypoints
+            .map((wp) => ({
+              x: el.x + wp.x - origin.x,
+              y: el.y + wp.y - origin.y,
+            }))
+            .reverse()
+        : el.waypoints;
+
+    return {
+      ...el,
+      x: origin.x,
+      y: origin.y,
+      width: Math.max(1, Math.max(...xs) - Math.min(...xs)),
+      height: Math.max(1, Math.max(...ys) - Math.min(...ys)),
+      points: relPoints,
+      waypoints: nextWaypoints,
+      curvePoint: nextCurvePoint,
+      startBinding: el.endBinding ? { ...el.endBinding } : null,
+      endBinding: el.startBinding ? { ...el.startBinding } : null,
+      updatedAt: now,
+    };
+  });
+
+  return changed ? next : elements;
+}

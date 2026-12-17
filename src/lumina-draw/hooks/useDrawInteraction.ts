@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import {
   applyCreateDragTransform,
@@ -103,6 +103,14 @@ export function useDrawInteraction({
 }: UseDrawInteractionArgs) {
   const dragRef = useRef<DragSession>({ mode: 'none' });
   const pointersRef = useRef<Map<number, ActivePointer>>(new Map());
+  const pendingMoveRef = useRef<{
+    clientX: number;
+    clientY: number;
+    shiftKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+  } | null>(null);
+  const moveRafRef = useRef<number | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<Bounds | null>(null);
   const [snapBindTarget, setSnapBindTarget] = useState<DrawElement | null>(null);
   const [snapBindPoint, setSnapBindPoint] = useState<Point | null>(null);
@@ -115,18 +123,31 @@ export function useDrawInteraction({
   const [laserPoints, setLaserPoints] = useState<LaserPoint[]>([]);
   const [cursorStyle, setCursorStyle] = useState<string>('default');
 
-  const getLocalScreenPoint = (e: { clientX: number; clientY: number }): Point => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return { x: e.clientX, y: e.clientY };
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-  };
+  const getLocalScreenPoint = useCallback(
+    (e: { clientX: number; clientY: number }): Point => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return { x: e.clientX, y: e.clientY };
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    },
+    [canvasRef]
+  );
+
+  const cancelScheduledMove = useCallback(() => {
+    pendingMoveRef.current = null;
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelScheduledMove, [cancelScheduledMove]);
 
   const clearTransientOverlays = useCallback(() => {
     setMarqueeBox(null);
     setSnapBindTarget(null);
     setSnapBindPoint(null);
     setTransformHud(null);
-    setAlignmentGuides([]);
+    setAlignmentGuides((prev) => (prev.length === 0 ? prev : []));
     setIsInteracting(false);
   }, []);
 
@@ -148,6 +169,7 @@ export function useDrawInteraction({
       });
 
       if (pointersRef.current.size === 2) {
+        cancelScheduledMove();
         const prevDrag = dragRef.current;
         if ('snapshot' in prevDrag) setLiveElements(prevDrag.snapshot);
         clearTransientOverlays();
@@ -327,10 +349,12 @@ export function useDrawInteraction({
     [
       activeTool,
       cameraRef,
+      cancelScheduledMove,
       clearTransientOverlays,
       editingGroupId,
       editingTextId,
       elementsRef,
+      getLocalScreenPoint,
       onCloseContextMenu,
       onStartEditText,
       penOnlyDraw,
@@ -346,6 +370,199 @@ export function useDrawInteraction({
       toolLocked,
     ]
   );
+
+  const applyCoalescedDragSample = useCallback(
+    (sample: {
+      clientX: number;
+      clientY: number;
+      shiftKey: boolean;
+      ctrlKey: boolean;
+      metaKey: boolean;
+    }) => {
+      const drag = dragRef.current;
+      const screenPt = getLocalScreenPoint(sample);
+      const scenePt = screenToScene(screenPt.x, screenPt.y);
+
+      if (drag.mode === 'marquee') {
+        if (Math.hypot(sample.clientX - drag.startClientX, sample.clientY - drag.startClientY) < 3) {
+          return;
+        }
+        const box = normalizeRect(drag.startScene.x, drag.startScene.y, scenePt.x, scenePt.y);
+        setMarqueeBox(box);
+        const hits = elementsRef.current
+          .filter((el) => !el.isLocked && !el.isHidden && elementIntersectsRect(el, box))
+          .map((el) => el.id);
+        const expanded = expandGroupSelection(elementsRef.current, hits, editingGroupId);
+        setSelectedIds(
+          drag.additive ? Array.from(new Set([...drag.baseSelected, ...expanded])) : expanded
+        );
+        return;
+      }
+
+      if (drag.mode === 'move') {
+        if (
+          !drag.didMove &&
+          Math.hypot(sample.clientX - drag.startClientX, sample.clientY - drag.startClientY) < 3
+        ) {
+          return;
+        }
+        if (!drag.didMove) {
+          drag.didMove = true;
+          setIsInteracting(true);
+        }
+        let dx = snapValue(scenePt.x - drag.startScene.x, snapToGrid);
+        let dy = snapValue(scenePt.y - drag.startScene.y, snapToGrid);
+
+        // Shift locks movement strictly to horizontal or vertical axis
+        let axisLock: 'x' | 'y' | null = null;
+        if (sample.shiftKey) {
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            dy = 0;
+            axisLock = 'x';
+          } else {
+            dx = 0;
+            axisLock = 'y';
+          }
+        }
+
+        if (!snapToGrid && !sample.ctrlKey && !sample.metaKey) {
+          // Always snap against immutable pre-drag snapshot so bound connectors never cause feedback-loop shake
+          const snapRes = computeAlignmentSnap(
+            {
+              x: drag.origBox.x + dx,
+              y: drag.origBox.y + dy,
+              width: drag.origBox.width,
+              height: drag.origBox.height,
+            },
+            drag.snapshot,
+            drag.movingIds,
+            cameraRef.current.zoom
+          );
+          if (axisLock !== 'y') dx += snapRes.snapDx;
+          if (axisLock !== 'x') dy += snapRes.snapDy;
+          setAlignmentGuides((prev) =>
+            prev.length === 0 && snapRes.guides.length === 0 ? prev : snapRes.guides
+          );
+        } else {
+          setAlignmentGuides((prev) => (prev.length === 0 ? prev : []));
+        }
+
+        setLiveElements(
+          applyMoveTransform(elementsRef.current, drag.origPositions, drag.movingIds, dx, dy)
+        );
+        const nx = Math.round(drag.origBox.x + dx);
+        const ny = Math.round(drag.origBox.y + dy);
+        const hudLabel =
+          axisLock === 'x'
+            ? `↔ ${Math.round(dx) >= 0 ? '+' : ''}${Math.round(dx)}px`
+            : axisLock === 'y'
+              ? `↕ ${Math.round(dy) >= 0 ? '+' : ''}${Math.round(dy)}px`
+              : `${nx}, ${ny}`;
+        setTransformHud({
+          text: hudLabel,
+          x: drag.origBox.x + dx + drag.origBox.width / 2,
+          y: drag.origBox.y + dy + drag.origBox.height,
+        });
+        return;
+      }
+
+      if (drag.mode === 'resize') {
+        const nextEls = applyResizeTransform(
+          elementsRef.current,
+          drag.origMap,
+          drag.origBox,
+          drag.handle,
+          drag.targetIds,
+          scenePt,
+          snapToGrid,
+          sample.shiftKey
+        );
+        setLiveElements(nextEls);
+        const targetEls = nextEls.filter((el) => drag.targetIds.includes(el.id));
+        const b = getSelectionBounds(targetEls);
+        if (b) {
+          setTransformHud({
+            text: `${Math.round(b.width)} × ${Math.round(b.height)}`,
+            x: b.x + b.width / 2,
+            y: b.y + b.height,
+          });
+        }
+        return;
+      }
+
+      if (drag.mode === 'rotate') {
+        let ang =
+          Math.atan2(scenePt.y - drag.center.y, scenePt.x - drag.center.x) + drag.startAngleOffset;
+        if (sample.shiftKey) ang = Math.round(ang / (Math.PI / 12)) * (Math.PI / 12);
+        const changedSet = new Set([drag.elementId]);
+        const nextEls = syncBoundConnectors(
+          elementsRef.current.map((el) => (el.id === drag.elementId ? { ...el, angle: ang } : el)),
+          changedSet
+        );
+        setLiveElements(nextEls);
+        const deg = Math.round((((ang * 180) / Math.PI) % 360 + 360) % 360);
+        const target = nextEls.find((el) => el.id === drag.elementId);
+        if (target) {
+          const b = getElementBounds(target);
+          setTransformHud({ text: `${deg}°`, x: b.x + b.width / 2, y: b.y + b.height });
+        }
+        return;
+      }
+
+      if (drag.mode === 'curve') {
+        setLiveElements(applyCurveHandleTransform(elementsRef.current, drag.elementId, scenePt));
+        return;
+      }
+
+      if (drag.mode === 'waypoint') {
+        setLiveElements(
+          applyWaypointTransform(
+            elementsRef.current,
+            drag.elementId,
+            drag.waypointIndex,
+            scenePt,
+            snapToGrid
+          )
+        );
+        return;
+      }
+
+      if (drag.mode === 'endpoint') {
+        const res = applyEndpointTransform(
+          elementsRef.current,
+          drag.elementId,
+          drag.endKey,
+          scenePt,
+          snapToGrid,
+          cameraRef.current.zoom
+        );
+        setLiveElements(res.nextElements);
+        setSnapBindTarget(res.bindTarget);
+        setSnapBindPoint(res.bindPoint);
+      }
+    },
+    [
+      cameraRef,
+      editingGroupId,
+      elementsRef,
+      getLocalScreenPoint,
+      screenToScene,
+      setLiveElements,
+      setSelectedIds,
+      snapToGrid,
+    ]
+  );
+
+  const flushPendingMove = useCallback(() => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+    }
+    const pending = pendingMoveRef.current;
+    if (!pending) return;
+    pendingMoveRef.current = null;
+    applyCoalescedDragSample(pending);
+  }, [applyCoalescedDragSample]);
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -435,157 +652,31 @@ export function useDrawInteraction({
         return;
       }
 
-      if (drag.mode === 'marquee') {
-        if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) < 3) return;
-        const box = normalizeRect(drag.startScene.x, drag.startScene.y, scenePt.x, scenePt.y);
-        setMarqueeBox(box);
-        const hits = elementsRef.current
-          .filter((el) => !el.isLocked && !el.isHidden && elementIntersectsRect(el, box))
-          .map((el) => el.id);
-        const expanded = expandGroupSelection(elementsRef.current, hits, editingGroupId);
-        setSelectedIds(
-          drag.additive ? Array.from(new Set([...drag.baseSelected, ...expanded])) : expanded
-        );
-        return;
-      }
-
-      if (drag.mode === 'move') {
-        if (
-          !drag.didMove &&
-          Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) < 3
-        ) {
-          return;
-        }
-        if (!drag.didMove) {
-          drag.didMove = true;
-          setIsInteracting(true);
-        }
-        let dx = snapValue(scenePt.x - drag.startScene.x, snapToGrid);
-        let dy = snapValue(scenePt.y - drag.startScene.y, snapToGrid);
-
-        // Shift locks movement strictly to horizontal or vertical axis
-        let axisLock: 'x' | 'y' | null = null;
-        if (e.shiftKey) {
-          if (Math.abs(dx) >= Math.abs(dy)) {
-            dy = 0;
-            axisLock = 'x';
-          } else {
-            dx = 0;
-            axisLock = 'y';
-          }
-        }
-
-        if (!snapToGrid && !e.ctrlKey && !e.metaKey) {
-          const snapRes = computeAlignmentSnap(
-            {
-              x: drag.origBox.x + dx,
-              y: drag.origBox.y + dy,
-              width: drag.origBox.width,
-              height: drag.origBox.height,
-            },
-            elementsRef.current,
-            drag.movingIds,
-            cameraRef.current.zoom
-          );
-          if (axisLock !== 'y') dx += snapRes.snapDx;
-          if (axisLock !== 'x') dy += snapRes.snapDy;
-          setAlignmentGuides(snapRes.guides);
-        } else {
-          setAlignmentGuides([]);
-        }
-
-        setLiveElements(
-          applyMoveTransform(elementsRef.current, drag.origPositions, drag.movingIds, dx, dy)
-        );
-        const nx = Math.round(drag.origBox.x + dx);
-        const ny = Math.round(drag.origBox.y + dy);
-        const hudLabel =
-          axisLock === 'x'
-            ? `↔ ${Math.round(dx) >= 0 ? '+' : ''}${Math.round(dx)}px`
-            : axisLock === 'y'
-              ? `↕ ${Math.round(dy) >= 0 ? '+' : ''}${Math.round(dy)}px`
-              : `${nx}, ${ny}`;
-        setTransformHud({
-          text: hudLabel,
-          x: drag.origBox.x + dx + drag.origBox.width / 2,
-          y: drag.origBox.y + dy + drag.origBox.height,
-        });
-        return;
-      }
-
-      if (drag.mode === 'resize') {
-        const nextEls = applyResizeTransform(
-          elementsRef.current,
-          drag.origMap,
-          drag.origBox,
-          drag.handle,
-          drag.targetIds,
-          scenePt,
-          snapToGrid,
-          e.shiftKey
-        );
-        setLiveElements(nextEls);
-        const targetEls = nextEls.filter((el) => drag.targetIds.includes(el.id));
-        const b = getSelectionBounds(targetEls);
-        if (b) {
-          setTransformHud({
-            text: `${Math.round(b.width)} × ${Math.round(b.height)}`,
-            x: b.x + b.width / 2,
-            y: b.y + b.height,
+      if (
+        drag.mode === 'marquee' ||
+        drag.mode === 'move' ||
+        drag.mode === 'resize' ||
+        drag.mode === 'rotate' ||
+        drag.mode === 'curve' ||
+        drag.mode === 'waypoint' ||
+        drag.mode === 'endpoint'
+      ) {
+        pendingMoveRef.current = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          shiftKey: e.shiftKey,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+        };
+        if (moveRafRef.current === null) {
+          moveRafRef.current = window.requestAnimationFrame(() => {
+            moveRafRef.current = null;
+            const latest = pendingMoveRef.current;
+            if (!latest) return;
+            pendingMoveRef.current = null;
+            applyCoalescedDragSample(latest);
           });
         }
-        return;
-      }
-
-      if (drag.mode === 'rotate') {
-        let ang =
-          Math.atan2(scenePt.y - drag.center.y, scenePt.x - drag.center.x) + drag.startAngleOffset;
-        if (e.shiftKey) ang = Math.round(ang / (Math.PI / 12)) * (Math.PI / 12);
-        const changedSet = new Set([drag.elementId]);
-        const nextEls = syncBoundConnectors(
-          elementsRef.current.map((el) => (el.id === drag.elementId ? { ...el, angle: ang } : el)),
-          changedSet
-        );
-        setLiveElements(nextEls);
-        const deg = Math.round((((ang * 180) / Math.PI) % 360 + 360) % 360);
-        const target = nextEls.find((el) => el.id === drag.elementId);
-        if (target) {
-          const b = getElementBounds(target);
-          setTransformHud({ text: `${deg}°`, x: b.x + b.width / 2, y: b.y + b.height });
-        }
-        return;
-      }
-
-      if (drag.mode === 'curve') {
-        setLiveElements(applyCurveHandleTransform(elementsRef.current, drag.elementId, scenePt));
-        return;
-      }
-
-      if (drag.mode === 'waypoint') {
-        setLiveElements(
-          applyWaypointTransform(
-            elementsRef.current,
-            drag.elementId,
-            drag.waypointIndex,
-            scenePt,
-            snapToGrid
-          )
-        );
-        return;
-      }
-
-      if (drag.mode === 'endpoint') {
-        const res = applyEndpointTransform(
-          elementsRef.current,
-          drag.elementId,
-          drag.endKey,
-          scenePt,
-          snapToGrid,
-          cameraRef.current.zoom
-        );
-        setLiveElements(res.nextElements);
-        setSnapBindTarget(res.bindTarget);
-        setSnapBindPoint(res.bindPoint);
         return;
       }
 
@@ -624,16 +715,16 @@ export function useDrawInteraction({
     },
     [
       activeTool,
+      applyCoalescedDragSample,
       cameraRef,
       canvasRef,
-      editingGroupId,
       elementsRef,
+      getLocalScreenPoint,
       panBy,
       penOnlyDraw,
       screenToScene,
       selectedIds,
       setLiveElements,
-      setSelectedIds,
       snapToGrid,
       spacePressed,
       zoomAtPoint,
@@ -642,6 +733,7 @@ export function useDrawInteraction({
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
+      flushPendingMove();
       pointersRef.current.delete(e.pointerId);
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -751,6 +843,7 @@ export function useDrawInteraction({
       clearTransientOverlays,
       commitSnapshot,
       elementsRef,
+      flushPendingMove,
       onManualEdit,
       onStartEditText,
       setActiveTool,
@@ -841,6 +934,7 @@ export function useDrawInteraction({
       editingGroupId,
       editingTextId,
       elementsRef,
+      getLocalScreenPoint,
       onManualEdit,
       onStartEditText,
       screenToScene,

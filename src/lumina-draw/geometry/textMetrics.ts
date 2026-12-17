@@ -173,6 +173,8 @@ export function applyStylePatchToElements(
         const dy = p1.y - p0.y;
         const len = Math.max(1, Math.hypot(dx, dy));
         const offset = Math.min(80, Math.max(24, len * 0.2));
+        next.x = p0.x;
+        next.y = p0.y;
         next.elbowed = false;
         next.waypoints = undefined;
         next.points = [{ x: 0, y: 0 }, { x: dx, y: dy }];

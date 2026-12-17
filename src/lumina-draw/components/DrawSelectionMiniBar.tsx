@@ -1,11 +1,13 @@
 import React from 'react';
 import {
+  ArrowLeftRight,
   BringToFront,
   Circle,
   Copy,
   CornerDownRight,
   Diamond,
   Lock,
+  Minus,
   SlidersHorizontal,
   Spline,
   Square,
@@ -40,6 +42,7 @@ interface DrawSelectionMiniBarProps {
   sceneToScreen: (px: number, py: number) => Point;
   onChangeStyle: (patch: Partial<StyleConfig> & { curved?: boolean }) => void;
   onSwapShapeType?: (targetType: SwappableShapeType) => void;
+  onReverseConnectors?: () => void;
   onDuplicate: () => void;
   onBringToFront: () => void;
   onToggleLock: () => void;
@@ -56,6 +59,7 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
   sceneToScreen,
   onChangeStyle,
   onSwapShapeType,
+  onReverseConnectors,
   onDuplicate,
   onBringToFront,
   onToggleLock,
@@ -93,12 +97,14 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
     (el) => el.type === 'rectangle' || el.type === 'diamond'
   );
   const isElbow = Boolean(primary.elbowed);
+  const isCurved = !isElbow && Boolean(primary.curvePoint);
+  const isStraight = !isElbow && !isCurved;
   const isRounded = primary.roundness !== 'sharp';
   const activeStroke = primary.strokeColor.toLowerCase();
 
   // Anchor centered above selection; flip below if too close to top toolbar
   const estimatedWidth =
-    (hasSwappableShape ? 388 : allConnectors || hasRoundableShape ? 296 : 264);
+    hasSwappableShape ? 388 : allConnectors ? 396 : hasRoundableShape ? 296 : 264;
   const barHeight = 36;
   const minTop = 64;
   const maxTop = Math.max(minTop, viewportHeight - 92);
@@ -177,22 +183,63 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
 
       <div className="w-px h-4 mx-0.5 bg-black/[0.08] dark:bg-white/[0.1]" />
 
-      {/* Contextual shape corner or connector routing toggle */}
-      {allConnectors && (
-        <button
-          type="button"
-          onClick={() =>
-            onChangeStyle(isElbow ? { elbowed: false, curved: true } : { elbowed: true, curved: false })
-          }
-          data-lumina-tooltip={isElbow ? 'Switch to Curved Connector' : 'Switch to Elbow Connector'}
-          className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all duration-100 active:scale-[0.94] cursor-pointer ${
-            isElbow
-              ? 'bg-[#2563EB]/12 dark:bg-[#3B82F6]/20 text-[#2563EB] dark:text-[#60A5FA]'
-              : 'text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
-          }`}
-        >
-          {isElbow ? <CornerDownRight className="w-3.5 h-3.5" /> : <Spline className="w-3.5 h-3.5" />}
-        </button>
+      {/* Inline Connector Quick-Controls: Straight / Curved / Elbow + Flip Direction */}
+      {allConnectors && !anyLocked && (
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => onChangeStyle({ elbowed: false, curved: false })}
+            data-lumina-tooltip="Straight Connector"
+            aria-label="Straight Connector"
+            aria-pressed={isStraight}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all duration-100 active:scale-[0.94] cursor-pointer ${
+              isStraight
+                ? 'bg-[#2563EB]/14 dark:bg-[#3B82F6]/22 text-[#2563EB] dark:text-[#60A5FA]'
+                : 'text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            <Minus className="w-3.5 h-3.5 -rotate-45" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeStyle({ elbowed: false, curved: true })}
+            data-lumina-tooltip="Curved Connector"
+            aria-label="Curved Connector"
+            aria-pressed={isCurved}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all duration-100 active:scale-[0.94] cursor-pointer ${
+              isCurved
+                ? 'bg-[#2563EB]/14 dark:bg-[#3B82F6]/22 text-[#2563EB] dark:text-[#60A5FA]'
+                : 'text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            <Spline className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeStyle({ elbowed: true, curved: false })}
+            data-lumina-tooltip="Elbow Connector"
+            aria-label="Elbow Connector"
+            aria-pressed={isElbow}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all duration-100 active:scale-[0.94] cursor-pointer ${
+              isElbow
+                ? 'bg-[#2563EB]/14 dark:bg-[#3B82F6]/22 text-[#2563EB] dark:text-[#60A5FA]'
+                : 'text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            <CornerDownRight className="w-3.5 h-3.5" />
+          </button>
+          {onReverseConnectors && (
+            <button
+              type="button"
+              onClick={onReverseConnectors}
+              data-lumina-tooltip="Flip Arrow Direction"
+              aria-label="Flip Arrow Direction"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-[0.94] transition-all duration-100 cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       )}
 
       {!allConnectors && hasRoundableShape && (

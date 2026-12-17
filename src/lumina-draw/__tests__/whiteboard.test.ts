@@ -6,6 +6,7 @@ import {
   getContainedFrameElementIds,
   getElementDisplayName,
   groupElements,
+  reverseConnectors,
   swapShapeType,
   ungroupElements,
 } from '../geometry/align.ts';
@@ -33,14 +34,17 @@ import {
 import {
   buildDiagramChatSummary,
   collectScopedDiagramElements,
+  exportToMermaidCode,
   exportToSvgString,
   getAskLuminaPromptHint,
   parseSceneJson,
   serializeExcalidrawScene,
   serializeScene,
 } from '../engine/exportScene.ts';
+import { DEFAULT_STYLE } from '../constants/defaults.ts';
 import { createArchIconElement, getArchIconPreset } from '../constants/archIcons.ts';
 import { parseDiagramTextToElements } from '../engine/mermaidImport.ts';
+import { parseSmartPasteText } from '../engine/smartPaste.ts';
 import { buildConnectorSegmentCoords } from '../engine/pathCache.ts';
 import {
   parseDrawClipboardText,
@@ -795,6 +799,102 @@ test('swapShapeType morphs shapes while preserving text/styles and re-anchoring 
   assert.equal(clearedLabel.nextElements.find((e) => e.id === 'arr1')?.text, '');
 });
 
+test('Figma-style chain equal-gap snapping snaps a 3rd shape to match neighbor gap and emits paired spacing badges', () => {
+  // Two horizontal shapes with an exact 40px gap: [0..100] and [140..240]
+  const a = makeRect('a', 0, 100, 100, 60);
+  const b = makeRect('b', 140, 100, 100, 60);
+  // Dragging 3rd shape near x=283 (3px off ideal 240 + 40 = 280)
+  const snap = computeAlignmentSnap({ x: 283, y: 100, width: 100, height: 60 }, [a, b], new Set(['c']), 1);
+  assert.equal(snap.snapDx, -3);
+  const spacingGuides = snap.guides.filter((g) => g.kind === 'spacing');
+  assert.equal(spacingGuides.length, 2);
+  assert.equal(spacingGuides[0].label, '40px');
+  assert.equal(spacingGuides[1].label, '40px');
+});
 
+test('reverseConnectors flips points, waypoints, and start/end bindings while preserving curve geometry', () => {
+  const arrow: DrawElement = {
+    ...makeRect('arr', 100, 50, 200, 1),
+    type: 'arrow',
+    points: [{ x: 0, y: 0 }, { x: 200, y: 0 }],
+    curvePoint: { x: 100, y: -40 },
+    startBinding: { elementId: 'n1', focus: 0, gap: 6 },
+    endBinding: { elementId: 'n2', focus: Math.PI, gap: 6 },
+  };
+  const reversed = reverseConnectors([arrow], ['arr'])[0];
+  assert.equal(reversed.x, 300);
+  assert.equal(reversed.y, 50);
+  assert.deepEqual(reversed.points, [{ x: 0, y: 0 }, { x: -200, y: 0 }]);
+  assert.equal(reversed.startBinding?.elementId, 'n2');
+  assert.equal(reversed.endBinding?.elementId, 'n1');
+  // Curve control point remains at exact same absolute coordinate (200, 10)
+  assert.equal(reversed.x + reversed.curvePoint!.x, 200);
+  assert.equal(reversed.y + reversed.curvePoint!.y, 10);
+});
 
+test('parseSmartPasteText converts Mermaid, Markdown bullet lists, and plain text into live canvas elements', () => {
+  const mermaidRes = parseSmartPasteText('Query -> Hybrid Search -> Answer', { x: 500, y: 300 }, DEFAULT_STYLE);
+  assert.equal(mermaidRes?.kind, 'mermaid');
+  assert.ok((mermaidRes?.elements.length ?? 0) >= 5);
 
+  const listRes = parseSmartPasteText('- Collect papers\n- Build index\n- Evaluate RAG', { x: 400, y: 250 }, DEFAULT_STYLE);
+  assert.equal(listRes?.kind, 'list');
+  assert.equal(listRes?.elements.length, 3);
+  assert.ok(listRes?.elements.every((el) => el.type === 'sticky'));
+  assert.equal(listRes?.elements[0].text, 'Collect papers');
+
+  const textRes = parseSmartPasteText('https://arxiv.org/abs/2004.04906', { x: 300, y: 200 }, DEFAULT_STYLE);
+  assert.equal(textRes?.kind, 'text');
+  assert.equal(textRes?.elements.length, 1);
+  assert.equal(textRes?.elements[0].type, 'text');
+});
+
+test('exportToMermaidCode emits subgraphs for frames, shapes, and labeled arrows, and SVG supports transparent background', () => {
+  const frame: DrawElement = { ...makeRect('f1', 0, 0, 500, 220, { text: 'Retrieval Stage' }), type: 'frame' };
+  const n1 = makeRect('n1', 30, 70, 140, 60, { text: 'Query' });
+  const n2: DrawElement = { ...makeRect('n2', 280, 70, 140, 60, { text: 'Relevant?' }), type: 'diamond' };
+  const edge: DrawElement = {
+    ...makeRect('e1', 176, 100, 1, 1, { text: 'Top-K' }),
+    type: 'arrow',
+    points: [{ x: 0, y: 0 }, { x: 98, y: 0 }],
+    startBinding: { elementId: 'n1', focus: 0, gap: 6 },
+    endBinding: { elementId: 'n2', focus: Math.PI, gap: 6 },
+  };
+
+  const mermaid = exportToMermaidCode([frame, n1, n2, edge]);
+  assert.ok(mermaid.startsWith('flowchart LR'));
+  assert.ok(mermaid.includes('subgraph S1["Retrieval Stage"]'));
+  assert.ok(mermaid.includes('N1["Query"]'));
+  assert.ok(mermaid.includes('N2{"Relevant?"}'));
+  assert.ok(mermaid.includes('N1 -->|"Top-K"| N2'));
+
+  const transparentSvg = exportToSvgString([n1], false, false);
+  const opaqueSvg = exportToSvgString([n1], false, true);
+  assert.equal(transparentSvg.includes('fill="#f9fafc"'), false);
+  assert.equal(opaqueSvg.includes('fill="#f9fafc"'), true);
+});
+
+test('computeAlignmentSnap ignores bound arrows, lines, freedraw strokes, and enclosing frames to prevent drag shake', () => {
+  const shapeA = makeRect('a', 100, 100, 120, 60);
+  const boundArrow: DrawElement = {
+    ...makeRect('arr1', 226, 130, 1, 1),
+    type: 'arrow',
+    points: [{ x: 0, y: 0 }, { x: 140, y: 0 }],
+    startBinding: { elementId: 'a', focus: 0, gap: 6 },
+  };
+  const stroke: DrawElement = {
+    ...makeRect('pen1', 102, 101, 1, 1),
+    type: 'freedraw',
+    points: [{ x: 0, y: 0 }, { x: 120, y: 60 }],
+  };
+  // Moving shapeA by 2px right brings its right edge within 4px of boundArrow's tail and aligned with its Y
+  const snap = computeAlignmentSnap(
+    { x: 102, y: 101, width: 120, height: 60 },
+    [shapeA, boundArrow, stroke],
+    new Set(['a']),
+    1
+  );
+  assert.equal(snap.snapDx, 0);
+  assert.equal(snap.snapDy, 0);
+  assert.equal(snap.guides.length, 0);
+});

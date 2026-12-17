@@ -836,6 +836,100 @@ export function collectScopedDiagramElements(
   };
 }
 
+/** Export visible nodes, frames (as subgraphs), and bound connectors as clean Mermaid flowchart syntax. */
+export function exportToMermaidCode(elements: DrawElement[]): string {
+  const visible = elements.filter((e) => !e.isHidden);
+  const nodes = visible.filter(
+    (e) =>
+      e.type === 'rectangle' ||
+      e.type === 'diamond' ||
+      e.type === 'ellipse' ||
+      e.type === 'card' ||
+      e.type === 'sticky' ||
+      e.type === 'text'
+  );
+  if (nodes.length === 0) return '';
+
+  const frames = visible.filter((e) => e.type === 'frame');
+  const arrows = visible.filter((e) => e.type === 'arrow' || e.type === 'line');
+
+  // Auto-detect orientation from node spread (defaults to LR unless clearly taller than wide)
+  const bounds = getSelectionBounds(nodes);
+  const direction = bounds && bounds.height > bounds.width * 1.18 ? 'TB' : 'LR';
+
+  const idToAlias = new Map<string, string>();
+  const nodeDeclById = new Map<string, string>();
+
+  nodes.forEach((node, idx) => {
+    const alias = `N${idx + 1}`;
+    idToAlias.set(node.id, alias);
+    const rawLabel =
+      node.type === 'card'
+        ? [node.cardTitle, node.cardSource ? `(${node.cardSource})` : '', node.text]
+            .filter(Boolean)
+            .join(' — ')
+        : node.text || node.name || `${node.type} ${idx + 1}`;
+    const label = rawLabel.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim().slice(0, 140);
+    if (node.type === 'diamond') nodeDeclById.set(node.id, `${alias}{"${label}"}`);
+    else if (node.type === 'ellipse') nodeDeclById.set(node.id, `${alias}(("${label}"))`);
+    else nodeDeclById.set(node.id, `${alias}["${label}"]`);
+  });
+
+  // Assign nodes whose center lies inside a frame to that frame's subgraph
+  const frameMembers = new Map<string, string[]>();
+  const assignedToFrame = new Set<string>();
+  if (frames.length > 0) {
+    for (const f of frames) {
+      const members: string[] = [];
+      for (const n of nodes) {
+        if (assignedToFrame.has(n.id)) continue;
+        const cx = n.x + n.width / 2;
+        const cy = n.y + n.height / 2;
+        if (cx >= f.x && cx <= f.x + f.width && cy >= f.y && cy <= f.y + f.height) {
+          members.push(n.id);
+          assignedToFrame.add(n.id);
+        }
+      }
+      if (members.length > 0) frameMembers.set(f.id, members);
+    }
+  }
+
+  const lines: string[] = [`flowchart ${direction}`];
+
+  frames.forEach((f, idx) => {
+    const memberIds = frameMembers.get(f.id);
+    if (!memberIds || memberIds.length === 0) return;
+    const fTitle = (f.text || f.name || `Section ${idx + 1}`)
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/"/g, "'")
+      .trim();
+    lines.push(`  subgraph S${idx + 1}["${fTitle}"]`);
+    for (const id of memberIds) {
+      const decl = nodeDeclById.get(id);
+      if (decl) lines.push(`    ${decl}`);
+    }
+    lines.push('  end');
+  });
+
+  for (const n of nodes) {
+    if (assignedToFrame.has(n.id)) continue;
+    const decl = nodeDeclById.get(n.id);
+    if (decl) lines.push(`  ${decl}`);
+  }
+
+  arrows.forEach((conn) => {
+    const src = conn.startBinding?.elementId ? idToAlias.get(conn.startBinding.elementId) : undefined;
+    const dst = conn.endBinding?.elementId ? idToAlias.get(conn.endBinding.elementId) : undefined;
+    if (src && dst) {
+      const edgeText = conn.text?.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim();
+      const op = conn.type === 'arrow' ? (conn.strokeStyle === 'dashed' ? '-.->' : '-->') : '---';
+      lines.push(edgeText ? `  ${src} ${op}|"${edgeText}"| ${dst}` : `  ${src} ${op} ${dst}`);
+    }
+  });
+
+  return lines.join('\n');
+}
+
 /** Generate clean structured Mermaid + Lumina Research Card/Note inventory for sending a canvas to Chat. */
 export function buildDiagramChatSummary(elements: DrawElement[], boardName: string): string {
   const nodes = elements.filter(
@@ -849,40 +943,14 @@ export function buildDiagramChatSummary(elements: DrawElement[], boardName: stri
   );
   const frames = elements.filter((e) => e.type === 'frame');
   const arrows = elements.filter((e) => e.type === 'arrow' || e.type === 'line');
-  const idToAlias = new Map<string, string>();
-  const nodeLines: string[] = [];
-
-  nodes.forEach((node, idx) => {
-    const alias = `N${idx + 1}`;
-    idToAlias.set(node.id, alias);
-    const rawLabel =
-      node.type === 'card'
-        ? [node.cardTitle, node.cardSource ? `(${node.cardSource})` : '', node.text].filter(Boolean).join(' — ')
-        : node.text || `${node.type} ${idx + 1}`;
-    const label = rawLabel.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim().slice(0, 140);
-    if (node.type === 'diamond') nodeLines.push(`  ${alias}{"${label}"}`);
-    else if (node.type === 'ellipse') nodeLines.push(`  ${alias}(("${label}"))`);
-    else nodeLines.push(`  ${alias}["${label}"]`);
-  });
-
-  const edgeLines: string[] = [];
-  arrows.forEach((conn) => {
-    const src = conn.startBinding?.elementId ? idToAlias.get(conn.startBinding.elementId) : undefined;
-    const dst = conn.endBinding?.elementId ? idToAlias.get(conn.endBinding.elementId) : undefined;
-    if (src && dst) {
-      const edgeText = conn.text?.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim();
-      const op = conn.type === 'arrow' ? (conn.strokeStyle === 'dashed' ? '-.->' : '-->') : '---';
-      edgeLines.push(edgeText ? `  ${src} ${op}|"${edgeText}"| ${dst}` : `  ${src} ${op} ${dst}`);
-    }
-  });
-
   const sectionsNote =
     frames.length > 0
       ? `\nSections: ${frames.map((f) => f.text?.trim() || 'Untitled Frame').join(', ')}`
       : '';
   const stats = `Lumina Canvas "${boardName}" (${elements.length} elements: ${nodes.length} nodes/cards/notes, ${frames.length} sections, ${arrows.length} connectors)${sectionsNote}`;
-  if (nodeLines.length > 0) {
-    return `${stats}\n\n\`\`\`mermaid\nflowchart LR\n${nodeLines.join('\n')}${edgeLines.length ? `\n${edgeLines.join('\n')}` : ''}\n\`\`\``;
+  const mermaid = exportToMermaidCode(elements);
+  if (mermaid) {
+    return `${stats}\n\n\`\`\`mermaid\n${mermaid}\n\`\`\``;
   }
   return stats;
 }

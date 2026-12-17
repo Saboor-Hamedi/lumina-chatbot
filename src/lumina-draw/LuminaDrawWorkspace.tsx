@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Minimize2, RotateCcw } from 'lucide-react';
 import type { PaperCanvasCardPayload } from '../components/ArxivLibrary';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -35,6 +35,7 @@ import {
 import {
   buildDiagramChatSummary,
   collectScopedDiagramElements,
+  exportToMermaidCode,
   exportToPngBlob,
   exportToSvgString,
   getAskLuminaPromptHint,
@@ -47,12 +48,14 @@ import { createImageElementFromBlob } from './engine/imageCache';
 import { parseDiagramTextToElements } from './engine/mermaidImport';
 import { cloneElementsPreserveBindings } from './engine/pointerHelpers';
 import { renderDrawElement } from './engine/roughRenderer';
+import { parseSmartPasteText } from './engine/smartPaste';
 import {
   alignElements,
   expandGroupSelection,
   getOutermostGroupId,
   getParentGroupId,
   groupElements,
+  reverseConnectors,
   swapShapeType,
   ungroupElements,
   type SwappableShapeType,
@@ -202,6 +205,9 @@ export function LuminaDrawWorkspace({
   const [inspectorDismissed, setInspectorDismissed] = useState(false);
   const [zenInspectorOpen, setZenInspectorOpen] = useState(false);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
+  const styleConfigRef = useRef(styleConfig);
+  styleConfigRef.current = styleConfig;
+  const [exportWithBackground, setExportWithBackground] = useState(true);
   const [copiedStyle, setCopiedStyle] = useState<Partial<StyleConfig> | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
@@ -490,11 +496,8 @@ export function LuminaDrawWorkspace({
     viewportSize.width,
   ]);
 
-  useEffect(() => {
-    const rafId = window.requestAnimationFrame(() => {
-      paintCanvas();
-    });
-    return () => window.cancelAnimationFrame(rafId);
+  useLayoutEffect(() => {
+    paintCanvas();
   }, [paintCanvas]);
 
   const laserPointsRef = useRef(interaction.laserPoints);
@@ -564,6 +567,12 @@ export function LuminaDrawWorkspace({
     },
     [applyChange, clearLayoutResetBaseline, selectedIds]
   );
+
+  const handleReverseConnectors = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    clearLayoutResetBaseline();
+    applyChange((prev) => reverseConnectors(prev, selectedIds));
+  }, [applyChange, clearLayoutResetBaseline, selectedIds]);
 
   const handleRenameElement = useCallback(
     (elementId: string, name: string) => {
@@ -1401,6 +1410,9 @@ export function LuminaDrawWorkspace({
           !el.isLocked &&
           (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse')
       );
+      const canReverseConnector = selEls.some(
+        (el) => !el.isLocked && (el.type === 'arrow' || el.type === 'line')
+      );
 
       const singleSelectedCard =
         selEls.length === 1 && selEls[0].type === 'card' ? selEls[0] : null;
@@ -1424,6 +1436,7 @@ export function LuminaDrawWorkspace({
         selectionCount: selEls.length,
         canEditText,
         canSwapShape,
+        canReverseConnector,
         canGroup: selEls.length >= 2 && !singleOuterGroup,
         canUngroup: selEls.some((el) => (el.groupIds?.length ?? 0) > 0),
         canEnterGroup: Boolean(singleOuterGroup && editingGroupId !== singleOuterGroup),
@@ -1497,6 +1510,24 @@ export function LuminaDrawWorkspace({
         return;
       }
 
+      if (plainText.trim()) {
+        const centerPt = screenToScene(viewportSize.width / 2, viewportSize.height / 2);
+        const smart = parseSmartPasteText(plainText, centerPt, styleConfigRef.current);
+        if (smart && smart.elements.length > 0) {
+          e.preventDefault();
+          clearLayoutResetBaseline();
+          const existing = elementsRef.current;
+          const frames = smart.elements.filter((el) => el.type === 'frame');
+          const others = smart.elements.filter((el) => el.type !== 'frame');
+          commitSnapshot(existing, [...frames, ...existing, ...others]);
+          setSelectedIds(smart.elements.map((el) => el.id));
+          setEditingGroupId(null);
+          setActiveTool('select');
+          onNotifyRef.current?.('Smart Paste', smart.label, 'info');
+          return;
+        }
+      }
+
       if (!plainText) {
         const fallback = getSharedDrawClipboard();
         if (fallback.length > 0) {
@@ -1534,13 +1565,17 @@ export function LuminaDrawWorkspace({
       window.removeEventListener('keydown', onPasteShortcutFallback);
     };
   }, [
+    clearLayoutResetBaseline,
     commandPaletteOpen,
+    commitSnapshot,
     duplicateSelection,
     editingText,
+    elementsRef,
     importModalOpen,
     insertImageFileAt,
     isActive,
     presentMode,
+    screenToScene,
     searchOpen,
     viewportSize.height,
     viewportSize.width,
@@ -1813,11 +1848,13 @@ export function LuminaDrawWorkspace({
     try {
       const { targetEls, fileStem } = getExportScope(selectionOnly);
       if (targetEls.length === 0) return;
-      const blob = await exportToPngBlob(targetEls, isDark, true);
+      const blob = await exportToPngBlob(targetEls, isDark, exportWithBackground);
       triggerFileDownload(blob, `${fileStem}.png`);
       onNotifyRef.current?.(
         selectionOnly ? 'Selection PNG exported' : 'PNG exported',
-        'Downloaded 2x high-resolution PNG',
+        exportWithBackground
+          ? 'Downloaded 2x high-resolution PNG'
+          : 'Downloaded 2x PNG with transparent background',
         'info'
       );
     } catch (err) {
@@ -1833,12 +1870,16 @@ export function LuminaDrawWorkspace({
     try {
       const { targetEls, fileStem } = getExportScope(selectionOnly);
       if (targetEls.length === 0) return;
-      const blob = await exportToPngBlob(targetEls, isDark, true);
+      const blob = await exportToPngBlob(targetEls, isDark, exportWithBackground);
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         onNotifyRef.current?.(
           selectionOnly ? 'Copied selection PNG' : 'Copied PNG',
-          selectionOnly ? 'Selected shapes copied to clipboard' : 'Diagram copied to clipboard',
+          exportWithBackground
+            ? selectionOnly
+              ? 'Selected shapes copied to clipboard'
+              : 'Diagram copied to clipboard'
+            : 'Copied transparent PNG to clipboard',
           'info'
         );
       } else {
@@ -1852,13 +1893,42 @@ export function LuminaDrawWorkspace({
   const handleExportSvg = (selectionOnly = false) => {
     const { targetEls, fileStem } = getExportScope(selectionOnly);
     if (targetEls.length === 0) return;
-    const svg = exportToSvgString(targetEls, isDark, true);
+    const svg = exportToSvgString(targetEls, isDark, exportWithBackground);
     triggerFileDownload(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${fileStem}.svg`);
     onNotifyRef.current?.(
       selectionOnly ? 'Selection SVG exported' : 'SVG exported',
-      'Downloaded clean vector SVG',
+      exportWithBackground
+        ? 'Downloaded clean vector SVG'
+        : 'Downloaded vector SVG with transparent background',
       'info'
     );
+  };
+
+  const handleCopyMermaid = async (selectionOnly = false) => {
+    const { targetEls } = getExportScope(selectionOnly);
+    const mermaid = exportToMermaidCode(targetEls);
+    if (!mermaid) {
+      onNotifyRef.current?.(
+        'Nothing to export',
+        'Add shapes, notes, or cards to copy as Mermaid syntax.',
+        'warning'
+      );
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(mermaid);
+      onNotifyRef.current?.(
+        selectionOnly ? 'Copied selection Mermaid' : 'Copied Mermaid code',
+        'Ready to paste into Markdown, GitHub, or docs',
+        'info'
+      );
+    } catch {
+      triggerFileDownload(
+        new Blob([mermaid], { type: 'text/plain;charset=utf-8' }),
+        `${(activeVaultFile?.displayName || activeBoard.name || 'diagram').trim().toLowerCase().replace(/\s+/g, '-')}.mmd`
+      );
+      onNotifyRef.current?.('Downloaded Mermaid', 'Saved .mmd flowchart file', 'info');
+    }
   };
 
   const handleInsertTemplate = (tpl: DiagramTemplate) => {
@@ -2013,9 +2083,13 @@ export function LuminaDrawWorkspace({
         onExportPng={() => void handleExportPng(false)}
         onCopyPng={() => void handleCopyPng(false)}
         onExportSvg={() => handleExportSvg(false)}
+        onCopyMermaid={() => void handleCopyMermaid(false)}
         onExportSelectionPng={() => void handleExportPng(true)}
         onCopySelectionPng={() => void handleCopyPng(true)}
         onExportSelectionSvg={() => handleExportSvg(true)}
+        onCopySelectionMermaid={() => void handleCopyMermaid(true)}
+        exportWithBackground={exportWithBackground}
+        onToggleExportBackground={() => setExportWithBackground((v) => !v)}
         onOpenImportModal={handleOpenImportModal}
         onAutoLayoutBoard={handleAutoLayout}
         canResetLayout={canResetLayout}
@@ -2089,6 +2163,7 @@ export function LuminaDrawWorkspace({
               sceneToScreen={sceneToScreen}
               onChangeStyle={handleStyleChange}
               onSwapShapeType={handleSwapShapeType}
+              onReverseConnectors={handleReverseConnectors}
               onDuplicate={() => duplicateSelection()}
               onBringToFront={() => reorderSelection('front')}
               onToggleLock={handleToggleLockElements}
@@ -2339,6 +2414,7 @@ export function LuminaDrawWorkspace({
         onRename={handleTriggerRename}
         onEditText={handleEditSelectedText}
         onSwapShapeType={handleSwapShapeType}
+        onReverseConnectors={handleReverseConnectors}
         onDuplicate={() => duplicateSelection()}
         onCopyStyle={handleCopyStyle}
         onPasteStyle={handlePasteStyle}
@@ -2365,6 +2441,7 @@ export function LuminaDrawWorkspace({
         onExportSelectionPng={() => void handleExportPng(true)}
         onCopySelectionPng={() => void handleCopyPng(true)}
         onExportSelectionSvg={() => handleExportSvg(true)}
+        onCopySelectionMermaid={() => void handleCopyMermaid(true)}
         onStartPresent={handleStartPresent}
         onSendSelectionToChat={onSendToChat ? handleSendToChatMode : undefined}
         onToggleZenMode={handleToggleZenMode}
@@ -2416,6 +2493,10 @@ export function LuminaDrawWorkspace({
         onExportPng={() => void handleExportPng(false)}
         onCopyPng={() => void handleCopyPng(false)}
         onExportSvg={() => handleExportSvg(false)}
+        onCopyMermaid={() => void handleCopyMermaid(false)}
+        onCopySelectionMermaid={() => void handleCopyMermaid(true)}
+        exportWithBackground={exportWithBackground}
+        onToggleExportBackground={() => setExportWithBackground((v) => !v)}
         onRequestClear={() => setConfirmClearOpen(true)}
       />
 

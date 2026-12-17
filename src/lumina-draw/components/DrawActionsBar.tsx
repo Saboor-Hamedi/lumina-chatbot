@@ -76,9 +76,13 @@ interface DrawStudioHeaderProps {
   onExportPng: () => void;
   onCopyPng: () => void;
   onExportSvg: () => void;
+  onCopyMermaid?: () => void;
   onExportSelectionPng?: () => void;
   onCopySelectionPng?: () => void;
   onExportSelectionSvg?: () => void;
+  onCopySelectionMermaid?: () => void;
+  exportWithBackground?: boolean;
+  onToggleExportBackground?: () => void;
   onOpenImportModal: (tab: 'mermaid' | 'papers') => void;
   onAutoLayoutBoard: (dir: 'LR' | 'TB') => void;
   canResetLayout?: boolean;
@@ -134,9 +138,13 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   onExportPng,
   onCopyPng,
   onExportSvg,
+  onCopyMermaid,
   onExportSelectionPng,
   onCopySelectionPng,
   onExportSelectionSvg,
+  onCopySelectionMermaid,
+  exportWithBackground = true,
+  onToggleExportBackground,
   onOpenImportModal,
   onAutoLayoutBoard,
   canResetLayout = false,
@@ -647,8 +655,48 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
 
           {exportOpen && (
-            <div className={`absolute right-0 top-9.5 w-56 ${popoverCls}`}>
-              {selectedCount > 0 && (onExportSelectionPng || onCopySelectionPng || onExportSelectionSvg) && (
+            <div className={`absolute right-0 top-9.5 w-60 ${popoverCls}`}>
+              {onToggleExportBackground && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleExportBackground}
+                    className={`${menuItemCls} justify-between`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className="w-3.5 h-3.5 rounded-[4px] border border-black/20 dark:border-white/25 inline-block shrink-0"
+                        style={{
+                          backgroundImage: !exportWithBackground
+                            ? 'linear-gradient(45deg, #cbd5e1 25%, transparent 25%), linear-gradient(-45deg, #cbd5e1 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #cbd5e1 75%), linear-gradient(-45deg, transparent 75%, #cbd5e1 75%)'
+                            : undefined,
+                          backgroundSize: !exportWithBackground ? '6px 6px' : undefined,
+                          backgroundPosition: !exportWithBackground
+                            ? '0 0, 0 3px, 3px -3px, -3px 0'
+                            : undefined,
+                          backgroundColor: exportWithBackground ? '#2563EB' : '#ffffff',
+                        }}
+                      />
+                      <span>Transparent background</span>
+                    </span>
+                    <span
+                      className={`text-[10.5px] font-mono tabular-nums ${
+                        !exportWithBackground
+                          ? 'text-[#2563EB] dark:text-[#60A5FA] font-semibold'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      {!exportWithBackground ? 'On' : 'Off'}
+                    </span>
+                  </button>
+                  <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                </>
+              )}
+              {selectedCount > 0 &&
+                (onExportSelectionPng ||
+                  onCopySelectionPng ||
+                  onExportSelectionSvg ||
+                  onCopySelectionMermaid) && (
                 <>
                   <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA]">
                     Selection ({selectedCount})
@@ -690,6 +738,19 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                     >
                       <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                       <span>Export selection SVG</span>
+                    </button>
+                  )}
+                  {onCopySelectionMermaid && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportOpen(false);
+                        onCopySelectionMermaid();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Copy selection Mermaid</span>
                     </button>
                   )}
                   <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
@@ -734,6 +795,20 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                 <span>Export vector SVG</span>
               </button>
+              {onCopyMermaid && (
+                <button
+                  type="button"
+                  disabled={elementCount === 0}
+                  onClick={() => {
+                    setExportOpen(false);
+                    onCopyMermaid();
+                  }}
+                  className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+                >
+                  <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Copy Mermaid code</span>
+                </button>
+              )}
               <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
               <button
                 type="button"

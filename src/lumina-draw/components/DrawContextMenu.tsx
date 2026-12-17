@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowUpToLine,
   Boxes,
   Circle,
@@ -15,6 +16,7 @@ import {
   FlipVertical2,
   FolderInput,
   FolderOutput,
+  GitBranch,
   Group,
   Image as ImageIcon,
   Layers,
@@ -48,6 +50,7 @@ export interface CanvasContextMenuState {
   selectionCount: number;
   canEditText: boolean;
   canSwapShape?: boolean;
+  canReverseConnector?: boolean;
   canGroup: boolean;
   canUngroup: boolean;
   canEnterGroup: boolean;
@@ -84,9 +87,11 @@ interface DrawContextMenuProps {
   onToggleLibrary?: () => void;
   onSaveAsComponent?: () => void;
   onSwapShapeType?: (type: SwappableShapeType) => void;
+  onReverseConnectors?: () => void;
   onExportSelectionPng?: () => void;
   onCopySelectionPng?: () => void;
   onExportSelectionSvg?: () => void;
+  onCopySelectionMermaid?: () => void;
   onStartPresent?: () => void;
   onSendSelectionToChat?: (mode: AskLuminaMode) => void;
   onToggleZenMode?: () => void;
@@ -121,9 +126,11 @@ export function DrawContextMenu({
   onToggleLibrary,
   onSaveAsComponent,
   onSwapShapeType,
+  onReverseConnectors,
   onExportSelectionPng,
   onCopySelectionPng,
   onExportSelectionSvg,
+  onCopySelectionMermaid,
   onStartPresent,
   onSendSelectionToChat,
   onToggleZenMode,
@@ -281,6 +288,15 @@ export function DrawContextMenu({
             </button>
           )}
 
+          {menu.canReverseConnector && onReverseConnectors && (
+            <button type="button" onClick={() => run(onReverseConnectors)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Flip arrow direction</span>
+              </span>
+            </button>
+          )}
+
           {menu.canSwapShape && onSwapShapeType && (
             <div className="px-1.5 py-1 flex items-center justify-between gap-1">
               <span className="text-[11px] text-[#64748B] pl-1">Shape</span>
@@ -358,6 +374,15 @@ export function DrawContextMenu({
                 )}
               </div>
             </div>
+          )}
+
+          {onCopySelectionMermaid && (
+            <button type="button" onClick={() => run(onCopySelectionMermaid)} className={itemCls}>
+              <span className="inline-flex items-center gap-2">
+                <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Copy selection as Mermaid</span>
+              </span>
+            </button>
           )}
 
           {onSendSelectionToChat && (

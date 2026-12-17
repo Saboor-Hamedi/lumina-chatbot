@@ -42,9 +42,23 @@ export function computeAlignmentSnap(
   const refBoxes: Bounds[] = [];
 
   for (const el of elements) {
-    if (movingIds.has(el.id) || el.isHidden) continue;
+    if (
+      movingIds.has(el.id) ||
+      el.isHidden ||
+      el.type === 'arrow' ||
+      el.type === 'line' ||
+      el.type === 'freedraw'
+    ) {
+      continue;
+    }
     const b = getElementBounds(el);
-    if (el.type !== 'arrow' && el.type !== 'line' && el.type !== 'freedraw') {
+    const enclosesMoving =
+      el.type === 'frame' &&
+      movingBox.x >= b.x - 4 &&
+      movingBox.y >= b.y - 4 &&
+      movingBox.x + movingBox.width <= b.x + b.width + 4 &&
+      movingBox.y + movingBox.height <= b.y + b.height + 4;
+    if (!enclosesMoving) {
       refBoxes.push(b);
     }
 
@@ -76,18 +90,32 @@ export function computeAlignmentSnap(
   let snapDy = Number.isFinite(bestDy) ? bestDy : 0;
   const guides: AlignmentGuide[] = [];
 
-  // Equal-spacing horizontal snap when moving box sits horizontally between two neighbors
+  // Equal-spacing horizontal snap: (1) centered between two neighbors OR (2) matching gap of immediate adjacent pair
   if (!bestXMatch && refBoxes.length >= 2) {
-    const rowPeers = refBoxes.filter((b) => verticalOverlap(movingBox, b));
-    let nearestLeft: Bounds | null = null;
-    let nearestRight: Bounds | null = null;
-    for (const b of rowPeers) {
+    const rowPeers = refBoxes
+      .filter((b) => verticalOverlap(movingBox, b))
+      .sort((a, b) => a.x - b.x);
+    let nearestLeftIdx = -1;
+    let nearestRightIdx = -1;
+    for (let i = 0; i < rowPeers.length; i += 1) {
+      const b = rowPeers[i];
       if (b.x + b.width <= mLeft + threshold) {
-        if (!nearestLeft || b.x + b.width > nearestLeft.x + nearestLeft.width) nearestLeft = b;
+        if (
+          nearestLeftIdx === -1 ||
+          b.x + b.width > rowPeers[nearestLeftIdx].x + rowPeers[nearestLeftIdx].width
+        ) {
+          nearestLeftIdx = i;
+        }
       } else if (b.x >= mRight - threshold) {
-        if (!nearestRight || b.x < nearestRight.x) nearestRight = b;
+        if (nearestRightIdx === -1 || b.x < rowPeers[nearestRightIdx].x) {
+          nearestRightIdx = i;
+        }
       }
     }
+    const nearestLeft = nearestLeftIdx >= 0 ? rowPeers[nearestLeftIdx] : null;
+    const nearestRight = nearestRightIdx >= 0 ? rowPeers[nearestRightIdx] : null;
+
+    let matchedHorizontalSpacing = false;
     if (nearestLeft && nearestRight) {
       const gapSpace = nearestRight.x - (nearestLeft.x + nearestLeft.width) - movingBox.width;
       if (gapSpace >= 4) {
@@ -95,6 +123,7 @@ export function computeAlignmentSnap(
         const diff = idealLeft - mLeft;
         if (Math.abs(diff) <= threshold) {
           snapDx = diff;
+          matchedHorizontalSpacing = true;
           const midY = movingBox.y + snapDy + movingBox.height / 2;
           const gapPx = Math.round(gapSpace / 2);
           guides.push(
@@ -118,20 +147,120 @@ export function computeAlignmentSnap(
         }
       }
     }
-  }
 
-  // Equal-spacing vertical snap when moving box sits vertically between two neighbors
-  if (!bestYMatch && refBoxes.length >= 2) {
-    const colPeers = refBoxes.filter((b) => horizontalOverlap(movingBox, b));
-    let nearestTop: Bounds | null = null;
-    let nearestBottom: Bounds | null = null;
-    for (const b of colPeers) {
-      if (b.y + b.height <= mTop + threshold) {
-        if (!nearestTop || b.y + b.height > nearestTop.y + nearestTop.height) nearestTop = b;
-      } else if (b.y >= mBottom - threshold) {
-        if (!nearestBottom || b.y < nearestBottom.y) nearestBottom = b;
+    // Chain equal-gap horizontal snap strictly against the immediate adjacent neighbor pair
+    if (!matchedHorizontalSpacing && rowPeers.length >= 2) {
+      let bestChainDiff = Infinity;
+      let bestChainGuides: AlignmentGuide[] | null = null;
+      const midY = movingBox.y + snapDy + movingBox.height / 2;
+
+      // Candidate 1: [prevLeft] --gap-- [nearestLeft] --gap-- [dragging]
+      if (nearestLeft && nearestLeftIdx > 0) {
+        const prevLeft = rowPeers[nearestLeftIdx - 1];
+        const pairGap = nearestLeft.x - (prevLeft.x + prevLeft.width);
+        if (pairGap >= 4) {
+          const idealLeft = nearestLeft.x + nearestLeft.width + pairGap;
+          const fitsBeforeRight = !nearestRight || idealLeft + movingBox.width <= nearestRight.x - 2;
+          const diff = idealLeft - mLeft;
+          if (fitsBeforeRight && Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestChainDiff)) {
+            bestChainDiff = diff;
+            const gapPx = Math.round(pairGap);
+            const pairMidY =
+              (Math.max(prevLeft.y, nearestLeft.y) +
+                Math.min(prevLeft.y + prevLeft.height, nearestLeft.y + nearestLeft.height)) /
+                2 || midY;
+            bestChainGuides = [
+              {
+                orientation: 'horizontal',
+                pos: pairMidY,
+                start: prevLeft.x + prevLeft.width,
+                end: nearestLeft.x,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+              {
+                orientation: 'horizontal',
+                pos: midY,
+                start: nearestLeft.x + nearestLeft.width,
+                end: idealLeft,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+            ];
+          }
+        }
+      }
+
+      // Candidate 2: [dragging] --gap-- [nearestRight] --gap-- [nextRight]
+      if (nearestRight && nearestRightIdx < rowPeers.length - 1) {
+        const nextRight = rowPeers[nearestRightIdx + 1];
+        const pairGap = nextRight.x - (nearestRight.x + nearestRight.width);
+        if (pairGap >= 4) {
+          const idealLeft = nearestRight.x - pairGap - movingBox.width;
+          const fitsAfterLeft = !nearestLeft || idealLeft >= nearestLeft.x + nearestLeft.width + 2;
+          const diff = idealLeft - mLeft;
+          if (fitsAfterLeft && Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestChainDiff)) {
+            bestChainDiff = diff;
+            const gapPx = Math.round(pairGap);
+            const pairMidY =
+              (Math.max(nearestRight.y, nextRight.y) +
+                Math.min(nearestRight.y + nearestRight.height, nextRight.y + nextRight.height)) /
+                2 || midY;
+            bestChainGuides = [
+              {
+                orientation: 'horizontal',
+                pos: midY,
+                start: idealLeft + movingBox.width,
+                end: nearestRight.x,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+              {
+                orientation: 'horizontal',
+                pos: pairMidY,
+                start: nearestRight.x + nearestRight.width,
+                end: nextRight.x,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+            ];
+          }
+        }
+      }
+
+      if (bestChainGuides && Number.isFinite(bestChainDiff)) {
+        snapDx = bestChainDiff;
+        guides.push(...bestChainGuides);
       }
     }
+  }
+
+  // Equal-spacing vertical snap: (1) centered between two neighbors OR (2) matching gap of immediate adjacent pair
+  if (!bestYMatch && refBoxes.length >= 2) {
+    const colPeers = refBoxes
+      .filter((b) => horizontalOverlap(movingBox, b))
+      .sort((a, b) => a.y - b.y);
+    let nearestTopIdx = -1;
+    let nearestBottomIdx = -1;
+    for (let i = 0; i < colPeers.length; i += 1) {
+      const b = colPeers[i];
+      if (b.y + b.height <= mTop + threshold) {
+        if (
+          nearestTopIdx === -1 ||
+          b.y + b.height > colPeers[nearestTopIdx].y + colPeers[nearestTopIdx].height
+        ) {
+          nearestTopIdx = i;
+        }
+      } else if (b.y >= mBottom - threshold) {
+        if (nearestBottomIdx === -1 || b.y < colPeers[nearestBottomIdx].y) {
+          nearestBottomIdx = i;
+        }
+      }
+    }
+    const nearestTop = nearestTopIdx >= 0 ? colPeers[nearestTopIdx] : null;
+    const nearestBottom = nearestBottomIdx >= 0 ? colPeers[nearestBottomIdx] : null;
+
+    let matchedVerticalSpacing = false;
     if (nearestTop && nearestBottom) {
       const gapSpace = nearestBottom.y - (nearestTop.y + nearestTop.height) - movingBox.height;
       if (gapSpace >= 4) {
@@ -139,6 +268,7 @@ export function computeAlignmentSnap(
         const diff = idealTop - mTop;
         if (Math.abs(diff) <= threshold) {
           snapDy = diff;
+          matchedVerticalSpacing = true;
           const midX = movingBox.x + snapDx + movingBox.width / 2;
           const gapPx = Math.round(gapSpace / 2);
           guides.push(
@@ -160,6 +290,92 @@ export function computeAlignmentSnap(
             }
           );
         }
+      }
+    }
+
+    // Chain equal-gap vertical snap strictly against the immediate adjacent neighbor pair
+    if (!matchedVerticalSpacing && colPeers.length >= 2) {
+      let bestChainDiff = Infinity;
+      let bestChainGuides: AlignmentGuide[] | null = null;
+      const midX = movingBox.x + snapDx + movingBox.width / 2;
+
+      // Candidate 1: [prevTop] / [nearestTop] / [dragging]
+      if (nearestTop && nearestTopIdx > 0) {
+        const prevTop = colPeers[nearestTopIdx - 1];
+        const pairGap = nearestTop.y - (prevTop.y + prevTop.height);
+        if (pairGap >= 4) {
+          const idealTop = nearestTop.y + nearestTop.height + pairGap;
+          const fitsAboveBottom = !nearestBottom || idealTop + movingBox.height <= nearestBottom.y - 2;
+          const diff = idealTop - mTop;
+          if (fitsAboveBottom && Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestChainDiff)) {
+            bestChainDiff = diff;
+            const gapPx = Math.round(pairGap);
+            const pairMidX =
+              (Math.max(prevTop.x, nearestTop.x) +
+                Math.min(prevTop.x + prevTop.width, nearestTop.x + nearestTop.width)) /
+                2 || midX;
+            bestChainGuides = [
+              {
+                orientation: 'vertical',
+                pos: pairMidX,
+                start: prevTop.y + prevTop.height,
+                end: nearestTop.y,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+              {
+                orientation: 'vertical',
+                pos: midX,
+                start: nearestTop.y + nearestTop.height,
+                end: idealTop,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+            ];
+          }
+        }
+      }
+
+      // Candidate 2: [dragging] / [nearestBottom] / [nextBottom]
+      if (nearestBottom && nearestBottomIdx < colPeers.length - 1) {
+        const nextBottom = colPeers[nearestBottomIdx + 1];
+        const pairGap = nextBottom.y - (nearestBottom.y + nearestBottom.height);
+        if (pairGap >= 4) {
+          const idealTop = nearestBottom.y - pairGap - movingBox.height;
+          const fitsBelowTop = !nearestTop || idealTop >= nearestTop.y + nearestTop.height + 2;
+          const diff = idealTop - mTop;
+          if (fitsBelowTop && Math.abs(diff) <= threshold && Math.abs(diff) < Math.abs(bestChainDiff)) {
+            bestChainDiff = diff;
+            const gapPx = Math.round(pairGap);
+            const pairMidX =
+              (Math.max(nearestBottom.x, nextBottom.x) +
+                Math.min(nearestBottom.x + nearestBottom.width, nextBottom.x + nextBottom.width)) /
+                2 || midX;
+            bestChainGuides = [
+              {
+                orientation: 'vertical',
+                pos: midX,
+                start: idealTop + movingBox.height,
+                end: nearestBottom.y,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+              {
+                orientation: 'vertical',
+                pos: pairMidX,
+                start: nearestBottom.y + nearestBottom.height,
+                end: nextBottom.y,
+                kind: 'spacing',
+                label: `${gapPx}px`,
+              },
+            ];
+          }
+        }
+      }
+
+      if (bestChainGuides && Number.isFinite(bestChainDiff)) {
+        snapDy = bestChainDiff;
+        guides.push(...bestChainGuides);
       }
     }
   }

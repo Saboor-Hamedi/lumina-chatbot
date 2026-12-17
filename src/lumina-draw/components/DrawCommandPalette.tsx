@@ -93,6 +93,10 @@ interface DrawCommandPaletteProps {
   onExportPng: () => void;
   onCopyPng: () => void;
   onExportSvg: () => void;
+  onCopyMermaid?: () => void;
+  onCopySelectionMermaid?: () => void;
+  exportWithBackground?: boolean;
+  onToggleExportBackground?: () => void;
   onRequestClear: () => void;
 }
 
@@ -140,6 +144,10 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
   onExportPng,
   onCopyPng,
   onExportSvg,
+  onCopyMermaid,
+  onCopySelectionMermaid,
+  exportWithBackground = true,
+  onToggleExportBackground,
   onRequestClear,
 }: DrawCommandPaletteProps) {
   const [query, setQuery] = useState('');
@@ -481,6 +489,46 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
         icon: <FileCode2 className="w-3.5 h-3.5" />,
         onRun: onExportSvg,
       },
+      ...(onCopyMermaid
+        ? [
+            {
+              id: 'copy-mermaid',
+              label: 'Copy Board as Mermaid Code',
+              category: 'Export' as const,
+              disabled: elements.length === 0,
+              keywords: 'mermaid markdown code flowchart copy',
+              icon: <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />,
+              onRun: onCopyMermaid,
+            },
+          ]
+        : []),
+      ...(onCopySelectionMermaid
+        ? [
+            {
+              id: 'copy-selection-mermaid',
+              label: 'Copy Selection as Mermaid Code',
+              category: 'Export' as const,
+              disabled: selectedCount === 0,
+              keywords: 'mermaid markdown code selection subgraph copy',
+              icon: <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />,
+              onRun: onCopySelectionMermaid,
+            },
+          ]
+        : []),
+      ...(onToggleExportBackground
+        ? [
+            {
+              id: 'toggle-export-bg',
+              label: exportWithBackground
+                ? 'Enable Transparent Background for PNG/SVG Export'
+                : 'Disable Transparent Background for PNG/SVG Export',
+              category: 'Export' as const,
+              keywords: 'transparent background alpha png svg export',
+              icon: <ImageIcon className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />,
+              onRun: onToggleExportBackground,
+            },
+          ]
+        : []),
       ...TOOL_LIST.map((t) => ({
         id: `tool-${t.id}`,
         label: `Tool: ${t.label}`,
@@ -503,6 +551,7 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
   }, [
     canResetLayout,
     elements.length,
+    exportWithBackground,
     gridEnabled,
     gridStyle,
     hasCopiedStyle,
@@ -510,7 +559,9 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
     libraryOpen,
     minimapOpen,
     onAutoLayout,
+    onCopyMermaid,
     onCopyPng,
+    onCopySelectionMermaid,
     onCopyStyle,
     onCycleGridMode,
     onExportPng,
@@ -531,6 +582,7 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
     onSelectTool,
     onSendToChat,
     onStartPresent,
+    onToggleExportBackground,
     onToggleInspector,
     onToggleLayers,
     onToggleLibrary,

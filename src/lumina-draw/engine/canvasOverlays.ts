@@ -127,29 +127,29 @@ export function renderAlignmentGuides(
 ) {
   if (guides.length === 0) return;
   ctx.save();
-  const tick = 4 / zoom;
 
   for (const g of guides) {
     const isSpacing = g.kind === 'spacing';
-    ctx.strokeStyle = isSpacing ? '#0ea5e9' : '#ef4444';
-    ctx.lineWidth = (isSpacing ? 1.25 : 1.15) / zoom;
+    ctx.strokeStyle = isSpacing ? '#ec4899' : '#ef4444';
+    ctx.lineWidth = (isSpacing ? 1.35 : 1.15) / zoom;
     ctx.setLineDash(isSpacing ? [] : [4 / zoom, 3 / zoom]);
+    const cap = (isSpacing ? 5.5 : 4) / zoom;
 
     ctx.beginPath();
     if (g.orientation === 'vertical') {
       ctx.moveTo(g.pos, g.start);
       ctx.lineTo(g.pos, g.end);
-      ctx.moveTo(g.pos - tick, g.start);
-      ctx.lineTo(g.pos + tick, g.start);
-      ctx.moveTo(g.pos - tick, g.end);
-      ctx.lineTo(g.pos + tick, g.end);
+      ctx.moveTo(g.pos - cap, g.start);
+      ctx.lineTo(g.pos + cap, g.start);
+      ctx.moveTo(g.pos - cap, g.end);
+      ctx.lineTo(g.pos + cap, g.end);
     } else {
       ctx.moveTo(g.start, g.pos);
       ctx.lineTo(g.end, g.pos);
-      ctx.moveTo(g.start, g.pos - tick);
-      ctx.lineTo(g.start, g.pos + tick);
-      ctx.moveTo(g.end, g.pos - tick);
-      ctx.lineTo(g.end, g.pos + tick);
+      ctx.moveTo(g.start, g.pos - cap);
+      ctx.lineTo(g.start, g.pos + cap);
+      ctx.moveTo(g.end, g.pos - cap);
+      ctx.lineTo(g.end, g.pos + cap);
     }
     ctx.stroke();
 
@@ -160,16 +160,20 @@ export function renderAlignmentGuides(
       ctx.setLineDash([]);
       ctx.font = `600 ${10 / zoom}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       const m = ctx.measureText(g.label);
-      const pw = m.width + 8 / zoom;
-      const ph = 14 / zoom;
-      ctx.fillStyle = '#0284c7';
+      const pw = m.width + 9 / zoom;
+      const ph = 15 / zoom;
+      ctx.shadowColor = 'rgba(219, 39, 119, 0.28)';
+      ctx.shadowBlur = 5 / zoom;
+      ctx.shadowOffsetY = 1 / zoom;
+      ctx.fillStyle = '#db2777';
       ctx.beginPath();
       if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(mx - pw / 2, my - ph / 2, pw, ph, 3 / zoom);
+        ctx.roundRect(mx - pw / 2, my - ph / 2, pw, ph, 4 / zoom);
       } else {
         ctx.rect(mx - pw / 2, my - ph / 2, pw, ph);
       }
       ctx.fill();
+      ctx.shadowColor = 'transparent';
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
