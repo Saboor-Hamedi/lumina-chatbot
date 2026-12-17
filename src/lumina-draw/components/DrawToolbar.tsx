@@ -54,7 +54,6 @@ export const DrawToolbar = memo(function DrawToolbar({
   activeTool,
   toolLocked,
   penOnlyDraw,
-  zenMode = false,
   onSelectTool,
   onToggleLock,
   onTogglePenOnly,
@@ -62,9 +61,7 @@ export const DrawToolbar = memo(function DrawToolbar({
 }: DrawToolbarProps) {
   return (
     <div
-      className={`pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/95 dark:bg-[#161a23]/95 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14),0_2px_6px_-1px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.58)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none] transition-opacity duration-200 ${
-        zenMode ? 'opacity-30 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
-      }`}
+      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/95 dark:bg-[#161a23]/95 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14),0_2px_6px_-1px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.58)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none] opacity-100"
       role="toolbar"
       aria-label="Drawing tools"
     >

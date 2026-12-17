@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Minimize2, RotateCcw } from 'lucide-react';
+import { FileText, RotateCcw } from 'lucide-react';
 import type { PaperCanvasCardPayload } from '../components/ArxivLibrary';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { useShortcuts } from '../contexts/ShortcutsContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { apiJson } from '../lib/apiClient';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
@@ -196,9 +195,6 @@ export function LuminaDrawWorkspace({
 }: LuminaDrawWorkspaceProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
-  const { getShortcutLabel, getShortcutTokens } = useShortcuts();
-  const zenShortcutLabel = getShortcutLabel('toggleZenMode');
-  const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
 
   const workspaceRootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -240,7 +236,6 @@ export function LuminaDrawWorkspace({
   const [penOnlyDraw, setPenOnlyDraw] = useState(false);
   const [compactPropsOpen, setCompactPropsOpen] = useState(false);
   const [inspectorDismissed, setInspectorDismissed] = useState(false);
-  const [zenInspectorOpen, setZenInspectorOpen] = useState(false);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
   const styleConfigRef = useRef(styleConfig);
   styleConfigRef.current = styleConfig;
@@ -286,7 +281,7 @@ export function LuminaDrawWorkspace({
   const [imageTick, setImageTick] = useState(0);
   const [renameRequestTick, setRenameRequestTick] = useState(0);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
-  const showingBoardHub = viewMode === 'board' && !presentMode && !effectiveZen;
+  const showingBoardHub = viewMode === 'board' && !presentMode;
 
   // Baseline snapshot captured BEFORE the first Align / Distribute / Pack / Match / Flow operation
   // so the user can experiment freely and click Reset once to restore the exact normal state.
@@ -1605,14 +1600,12 @@ export function LuminaDrawWorkspace({
   ]);
 
   const handleToggleInspector = useCallback(() => {
-    if (effectiveZen) {
-      setZenInspectorOpen((v) => !v);
-    } else if (viewportSize.width < 840) {
+    if (viewportSize.width < 840) {
       setCompactPropsOpen((v) => !v);
     } else {
       setInspectorDismissed((v) => !v);
     }
-  }, [effectiveZen, viewportSize.width]);
+  }, [viewportSize.width]);
 
   const handleCopyStyle = useCallback(() => {
     const src = selectedElements[0];
@@ -2630,9 +2623,8 @@ export function LuminaDrawWorkspace({
       activeTool !== 'eraser' &&
       activeTool !== 'laser');
   const isCompactViewport = viewportSize.width < 840;
-  const showProperties = effectiveZen
-    ? zenInspectorOpen && hasStyleContext
-    : hasStyleContext && !inspectorDismissed && (!isCompactViewport || compactPropsOpen);
+  const showProperties =
+    hasStyleContext && !inspectorDismissed && (!isCompactViewport || compactPropsOpen);
   const activeStrokeColor = selectedElements[0]?.strokeColor ?? styleConfig.strokeColor;
 
   const singleOuterGroupIdForCtx = useMemo(() => {
@@ -2652,7 +2644,7 @@ export function LuminaDrawWorkspace({
       onDrop={handleDropFiles}
       className="flex flex-col w-full h-full overflow-hidden select-none bg-[#f9fafc] dark:bg-[#0f1219]"
     >
-      {!effectiveZen && !presentMode && !showingBoardHub && (
+      {!presentMode && !showingBoardHub && (
       <DrawStudioHeader
         boards={boards}
         activeBoard={activeBoard}
@@ -2907,39 +2899,6 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {/* Ultra-minimal Zen Mode top-right exit chip (ghost until hovered) */}
-        {effectiveZen && !presentMode && (
-          <div className="pointer-events-auto absolute top-3 right-3 z-20 flex items-center gap-1 p-1 rounded-xl bg-white/90 dark:bg-[#161a23]/90 border border-black/[0.08] dark:border-white/[0.09] shadow-sm backdrop-blur-md opacity-35 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 select-none">
-            <button
-              type="button"
-              onClick={() => resetZoom(viewportSize.width, viewportSize.height)}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                if (elements.length > 0) zoomToFit(elements, viewportSize.width, viewportSize.height);
-              }}
-              data-lumina-tooltip="Click: 100% · Double-click: Fit all"
-              className="h-6 px-1.5 rounded-lg text-[10.5px] font-mono tabular-nums text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
-            >
-              {Math.round(camera.zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleZenMode}
-              data-lumina-tooltip="Exit Zen Mode"
-              data-tooltip-shortcut={zenShortcutLabel}
-              className="h-6 px-2 rounded-lg text-[11px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <Minimize2 className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
-              <span>Exit Zen</span>
-              {zenShortcutBadge && (
-                <kbd className="text-[9.5px] font-mono text-[#64748B] dark:text-[#8E95A5]">
-                  {zenShortcutBadge}
-                </kbd>
-              )}
-            </button>
-          </div>
-        )}
-
         {presentMode && activeDisplaySlideCount > 0 && (
           <DrawPresentationHud
             projectTitle={projectDisplaySession?.projectTitle}
@@ -3116,7 +3075,7 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {!effectiveZen && !presentMode && minimapOpen && !layersOpen && !libraryOpen && elements.length > 0 && viewportSize.width >= 560 && (
+        {!presentMode && minimapOpen && !layersOpen && !libraryOpen && elements.length > 0 && viewportSize.width >= 560 && (
           <div className="pointer-events-none absolute bottom-14 right-3 z-20">
             <DrawMinimap
               elements={elements}
@@ -3131,13 +3090,15 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {!effectiveZen && !presentMode && (
+        {!presentMode && (
           <DrawBottomBar
             zoom={camera.zoom}
             canUndo={canUndo}
             canRedo={canRedo}
             elementCount={elements.length}
             containerWidth={viewportSize.width}
+            gridEnabled={gridEnabled}
+            gridStyle={gridStyle}
             minimapOpen={minimapOpen}
             layersOpen={layersOpen}
             zenMode={effectiveZen}
@@ -3164,6 +3125,7 @@ export function LuminaDrawWorkspace({
                   }
                 : null
             }
+            onCycleGridMode={handleCycleGridMode}
             onToggleLayers={handleToggleLayers}
             onToggleMinimap={handleToggleMinimap}
             onToggleZenMode={handleToggleZenMode}

@@ -1380,10 +1380,13 @@ interface DrawBottomBarProps {
   canRedo: boolean;
   elementCount: number;
   containerWidth: number;
+  gridEnabled: boolean;
+  gridStyle: GridStyleMode;
   minimapOpen: boolean;
   layersOpen: boolean;
   zenMode?: boolean;
   projectNav?: DrawBottomBarProjectNav | null;
+  onCycleGridMode: () => void;
   onToggleLayers: () => void;
   onToggleMinimap: () => void;
   onToggleZenMode?: () => void;
@@ -1402,10 +1405,13 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   canRedo,
   elementCount,
   containerWidth,
+  gridEnabled,
+  gridStyle,
   minimapOpen,
   layersOpen,
   zenMode = false,
   projectNav = null,
+  onCycleGridMode,
   onToggleLayers,
   onToggleMinimap,
   onToggleZenMode,
@@ -1419,6 +1425,7 @@ export const DrawBottomBar = memo(function DrawBottomBar({
 }: DrawBottomBarProps) {
   const { getShortcutLabel } = useShortcuts();
   const zenShortcutLabel = getShortcutLabel('toggleZenMode');
+  const surfaceModeLabel = !gridEnabled ? 'Clean' : gridStyle === 'dots' ? 'Dots' : 'Grid';
   const ultraNarrow = containerWidth < 460;
   const showProjectNav = Boolean(projectNav) && containerWidth >= 660;
   const dockCls =
@@ -1536,8 +1543,38 @@ export const DrawBottomBar = memo(function DrawBottomBar({
         </div>
       )}
 
-      {/* Unified Bottom-Right Dock: Layers, Minimap, Zen, Shortcuts */}
+      {/* Unified Bottom-Right Dock: Canvas Surface, Layers, Minimap, Zen, Shortcuts */}
       <div className={`pointer-events-auto ${dockCls}`}>
+        <button
+          type="button"
+          onClick={onCycleGridMode}
+          data-lumina-tooltip={`Canvas surface: ${surfaceModeLabel} (click to switch)`}
+          data-tooltip-shortcut="'"
+          aria-label={`Canvas surface: ${surfaceModeLabel}`}
+          className={`${btnCls} ${
+            gridEnabled
+              ? 'bg-[#2563EB]/12 text-[#2563EB] dark:bg-[#60A5FA]/16 dark:text-[#60A5FA]'
+              : ''
+          }`}
+        >
+          {!gridEnabled ? (
+            <span className="w-3.5 h-3.5 rounded-[3px] border-[1.5px] border-current block" />
+          ) : gridStyle === 'dots' ? (
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+              <circle cx="3" cy="3" r="1.25" />
+              <circle cx="7" cy="3" r="1.25" />
+              <circle cx="11" cy="3" r="1.25" />
+              <circle cx="3" cy="7" r="1.25" />
+              <circle cx="7" cy="7" r="1.25" />
+              <circle cx="11" cy="7" r="1.25" />
+              <circle cx="3" cy="11" r="1.25" />
+              <circle cx="7" cy="11" r="1.25" />
+              <circle cx="11" cy="11" r="1.25" />
+            </svg>
+          ) : (
+            <Grid className="w-3.5 h-3.5" />
+          )}
+        </button>
         {!ultraNarrow && (
           <>
             <button
@@ -1574,11 +1611,13 @@ export const DrawBottomBar = memo(function DrawBottomBar({
             onClick={onToggleZenMode}
             data-lumina-tooltip={zenMode ? 'Exit Zen Mode' : 'Zen Mode'}
             data-tooltip-shortcut={zenShortcutLabel}
-            aria-label="Toggle Zen Mode"
+            aria-label={zenMode ? 'Exit Zen Mode' : 'Enter Zen Mode'}
             aria-pressed={zenMode}
-            className={btnCls}
+            className={`${btnCls} ${
+              zenMode ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]' : ''
+            }`}
           >
-            <Maximize2 className="w-3.5 h-3.5" />
+            {zenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
         )}
         <button

@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ChevronDown,
@@ -107,6 +107,7 @@ export const DrawLayersPanel = memo(function DrawLayersPanel({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const lastClickedAnchorIdRef = useRef<string | null>(null);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -179,14 +180,44 @@ export const DrawLayersPanel = memo(function DrawLayersPanel({
     setRenamingKey(null);
   };
 
+  const flatVisibleIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const node of treeNodes) {
+      if (node.kind === 'element') {
+        ids.push(node.element.id);
+      } else if (collapsedGroups.has(node.groupId)) {
+        for (const m of node.members) ids.push(m.id);
+      } else {
+        for (const m of node.members) ids.push(m.id);
+      }
+    }
+    return ids;
+  }, [treeNodes, collapsedGroups]);
+
   const handleRowClick = (e: React.MouseEvent, ids: string[], nextEditGroup?: string | null) => {
-    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+    const primaryId = ids[0] ?? null;
+    if (e.shiftKey && primaryId) {
+      const anchorId = lastClickedAnchorIdRef.current ?? selectedIds[selectedIds.length - 1] ?? null;
+      const startIdx = anchorId ? flatVisibleIds.indexOf(anchorId) : -1;
+      const endIdx = flatVisibleIds.indexOf(primaryId);
+      if (startIdx >= 0 && endIdx >= 0) {
+        const lo = Math.min(startIdx, endIdx);
+        const hi = Math.max(startIdx, endIdx);
+        const rangeIds = flatVisibleIds.slice(lo, hi + 1);
+        const next = Array.from(new Set([...selectedIds, ...rangeIds, ...ids]));
+        onSelectIds(next, nextEditGroup);
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
       const allSelected = ids.every((id) => selectedSet.has(id));
       const next = allSelected
         ? selectedIds.filter((id) => !ids.includes(id))
         : Array.from(new Set([...selectedIds, ...ids]));
+      if (primaryId) lastClickedAnchorIdRef.current = primaryId;
       onSelectIds(next, nextEditGroup);
     } else {
+      if (primaryId) lastClickedAnchorIdRef.current = primaryId;
       onSelectIds(ids, nextEditGroup);
     }
   };

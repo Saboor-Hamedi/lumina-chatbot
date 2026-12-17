@@ -609,17 +609,30 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
       {/* Fill Color & Pattern */}
       {hasFillBg && (
         <div className="space-y-1">
-          <div className="text-[10px] font-medium text-[#64748B] dark:text-[#8E95A5]">
-            {isStickyTool || (hasSelection && selectedElements.every((e) => e.type === 'sticky'))
-              ? 'Paper'
-              : 'Fill'}
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-medium text-[#64748B] dark:text-[#8E95A5]">
+              {isStickyTool || (hasSelection && selectedElements.every((e) => e.type === 'sticky'))
+                ? 'Paper'
+                : 'Fill'}
+            </span>
+            {current.backgroundColor !== 'transparent' && (
+              <span className="text-[9.5px] font-mono text-[#64748B] dark:text-[#8E95A5] uppercase">
+                {current.backgroundColor}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1 flex-wrap">
             {FILL_SWATCHES.map((s) => (
               <button
                 key={s.value}
                 type="button"
-                onClick={() => onChangeStyle({ backgroundColor: s.value })}
+                onClick={() => {
+                  const patch: Partial<StyleConfig> = { backgroundColor: s.value };
+                  if (s.kind === 'solid' && current.backgroundColor === 'transparent' && current.fillStyle === 'tint') {
+                    patch.fillStyle = 'solid';
+                  }
+                  onChangeStyle(patch);
+                }}
                 title={s.label}
                 aria-label={`Fill ${s.label}`}
                 className={`w-[18px] h-[18px] rounded-[5px] border cursor-pointer transition-transform ${
@@ -635,11 +648,25 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
                 }}
               />
             ))}
+            <input
+              type="color"
+              aria-label="Custom fill color"
+              title="Custom fill color"
+              value={current.backgroundColor.startsWith('#') ? current.backgroundColor : '#2563eb'}
+              onChange={(e) => {
+                const patch: Partial<StyleConfig> = { backgroundColor: e.target.value };
+                if (current.backgroundColor === 'transparent' && current.fillStyle === 'tint') {
+                  patch.fillStyle = 'solid';
+                }
+                onChangeStyle(patch);
+              }}
+              className="w-[18px] h-[18px] rounded-[5px] border border-black/15 dark:border-white/15 p-0 bg-transparent cursor-pointer"
+            />
           </div>
 
           {hasShapes && current.backgroundColor !== 'transparent' && (
             <div className={`${trackCls} grid-cols-4`}>
-              {(['tint', 'solid', 'hachure', 'cross-hatch'] as FillStyle[]).map((fill) => (
+              {(['solid', 'tint', 'hachure', 'cross-hatch'] as FillStyle[]).map((fill) => (
                 <MiniSeg
                   key={fill}
                   active={current.fillStyle === fill}

@@ -40,13 +40,20 @@ export const STROKE_SWATCHES: { value: string; label: string }[] = [
   { value: '#6d28d9', label: 'Indigo Violet' },
 ];
 
-export const FILL_SWATCHES: { value: string; label: string }[] = [
-  { value: 'transparent', label: 'Transparent' },
-  { value: '#dbeafe', label: 'Cobalt Mist' },
-  { value: '#ccfbf1', label: 'Mint Glass' },
-  { value: '#fef3c7', label: 'Research Paper' },
-  { value: '#ffe4e6', label: 'Soft Rose' },
-  { value: '#ede9fe', label: 'Iris Wash' },
+export const FILL_SWATCHES: { value: string; label: string; kind?: 'clear' | 'tint' | 'solid' }[] = [
+  { value: 'transparent', label: 'No Fill (Transparent)', kind: 'clear' },
+  { value: '#ffffff', label: 'White', kind: 'solid' },
+  { value: '#dbeafe', label: 'Cobalt Mist', kind: 'tint' },
+  { value: '#ccfbf1', label: 'Mint Glass', kind: 'tint' },
+  { value: '#fef3c7', label: 'Warm Sand', kind: 'tint' },
+  { value: '#ffe4e6', label: 'Soft Rose', kind: 'tint' },
+  { value: '#ede9fe', label: 'Iris Wash', kind: 'tint' },
+  { value: '#2563eb', label: 'Cobalt Blue', kind: 'solid' },
+  { value: '#059669', label: 'Emerald', kind: 'solid' },
+  { value: '#d97706', label: 'Amber', kind: 'solid' },
+  { value: '#e11d48', label: 'Rose Red', kind: 'solid' },
+  { value: '#7c3aed', label: 'Violet', kind: 'solid' },
+  { value: '#334155', label: 'Slate', kind: 'solid' },
 ];
 
 export const RESEARCH_CARD_META: Record<

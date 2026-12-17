@@ -400,9 +400,11 @@ export function useDrawInteraction({
       }
 
       if (drag.mode === 'move') {
+        const moveThreshold = drag.isModifierClick ? 8 : 3;
         if (
           !drag.didMove &&
-          Math.hypot(sample.clientX - drag.startClientX, sample.clientY - drag.startClientY) < 3
+          Math.hypot(sample.clientX - drag.startClientX, sample.clientY - drag.startClientY) <
+            moveThreshold
         ) {
           return;
         }

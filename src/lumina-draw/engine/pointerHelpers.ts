@@ -8,7 +8,7 @@ import {
   getShapeQuickPorts,
   isBindableForQuickLink,
 } from '../geometry/arrows';
-import { pickElementAtPoint } from '../geometry/hitTest';
+import { elementIntersectsRect, pickElementAtPoint } from '../geometry/hitTest';
 import {
   getElementBounds,
   getElementCenter,
@@ -36,6 +36,7 @@ export type DragSession =
       startClientX: number;
       startClientY: number;
       didMove: boolean;
+      isModifierClick?: boolean;
       pendingClickIds?: string[];
       altClone: boolean;
       origPositions: Map<string, { x: number; y: number }>;
@@ -252,10 +253,21 @@ export function resolveSelectPointerDown(params: {
     touchScale,
     styleConfig = DEFAULT_STYLE,
   } = params;
+  const ctrlKey = deepSelectKey;
+  const tol = (8 * touchScale) / zoom;
   const selectedEls = currentEls.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
 
-  if (selectedEls.length > 0 && !selectedEls.some((el) => el.isLocked)) {
-    const hitHandle = hitTestSelectionHandle(selectedEls, scenePt, zoom, touchScale);
+  if (selectedEls.length > 0 && !selectedEls.some((el) => el.isLocked) && !ctrlKey) {
+    const directUnselectedHit = shiftKey
+      ? (() => {
+          const candidate = pickElementAtPoint(currentEls, scenePt, tol, selectedIds);
+          return candidate && !selectedIds.includes(candidate.id) ? candidate : null;
+        })()
+      : null;
+
+    const hitHandle = directUnselectedHit
+      ? null
+      : hitTestSelectionHandle(selectedEls, scenePt, zoom, touchScale);
     if (hitHandle) {
       if (hitHandle.id.startsWith('wp:') && hitHandle.single) {
         const wpIdx = Number(hitHandle.id.slice(3));
@@ -370,7 +382,7 @@ export function resolveSelectPointerDown(params: {
       };
     }
 
-    const quickHit = hitTestQuickPort(selectedEls, scenePt, zoom, touchScale);
+    const quickHit = shiftKey ? null : hitTestQuickPort(selectedEls, scenePt, zoom, touchScale);
     if (quickHit) {
       const arrowEl = createElementFromStyle(
         'arrow',
@@ -402,7 +414,6 @@ export function resolveSelectPointerDown(params: {
     }
   }
 
-  const tol = (8 * touchScale) / zoom;
   const hitEl = pickElementAtPoint(currentEls, scenePt, tol, selectedIds);
 
   if (hitEl) {
@@ -410,22 +421,43 @@ export function resolveSelectPointerDown(params: {
     const nextEditingGroupId =
       editingGroupId && !hitEl.groupIds?.includes(editingGroupId) ? null : editingGroupId;
 
-    // Ctrl/Cmd+Click directly deep-selects an individual member bypassing group expansion
-    const hitGroupIds = deepSelectKey
-      ? [hitEl.id]
-      : expandGroupSelection(currentEls, [hitEl.id], nextEditingGroupId);
+    const hitGroupIds = expandGroupSelection(currentEls, [hitEl.id], nextEditingGroupId);
     const alreadyInSel = selectedIds.includes(hitEl.id);
+    const isModifierClick = ctrlKey || shiftKey;
 
-    const nextSel = shiftKey
-      ? alreadyInSel
+    let nextSel: string[];
+    if (ctrlKey) {
+      // Ctrl/Cmd + Click: toggle this shape/group in or out of the multi-selection
+      nextSel = alreadyInSel
         ? selectedIds.filter((id) => !hitGroupIds.includes(id))
-        : Array.from(new Set([...selectedIds, ...hitGroupIds]))
-      : alreadyInSel && !deepSelectKey
+        : Array.from(new Set([...selectedIds, ...hitGroupIds]));
+    } else if (shiftKey) {
+      if (alreadyInSel) {
+        // Shift + Click on an already-selected shape toggles it off
+        nextSel = selectedIds.filter((id) => !hitGroupIds.includes(id));
+      } else if (selectedEls.length > 0) {
+        // Shift + Click on an unselected shape: select all visible unlocked shapes spanning
+        // the bounding box between the current selection and the clicked shape at once
+        const hitObjs = currentEls.filter((el) => hitGroupIds.includes(el.id) && !el.isHidden);
+        const spanBox = getSelectionBounds([...selectedEls, ...hitObjs]);
+        const spannedIds = spanBox
+          ? currentEls
+              .filter((el) => !el.isHidden && !el.isLocked && elementIntersectsRect(el, spanBox))
+              .map((el) => el.id)
+          : [];
+        const expandedSpan = expandGroupSelection(currentEls, spannedIds, nextEditingGroupId);
+        nextSel = Array.from(new Set([...selectedIds, ...hitGroupIds, ...expandedSpan]));
+      } else {
+        nextSel = hitGroupIds;
+      }
+    } else {
+      nextSel = alreadyInSel
         ? expandGroupSelection(currentEls, selectedIds, nextEditingGroupId)
         : hitGroupIds;
+    }
 
     const pendingClickIds =
-      !shiftKey && !deepSelectKey && alreadyInSel && nextSel.length > hitGroupIds.length
+      !isModifierClick && alreadyInSel && nextSel.length > hitGroupIds.length
         ? hitGroupIds
         : undefined;
 
@@ -472,6 +504,7 @@ export function resolveSelectPointerDown(params: {
           startClientX: clientX,
           startClientY: clientY,
           didMove: false,
+          isModifierClick,
           pendingClickIds,
           altClone: altKey,
           origPositions,
@@ -489,16 +522,17 @@ export function resolveSelectPointerDown(params: {
     };
   }
 
+  const additive = shiftKey || ctrlKey;
   return {
-    nextSelectedIds: shiftKey ? undefined : [],
+    nextSelectedIds: additive ? undefined : [],
     nextEditingGroupId: null,
     drag: {
       mode: 'marquee',
       startScene: scenePt,
       startClientX: clientX,
       startClientY: clientY,
-      additive: shiftKey,
-      baseSelected: shiftKey ? selectedIds : [],
+      additive,
+      baseSelected: additive ? selectedIds : [],
     },
   };
 }
