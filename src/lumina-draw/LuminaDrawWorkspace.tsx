@@ -6,6 +6,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { apiJson } from '../lib/apiClient';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
 import { DrawBoardHub } from './components/DrawBoardHub';
+import { registerCanvasEyedropperHandler } from './components/DrawColorPicker';
 import { DrawCommandPalette } from './components/DrawCommandPalette';
 import { DrawContextMenu, type CanvasContextMenuState } from './components/DrawContextMenu';
 import { DrawLayersPanel } from './components/DrawLayersPanel';
@@ -32,10 +33,11 @@ import {
   renderLaserTrail,
   renderSelectionAndGuides,
 } from './engine/canvasOverlays';
-import { applyRotateTransform } from './engine/dragTransforms';
+import { applyRotateTransform, spawnConnectedNodeFromPort } from './engine/dragTransforms';
 import {
   buildDiagramChatSummary,
   collectScopedDiagramElements,
+  exportSlidesToPdfBlob,
   exportToMermaidCode,
   exportToPngBlob,
   exportToSvgString,
@@ -44,6 +46,7 @@ import {
   serializeExcalidrawScene,
   serializeScene,
   triggerFileDownload,
+  type PdfDeckSlideInput,
 } from './engine/exportScene';
 import { createImageElementFromBlob } from './engine/imageCache';
 import { parseDiagramTextToElements } from './engine/mermaidImport';
@@ -86,6 +89,7 @@ import type {
   AskLuminaMode,
   DrawElement,
   EditingTextState,
+  Point,
   StyleConfig,
   ToolId,
 } from './types/draw';
@@ -157,6 +161,7 @@ function cloneElementsSnapshot(list: DrawElement[]): DrawElement[] {
     startBinding: el.startBinding ? { ...el.startBinding } : el.startBinding,
     endBinding: el.endBinding ? { ...el.endBinding } : el.endBinding,
     groupIds: el.groupIds ? [...el.groupIds] : undefined,
+    tableData: el.tableData ? el.tableData.map((row) => [...row]) : undefined,
   }));
 }
 
@@ -268,6 +273,22 @@ export function LuminaDrawWorkspace({
   const [presentLoop, setPresentLoop] = useState(true);
   const [presentFilmstripOpen, setPresentFilmstripOpen] = useState(false);
   const [presentShowGrid, setPresentShowGrid] = useState(false);
+  const [presentAnnotateActive, setPresentAnnotateActive] = useState(false);
+  const [presentInkColor, setPresentInkColor] = useState('#ef4444');
+  const [presentAnnotations, setPresentAnnotations] = useState<
+    Record<number, { points: Point[]; color: string }[]>
+  >({});
+  const [exportingPdfDeck, setExportingPdfDeck] = useState(false);
+  const [slideTransitionAnim, setSlideTransitionAnim] = useState<{
+    dir: 1 | -1;
+    active: boolean;
+  }>({ dir: 1, active: false });
+  const prevPresentSlideIdxRef = useRef(0);
+  const activePresentStrokeRef = useRef<{
+    slideIndex: number;
+    color: string;
+    points: Point[];
+  } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [projectDisplaySession, setProjectDisplaySession] = useState<ProjectDisplaySession | null>(null);
   const projectSlideCacheRef = useRef<Map<string, DrawElement[]>>(new Map());
@@ -282,6 +303,12 @@ export function LuminaDrawWorkspace({
   const [imageTick, setImageTick] = useState(0);
   const [renameRequestTick, setRenameRequestTick] = useState(0);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
+  const [eyedropperState, setEyedropperState] = useState<{
+    callback: (hex: string) => void;
+    hoverHex: string | null;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
   const showingBoardHub = viewMode === 'board' && !presentMode;
 
   // Baseline snapshot captured BEFORE the first Align / Distribute / Pack / Match / Flow operation
@@ -383,13 +410,41 @@ export function LuminaDrawWorkspace({
     }, 0);
   }, []);
 
+  const applyTableCellCommit = useCallback(
+    (targetId: string, cell: { row: number; col: number }, rawText: string) => {
+      const prev = elementsRef.current;
+      const target = prev.find((el) => el.id === targetId && el.type === 'table');
+      if (!target) return;
+      const rows = Math.max(1, target.tableRows ?? target.tableData?.length ?? 3);
+      const cols = Math.max(1, target.tableCols ?? target.tableData?.[0]?.length ?? 3);
+      const currentVal = target.tableData?.[cell.row]?.[cell.col] ?? '';
+      if (currentVal === rawText) return;
+      const nextData: string[][] = Array.from({ length: rows }, (_, r) =>
+        Array.from({ length: cols }, (_, c) =>
+          r === cell.row && c === cell.col ? rawText : target.tableData?.[r]?.[c] ?? ''
+        )
+      );
+      const nextElements = prev.map((el) =>
+        el.id === targetId ? { ...el, tableRows: rows, tableCols: cols, tableData: nextData } : el
+      );
+      commitSnapshot(cloneElementsSnapshot(prev), nextElements);
+    },
+    [commitSnapshot, elementsRef]
+  );
+
   const commitEditingText = useCallback(() => {
     if (!editingText || committingTextRef.current) return;
     committingTextRef.current = true;
     const rawText = draftText;
     const targetId = editingText.elementId;
     const isNewText = editingText.isNewTextElement;
+    const tableCell = editingText.tableCell;
     setEditingText(null);
+
+    if (tableCell) {
+      applyTableCellCommit(targetId, tableCell, rawText);
+      return;
+    }
 
     const res = resolveCommittedTextElements(elementsRef.current, targetId, rawText, isNewText);
     if (!res.changed) {
@@ -402,7 +457,145 @@ export function LuminaDrawWorkspace({
 
     commitSnapshot(res.prevSnapshot, res.nextElements);
     if (res.clearedSelection) setSelectedIds([]);
-  }, [commitSnapshot, draftText, editingText, elementsRef, setLiveElements]);
+  }, [applyTableCellCommit, commitSnapshot, draftText, editingText, elementsRef, setLiveElements]);
+
+  const handleNavigateTableCell = useCallback(
+    (nextRow: number, nextCol: number) => {
+      if (!editingText || !editingText.tableCell) return;
+      const targetId = editingText.elementId;
+      applyTableCellCommit(targetId, editingText.tableCell, draftText);
+      const latest = elementsRef.current.find((el) => el.id === targetId && el.type === 'table');
+      const nextVal =
+        editingText.tableCell.row === nextRow && editingText.tableCell.col === nextCol
+          ? draftText
+          : latest?.tableData?.[nextRow]?.[nextCol] ?? '';
+      startEditText({
+        elementId: targetId,
+        initialText: nextVal,
+        isNewTextElement: false,
+        tableCell: { row: nextRow, col: nextCol },
+      });
+    },
+    [applyTableCellCommit, draftText, editingText, elementsRef, startEditText]
+  );
+
+  const handleUpdateTableStructure = useCallback(
+    (
+      elementId: string,
+      action: 'addRow' | 'removeRow' | 'addCol' | 'removeCol' | 'toggleHeader'
+    ) => {
+      clearLayoutResetBaseline();
+      const prev = elementsRef.current;
+      const target = prev.find((el) => el.id === elementId && el.type === 'table');
+      if (!target || target.isLocked) return;
+      const curRows = Math.max(1, target.tableRows ?? target.tableData?.length ?? 3);
+      const curCols = Math.max(1, target.tableCols ?? target.tableData?.[0]?.length ?? 3);
+      const baseData: string[][] = Array.from({ length: curRows }, (_, r) =>
+        Array.from({ length: curCols }, (_, c) => target.tableData?.[r]?.[c] ?? '')
+      );
+
+      let nextRows = curRows;
+      let nextCols = curCols;
+      let nextData = baseData;
+      let nextHeader = target.tableHeader !== false;
+      let nextW = target.width;
+      let nextH = target.height;
+
+      if (action === 'addRow') {
+        if (curRows >= 20) return;
+        nextRows = curRows + 1;
+        nextData = [...baseData, Array.from({ length: curCols }, () => '')];
+        const rowH = Math.max(28, target.height / curRows);
+        nextH = Math.round(target.height + rowH);
+      } else if (action === 'removeRow') {
+        if (curRows <= 1) return;
+        nextRows = curRows - 1;
+        nextData = baseData.slice(0, nextRows);
+        const rowH = target.height / curRows;
+        nextH = Math.max(44, Math.round(target.height - rowH));
+      } else if (action === 'addCol') {
+        if (curCols >= 12) return;
+        nextCols = curCols + 1;
+        nextData = baseData.map((row, r) => [
+          ...row,
+          r === 0 && nextHeader ? `Col ${nextCols}` : '',
+        ]);
+        const colW = Math.max(64, target.width / curCols);
+        nextW = Math.round(target.width + colW);
+      } else if (action === 'removeCol') {
+        if (curCols <= 1) return;
+        nextCols = curCols - 1;
+        nextData = baseData.map((row) => row.slice(0, nextCols));
+        const colW = target.width / curCols;
+        nextW = Math.max(90, Math.round(target.width - colW));
+      } else if (action === 'toggleHeader') {
+        nextHeader = !nextHeader;
+      }
+
+      const updated = prev.map((el) =>
+        el.id === elementId
+          ? {
+              ...el,
+              width: nextW,
+              height: nextH,
+              tableRows: nextRows,
+              tableCols: nextCols,
+              tableData: nextData,
+              tableHeader: nextHeader,
+            }
+          : el
+      );
+      const synced = syncBoundConnectors(updated, new Set([elementId]));
+      commitSnapshot(cloneElementsSnapshot(prev), synced);
+    },
+    [clearLayoutResetBaseline, commitSnapshot, elementsRef]
+  );
+
+  // Register canvas pixel sampler so every DrawColorPicker instance gets 1-click Eyedropper
+  useEffect(() => {
+    registerCanvasEyedropperHandler((onPick) => {
+      setEyedropperState({
+        callback: onPick,
+        hoverHex: null,
+        clientX: -120,
+        clientY: -120,
+      });
+    });
+    return () => {
+      registerCanvasEyedropperHandler(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!eyedropperState) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setEyedropperState(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [eyedropperState]);
+
+  const sampleCanvasPixelHex = useCallback((clientX: number, clientY: number): string | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const dpr = canvas.width / rect.width;
+    const px = Math.max(0, Math.min(canvas.width - 1, Math.floor((clientX - rect.left) * dpr)));
+    const py = Math.max(0, Math.min(canvas.height - 1, Math.floor((clientY - rect.top) * dpr)));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    try {
+      const data = ctx.getImageData(px, py, 1, 1).data;
+      const toHex = (n: number) => n.toString(16).padStart(2, '0');
+      return `#${toHex(data[0])}${toHex(data[1])}${toHex(data[2])}`;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const closeConfirmClear = useCallback(() => setConfirmClearOpen(false), []);
@@ -499,13 +692,15 @@ export function LuminaDrawWorkspace({
     const renderList = activeProjectSlideElements ?? elements;
 
     for (const el of renderList) {
+      const isEditingEl = !activeProjectSlide && editingText?.elementId === el.id;
       renderDrawElement(
         ctx,
         el,
         isDark,
         activeProjectSlide ? false : interaction.eraseHoverIds.has(el.id),
-        activeProjectSlide ? false : editingText?.elementId === el.id,
-        handleImageReady
+        isEditingEl && !editingText?.tableCell,
+        handleImageReady,
+        isEditingEl ? editingText?.tableCell ?? null : null
       );
     }
 
@@ -534,6 +729,34 @@ export function LuminaDrawWorkspace({
       );
     }
 
+    if (presentMode) {
+      const slideStrokes = presentAnnotations[presentSlideIndex] ?? [];
+      const liveStroke =
+        activePresentStrokeRef.current &&
+        activePresentStrokeRef.current.slideIndex === presentSlideIndex
+          ? activePresentStrokeRef.current
+          : null;
+      const allStrokes = liveStroke ? [...slideStrokes, liveStroke] : slideStrokes;
+      if (allStrokes.length > 0) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const stroke of allStrokes) {
+          if (stroke.points.length < 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+          for (let i = 1; i < stroke.points.length; i += 1) {
+            ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+          }
+          ctx.strokeStyle = stroke.color;
+          ctx.globalAlpha = 0.88;
+          ctx.lineWidth = Math.max(2.5, 4 / Math.max(0.25, camera.zoom));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
     if (interaction.laserPoints.length > 0) {
       renderLaserTrail(ctx, interaction.laserPoints, Date.now(), camera.zoom);
     }
@@ -543,6 +766,7 @@ export function LuminaDrawWorkspace({
     camera,
     editingGroupId,
     editingText?.elementId,
+    editingText?.tableCell,
     elements,
     gridEnabled,
     gridStyle,
@@ -562,6 +786,7 @@ export function LuminaDrawWorkspace({
     interaction.transformHud,
     isDark,
     activeVaultFile,
+    presentAnnotations,
     presentMode,
     presentShowGrid,
     presentSlideIndex,
@@ -1047,11 +1272,27 @@ export function LuminaDrawWorkspace({
   const handleEditSelectedText = useCallback(() => {
     const target = selectedElements[0];
     if (!target || target.isLocked) return;
+    if (target.type === 'table') {
+      const cellVal = target.tableData?.[0]?.[0] ?? '';
+      startEditText({
+        elementId: target.id,
+        initialText: cellVal,
+        isNewTextElement: false,
+        tableCell: { row: 0, col: 0 },
+      });
+      return;
+    }
     if (
       target.type === 'text' ||
       target.type === 'rectangle' ||
       target.type === 'diamond' ||
       target.type === 'ellipse' ||
+      target.type === 'triangle' ||
+      target.type === 'cylinder' ||
+      target.type === 'parallelogram' ||
+      target.type === 'pill' ||
+      target.type === 'cloud' ||
+      target.type === 'callout' ||
       target.type === 'arrow' ||
       target.type === 'line' ||
       target.type === 'frame' ||
@@ -1065,6 +1306,27 @@ export function LuminaDrawWorkspace({
       startEditText({ elementId: target.id, initialText, isNewTextElement: false });
     }
   }, [selectedElements, startEditText]);
+
+  const handleQuickSpawnNode = useCallback(
+    (direction: 'n' | 'e' | 's' | 'w') => {
+      if (selectedElements.length !== 1) return;
+      const source = selectedElements[0];
+      if (!source || source.isLocked) return;
+      const prev = elementsRef.current;
+      const spawned = spawnConnectedNodeFromPort(prev, source.id, direction, styleConfigRef.current);
+      if (!spawned) return;
+      clearLayoutResetBaseline();
+      commitSnapshot(cloneElementsSnapshot(prev), spawned.nextElements);
+      setSelectedIds([spawned.newNode.id]);
+      setEditingGroupId(null);
+      startEditText({
+        elementId: spawned.newNode.id,
+        initialText: '',
+        isNewTextElement: false,
+      });
+    },
+    [clearLayoutResetBaseline, commitSnapshot, elementsRef, selectedElements, startEditText]
+  );
 
   const handleOpenSearch = useCallback(() => {
     if (elementsRef.current.length > 0) setSearchOpen(true);
@@ -1382,6 +1644,9 @@ export function LuminaDrawWorkspace({
     projectSlideInflightRef.current.clear();
     setPresentAutoPlay(false);
     setPresentOverview(false);
+    setPresentAnnotateActive(false);
+    setPresentAnnotations({});
+    activePresentStrokeRef.current = null;
     setActiveTool('select');
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
@@ -1391,6 +1656,78 @@ export function LuminaDrawWorkspace({
       if (effectiveZen) handleToggleZenMode();
     }
   }, [effectiveZen, handleToggleZenMode]);
+
+  const handleClearPresentAnnotations = useCallback(() => {
+    activePresentStrokeRef.current = null;
+    setPresentAnnotations((prev) => {
+      if (!prev[presentSlideIndex]?.length) return prev;
+      const next = { ...prev };
+      delete next[presentSlideIndex];
+      return next;
+    });
+  }, [presentSlideIndex]);
+
+  const handleExportPresentationPdf = useCallback(async () => {
+    if (exportingPdfDeck) return;
+    setExportingPdfDeck(true);
+    try {
+      const deckSlides: PdfDeckSlideInput[] = [];
+      if (projectDisplaySession) {
+        const slidesToExport = projectDisplaySession.slides.slice(0, 60);
+        for (const slide of slidesToExport) {
+          let els =
+            activeVaultFile && activeVaultFile.relativePath === slide.file.relativePath
+              ? elementsRef.current
+              : projectSlideCacheRef.current.get(slide.id);
+          if (!els) {
+            els = (await loadProjectSlideElements(slide)) ?? [];
+          }
+          deckSlides.push({ title: slide.title, elements: els });
+        }
+      } else {
+        for (const slide of presentationSlides) {
+          deckSlides.push({
+            title: slide.title,
+            elements: elementsRef.current,
+            bounds: slide.bounds,
+          });
+        }
+      }
+
+      if (deckSlides.length === 0) {
+        onNotifyRef.current?.('Nothing to export', 'No presentation slides available.', 'warning');
+        return;
+      }
+
+      const blob = exportSlidesToPdfBlob(deckSlides, isDark, presentAnnotations);
+      const rawTitle =
+        projectDisplaySession?.projectTitle ||
+        activeVaultFile?.displayName ||
+        activeBoard.name ||
+        'lumina-deck';
+      const safeName = rawTitle.trim().toLowerCase().replace(/[^a-z0-9-_]+/gi, '-') || 'lumina-deck';
+      triggerFileDownload(blob, `${safeName}.pdf`);
+      onNotifyRef.current?.(
+        'PDF Deck exported',
+        `Saved ${deckSlides.length} ${deckSlides.length === 1 ? 'slide' : 'slides'} to ${safeName}.pdf`,
+        'info'
+      );
+    } catch {
+      onNotifyRef.current?.('PDF export failed', 'Unable to build the presentation PDF.', 'error');
+    } finally {
+      setExportingPdfDeck(false);
+    }
+  }, [
+    activeBoard.name,
+    activeVaultFile,
+    elementsRef,
+    exportingPdfDeck,
+    isDark,
+    loadProjectSlideElements,
+    presentAnnotations,
+    presentationSlides,
+    projectDisplaySession,
+  ]);
 
   const handleEditCurrentProjectSlide = useCallback(() => {
     if (!projectDisplaySession) return;
@@ -1533,8 +1870,24 @@ export function LuminaDrawWorkspace({
   useEffect(() => {
     if (!presentMode) {
       setPresentFilmstripOpen(false);
+      setPresentAnnotateActive(false);
+      setPresentAnnotations({});
+      activePresentStrokeRef.current = null;
+      return;
     }
-  }, [presentMode]);
+    const prevIdx = prevPresentSlideIdxRef.current;
+    if (prevIdx !== presentSlideIndex) {
+      const dir: 1 | -1 = presentSlideIndex > prevIdx ? 1 : -1;
+      prevPresentSlideIdxRef.current = presentSlideIndex;
+      if (projectDisplaySession) {
+        setSlideTransitionAnim({ dir, active: true });
+        const raf = window.requestAnimationFrame(() => {
+          setSlideTransitionAnim((curr) => ({ ...curr, active: false }));
+        });
+        return () => window.cancelAnimationFrame(raf);
+      }
+    }
+  }, [presentMode, presentSlideIndex, projectDisplaySession]);
 
   useEffect(() => {
     if (!presentMode || !isActive) return;
@@ -1602,13 +1955,25 @@ export function LuminaDrawWorkspace({
         handleToggleFullscreen();
       } else if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setPresentAnnotateActive(false);
         setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'));
+      } else if (e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setPresentAnnotateActive((v) => {
+          const next = !v;
+          if (next) setActiveTool('hand');
+          return next;
+        });
+      } else if (e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleClearPresentAnnotations();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [
     activeDisplaySlideCount,
+    handleClearPresentAnnotations,
     handleExitPresent,
     handleToggleFullscreen,
     isActive,
@@ -1834,6 +2199,7 @@ export function LuminaDrawWorkspace({
     onRenameSelected: handleTriggerRename,
     onOpenSearch: handleOpenSearch,
     onEditSelectedText: handleEditSelectedText,
+    onQuickSpawnNode: handleQuickSpawnNode,
     applyChange,
     zoomByFactor,
     stepZoomCenter,
@@ -2829,16 +3195,128 @@ export function LuminaDrawWorkspace({
       >
         <canvas
           ref={canvasRef}
-          onPointerDown={interaction.handlePointerDown}
-          onPointerMove={interaction.handlePointerMove}
-          onPointerUp={interaction.handlePointerUp}
-          onPointerCancel={interaction.handlePointerUp}
+          onPointerDown={(e) => {
+            if (presentMode && presentAnnotateActive && e.button === 0) {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const rect = e.currentTarget.getBoundingClientRect();
+              const pt = screenToScene(e.clientX - rect.left, e.clientY - rect.top);
+              activePresentStrokeRef.current = {
+                slideIndex: presentSlideIndex,
+                color: presentInkColor,
+                points: [pt],
+              };
+              paintCanvasRef.current();
+              return;
+            }
+            interaction.handlePointerDown(e);
+          }}
+          onPointerMove={(e) => {
+            if (presentMode && presentAnnotateActive && activePresentStrokeRef.current) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const pt = screenToScene(e.clientX - rect.left, e.clientY - rect.top);
+              const pts = activePresentStrokeRef.current.points;
+              const last = pts[pts.length - 1];
+              if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 2 / Math.max(0.25, camera.zoom)) {
+                pts.push(pt);
+                paintCanvasRef.current();
+              }
+              return;
+            }
+            interaction.handlePointerMove(e);
+          }}
+          onPointerUp={(e) => {
+            if (activePresentStrokeRef.current) {
+              const finished = activePresentStrokeRef.current;
+              activePresentStrokeRef.current = null;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+              if (finished.points.length >= 2) {
+                setPresentAnnotations((prev) => ({
+                  ...prev,
+                  [finished.slideIndex]: [
+                    ...(prev[finished.slideIndex] ?? []),
+                    { points: finished.points, color: finished.color },
+                  ],
+                }));
+              }
+              return;
+            }
+            interaction.handlePointerUp(e);
+          }}
+          onPointerCancel={(e) => {
+            if (activePresentStrokeRef.current) {
+              activePresentStrokeRef.current = null;
+              paintCanvasRef.current();
+              return;
+            }
+            interaction.handlePointerUp(e);
+          }}
           onDoubleClick={interaction.handleDoubleClick}
           onContextMenu={handleCanvasContextMenu}
           onWheel={handleWheel}
-          style={{ cursor: interaction.cursorStyle, touchAction: 'none' }}
+          style={{
+            cursor:
+              presentMode && presentAnnotateActive ? 'crosshair' : interaction.cursorStyle,
+            touchAction: 'none',
+            transform:
+              presentMode && slideTransitionAnim.active
+                ? `translateX(${slideTransitionAnim.dir * 22}px)`
+                : 'translateX(0px)',
+            opacity: presentMode && slideTransitionAnim.active ? 0.65 : 1,
+            transition:
+              presentMode && !slideTransitionAnim.active
+                ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out'
+                : 'none',
+          }}
           className="absolute inset-0 block w-full h-full"
         />
+
+        {eyedropperState && (
+          <div
+            onPointerMove={(e) => {
+              const hex = sampleCanvasPixelHex(e.clientX, e.clientY);
+              setEyedropperState((prev) =>
+                prev ? { ...prev, hoverHex: hex, clientX: e.clientX, clientY: e.clientY } : null
+              );
+            }}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.button === 2) {
+                setEyedropperState(null);
+                return;
+              }
+              const hex = sampleCanvasPixelHex(e.clientX, e.clientY) ?? eyedropperState.hoverHex;
+              const cb = eyedropperState.callback;
+              setEyedropperState(null);
+              if (hex) cb(hex);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setEyedropperState(null);
+            }}
+            style={{ cursor: 'crosshair' }}
+            className="absolute inset-0 z-50 bg-transparent"
+          >
+            {eyedropperState.hoverHex && eyedropperState.clientX >= 0 && (
+              <div
+                style={{
+                  position: 'fixed',
+                  left: Math.min(window.innerWidth - 68, eyedropperState.clientX + 16),
+                  top: Math.max(12, eyedropperState.clientY - 46),
+                }}
+                className="pointer-events-none flex items-center gap-1.5 px-2 py-1 rounded-full bg-white/95 dark:bg-[#141822]/95 border border-black/15 dark:border-white/20 shadow-lg backdrop-blur-md"
+              >
+                <span
+                  className="w-5 h-5 rounded-full border-2 border-white shadow-sm"
+                  style={{ backgroundColor: eyedropperState.hoverHex }}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {!presentMode && elements.length === 0 && !editingText && (
           <DrawEmptyState
@@ -2890,8 +3368,10 @@ export function LuminaDrawWorkspace({
             isDark={isDark}
             draftText={draftText}
             textAreaRef={textAreaRef}
+            tableCell={editingText?.tableCell}
             onChange={setDraftText}
             onCommit={commitEditingText}
+            onNavigateTableCell={handleNavigateTableCell}
           />
         )}
 
@@ -2909,6 +3389,7 @@ export function LuminaDrawWorkspace({
               sceneToScreen={sceneToScreen}
               onChangeStyle={handleStyleChange}
               onSwapShapeType={handleSwapShapeType}
+              onUpdateTableStructure={handleUpdateTableStructure}
               onReverseConnectors={handleReverseConnectors}
               onRotateSelection={handleRotateSelection}
               onDuplicate={() => duplicateSelection()}
@@ -2971,6 +3452,10 @@ export function LuminaDrawWorkspace({
             showGrid={presentShowGrid}
             isFullscreen={isFullscreen}
             laserActive={activeTool === 'laser'}
+            annotateActive={presentAnnotateActive}
+            inkColor={presentInkColor}
+            hasAnnotations={(presentAnnotations[presentSlideIndex]?.length ?? 0) > 0}
+            exportingPdf={exportingPdfDeck}
             filmstripOpen={presentFilmstripOpen}
             onToggleFilmstrip={() => setPresentFilmstripOpen((v) => !v)}
             onPrev={() => {
@@ -2997,7 +3482,20 @@ export function LuminaDrawWorkspace({
             onToggleLoop={() => setPresentLoop((v) => !v)}
             onToggleGrid={() => setPresentShowGrid((v) => !v)}
             onToggleFullscreen={handleToggleFullscreen}
-            onToggleLaser={() => setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'))}
+            onToggleLaser={() => {
+              setPresentAnnotateActive(false);
+              setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'));
+            }}
+            onToggleAnnotate={() => {
+              setPresentAnnotateActive((v) => {
+                const next = !v;
+                if (next) setActiveTool('hand');
+                return next;
+              });
+            }}
+            onChangeInkColor={setPresentInkColor}
+            onClearAnnotations={handleClearPresentAnnotations}
+            onExportPdfDeck={() => void handleExportPresentationPdf()}
             onEditCurrentSlide={projectDisplaySession ? handleEditCurrentProjectSlide : undefined}
             onExit={handleExitPresent}
           />
@@ -3019,6 +3517,7 @@ export function LuminaDrawWorkspace({
               onRenameElement={handleRenameElement}
               onRenameGroup={setGroupName}
               onUpdateGeometry={handleUpdateGeometry}
+              onUpdateTableStructure={handleUpdateTableStructure}
               onRotateSelection={handleRotateSelection}
               onAlign={handleAlign}
               onAutoLayout={handleAutoLayout}

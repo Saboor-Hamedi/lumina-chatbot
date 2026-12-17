@@ -15,6 +15,7 @@ import {
   getSelectionBounds,
   getSelectionHandles,
   randomSeed,
+  rotatePoint,
   uid,
 } from '../geometry/math';
 import { createElementFromStyle } from './dragTransforms';
@@ -77,9 +78,47 @@ export type DragSession =
       elementId: string;
       startScene: Point;
       fromQuickLink?: boolean;
+      quickLinkSourceId?: string;
+      quickLinkPortId?: AnchorPortId;
     }
   | { mode: 'erase'; snapshot: DrawElement[]; markedIds: Set<string> }
   | { mode: 'laser' };
+
+const CORNER_HANDLE_IDS = new Set<HandleId>(['nw', 'ne', 'se', 'sw']);
+export const ROTATE_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%230f172a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3C/svg%3E") 10 10, grab`;
+
+/**
+ * Figma-style corner rotation zone: hovering slightly outside any corner handle
+ * (`nw`, `ne`, `se`, `sw`) of a single shape or multi-selection/group triggers rotation.
+ */
+function isPointInCornerRotateZone(
+  bounds: Bounds,
+  angle: number,
+  handles: ReturnType<typeof getSelectionHandles>,
+  scenePt: Point,
+  zoom: number,
+  touchScale = 1
+): boolean {
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const localPt = angle ? rotatePoint(scenePt, { x: cx, y: cy }, -angle) : scenePt;
+  const pad = 5 / zoom;
+  const insideBox =
+    localPt.x >= bounds.x - pad &&
+    localPt.x <= bounds.x + bounds.width + pad &&
+    localPt.y >= bounds.y - pad &&
+    localPt.y <= bounds.y + bounds.height + pad;
+  if (insideBox) return false;
+
+  const innerR = (11 * touchScale) / zoom;
+  const outerR = (27 * touchScale) / zoom;
+  for (const h of handles) {
+    if (!CORNER_HANDLE_IDS.has(h.id)) continue;
+    const dist = Math.hypot(scenePt.x - h.x, scenePt.y - h.y);
+    if (dist > innerR && dist <= outerR) return true;
+  }
+  return false;
+}
 
 export function hitTestQuickPort(
   selectedEls: DrawElement[],
@@ -129,16 +168,26 @@ export function resolveHoverState(
       const isConn = single && (single.type === 'arrow' || single.type === 'line');
       const handles = getSelectionHandles(bounds, zoom, single?.angle ?? 0, isConn ? single : null);
       const hit = handles.find((h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= 11 / zoom);
-      if (hit) return { cursor: hit.cursor, hoveredId: null, hoveredQuickPort: null };
-    }
+      if (hit) {
+        return {
+          cursor: hit.id === 'rotate' ? ROTATE_CURSOR : hit.cursor,
+          hoveredId: null,
+          hoveredQuickPort: null,
+        };
+      }
 
-    const quickHit = hitTestQuickPort(selectedEls, scenePt, zoom, 1);
-    if (quickHit) {
-      return {
-        cursor: 'crosshair',
-        hoveredId: null,
-        hoveredQuickPort: { elementId: quickHit.element.id, portId: quickHit.port.id },
-      };
+      const quickHit = hitTestQuickPort(selectedEls, scenePt, zoom, 1);
+      if (quickHit) {
+        return {
+          cursor: 'crosshair',
+          hoveredId: null,
+          hoveredQuickPort: { elementId: quickHit.element.id, portId: quickHit.port.id },
+        };
+      }
+
+      if (!isConn && isPointInCornerRotateZone(bounds, single?.angle ?? 0, handles, scenePt, zoom, 1)) {
+        return { cursor: ROTATE_CURSOR, hoveredId: null, hoveredQuickPort: null };
+      }
     }
   }
 
@@ -170,8 +219,18 @@ export function hitTestSelectionHandle(
   const hit = handles.find(
     (h) => Math.hypot(scenePt.x - h.x, scenePt.y - h.y) <= (12 * touchScale) / zoom
   );
-  if (!hit) return null;
-  return { id: hit.id, single, selBounds };
+  if (hit) return { id: hit.id, single, selBounds };
+
+  // Quick-connect ports on a single shape take precedence over corner-outer rotation when shapes are small
+  if (hitTestQuickPort(selectedEls, scenePt, zoom, touchScale)) {
+    return null;
+  }
+
+  if (!isConn && isPointInCornerRotateZone(selBounds, single?.angle ?? 0, handles, scenePt, zoom, touchScale)) {
+    return { id: 'rotate', single, selBounds };
+  }
+
+  return null;
 }
 
 /**
@@ -419,6 +478,8 @@ export function resolveSelectPointerDown(params: {
           elementId: arrowEl.id,
           startScene: { x: quickHit.port.perimeterX, y: quickHit.port.perimeterY },
           fromQuickLink: true,
+          quickLinkSourceId: quickHit.element.id,
+          quickLinkPortId: quickHit.port.id,
         },
       };
     }

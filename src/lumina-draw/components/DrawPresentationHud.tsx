@@ -3,7 +3,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Eraser,
+  FileDown,
   Grid,
+  Highlighter,
   LayoutGrid,
   Maximize2,
   Minimize2,
@@ -38,6 +41,10 @@ interface DrawPresentationHudProps {
   showGrid: boolean;
   isFullscreen: boolean;
   laserActive: boolean;
+  annotateActive?: boolean;
+  inkColor?: string;
+  hasAnnotations?: boolean;
+  exportingPdf?: boolean;
   filmstripOpen?: boolean;
   onToggleFilmstrip?: () => void;
   onPrev: () => void;
@@ -50,11 +57,20 @@ interface DrawPresentationHudProps {
   onToggleGrid: () => void;
   onToggleFullscreen: () => void;
   onToggleLaser: () => void;
+  onToggleAnnotate?: () => void;
+  onChangeInkColor?: (hex: string) => void;
+  onClearAnnotations?: () => void;
+  onExportPdfDeck?: () => void;
   onEditCurrentSlide?: () => void;
   onExit: () => void;
 }
 
 const SPEED_OPTIONS = [3, 5, 8, 12];
+const PRESENTER_INK_COLORS = [
+  { hex: '#ef4444', label: 'Red ink' },
+  { hex: '#3b82f6', label: 'Blue ink' },
+  { hex: '#eab308', label: 'Amber ink' },
+];
 
 function MiniSlidePreview({ preview }: { preview?: VaultScenePreview }) {
   if (!preview || !preview.items || preview.items.length === 0) {
@@ -179,6 +195,10 @@ export const DrawPresentationHud = memo(function DrawPresentationHud({
   showGrid,
   isFullscreen,
   laserActive,
+  annotateActive = false,
+  inkColor = '#ef4444',
+  hasAnnotations = false,
+  exportingPdf = false,
   filmstripOpen: controlledFilmstripOpen,
   onToggleFilmstrip,
   onPrev,
@@ -191,6 +211,10 @@ export const DrawPresentationHud = memo(function DrawPresentationHud({
   onToggleGrid,
   onToggleFullscreen,
   onToggleLaser,
+  onToggleAnnotate,
+  onChangeInkColor,
+  onClearAnnotations,
+  onExportPdfDeck,
   onEditCurrentSlide,
   onExit,
 }: DrawPresentationHudProps) {
@@ -586,6 +610,56 @@ export const DrawPresentationHud = memo(function DrawPresentationHud({
                   {laserActive ? 'On' : 'Off'}
                 </span>
               </button>
+              {onToggleAnnotate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleAnnotate();
+                    setMoreOpen(false);
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Highlighter className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Annotate ink</span>
+                  </span>
+                  <span className="text-[10.5px] font-mono text-[#64748B]">
+                    {annotateActive ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
+              {hasAnnotations && onClearAnnotations && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearAnnotations();
+                    setMoreOpen(false);
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Eraser className="w-3.5 h-3.5" />
+                    <span>Clear annotations</span>
+                  </span>
+                  <kbd className="text-[10px] font-mono text-[#8E95A5]">C</kbd>
+                </button>
+              )}
+              {onExportPdfDeck && (
+                <button
+                  type="button"
+                  disabled={exportingPdf}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onExportPdfDeck();
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] disabled:opacity-45 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <FileDown className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span>{exportingPdf ? 'Exporting PDF…' : 'Export PDF deck'}</span>
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -779,6 +853,74 @@ export const DrawPresentationHud = memo(function DrawPresentationHud({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Laser</span>
                 </button>
+
+                {onToggleAnnotate && (
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onToggleAnnotate}
+                      title="Annotate ink pen (A)"
+                      aria-label="Toggle presenter ink annotation"
+                      aria-pressed={annotateActive}
+                      className={`h-7 px-2 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 ${
+                        annotateActive
+                          ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
+                          : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <Highlighter className="w-3.5 h-3.5" />
+                      <span>Ink</span>
+                    </button>
+                    {annotateActive && onChangeInkColor && (
+                      <div className="inline-flex items-center gap-1 px-1">
+                        {PRESENTER_INK_COLORS.map((swatch) => (
+                          <button
+                            key={swatch.hex}
+                            type="button"
+                            onClick={() => onChangeInkColor(swatch.hex)}
+                            title={swatch.label}
+                            aria-label={swatch.label}
+                            className={`w-3.5 h-3.5 rounded-full cursor-pointer transition-transform ${
+                              inkColor.toLowerCase() === swatch.hex
+                                ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#141822] scale-110'
+                                : 'opacity-75 hover:opacity-100 hover:scale-110'
+                            }`}
+                            style={{ backgroundColor: swatch.hex }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {hasAnnotations && onClearAnnotations && (
+                      <button
+                        type="button"
+                        onClick={onClearAnnotations}
+                        title="Clear temporary ink annotations (C)"
+                        aria-label="Clear temporary ink annotations"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-rose-600 dark:text-rose-400 hover:bg-rose-500/12 cursor-pointer transition-colors shrink-0"
+                      >
+                        <Eraser className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {onExportPdfDeck && (
+                  <button
+                    type="button"
+                    disabled={exportingPdf}
+                    onClick={onExportPdfDeck}
+                    title="Export presentation slides as PDF deck"
+                    aria-label="Export PDF deck"
+                    className={`h-7 px-2 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 disabled:opacity-45 ${
+                      exportingPdf
+                        ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]'
+                        : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>{exportingPdf ? 'PDF…' : 'PDF'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

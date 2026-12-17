@@ -6,6 +6,13 @@ const TYPE_LABELS: Record<DrawElement['type'], string> = {
   rectangle: 'Rectangle',
   diamond: 'Decision',
   ellipse: 'Ellipse',
+  triangle: 'Triangle',
+  cylinder: 'Database',
+  parallelogram: 'Data I/O',
+  pill: 'Terminator',
+  cloud: 'Cloud',
+  callout: 'Callout',
+  table: 'Table',
   frame: 'Section Frame',
   sticky: 'Sticky Note',
   card: 'Research Card',
@@ -509,10 +516,31 @@ export function alignElements(
   return moveDeltaToElements(elements, deltas);
 }
 
-export type SwappableShapeType = 'rectangle' | 'diamond' | 'ellipse';
+export type SwappableShapeType =
+  | 'rectangle'
+  | 'diamond'
+  | 'ellipse'
+  | 'triangle'
+  | 'cylinder'
+  | 'parallelogram'
+  | 'pill'
+  | 'cloud'
+  | 'callout';
+
+const SWAPPABLE_SET = new Set<DrawElement['type']>([
+  'rectangle',
+  'diamond',
+  'ellipse',
+  'triangle',
+  'cylinder',
+  'parallelogram',
+  'pill',
+  'cloud',
+  'callout',
+]);
 
 /**
- * Morph unlocked selected geometric shapes (rectangle, diamond, ellipse) into `targetType`
+ * Morph unlocked selected geometric shapes into `targetType`
  * while preserving text, styles, rotation, grouping, and automatically re-anchoring all
  * bound connectors onto the new shape perimeter.
  */
@@ -531,7 +559,7 @@ export function swapShapeType(
       !selSet.has(el.id) ||
       el.isLocked ||
       el.isHidden ||
-      (el.type !== 'rectangle' && el.type !== 'diamond' && el.type !== 'ellipse') ||
+      !SWAPPABLE_SET.has(el.type) ||
       el.type === targetType
     ) {
       return el;

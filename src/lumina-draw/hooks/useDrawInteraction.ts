@@ -10,6 +10,7 @@ import {
   applyWaypointTransform,
   createElementFromStyle,
   removeWaypointAt,
+  spawnConnectedNodeFromPort,
 } from '../engine/dragTransforms';
 import {
   type DragSession,
@@ -31,6 +32,7 @@ import {
   getElementBounds,
   getSelectionBounds,
   normalizeRect,
+  rotatePoint,
   snapValue,
 } from '../geometry/math';
 import type {
@@ -231,6 +233,13 @@ export function useDrawInteraction({
             hit.type === 'rectangle' ||
             hit.type === 'diamond' ||
             hit.type === 'ellipse' ||
+            hit.type === 'triangle' ||
+            hit.type === 'cylinder' ||
+            hit.type === 'parallelogram' ||
+            hit.type === 'pill' ||
+            hit.type === 'cloud' ||
+            hit.type === 'callout' ||
+            hit.type === 'table' ||
             hit.type === 'frame' ||
             hit.type === 'sticky' ||
             hit.type === 'card' ||
@@ -238,11 +247,27 @@ export function useDrawInteraction({
             hit.type === 'line')
         ) {
           setSelectedIds([hit.id]);
-          const initialText =
-            hit.type === 'card'
-              ? [hit.cardTitle, hit.text].filter(Boolean).join('\n')
-              : hit.text ?? '';
-          onStartEditText({ elementId: hit.id, initialText, isNewTextElement: false });
+          if (hit.type === 'table') {
+            const rows = Math.max(1, hit.tableRows ?? hit.tableData?.length ?? 3);
+            const cols = Math.max(1, hit.tableCols ?? hit.tableData?.[0]?.length ?? 3);
+            const center = { x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 };
+            const localPt = hit.angle ? rotatePoint(scenePt, center, -hit.angle) : scenePt;
+            const col = Math.max(0, Math.min(cols - 1, Math.floor(((localPt.x - hit.x) / Math.max(1, hit.width)) * cols)));
+            const row = Math.max(0, Math.min(rows - 1, Math.floor(((localPt.y - hit.y) / Math.max(1, hit.height)) * rows)));
+            const cellVal = hit.tableData?.[row]?.[col] ?? '';
+            onStartEditText({
+              elementId: hit.id,
+              initialText: cellVal,
+              isNewTextElement: false,
+              tableCell: { row, col },
+            });
+          } else {
+            const initialText =
+              hit.type === 'card'
+                ? [hit.cardTitle, hit.text].filter(Boolean).join('\n')
+                : hit.text ?? '';
+            onStartEditText({ elementId: hit.id, initialText, isNewTextElement: false });
+          }
           if (!toolLocked) setActiveTool('select');
           return;
         }
@@ -731,6 +756,13 @@ export function useDrawInteraction({
           (created.type === 'rectangle' ||
             created.type === 'diamond' ||
             created.type === 'ellipse' ||
+            created.type === 'triangle' ||
+            created.type === 'cylinder' ||
+            created.type === 'parallelogram' ||
+            created.type === 'pill' ||
+            created.type === 'cloud' ||
+            created.type === 'callout' ||
+            created.type === 'table' ||
             created.type === 'frame' ||
             created.type === 'sticky' ||
             created.type === 'card')
@@ -837,9 +869,38 @@ export function useDrawInteraction({
             tooTiny = created.width < 8 && created.height < 8;
           }
         }
-        if (created && (created.type === 'sticky' || created.type === 'card') && tooTiny) {
-          const defW = created.type === 'sticky' ? 210 : 256;
-          const defH = created.type === 'sticky' ? 150 : 124;
+        if (
+          drag.fromQuickLink &&
+          tooTiny &&
+          drag.quickLinkSourceId &&
+          drag.quickLinkPortId
+        ) {
+          // Rapid Flowchart / Mind-Map Mode: 1-click on any cardinal port spawns & connects a matching node!
+          const spawned = spawnConnectedNodeFromPort(
+            drag.snapshot,
+            drag.quickLinkSourceId,
+            drag.quickLinkPortId,
+            styleConfig
+          );
+          if (spawned) {
+            commitSnapshot(drag.snapshot, spawned.nextElements);
+            onManualEdit?.();
+            setSelectedIds([spawned.newNode.id]);
+            onStartEditText({
+              elementId: spawned.newNode.id,
+              initialText: '',
+              isNewTextElement: false,
+            });
+          } else {
+            setLiveElements(drag.snapshot);
+          }
+        } else if (
+          created &&
+          (created.type === 'sticky' || created.type === 'card' || created.type === 'table') &&
+          tooTiny
+        ) {
+          const defW = created.type === 'sticky' ? 210 : created.type === 'table' ? 320 : 256;
+          const defH = created.type === 'sticky' ? 150 : created.type === 'table' ? 136 : 124;
           const sized = elementsRef.current.map((item) =>
             item.id === created.id ? { ...item, width: defW, height: defH } : item
           );
@@ -847,11 +908,20 @@ export function useDrawInteraction({
           onManualEdit?.();
           setSelectedIds([created.id]);
           if (!toolLocked) setActiveTool('select');
-          onStartEditText({
-            elementId: created.id,
-            initialText: created.type === 'card' ? `${created.cardTitle ?? 'Research Insight'}\n` : '',
-            isNewTextElement: false,
-          });
+          if (created.type === 'table') {
+            onStartEditText({
+              elementId: created.id,
+              initialText: created.tableData?.[0]?.[0] ?? 'Column 1',
+              isNewTextElement: false,
+              tableCell: { row: 0, col: 0 },
+            });
+          } else {
+            onStartEditText({
+              elementId: created.id,
+              initialText: created.type === 'card' ? `${created.cardTitle ?? 'Research Insight'}\n` : '',
+              isNewTextElement: false,
+            });
+          }
         } else if (tooTiny || !created) {
           setLiveElements(drag.snapshot);
           if (!drag.fromQuickLink) setSelectedIds([]);
@@ -883,6 +953,7 @@ export function useDrawInteraction({
       setLiveElements,
       setSelectedIds,
       spacePressed,
+      styleConfig,
       toolLocked,
     ]
   );
@@ -943,6 +1014,13 @@ export function useDrawInteraction({
           hit.type === 'rectangle' ||
           hit.type === 'diamond' ||
           hit.type === 'ellipse' ||
+          hit.type === 'triangle' ||
+          hit.type === 'cylinder' ||
+          hit.type === 'parallelogram' ||
+          hit.type === 'pill' ||
+          hit.type === 'cloud' ||
+          hit.type === 'callout' ||
+          hit.type === 'table' ||
           hit.type === 'frame' ||
           hit.type === 'sticky' ||
           hit.type === 'card' ||
@@ -950,11 +1028,27 @@ export function useDrawInteraction({
           hit.type === 'line'
         ) {
           setSelectedIds([hit.id]);
-          const initialText =
-            hit.type === 'card'
-              ? [hit.cardTitle, hit.text].filter(Boolean).join('\n')
-              : hit.text ?? '';
-          onStartEditText({ elementId: hit.id, initialText, isNewTextElement: false });
+          if (hit.type === 'table') {
+            const rows = Math.max(1, hit.tableRows ?? hit.tableData?.length ?? 3);
+            const cols = Math.max(1, hit.tableCols ?? hit.tableData?.[0]?.length ?? 3);
+            const center = { x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 };
+            const localPt = hit.angle ? rotatePoint(scenePt, center, -hit.angle) : scenePt;
+            const col = Math.max(0, Math.min(cols - 1, Math.floor(((localPt.x - hit.x) / Math.max(1, hit.width)) * cols)));
+            const row = Math.max(0, Math.min(rows - 1, Math.floor(((localPt.y - hit.y) / Math.max(1, hit.height)) * rows)));
+            const cellVal = hit.tableData?.[row]?.[col] ?? '';
+            onStartEditText({
+              elementId: hit.id,
+              initialText: cellVal,
+              isNewTextElement: false,
+              tableCell: { row, col },
+            });
+          } else {
+            const initialText =
+              hit.type === 'card'
+                ? [hit.cardTitle, hit.text].filter(Boolean).join('\n')
+                : hit.text ?? '';
+            onStartEditText({ elementId: hit.id, initialText, isNewTextElement: false });
+          }
         }
         return;
       }

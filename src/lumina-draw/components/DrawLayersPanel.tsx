@@ -5,7 +5,9 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  Cloud,
   Crosshair,
+  Database,
   Diamond,
   Eye,
   EyeOff,
@@ -17,12 +19,16 @@ import {
   Layers,
   Lock,
   LockOpen,
+  MessageSquare,
   Minus,
   Pencil,
   PenTool,
+  RectangleHorizontal,
   Search,
   Square,
   StickyNote,
+  Table2,
+  Triangle,
   BookMarked,
   Trash2,
   Type,
@@ -67,6 +73,20 @@ function ElementTypeIcon({ type }: { type: DrawElement['type'] }) {
       return <Diamond className={cls} />;
     case 'ellipse':
       return <Circle className={cls} />;
+    case 'triangle':
+      return <Triangle className={cls} />;
+    case 'cylinder':
+      return <Database className={cls} />;
+    case 'parallelogram':
+      return <Square className={`${cls} -skew-x-12`} />;
+    case 'pill':
+      return <RectangleHorizontal className={cls} />;
+    case 'cloud':
+      return <Cloud className={cls} />;
+    case 'callout':
+      return <MessageSquare className={cls} />;
+    case 'table':
+      return <Table2 className={cls} />;
     case 'frame':
       return <Frame className={cls} />;
     case 'sticky':

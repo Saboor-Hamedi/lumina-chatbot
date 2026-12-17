@@ -118,6 +118,13 @@ export function parseSceneJson(rawText: string): {
     'rectangle',
     'diamond',
     'ellipse',
+    'triangle',
+    'cylinder',
+    'parallelogram',
+    'pill',
+    'cloud',
+    'callout',
+    'table',
     'frame',
     'sticky',
     'card',
@@ -269,6 +276,14 @@ export function parseSceneJson(rawText: string): {
       naturalWidth: typeof r.naturalWidth === 'number' ? r.naturalWidth : undefined,
       naturalHeight: typeof r.naturalHeight === 'number' ? r.naturalHeight : undefined,
       text: resolvedText,
+      tableRows: typeof r.tableRows === 'number' ? Math.max(1, Math.min(20, Math.round(r.tableRows))) : undefined,
+      tableCols: typeof r.tableCols === 'number' ? Math.max(1, Math.min(12, Math.round(r.tableCols))) : undefined,
+      tableHeader: typeof r.tableHeader === 'boolean' ? r.tableHeader : undefined,
+      tableData: Array.isArray(r.tableData)
+        ? (r.tableData as unknown[]).map((row) =>
+            Array.isArray(row) ? row.map((cell) => (typeof cell === 'string' ? cell : String(cell ?? ''))) : []
+          )
+        : undefined,
       cardTitle: typeof r.cardTitle === 'string' ? r.cardTitle : undefined,
       cardKind:
         typeof r.cardKind === 'string' && VALID_CARD_KINDS.has(r.cardKind as ResearchCardKind)
@@ -322,7 +337,15 @@ export function serializeExcalidrawScene(elements: DrawElement[]): string {
   for (const el of elements) {
     if (el.isHidden) continue;
     const exType =
-      el.type === 'sticky' || el.type === 'card'
+      el.type === 'sticky' ||
+      el.type === 'card' ||
+      el.type === 'table' ||
+      el.type === 'triangle' ||
+      el.type === 'cylinder' ||
+      el.type === 'parallelogram' ||
+      el.type === 'pill' ||
+      el.type === 'cloud' ||
+      el.type === 'callout'
         ? 'rectangle'
         : el.type;
 
@@ -657,6 +680,94 @@ export function exportToSvgString(elements: DrawElement[], isDark: boolean, incl
       body.push(
         `<g${op}${rot}><ellipse cx="${cx}" cy="${cy}" rx="${el.width / 2}" ry="${el.height / 2}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
       );
+    } else if (el.type === 'table') {
+      const rows = Math.max(1, el.tableRows ?? el.tableData?.length ?? 3);
+      const cols = Math.max(1, el.tableCols ?? el.tableData?.[0]?.length ?? 3);
+      const hasHeader = el.tableHeader !== false;
+      const cellW = el.width / cols;
+      const cellH = el.height / rows;
+      const surface = fill === 'transparent' ? (isDark ? '#151924' : '#ffffff') : fill;
+      const headerTint = isDark ? 'rgba(96,165,250,0.14)' : 'rgba(37,99,235,0.08)';
+      const divStroke = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.14)';
+      const textFg = resolveLabelColorForFill(stroke, surface, 'solid');
+      const r = el.roundness === 'sharp' ? 0 : 8;
+      body.push(`<g${op}${rot}><rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="${r}" fill="${surface}" stroke="${stroke}" stroke-opacity="0.45" stroke-width="1.25" />`);
+      if (hasHeader) {
+        body.push(`<rect x="${el.x + 1}" y="${el.y + 1}" width="${Math.max(1, el.width - 2)}" height="${Math.max(1, cellH - 1)}" rx="${r}" fill="${headerTint}" />`);
+      }
+      for (let row = 1; row < rows; row += 1) {
+        const gy = el.y + row * cellH;
+        body.push(`<line x1="${el.x}" y1="${gy.toFixed(1)}" x2="${el.x + el.width}" y2="${gy.toFixed(1)}" stroke="${divStroke}" stroke-width="1" />`);
+      }
+      for (let col = 1; col < cols; col += 1) {
+        const gx = el.x + col * cellW;
+        body.push(`<line x1="${gx.toFixed(1)}" y1="${el.y}" x2="${gx.toFixed(1)}" y2="${el.y + el.height}" stroke="${divStroke}" stroke-width="1" />`);
+      }
+      const fSize = Math.max(10, Math.min(16, el.fontSize || 14));
+      const data = el.tableData ?? [];
+      for (let row = 0; row < rows; row += 1) {
+        for (let col = 0; col < cols; col += 1) {
+          const val = data[row]?.[col] ?? '';
+          if (!val) continue;
+          const tx = el.x + col * cellW + 8;
+          const ty = el.y + row * cellH + cellH / 2 + fSize * 0.34;
+          const fw = hasHeader && row === 0 ? '600' : '400';
+          body.push(`<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" fill="${textFg}" font-size="${fSize}" font-weight="${fw}" font-family="Plus Jakarta Sans, sans-serif">${escapeXml(val)}</text>`);
+        }
+      }
+      body.push('</g>');
+      continue;
+    } else if (el.type === 'triangle') {
+      const pts = `${cx.toFixed(1)},${el.y.toFixed(1)} ${(el.x + el.width).toFixed(1)},${(el.y + el.height).toFixed(1)} ${el.x.toFixed(1)},${(el.y + el.height).toFixed(1)}`;
+      body.push(
+        `<g${op}${rot}><polygon points="${pts}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
+      );
+    } else if (el.type === 'parallelogram') {
+      const skew = Math.min(el.width * 0.24, Math.max(12, el.height * 0.28));
+      const pts = `${(el.x + skew).toFixed(1)},${el.y.toFixed(1)} ${(el.x + el.width).toFixed(1)},${el.y.toFixed(1)} ${(el.x + el.width - skew).toFixed(1)},${(el.y + el.height).toFixed(1)} ${el.x.toFixed(1)},${(el.y + el.height).toFixed(1)}`;
+      body.push(
+        `<g${op}${rot}><polygon points="${pts}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
+      );
+    } else if (el.type === 'pill') {
+      const rx = Math.min(el.width, el.height) / 2;
+      body.push(
+        `<g${op}${rot}><rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="${rx.toFixed(1)}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
+      );
+    } else if (el.type === 'cylinder') {
+      const ry = Math.min(20, Math.max(6, el.height * 0.14));
+      const rx = Math.max(1, el.width / 2);
+      const topY = el.y + ry;
+      const botY = el.y + el.height - ry;
+      const d = `M ${el.x.toFixed(1)} ${topY.toFixed(1)} A ${rx.toFixed(1)} ${ry.toFixed(1)} 0 0 1 ${(el.x + el.width).toFixed(1)} ${topY.toFixed(1)} L ${(el.x + el.width).toFixed(1)} ${botY.toFixed(1)} A ${rx.toFixed(1)} ${ry.toFixed(1)} 0 0 1 ${el.x.toFixed(1)} ${botY.toFixed(1)} Z`;
+      const rim = `M ${el.x.toFixed(1)} ${topY.toFixed(1)} A ${rx.toFixed(1)} ${ry.toFixed(1)} 0 0 0 ${(el.x + el.width).toFixed(1)} ${topY.toFixed(1)}`;
+      body.push(
+        `<g${op}${rot}><path d="${d}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} /><path d="${rim}" fill="none" stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
+      );
+    } else if (el.type === 'cloud') {
+      const { x, y, width: w, height: h } = el;
+      const d = [
+        `M ${(x + w * 0.24).toFixed(1)} ${(y + h * 0.84).toFixed(1)}`,
+        `C ${(x + w * 0.04).toFixed(1)} ${(y + h * 0.84).toFixed(1)}, ${(x + w * 0.02).toFixed(1)} ${(y + h * 0.56).toFixed(1)}, ${(x + w * 0.15).toFixed(1)} ${(y + h * 0.46).toFixed(1)}`,
+        `C ${(x + w * 0.12).toFixed(1)} ${(y + h * 0.2).toFixed(1)}, ${(x + w * 0.34).toFixed(1)} ${(y + h * 0.06).toFixed(1)}, ${(x + w * 0.5).toFixed(1)} ${(y + h * 0.16).toFixed(1)}`,
+        `C ${(x + w * 0.64).toFixed(1)} ${(y + h * 0.02).toFixed(1)}, ${(x + w * 0.88).toFixed(1)} ${(y + h * 0.16).toFixed(1)}, ${(x + w * 0.85).toFixed(1)} ${(y + h * 0.4).toFixed(1)}`,
+        `C ${(x + w * 0.99).toFixed(1)} ${(y + h * 0.46).toFixed(1)}, ${(x + w * 0.98).toFixed(1)} ${(y + h * 0.84).toFixed(1)}, ${(x + w * 0.78).toFixed(1)} ${(y + h * 0.84).toFixed(1)}`,
+        `C ${(x + w * 0.68).toFixed(1)} ${(y + h * 0.96).toFixed(1)}, ${(x + w * 0.36).toFixed(1)} ${(y + h * 0.96).toFixed(1)}, ${(x + w * 0.24).toFixed(1)} ${(y + h * 0.84).toFixed(1)} Z`,
+      ].join(' ');
+      body.push(
+        `<g${op}${rot}><path d="${d}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}"${dashAttr} />`
+      );
+    } else if (el.type === 'callout') {
+      const { x, y, width: w, height: h } = el;
+      const tailH = Math.min(22, Math.max(10, h * 0.2));
+      const bodyH = Math.max(12, h - tailH);
+      const r = el.roundness === 'sharp' ? 0 : Math.min(14, Math.min(w, bodyH) * 0.22);
+      const tailLeft = x + Math.min(w * 0.3, Math.max(r + 6, w * 0.2));
+      const tailRight = Math.min(x + w - r - 4, tailLeft + Math.max(14, w * 0.14));
+      const tailTipX = Math.max(x + 6, tailLeft - Math.max(4, w * 0.04));
+      const d = `M ${(x + r).toFixed(1)} ${y.toFixed(1)} L ${(x + w - r).toFixed(1)} ${y.toFixed(1)} Q ${(x + w).toFixed(1)} ${y.toFixed(1)} ${(x + w).toFixed(1)} ${(y + r).toFixed(1)} L ${(x + w).toFixed(1)} ${(y + bodyH - r).toFixed(1)} Q ${(x + w).toFixed(1)} ${(y + bodyH).toFixed(1)} ${(x + w - r).toFixed(1)} ${(y + bodyH).toFixed(1)} L ${tailRight.toFixed(1)} ${(y + bodyH).toFixed(1)} L ${tailTipX.toFixed(1)} ${(y + h).toFixed(1)} L ${tailLeft.toFixed(1)} ${(y + bodyH).toFixed(1)} L ${(x + r).toFixed(1)} ${(y + bodyH).toFixed(1)} Q ${x.toFixed(1)} ${(y + bodyH).toFixed(1)} ${x.toFixed(1)} ${(y + bodyH - r).toFixed(1)} L ${x.toFixed(1)} ${(y + r).toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + r).toFixed(1)} ${y.toFixed(1)} Z`;
+      body.push(
+        `<g${op}${rot}><path d="${d}" fill="${fill === 'transparent' ? 'none' : fill}"${fillOp} stroke="${stroke}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr} />`
+      );
     } else if (el.type === 'diamond') {
       if (el.roundness === 'round') {
         const verts: Point[] = [
@@ -846,6 +957,13 @@ export function exportToMermaidCode(elements: DrawElement[]): string {
       e.type === 'rectangle' ||
       e.type === 'diamond' ||
       e.type === 'ellipse' ||
+      e.type === 'triangle' ||
+      e.type === 'cylinder' ||
+      e.type === 'parallelogram' ||
+      e.type === 'pill' ||
+      e.type === 'cloud' ||
+      e.type === 'callout' ||
+      e.type === 'table' ||
       e.type === 'card' ||
       e.type === 'sticky' ||
       e.type === 'text'
@@ -874,6 +992,9 @@ export function exportToMermaidCode(elements: DrawElement[]): string {
     const label = rawLabel.replace(/[\r\n]+/g, ' ').replace(/"/g, "'").trim().slice(0, 140);
     if (node.type === 'diamond') nodeDeclById.set(node.id, `${alias}{"${label}"}`);
     else if (node.type === 'ellipse') nodeDeclById.set(node.id, `${alias}(("${label}"))`);
+    else if (node.type === 'cylinder') nodeDeclById.set(node.id, `${alias}[("${label}")]`);
+    else if (node.type === 'pill') nodeDeclById.set(node.id, `${alias}(["${label}"])`);
+    else if (node.type === 'parallelogram') nodeDeclById.set(node.id, `${alias}[/"${label}"/]`);
     else nodeDeclById.set(node.id, `${alias}["${label}"]`);
   });
 
@@ -955,6 +1076,200 @@ export function buildDiagramChatSummary(elements: DrawElement[], boardName: stri
     return `${stats}\n\n\`\`\`mermaid\n${mermaid}\n\`\`\``;
   }
   return stats;
+}
+
+export interface PdfSlideImagePage {
+  jpegBytes: Uint8Array;
+  widthPx: number;
+  heightPx: number;
+}
+
+/**
+ * Pure-TypeScript PDF 1.4 multi-page deck builder (zero external dependencies, 100% offline).
+ * Embeds each JPEG-encoded canvas slide cleanly as a full-bleed landscape 16:9 PDF page.
+ */
+export function buildMultiPagePdfFromJpegs(pages: PdfSlideImagePage[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  let offset = 0;
+
+  const pushBytes = (bytes: Uint8Array) => {
+    chunks.push(bytes);
+    offset += bytes.length;
+  };
+  const pushStr = (str: string) => pushBytes(encoder.encode(str));
+
+  // PDF 1.4 header + binary comment bytes
+  pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
+
+  // Object numbering:
+  // 1 = Catalog, 2 = Pages, then for each page i (0..n-1):
+  //   pageObj = 3 + i * 3
+  //   contentObj = 4 + i * 3
+  //   imageObj = 5 + i * 3
+  const totalObjects = 2 + pages.length * 3;
+  const offsets: number[] = new Array(totalObjects + 1).fill(0);
+
+  const beginObj = (id: number) => {
+    offsets[id] = offset;
+    pushStr(`${id} 0 obj\n`);
+  };
+
+  beginObj(1);
+  pushStr(`<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
+
+  const kidsRefs = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
+  beginObj(2);
+  pushStr(`<< /Type /Pages /Kids [${kidsRefs}] /Count ${pages.length} >>\nendobj\n`);
+
+  pages.forEach((page, i) => {
+    const pageId = 3 + i * 3;
+    const contentId = 4 + i * 3;
+    const imageId = 5 + i * 3;
+
+    // 16:9 presentation slide in PDF points (11.11in x 6.25in -> 800 x 450 pt)
+    const ptW = 800;
+    const ptH = Math.max(200, Math.round((ptW * page.heightPx) / Math.max(1, page.widthPx)));
+
+    beginObj(pageId);
+    pushStr(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`
+    );
+
+    const streamStr = `q\n${ptW} 0 0 ${ptH} 0 0 cm\n/Im0 Do\nQ\n`;
+    const streamBytes = encoder.encode(streamStr);
+    beginObj(contentId);
+    pushStr(`<< /Length ${streamBytes.length} >>\nstream\n`);
+    pushBytes(streamBytes);
+    pushStr(`endstream\nendobj\n`);
+
+    beginObj(imageId);
+    pushStr(
+      `<< /Type /XObject /Subtype /Image /Width ${page.widthPx} /Height ${page.heightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpegBytes.length} >>\nstream\n`
+    );
+    pushBytes(page.jpegBytes);
+    pushStr(`\nendstream\nendobj\n`);
+  });
+
+  const xrefOffset = offset;
+  pushStr(`xref\n0 ${totalObjects + 1}\n`);
+  pushStr(`0000000000 65535 f \n`);
+  for (let id = 1; id <= totalObjects; id += 1) {
+    pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
+  }
+  pushStr(`trailer\n<< /Size ${totalObjects + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+  const result = new Uint8Array(offset);
+  let cursor = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, cursor);
+    cursor += chunk.length;
+  }
+  return result;
+}
+
+function decodeBase64DataUrlToBytes(dataUrl: string): Uint8Array {
+  const commaIdx = dataUrl.indexOf(',');
+  const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+export interface PdfDeckSlideInput {
+  title: string;
+  elements: DrawElement[];
+  bounds?: { x: number; y: number; width: number; height: number } | null;
+}
+
+/**
+ * Render an array of canvas slides (project drawings or frame slides) onto 16:9 canvases
+ * and package them into a valid local multi-page PDF Blob.
+ */
+export function exportSlidesToPdfBlob(
+  slides: PdfDeckSlideInput[],
+  isDark: boolean,
+  annotationsBySlide?: Record<number, { points: Point[]; color: string }[]>
+): Blob {
+  const widthPx = 1600;
+  const heightPx = 900;
+  const pad = 48;
+  const pages: PdfSlideImagePage[] = [];
+
+  for (let idx = 0; idx < slides.length; idx += 1) {
+    const slide = slides[idx];
+    const canvas = document.createElement('canvas');
+    canvas.width = widthPx;
+    canvas.height = heightPx;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+
+    ctx.fillStyle = isDark ? '#0f1219' : '#f9fafc';
+    ctx.fillRect(0, 0, widthPx, heightPx);
+
+    const visible = slide.elements.filter((el) => !el.isHidden);
+    const bounds = slide.bounds ?? getSelectionBounds(visible);
+    if (bounds && bounds.width > 0 && bounds.height > 0) {
+      const zoom = Math.min(
+        (widthPx - pad * 2) / Math.max(1, bounds.width),
+        (heightPx - pad * 2) / Math.max(1, bounds.height),
+        2.5
+      );
+      const offsetX = (widthPx - bounds.width * zoom) / 2 - bounds.x * zoom;
+      const offsetY = (heightPx - bounds.height * zoom) / 2 - bounds.y * zoom;
+
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(zoom, zoom);
+      for (const el of visible) {
+        renderDrawElement(ctx, el, isDark);
+      }
+
+      const strokes = annotationsBySlide?.[idx];
+      if (strokes && strokes.length > 0) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const stroke of strokes) {
+          if (stroke.points.length < 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+          for (let p = 1; p < stroke.points.length; p += 1) {
+            ctx.lineTo(stroke.points[p].x, stroke.points[p].y);
+          }
+          ctx.strokeStyle = stroke.color;
+          ctx.lineWidth = 3.5 / zoom;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Subtle footer slide number & title
+    ctx.save();
+    ctx.font = '500 18px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.5)' : 'rgba(100, 116, 139, 0.55)';
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'left';
+    ctx.fillText(slide.title, 28, heightPx - 18);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${idx + 1} / ${slides.length}`, widthPx - 28, heightPx - 18);
+    ctx.restore();
+
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.91);
+    pages.push({
+      jpegBytes: decodeBase64DataUrlToBytes(jpegDataUrl),
+      widthPx,
+      heightPx,
+    });
+  }
+
+  const pdfBytes = buildMultiPagePdfFromJpegs(pages);
+  const copy = new Uint8Array(pdfBytes.byteLength);
+  copy.set(pdfBytes);
+  return new Blob([copy.buffer], { type: 'application/pdf' });
 }
 
 export function triggerFileDownload(blob: Blob, filename: string) {

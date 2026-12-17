@@ -37,6 +37,7 @@ interface DrawSelectionMiniBarProps {
   onSwapShapeType?: (targetType: SwappableShapeType) => void;
   onReverseConnectors?: () => void;
   onRotateSelection?: (deltaDeg: number) => void;
+  onUpdateTableStructure?: (elementId: string, action: 'addRow' | 'removeRow' | 'addCol' | 'removeCol' | 'toggleHeader') => void;
   onDuplicate: () => void;
   onBringToFront: () => void;
   onToggleLock: () => void;
@@ -55,6 +56,7 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
   onSwapShapeType,
   onReverseConnectors,
   onRotateSelection,
+  onUpdateTableStructure,
   onDuplicate,
   onBringToFront,
   onToggleLock,
@@ -84,25 +86,37 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
   const anyLocked = selectedElements.some((el) => el.isLocked);
   const allConnectors = selectedElements.every((el) => el.type === 'arrow' || el.type === 'line');
   const allStickies = selectedElements.every((el) => el.type === 'sticky');
+  const isGeometricType = (t: DrawElement['type']) =>
+    t === 'rectangle' ||
+    t === 'diamond' ||
+    t === 'ellipse' ||
+    t === 'triangle' ||
+    t === 'cylinder' ||
+    t === 'parallelogram' ||
+    t === 'pill' ||
+    t === 'cloud' ||
+    t === 'callout';
+
   const hasFillableShape = selectedElements.some(
+    (el) =>
+      isGeometricType(el.type) ||
+      el.type === 'sticky' ||
+      el.type === 'frame' ||
+      el.type === 'table'
+  );
+  const hasGeometricShape = selectedElements.some((el) => isGeometricType(el.type));
+  const swappableShapes = selectedElements.filter((el) => !el.isLocked && isGeometricType(el.type));
+  const hasSwappableShape = swappableShapes.length > 0 && Boolean(onSwapShapeType);
+  const singleTable =
+    selectedElements.length === 1 && primary.type === 'table' && !primary.isLocked ? primary : null;
+  const hasRoundableShape = selectedElements.some(
     (el) =>
       el.type === 'rectangle' ||
       el.type === 'diamond' ||
-      el.type === 'ellipse' ||
-      el.type === 'sticky' ||
-      el.type === 'frame'
-  );
-  const hasGeometricShape = selectedElements.some(
-    (el) => el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse'
-  );
-  const swappableShapes = selectedElements.filter(
-    (el) =>
-      !el.isLocked &&
-      (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse')
-  );
-  const hasSwappableShape = swappableShapes.length > 0 && Boolean(onSwapShapeType);
-  const hasRoundableShape = selectedElements.some(
-    (el) => el.type === 'rectangle' || el.type === 'diamond'
+      el.type === 'triangle' ||
+      el.type === 'parallelogram' ||
+      el.type === 'callout' ||
+      el.type === 'table'
   );
   const isElbow = Boolean(primary.elbowed);
   const isCurved = !isElbow && Boolean(primary.curvePoint);
@@ -201,6 +215,31 @@ export const DrawSelectionMiniBar: React.FC<DrawSelectionMiniBarProps> = ({
                 </button>
               );
             })}
+          </div>
+        </>
+      )}
+
+      {/* Quick Table Row / Column Controls */}
+      {singleTable && onUpdateTableStructure && (
+        <>
+          <div className="w-px h-4 mx-0.5 bg-black/[0.08] dark:bg-white/[0.1]" />
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => onUpdateTableStructure(singleTable.id, 'addRow')}
+              data-lumina-tooltip="Add Table Row"
+              className="h-7 px-1.5 rounded-lg text-[10px] font-semibold text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+            >
+              +Row
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateTableStructure(singleTable.id, 'addCol')}
+              data-lumina-tooltip="Add Table Column"
+              className="h-7 px-1.5 rounded-lg text-[10px] font-semibold text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+            >
+              +Col
+            </button>
           </div>
         </>
       )}

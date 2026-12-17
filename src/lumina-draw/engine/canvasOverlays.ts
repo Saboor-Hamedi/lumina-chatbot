@@ -235,6 +235,91 @@ function traceElementContour(ctx: CanvasRenderingContext2D, el: DrawElement, inf
     return;
   }
 
+  if (el.type === 'triangle') {
+    const x0 = b.x - inflate;
+    const y0 = b.y - inflate;
+    const w = b.width + inflate * 2;
+    const h = b.height + inflate * 2;
+    ctx.beginPath();
+    ctx.moveTo(x0 + w / 2, y0);
+    ctx.lineTo(x0 + w, y0 + h);
+    ctx.lineTo(x0, y0 + h);
+    ctx.closePath();
+    return;
+  }
+
+  if (el.type === 'parallelogram') {
+    const x0 = b.x - inflate;
+    const y0 = b.y - inflate;
+    const w = b.width + inflate * 2;
+    const h = b.height + inflate * 2;
+    const skew = Math.min(w * 0.24, Math.max(12, h * 0.28));
+    ctx.beginPath();
+    ctx.moveTo(x0 + skew, y0);
+    ctx.lineTo(x0 + w, y0);
+    ctx.lineTo(x0 + w - skew, y0 + h);
+    ctx.lineTo(x0, y0 + h);
+    ctx.closePath();
+    return;
+  }
+
+  if (el.type === 'pill') {
+    const x0 = b.x - inflate;
+    const y0 = b.y - inflate;
+    const w = b.width + inflate * 2;
+    const h = b.height + inflate * 2;
+    const r = Math.min(w, h) / 2;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x0, y0, w, h, r);
+    } else {
+      ctx.rect(x0, y0, w, h);
+    }
+    return;
+  }
+
+  if (el.type === 'cylinder') {
+    const x0 = b.x - inflate;
+    const y0 = b.y - inflate;
+    const w = b.width + inflate * 2;
+    const h = b.height + inflate * 2;
+    const ry = Math.min(20, Math.max(6, h * 0.14));
+    ctx.beginPath();
+    ctx.ellipse(x0 + w / 2, y0 + ry, Math.max(2, w / 2), ry, 0, Math.PI, Math.PI * 2);
+    ctx.lineTo(x0 + w, y0 + h - ry);
+    ctx.ellipse(x0 + w / 2, y0 + h - ry, Math.max(2, w / 2), ry, 0, 0, Math.PI);
+    ctx.closePath();
+    return;
+  }
+
+  if (el.type === 'callout') {
+    const x0 = b.x - inflate;
+    const y0 = b.y - inflate;
+    const w = b.width + inflate * 2;
+    const h = b.height + inflate * 2;
+    const tailH = Math.min(22, Math.max(10, h * 0.2));
+    const bodyH = Math.max(12, h - tailH);
+    const r = Math.min(14, Math.min(w, bodyH) * 0.22);
+    const tailLeft = x0 + Math.min(w * 0.3, Math.max(r + 6, w * 0.2));
+    const tailRight = Math.min(x0 + w - r - 4, tailLeft + Math.max(14, w * 0.14));
+    const tailTipX = Math.max(x0 + 6, tailLeft - Math.max(4, w * 0.04));
+    ctx.beginPath();
+    ctx.moveTo(x0 + r, y0);
+    ctx.lineTo(x0 + w - r, y0);
+    ctx.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+    ctx.lineTo(x0 + w, y0 + bodyH - r);
+    ctx.quadraticCurveTo(x0 + w, y0 + bodyH, x0 + w - r, y0 + bodyH);
+    ctx.lineTo(tailRight, y0 + bodyH);
+    ctx.lineTo(tailTipX, y0 + h);
+    ctx.lineTo(tailLeft, y0 + bodyH);
+    ctx.lineTo(x0 + r, y0 + bodyH);
+    ctx.quadraticCurveTo(x0, y0 + bodyH, x0, y0 + bodyH - r);
+    ctx.lineTo(x0, y0 + r);
+    ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
+    ctx.closePath();
+    return;
+  }
+
   if ((el.type === 'arrow' || el.type === 'line') && el.points && el.points.length >= 2) {
     const p0 = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
     const pLast = { x: el.x + el.points[el.points.length - 1].x, y: el.y + el.points[el.points.length - 1].y };
@@ -774,6 +859,22 @@ export function renderSelectionAndGuides(
               : 'rgba(37, 99, 235, 0.65)';
           ctx.lineWidth = (isHovered ? 1.6 : 1.15) / zoom;
           ctx.stroke();
+
+          if (isHovered) {
+            const p = 2.6 / zoom;
+            ctx.save();
+            ctx.shadowColor = 'transparent';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.4 / zoom;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(port.x - p, port.y);
+            ctx.lineTo(port.x + p, port.y);
+            ctx.moveTo(port.x, port.y - p);
+            ctx.lineTo(port.x, port.y + p);
+            ctx.stroke();
+            ctx.restore();
+          }
         }
       }
 

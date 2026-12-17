@@ -63,6 +63,10 @@ interface DrawPropertiesPanelProps {
     patch: Partial<{ x: number; y: number; width: number; height: number; angleDeg: number }>
   ) => void;
   onRotateSelection?: (deltaDeg: number) => void;
+  onUpdateTableStructure?: (
+    elementId: string,
+    action: 'addRow' | 'removeRow' | 'addCol' | 'removeCol' | 'toggleHeader'
+  ) => void;
   onAlign: (mode: AlignMode) => void;
   onAutoLayout?: (direction: 'LR' | 'TB') => void;
   onResetLayout?: () => void;
@@ -203,6 +207,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   onRenameGroup,
   onUpdateGeometry,
   onRotateSelection,
+  onUpdateTableStructure,
   onAlign,
   onAutoLayout,
   onResetLayout,
@@ -293,7 +298,19 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   const anyLocked = selectedElements.some((el) => el.isLocked);
   const anyGrouped = selectedElements.some((el) => (el.groupIds?.length ?? 0) > 0);
   const hasSelection = selectedElements.length > 0;
-  const isShapeTool = activeTool === 'rectangle' || activeTool === 'diamond' || activeTool === 'ellipse';
+  const isGeoShape = (t: string) =>
+    t === 'rectangle' ||
+    t === 'diamond' ||
+    t === 'ellipse' ||
+    t === 'triangle' ||
+    t === 'cylinder' ||
+    t === 'parallelogram' ||
+    t === 'pill' ||
+    t === 'cloud' ||
+    t === 'callout';
+
+  const isShapeTool = isGeoShape(activeTool);
+  const isTableTool = activeTool === 'table';
   const isConnectorTool = activeTool === 'arrow' || activeTool === 'line';
   const isTextTool = activeTool === 'text';
   const isCardTool = activeTool === 'card';
@@ -304,17 +321,14 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   const hasFillBg = hasSelection
     ? selectedElements.some(
         (e) =>
-          e.type === 'rectangle' ||
-          e.type === 'diamond' ||
-          e.type === 'ellipse' ||
+          isGeoShape(e.type) ||
           e.type === 'sticky' ||
-          e.type === 'frame'
+          e.type === 'frame' ||
+          e.type === 'table'
       )
-    : isShapeTool || isStickyTool || isFrameTool;
+    : isShapeTool || isStickyTool || isFrameTool || isTableTool;
   const hasShapes = hasSelection
-    ? selectedElements.some(
-        (e) => e.type === 'rectangle' || e.type === 'diamond' || e.type === 'ellipse'
-      )
+    ? selectedElements.some((e) => isGeoShape(e.type))
     : isShapeTool;
   const hasConnectors = hasSelection
     ? selectedElements.some((e) => e.type === 'arrow' || e.type === 'line')
@@ -326,16 +340,15 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
     ? selectedElements.some(
         (e) =>
           e.type === 'text' ||
-          e.type === 'rectangle' ||
-          e.type === 'diamond' ||
-          e.type === 'ellipse' ||
+          isGeoShape(e.type) ||
+          e.type === 'table' ||
           e.type === 'sticky' ||
           e.type === 'card' ||
           e.type === 'frame' ||
           e.type === 'arrow' ||
           e.type === 'line'
       )
-    : isShapeTool || isConnectorTool || isTextTool || isStickyTool || isCardTool || isFrameTool;
+    : isShapeTool || isTableTool || isConnectorTool || isTextTool || isStickyTool || isCardTool || isFrameTool;
 
   const typeLabelMap: Record<string, string> = {
     card: 'Card',
@@ -343,6 +356,11 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
     frame: 'Frame',
     freedraw: 'Ink',
     text: 'Text',
+    cylinder: 'Database',
+    parallelogram: 'Data I/O',
+    pill: 'Terminator',
+    callout: 'Callout',
+    table: 'Table',
   };
 
   const panelTitle = renameTarget
@@ -592,6 +610,38 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
                 })()}
             </>
           )}
+        </div>
+      )}
+
+      {/* Table Structure Controls */}
+      {single && single.type === 'table' && !single.isLocked && onUpdateTableStructure && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-1 text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+            <span>
+              Grid ({single.tableRows ?? single.tableData?.length ?? 3}×{single.tableCols ?? single.tableData?.[0]?.length ?? 3})
+            </span>
+            <MiniSeg
+              active={single.tableHeader !== false}
+              onClick={() => onUpdateTableStructure(single.id, 'toggleHeader')}
+              title="Toggle tinted header row"
+            >
+              Header
+            </MiniSeg>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'addRow')} title="Add row">
+              +Row
+            </MiniSeg>
+            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'removeRow')} title="Remove row">
+              -Row
+            </MiniSeg>
+            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'addCol')} title="Add column">
+              +Col
+            </MiniSeg>
+            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'removeCol')} title="Remove column">
+              -Col
+            </MiniSeg>
+          </div>
         </div>
       )}
 

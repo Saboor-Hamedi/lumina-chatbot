@@ -103,6 +103,119 @@ function traceShapePath(ctx: CanvasRenderingContext2D, el: DrawElement) {
     return;
   }
 
+  if (el.type === 'triangle') {
+    const verts: Point[] = [
+      { x: x + w / 2, y },
+      { x: x + w, y: y + h },
+      { x, y: y + h },
+    ];
+    if (el.roundness === 'round') {
+      const frac = 0.1;
+      for (let i = 0; i < 3; i += 1) {
+        const prev = verts[(i + 2) % 3];
+        const curr = verts[i];
+        const next = verts[(i + 1) % 3];
+        const pIn = { x: curr.x + (prev.x - curr.x) * frac, y: curr.y + (prev.y - curr.y) * frac };
+        const pOut = { x: curr.x + (next.x - curr.x) * frac, y: curr.y + (next.y - curr.y) * frac };
+        if (i === 0) ctx.moveTo(pIn.x, pIn.y);
+        else ctx.lineTo(pIn.x, pIn.y);
+        ctx.quadraticCurveTo(curr.x, curr.y, pOut.x, pOut.y);
+      }
+      ctx.closePath();
+      return;
+    }
+    ctx.moveTo(verts[0].x, verts[0].y);
+    ctx.lineTo(verts[1].x, verts[1].y);
+    ctx.lineTo(verts[2].x, verts[2].y);
+    ctx.closePath();
+    return;
+  }
+
+  if (el.type === 'parallelogram') {
+    const skew = Math.min(w * 0.24, Math.max(12, h * 0.28));
+    const verts: Point[] = [
+      { x: x + skew, y },
+      { x: x + w, y },
+      { x: x + w - skew, y: y + h },
+      { x, y: y + h },
+    ];
+    if (el.roundness === 'round') {
+      const frac = 0.08;
+      for (let i = 0; i < 4; i += 1) {
+        const prev = verts[(i + 3) % 4];
+        const curr = verts[i];
+        const next = verts[(i + 1) % 4];
+        const pIn = { x: curr.x + (prev.x - curr.x) * frac, y: curr.y + (prev.y - curr.y) * frac };
+        const pOut = { x: curr.x + (next.x - curr.x) * frac, y: curr.y + (next.y - curr.y) * frac };
+        if (i === 0) ctx.moveTo(pIn.x, pIn.y);
+        else ctx.lineTo(pIn.x, pIn.y);
+        ctx.quadraticCurveTo(curr.x, curr.y, pOut.x, pOut.y);
+      }
+      ctx.closePath();
+      return;
+    }
+    ctx.moveTo(verts[0].x, verts[0].y);
+    ctx.lineTo(verts[1].x, verts[1].y);
+    ctx.lineTo(verts[2].x, verts[2].y);
+    ctx.lineTo(verts[3].x, verts[3].y);
+    ctx.closePath();
+    return;
+  }
+
+  if (el.type === 'pill') {
+    const radius = Math.min(w, h) / 2;
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, w, h, radius);
+    } else {
+      ctx.rect(x, y, w, h);
+    }
+    return;
+  }
+
+  if (el.type === 'cylinder') {
+    const ry = Math.min(20, Math.max(6, h * 0.14));
+    ctx.ellipse(x + w / 2, y + ry, Math.max(1, w / 2), ry, 0, Math.PI, Math.PI * 2);
+    ctx.lineTo(x + w, y + h - ry);
+    ctx.ellipse(x + w / 2, y + h - ry, Math.max(1, w / 2), ry, 0, 0, Math.PI);
+    ctx.closePath();
+    return;
+  }
+
+  if (el.type === 'cloud') {
+    // Balanced 6-lobe cloud silhouette fitting [x, x+w] x [y, y+h]
+    ctx.moveTo(x + w * 0.24, y + h * 0.84);
+    ctx.bezierCurveTo(x + w * 0.04, y + h * 0.84, x + w * 0.02, y + h * 0.56, x + w * 0.15, y + h * 0.46);
+    ctx.bezierCurveTo(x + w * 0.12, y + h * 0.2, x + w * 0.34, y + h * 0.06, x + w * 0.5, y + h * 0.16);
+    ctx.bezierCurveTo(x + w * 0.64, y + h * 0.02, x + w * 0.88, y + h * 0.16, x + w * 0.85, y + h * 0.4);
+    ctx.bezierCurveTo(x + w * 0.99, y + h * 0.46, x + w * 0.98, y + h * 0.84, x + w * 0.78, y + h * 0.84);
+    ctx.bezierCurveTo(x + w * 0.68, y + h * 0.96, x + w * 0.36, y + h * 0.96, x + w * 0.24, y + h * 0.84);
+    ctx.closePath();
+    return;
+  }
+
+  if (el.type === 'callout') {
+    const tailH = Math.min(22, Math.max(10, h * 0.2));
+    const bodyH = Math.max(12, h - tailH);
+    const r = el.roundness === 'sharp' ? 0 : Math.min(14, Math.min(w, bodyH) * 0.22);
+    const tailLeft = x + Math.min(w * 0.3, Math.max(r + 6, w * 0.2));
+    const tailRight = Math.min(x + w - r - 4, tailLeft + Math.max(14, w * 0.14));
+    const tailTipX = Math.max(x + 6, tailLeft - Math.max(4, w * 0.04));
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    if (r > 0) ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + bodyH - r);
+    if (r > 0) ctx.quadraticCurveTo(x + w, y + bodyH, x + w - r, y + bodyH);
+    ctx.lineTo(tailRight, y + bodyH);
+    ctx.lineTo(tailTipX, y + h);
+    ctx.lineTo(tailLeft, y + bodyH);
+    ctx.lineTo(x + r, y + bodyH);
+    if (r > 0) ctx.quadraticCurveTo(x, y + bodyH, x, y + bodyH - r);
+    ctx.lineTo(x, y + r);
+    if (r > 0) ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    return;
+  }
+
   const radius = el.roundness === 'round' ? Math.min(18, Math.min(w, h) * 0.2) : 0;
   if (radius > 0 && typeof ctx.roundRect === 'function') {
     ctx.roundRect(x, y, w, h, radius);
@@ -247,6 +360,152 @@ function drawRoughEllipse(ctx: CanvasRenderingContext2D, el: DrawElement, rng: (
     }
     ctx.stroke();
   }
+}
+
+function drawRoughGenericShape(ctx: CanvasRenderingContext2D, el: DrawElement, rng: () => number) {
+  const passes = el.roughness === 0 ? 1 : 2;
+  for (let pass = 0; pass < passes; pass += 1) {
+    const jx = el.roughness === 0 ? 0 : (rng() - 0.5) * el.roughness * 1.3;
+    const jy = el.roughness === 0 ? 0 : (rng() - 0.5) * el.roughness * 1.1;
+    ctx.save();
+    if (jx || jy) ctx.translate(jx, jy);
+    traceShapePath(ctx, el);
+    ctx.stroke();
+    if (el.type === 'cylinder') {
+      const ry = Math.min(20, Math.max(6, el.height * 0.14));
+      ctx.beginPath();
+      ctx.ellipse(el.x + el.width / 2, el.y + ry, Math.max(1, el.width / 2), ry, 0, 0, Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/** Lightweight editable canvas grid table with header tint, crisp cell borders, and clipped text. */
+function drawTableElement(
+  ctx: CanvasRenderingContext2D,
+  el: DrawElement,
+  stroke: string,
+  bg: string,
+  isDark: boolean,
+  editingCell?: { row: number; col: number } | null
+) {
+  const { x, y, width: w, height: h } = el;
+  const rows = Math.max(1, el.tableRows ?? el.tableData?.length ?? 3);
+  const cols = Math.max(1, el.tableCols ?? el.tableData?.[0]?.length ?? 3);
+  const hasHeader = el.tableHeader !== false;
+  const r = el.roundness === 'sharp' ? 0 : 8;
+  const cellW = w / cols;
+  const cellH = h / rows;
+
+  const surfaceBg =
+    bg && bg !== 'transparent'
+      ? bg
+      : isDark
+        ? '#151924'
+        : '#ffffff';
+  const headerBg = isDark ? 'rgba(96, 165, 250, 0.14)' : 'rgba(37, 99, 235, 0.08)';
+  const dividerColor = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.12)';
+  const textFg = resolveLabelColorForFill(stroke, surfaceBg, 'solid');
+
+  // Outer card surface + shadow
+  ctx.save();
+  ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.4)' : 'rgba(15, 23, 42, 0.07)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 3;
+  ctx.beginPath();
+  if (r > 0 && typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.fillStyle = surfaceBg;
+  ctx.fill();
+  ctx.restore();
+
+  // Clipped interior: header fill, grid lines, cell values
+  ctx.save();
+  ctx.beginPath();
+  if (r > 0 && typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.clip();
+
+  if (hasHeader) {
+    ctx.fillStyle = headerBg;
+    ctx.fillRect(x, y, w, cellH);
+  }
+
+  // Subtle zebra striping on even data rows
+  for (let row = hasHeader ? 1 : 0; row < rows; row += 1) {
+    if (row % 2 === 0) {
+      ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(15, 23, 42, 0.018)';
+      ctx.fillRect(x, y + row * cellH, w, cellH);
+    }
+  }
+
+  // Interior grid hairlines
+  ctx.strokeStyle = dividerColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let row = 1; row < rows; row += 1) {
+    const gy = y + row * cellH;
+    ctx.moveTo(x, gy);
+    ctx.lineTo(x + w, gy);
+  }
+  for (let col = 1; col < cols; col += 1) {
+    const gx = x + col * cellW;
+    ctx.moveTo(gx, y);
+    ctx.lineTo(gx, y + h);
+  }
+  ctx.stroke();
+
+  // Render cell text cleanly clipped to each cell
+  const baseFont = Math.max(10, Math.min(18, el.fontSize || 14));
+  const padX = Math.max(6, Math.min(12, cellW * 0.08));
+  const data = el.tableData ?? [];
+  for (let row = 0; row < rows; row += 1) {
+    const isHdr = hasHeader && row === 0;
+    const fSize = isHdr ? Math.min(17, baseFont) : Math.max(10, baseFont - 1);
+    const lineH = fSize * 1.28;
+    for (let col = 0; col < cols; col += 1) {
+      if (editingCell && editingCell.row === row && editingCell.col === col) continue;
+      const cellText = data[row]?.[col] ?? '';
+      if (!cellText) continue;
+      const cx0 = x + col * cellW;
+      const cy0 = y + row * cellH;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cx0 + 2, cy0 + 2, Math.max(4, cellW - 4), Math.max(4, cellH - 4));
+      ctx.clip();
+      ctx.font = getFontCss(el.fontFamily === 'hand' ? 'sans' : el.fontFamily, fSize, isHdr ? 600 : 400);
+      ctx.fillStyle = textFg;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = el.textAlign === 'right' ? 'right' : el.textAlign === 'center' ? 'center' : 'left';
+      const lines = wrapTextWithCtx(ctx, cellText, Math.max(16, cellW - padX * 2));
+      const totalH = lines.length * lineH;
+      const startY = cy0 + Math.max(4, (cellH - totalH) / 2);
+      const tx =
+        el.textAlign === 'right'
+          ? cx0 + cellW - padX
+          : el.textAlign === 'center'
+            ? cx0 + cellW / 2
+            : cx0 + padX;
+      lines.forEach((ln, idx) => {
+        ctx.fillText(ln, tx, startY + idx * lineH);
+      });
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+
+  // Outer perimeter border
+  ctx.save();
+  applyStrokeDash(ctx, el.strokeStyle, Math.max(1.2, el.strokeWidth * 0.75));
+  ctx.strokeStyle = stroke;
+  ctx.globalAlpha *= isDark ? 0.55 : 0.45;
+  ctx.lineWidth = Math.max(1.25, el.strokeWidth * 0.75);
+  ctx.beginPath();
+  if (r > 0 && typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** Lumina Section / Display Frame: solid frames render as presentation artboard slides; dashed frames act as zone containers. */
@@ -770,7 +1029,14 @@ function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeC
   ctx.textBaseline = 'top';
 
   const lineHeight = fontSize * 1.28;
-  const horizPad = el.type === 'diamond' ? Math.max(20, el.width * 0.28) : 20;
+  const horizPad =
+    el.type === 'diamond' || el.type === 'triangle'
+      ? Math.max(20, el.width * 0.3)
+      : el.type === 'parallelogram'
+        ? Math.max(24, el.width * 0.28)
+        : el.type === 'cloud'
+          ? Math.max(24, el.width * 0.24)
+          : 20;
   const maxWidth = isShapeLabel ? Math.max(24, el.width - horizPad) : Infinity;
   const lines = wrapTextWithCtx(ctx, el.text, maxWidth);
   const totalHeight = lines.length * lineHeight;
@@ -781,6 +1047,18 @@ function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeC
   const anchorX =
     align === 'center' ? el.x + el.width / 2 : align === 'right' ? el.x + el.width : el.x;
   let startY = isShapeLabel ? el.y + (el.height - totalHeight) / 2 : el.y;
+  if (isShapeLabel && el.type === 'triangle') {
+    startY = el.y + el.height * 0.64 - totalHeight / 2;
+  } else if (isShapeLabel && el.type === 'callout') {
+    const tailH = Math.min(22, Math.max(10, el.height * 0.2));
+    const bodyH = Math.max(12, el.height - tailH);
+    startY = el.y + (bodyH - totalHeight) / 2;
+  } else if (isShapeLabel && el.type === 'cylinder') {
+    const ry = Math.min(20, Math.max(6, el.height * 0.14));
+    const bodyTop = el.y + ry * 1.6;
+    const bodyH = Math.max(lineHeight, el.height - ry * 2.2);
+    startY = bodyTop + (bodyH - totalHeight) / 2;
+  }
   if (isShapeLabel && el.iconName) {
     const iconSize = Math.min(26, Math.max(16, Math.min(el.width, el.height) * 0.3));
     const iconBottom = el.y + Math.max(16 + iconSize / 2, el.height * 0.34 + iconSize / 2);
@@ -841,7 +1119,8 @@ export function renderDrawElement(
   isDark: boolean,
   dimmedForErase = false,
   hideText = false,
-  onImageReady?: () => void
+  onImageReady?: () => void,
+  editingTableCell?: { row: number; col: number } | null
 ) {
   if (el.isHidden) return;
   const stroke = resolveStrokeForTheme(el.strokeColor, isDark);
@@ -871,12 +1150,25 @@ export function renderDrawElement(
     drawStickyNote(ctx, el, stroke, bg, isDark, hideText);
   } else if (el.type === 'card') {
     drawResearchCard(ctx, el, stroke, isDark, hideText);
-  } else if (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse') {
+  } else if (el.type === 'table') {
+    drawTableElement(ctx, el, stroke, bg, isDark, hideText ? editingTableCell : null);
+  } else if (
+    el.type === 'rectangle' ||
+    el.type === 'diamond' ||
+    el.type === 'ellipse' ||
+    el.type === 'triangle' ||
+    el.type === 'cylinder' ||
+    el.type === 'parallelogram' ||
+    el.type === 'pill' ||
+    el.type === 'cloud' ||
+    el.type === 'callout'
+  ) {
     drawFillPattern(ctx, el, bg, isDark);
     applyStrokeDash(ctx, el.strokeStyle, el.strokeWidth);
     if (el.type === 'rectangle') drawRoughRectangle(ctx, el, rng);
     else if (el.type === 'diamond') drawRoughDiamond(ctx, el, rng);
-    else drawRoughEllipse(ctx, el, rng);
+    else if (el.type === 'ellipse') drawRoughEllipse(ctx, el, rng);
+    else drawRoughGenericShape(ctx, el, rng);
     const shapeFg = resolveLabelColorForFill(stroke, bg, el.fillStyle);
     if (el.iconName) {
       const iconSize = Math.min(26, Math.max(16, Math.min(el.width, el.height) * 0.3));

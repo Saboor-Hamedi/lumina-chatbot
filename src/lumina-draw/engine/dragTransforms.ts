@@ -1,10 +1,13 @@
 import {
+  type AnchorPortId,
   buildConnectorPoints,
   collectRoutingObstacles,
   findBindTarget,
   findMagneticPortSnap,
   getPerimeterPoint,
   getShapeAnchorNormal,
+  getShapeQuickPorts,
+  isBindableForQuickLink,
   projectCurvePointAcrossChord,
   syncBoundConnectors,
 } from '../geometry/arrows';
@@ -54,16 +57,30 @@ export function createElementFromStyle(
     fillStyle: style.fillStyle,
     strokeWidth: type === 'frame' ? 1.5 : style.strokeWidth,
     strokeStyle: type === 'frame' ? 'dashed' : style.strokeStyle,
-    roughness: type === 'frame' || type === 'sticky' || type === 'card' ? 0 : style.roughness,
+    roughness:
+      type === 'frame' || type === 'sticky' || type === 'card' || type === 'table'
+        ? 0
+        : style.roughness,
     roundness: style.roundness,
     opacity: style.opacity,
     text: type === 'frame' ? 'Section Frame' : undefined,
+    tableRows: type === 'table' ? 3 : undefined,
+    tableCols: type === 'table' ? 3 : undefined,
+    tableHeader: type === 'table' ? true : undefined,
+    tableData:
+      type === 'table'
+        ? [
+            ['Column 1', 'Column 2', 'Column 3'],
+            ['', '', ''],
+            ['', '', ''],
+          ]
+        : undefined,
     cardKind: type === 'card' ? style.cardKind : undefined,
     cardTitle: type === 'card' ? 'Research Insight' : undefined,
     cardSource: type === 'card' ? 'Lumina Workspace' : undefined,
     fontFamily: style.fontFamily,
-    fontSize: type === 'sticky' ? 15 : type === 'card' ? 16 : style.fontSize,
-    textAlign: type === 'sticky' || type === 'frame' || type === 'card' ? 'left' : style.textAlign,
+    fontSize: type === 'sticky' || type === 'table' ? 14 : type === 'card' ? 16 : style.fontSize,
+    textAlign: type === 'sticky' || type === 'frame' || type === 'card' || type === 'table' ? 'left' : style.textAlign,
     startArrowhead: type === 'arrow' ? style.startArrowhead : 'none',
     endArrowhead: type === 'arrow' ? style.endArrowhead : 'none',
     elbowed: type === 'arrow' || type === 'line' ? style.elbowed : false,
@@ -168,27 +185,189 @@ export function applyResizeTransform(
   const nextBox = resizeBoundsByHandle(origBox, handle, dx, dy, keepRatio);
   const scaleX = nextBox.width / Math.max(1, origBox.width);
   const scaleY = nextBox.height / Math.max(1, origBox.height);
+  const uniformScale = Math.sqrt(Math.max(0.01, scaleX * scaleY));
+  const isGroupResize = origMap.size > 1;
+  const isCornerHandle = handle === 'nw' || handle === 'ne' || handle === 'se' || handle === 'sw';
+  const now = Date.now();
 
   const resized = elements.map((el) => {
     const origEl = origMap.get(el.id);
     if (!origEl) return el;
-    const relX = origEl.x - origBox.x;
-    const relY = origEl.y - origBox.y;
+
+    const scaledFontSize =
+      isGroupResize || (origEl.type === 'text' && isCornerHandle)
+        ? Math.max(10, Math.min(72, Math.round(origEl.fontSize * uniformScale)))
+        : origEl.fontSize;
+
+    // Point-based elements inside a resized selection scale each vertex cleanly relative to origBox
+    if (
+      (origEl.type === 'arrow' || origEl.type === 'line' || origEl.type === 'freedraw') &&
+      origEl.points &&
+      origEl.points.length > 0
+    ) {
+      const nextOriginX = nextBox.x + (origEl.x - origBox.x) * scaleX;
+      const nextOriginY = nextBox.y + (origEl.y - origBox.y) * scaleY;
+      return {
+        ...origEl,
+        x: nextOriginX,
+        y: nextOriginY,
+        width: Math.max(4, origEl.width * scaleX),
+        height: Math.max(4, origEl.height * scaleY),
+        fontSize: scaledFontSize,
+        points: origEl.points.map((p) => ({ x: p.x * scaleX, y: p.y * scaleY })),
+        waypoints: origEl.waypoints?.map((p) => ({ x: p.x * scaleX, y: p.y * scaleY })),
+        curvePoint: origEl.curvePoint
+          ? { x: origEl.curvePoint.x * scaleX, y: origEl.curvePoint.y * scaleY }
+          : null,
+        updatedAt: now,
+      };
+    }
+
+    // Center-preserving box scaling keeps rotated shapes accurately anchored inside resized groups
+    const origCx = origEl.x + origEl.width / 2;
+    const origCy = origEl.y + origEl.height / 2;
+    const nextCx = nextBox.x + (origCx - origBox.x) * scaleX;
+    const nextCy = nextBox.y + (origCy - origBox.y) * scaleY;
+    const nextW = Math.max(8, origEl.width * scaleX);
+    const nextH = Math.max(8, origEl.height * scaleY);
+
     return {
       ...origEl,
-      x: nextBox.x + relX * scaleX,
-      y: nextBox.y + relY * scaleY,
-      width: Math.max(8, origEl.width * scaleX),
-      height: Math.max(8, origEl.height * scaleY),
+      x: nextCx - nextW / 2,
+      y: nextCy - nextH / 2,
+      width: nextW,
+      height: nextH,
+      fontSize: scaledFontSize,
       points: origEl.points?.map((p) => ({ x: p.x * scaleX, y: p.y * scaleY })),
+      waypoints: origEl.waypoints?.map((p) => ({ x: p.x * scaleX, y: p.y * scaleY })),
       curvePoint: origEl.curvePoint
         ? { x: origEl.curvePoint.x * scaleX, y: origEl.curvePoint.y * scaleY }
         : null,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
   });
 
   return syncBoundConnectors(resized, changedSet);
+}
+
+const OPPOSITE_PORT: Record<AnchorPortId, AnchorPortId> = {
+  n: 's',
+  s: 'n',
+  e: 'w',
+  w: 'e',
+};
+
+/**
+ * Rapid Flowchart & Mind-Map helper: spawns a matching connected node in the chosen cardinal
+ * direction (`n`, `e`, `s`, `w`), avoids colliding with existing siblings by cascading neatly,
+ * and binds a routed arrow between `sourceId` and the new node.
+ */
+export function spawnConnectedNodeFromPort(
+  elements: DrawElement[],
+  sourceId: string,
+  portId: AnchorPortId,
+  style: StyleConfig
+): { nextElements: DrawElement[]; newNode: DrawElement; connector: DrawElement } | null {
+  const source = elements.find((e) => e.id === sourceId && !e.isHidden);
+  if (!source || !isBindableForQuickLink(source)) return null;
+
+  const nodeType: DrawElement['type'] =
+    source.type === 'image' || source.type === 'frame' || source.type === 'table'
+      ? 'rectangle'
+      : source.type;
+
+  const w = Math.max(120, Math.min(340, source.width));
+  const h = Math.max(58, Math.min(220, source.height));
+  const spacing = 88;
+  const sourceCenter = getElementCenter(source);
+
+  let targetCx = sourceCenter.x;
+  let targetCy = sourceCenter.y;
+  if (portId === 'e') targetCx = source.x + source.width + spacing + w / 2;
+  else if (portId === 'w') targetCx = source.x - spacing - w / 2;
+  else if (portId === 's') targetCy = source.y + source.height + spacing + h / 2;
+  else targetCy = source.y - spacing - h / 2;
+
+  // Avoid overlapping existing nodes (mind-map branching cascade)
+  const isHorizontal = portId === 'e' || portId === 'w';
+  const stepX = isHorizontal ? 0 : w + 32;
+  const stepY = isHorizontal ? h + 28 : 0;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const candX = targetCx - w / 2;
+    const candY = targetCy - h / 2;
+    const overlaps = elements.some((el) => {
+      if (el.isHidden || el.id === source.id || el.type === 'arrow' || el.type === 'line' || el.type === 'frame') {
+        return false;
+      }
+      return (
+        candX < el.x + el.width + 12 &&
+        candX + w + 12 > el.x &&
+        candY < el.y + el.height + 12 &&
+        candY + h + 12 > el.y
+      );
+    });
+    if (!overlaps) break;
+    targetCx += stepX;
+    targetCy += stepY;
+  }
+
+  const now = Date.now();
+  const newNode: DrawElement = {
+    ...source,
+    id: uid(),
+    type: nodeType,
+    name: undefined,
+    x: targetCx - w / 2,
+    y: targetCy - h / 2,
+    width: w,
+    height: h,
+    angle: 0,
+    seed: randomSeed(),
+    text: '',
+    cardTitle: nodeType === 'card' ? 'New Node' : undefined,
+    groupIds: undefined,
+    isLocked: false,
+    isHidden: false,
+    updatedAt: now,
+  };
+
+  const sourcePorts = getShapeQuickPorts(source, 0, 6);
+  const startPort = sourcePorts.find((p) => p.id === portId) ?? sourcePorts[0];
+  const targetPorts = getShapeQuickPorts(newNode, 0, 6);
+  const endPort = targetPorts.find((p) => p.id === OPPOSITE_PORT[portId]) ?? targetPorts[0];
+
+  const startAbs = startPort
+    ? { x: startPort.perimeterX, y: startPort.perimeterY }
+    : getPerimeterPoint(source, getElementCenter(newNode), 6);
+  const endAbs = endPort
+    ? { x: endPort.perimeterX, y: endPort.perimeterY }
+    : getPerimeterPoint(newNode, getElementCenter(source), 6);
+
+  const connector = createElementFromStyle('arrow', startAbs.x, startAbs.y, style);
+  const routed = buildConnectorPoints(startAbs, endAbs, Boolean(connector.elbowed), {
+    startNormal: startPort?.normal ?? getShapeAnchorNormal(source, startAbs),
+    endNormal: endPort?.normal ?? getShapeAnchorNormal(newNode, endAbs),
+  });
+  connector.x = routed.x;
+  connector.y = routed.y;
+  connector.points = routed.points;
+  connector.startBinding = {
+    elementId: source.id,
+    focus: startPort?.focus ?? 0,
+    gap: 6,
+  };
+  connector.endBinding = {
+    elementId: newNode.id,
+    focus: endPort?.focus ?? 0,
+    gap: 6,
+  };
+  connector.updatedAt = now;
+
+  return {
+    nextElements: [...elements, newNode, connector],
+    newNode,
+    connector,
+  };
 }
 
 /**

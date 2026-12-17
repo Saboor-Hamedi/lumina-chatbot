@@ -90,6 +90,7 @@ interface UseDrawKeyboardArgs {
   onPasteStyle?: () => void;
   onFlipSelection?: (axis: 'h' | 'v') => void;
   onZoomToSelection?: () => void;
+  onQuickSpawnNode?: (direction: 'e' | 's' | 'w' | 'n') => void;
   applyChange: (updater: (prev: DrawElement[]) => DrawElement[], coalesceKey?: string) => void;
   stepZoomCenter?: (deltaPct: number, w: number, h: number) => void;
   zoomByFactor?: (factor: number, w: number, h: number) => void;
@@ -336,7 +337,31 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
         return;
       }
       if (
+        e.key === 'Tab' &&
+        !e.altKey &&
+        a.selectedElements.length === 1 &&
+        !a.selectedElements[0].isLocked &&
+        a.onQuickSpawnNode
+      ) {
+        e.preventDefault();
+        a.onQuickSpawnNode(e.shiftKey ? 'w' : 'e');
+        return;
+      }
+      if (
         e.key === 'Enter' &&
+        e.shiftKey &&
+        !e.altKey &&
+        a.selectedElements.length === 1 &&
+        !a.selectedElements[0].isLocked &&
+        a.onQuickSpawnNode
+      ) {
+        e.preventDefault();
+        a.onQuickSpawnNode('s');
+        return;
+      }
+      if (
+        e.key === 'Enter' &&
+        !e.shiftKey &&
         a.selectedElements.length === 1 &&
         !a.selectedElements[0].isLocked &&
         a.onEditSelectedText

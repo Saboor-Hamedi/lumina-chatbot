@@ -142,9 +142,11 @@ interface DrawTextOverlayProps {
   zoom: number;
   isDark: boolean;
   draftText: string;
+  tableCell?: { row: number; col: number };
   textAreaRef: React.RefObject<HTMLTextAreaElement | null>;
   onChange: (val: string) => void;
   onCommit: () => void;
+  onNavigateTableCell?: (nextRow: number, nextCol: number) => void;
 }
 
 export function DrawTextOverlay({
@@ -153,55 +155,99 @@ export function DrawTextOverlay({
   zoom,
   isDark,
   draftText,
+  tableCell,
   textAreaRef,
   onChange,
   onCommit,
+  onNavigateTableCell,
 }: DrawTextOverlayProps) {
   const isConnector = element.type === 'arrow' || element.type === 'line';
-  const isShape = element.type === 'rectangle' || element.type === 'diamond' || element.type === 'ellipse';
+  const isTable = element.type === 'table' && Boolean(tableCell);
+  const isShape =
+    element.type === 'rectangle' ||
+    element.type === 'diamond' ||
+    element.type === 'ellipse' ||
+    element.type === 'triangle' ||
+    element.type === 'cylinder' ||
+    element.type === 'parallelogram' ||
+    element.type === 'pill' ||
+    element.type === 'cloud' ||
+    element.type === 'callout';
   const isFrame = element.type === 'frame';
   const isSticky = element.type === 'sticky';
   const isCard = element.type === 'card';
 
-  const baseFontSize = isFrame
-    ? Math.min(15, Math.max(12, element.fontSize - 3))
-    : isCard
-      ? Math.min(15, Math.max(12.5, element.fontSize - 2))
-      : isSticky
-        ? Math.min(element.fontSize, 20)
-        : isConnector
-          ? Math.min(element.fontSize, 18)
-          : isShape
-            ? Math.min(element.fontSize, 22)
-            : element.fontSize;
+  const tableRows = Math.max(1, element.tableRows ?? element.tableData?.length ?? 3);
+  const tableCols = Math.max(1, element.tableCols ?? element.tableData?.[0]?.length ?? 3);
+  const cellW = element.width / tableCols;
+  const cellH = element.height / tableRows;
+  const isTableHeader = isTable && element.tableHeader !== false && tableCell?.row === 0;
 
-  const horizPad = element.type === 'diamond' ? Math.max(20, element.width * 0.28) : isSticky ? 32 : isCard ? 24 : 20;
-  const maxWrapScene = isConnector
-    ? 220
-    : isShape || isSticky || isCard || isFrame
-      ? Math.max(24, element.width - horizPad)
-      : Infinity;
+  const baseFontSize = isTable
+    ? Math.max(10, Math.min(17, element.fontSize || 14))
+    : isFrame
+      ? Math.min(15, Math.max(12, element.fontSize - 3))
+      : isCard
+        ? Math.min(15, Math.max(12.5, element.fontSize - 2))
+        : isSticky
+          ? Math.min(element.fontSize, 20)
+          : isConnector
+            ? Math.min(element.fontSize, 18)
+            : isShape
+              ? Math.min(element.fontSize, 22)
+              : element.fontSize;
+
+  const horizPad =
+    element.type === 'diamond' || element.type === 'triangle'
+      ? Math.max(20, element.width * 0.3)
+      : element.type === 'parallelogram'
+        ? Math.max(24, element.width * 0.28)
+        : isSticky
+          ? 32
+          : isCard
+            ? 24
+            : 20;
+  const maxWrapScene = isTable
+    ? Math.max(20, cellW - 10)
+    : isConnector
+      ? 220
+      : isShape || isSticky || isCard || isFrame
+        ? Math.max(24, element.width - horizPad)
+        : Infinity;
   const sampleText = draftText.length > 0 ? draftText : 'Label';
   const measured = measureTextBlock(sampleText, element.fontFamily, baseFontSize, maxWrapScene);
 
-  const editorWidthPx = isConnector
-    ? Math.max(76, (measured.width + 14) * zoom)
-    : isShape || isSticky || isCard || isFrame
-      ? Math.max(64, maxWrapScene * zoom)
-      : Math.max(84, (measured.width + 12) * zoom);
-  const editorHeightPx = isFrame
-    ? Math.max(24 * zoom, baseFontSize * 1.4 * zoom)
-    : isSticky
-      ? Math.max((element.height - 32) * zoom, measured.height * zoom)
-      : isCard
-        ? Math.max((element.height - 42) * zoom, measured.height * zoom)
-        : Math.max(baseFontSize * 1.35 * zoom, measured.height * zoom + (isConnector ? 6 : 2));
+  const editorWidthPx = isTable
+    ? Math.max(36, (cellW - 4) * zoom)
+    : isConnector
+      ? Math.max(76, (measured.width + 14) * zoom)
+      : isShape || isSticky || isCard || isFrame
+        ? Math.max(64, maxWrapScene * zoom)
+        : Math.max(84, (measured.width + 12) * zoom);
+  const editorHeightPx = isTable
+    ? Math.max(24, (cellH - 4) * zoom)
+    : isFrame
+      ? Math.max(24 * zoom, baseFontSize * 1.4 * zoom)
+      : isSticky
+        ? Math.max((element.height - 32) * zoom, measured.height * zoom)
+        : isCard
+          ? Math.max((element.height - 42) * zoom, measured.height * zoom)
+          : Math.max(baseFontSize * 1.35 * zoom, measured.height * zoom + (isConnector ? 6 : 2));
 
   let leftPx = 0;
   let topPx = 0;
   let transform = '';
 
-  if (isConnector) {
+  if (isTable && tableCell) {
+    const cxScene = element.x + (tableCell.col + 0.5) * cellW;
+    const cyScene = element.y + (tableCell.row + 0.5) * cellH;
+    const pos = sceneToScreen(cxScene, cyScene);
+    leftPx = pos.x;
+    topPx = pos.y;
+    transform = element.angle
+      ? `translate(-50%, -50%) rotate(${element.angle}rad)`
+      : 'translate(-50%, -50%)';
+  } else if (isConnector) {
     const pt = getConnectorLabelCenter(element);
     const mid = sceneToScreen(pt.x, pt.y);
     leftPx = mid.x;
@@ -222,7 +268,13 @@ export function DrawTextOverlay({
     topPx = pos.y;
     if (element.angle) transform = `rotate(${element.angle}rad)`;
   } else if (isShape) {
-    const center = sceneToScreen(element.x + element.width / 2, element.y + element.height / 2);
+    const cyOffset =
+      element.type === 'triangle'
+        ? element.height * 0.64
+        : element.type === 'callout'
+          ? (element.height - Math.min(22, Math.max(10, element.height * 0.2))) / 2
+          : element.height / 2;
+    const center = sceneToScreen(element.x + element.width / 2, element.y + cyOffset);
     leftPx = center.x;
     topPx = center.y;
     transform = element.angle
@@ -248,21 +300,24 @@ export function DrawTextOverlay({
   }
 
   const resolvedStroke = resolveStrokeForTheme(element.strokeColor, isDark);
-  const textColor = isSticky
-    ? isDark
-      ? '#f8fafc'
-      : '#1e293b'
-    : isCard
+  const resolvedBg = resolveBgForTheme(element.backgroundColor, isDark);
+  const textColor = isTable
+    ? resolveLabelColorForFill(
+        resolvedStroke,
+        resolvedBg === 'transparent' ? (isDark ? '#151924' : '#ffffff') : resolvedBg,
+        'solid'
+      )
+    : isSticky
       ? isDark
-        ? '#f1f5f9'
-        : '#0f172a'
-      : isShape
-        ? resolveLabelColorForFill(
-            resolvedStroke,
-            resolveBgForTheme(element.backgroundColor, isDark),
-            element.fillStyle
-          )
-        : resolvedStroke;
+        ? '#f8fafc'
+        : '#1e293b'
+      : isCard
+        ? isDark
+          ? '#f1f5f9'
+          : '#0f172a'
+        : isShape
+          ? resolveLabelColorForFill(resolvedStroke, resolvedBg, element.fillStyle)
+          : resolvedStroke;
 
   return (
     <textarea
@@ -274,10 +329,19 @@ export function DrawTextOverlay({
       onMouseDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        if (isTable && tableCell && e.key === 'Tab' && onNavigateTableCell) {
+          e.preventDefault();
+          e.stopPropagation();
+          const idx = tableCell.row * tableCols + tableCell.col + (e.shiftKey ? -1 : 1);
+          const total = tableRows * tableCols;
+          const wrapped = ((idx % total) + total) % total;
+          onNavigateTableCell(Math.floor(wrapped / tableCols), wrapped % tableCols);
+          return;
+        }
         if (
           e.key === 'Escape' ||
           ((e.ctrlKey || e.metaKey) && e.key === 'Enter') ||
-          (isConnector && e.key === 'Enter' && !e.shiftKey)
+          ((isConnector || isTable) && e.key === 'Enter' && !e.shiftKey)
         ) {
           e.preventDefault();
           e.stopPropagation();
@@ -285,17 +349,19 @@ export function DrawTextOverlay({
         }
       }}
       placeholder={
-        isCard
-          ? 'Card title on first line\nDetails or findings below…'
-          : isFrame
-            ? 'Section title…'
-            : isSticky
-              ? 'Write research note…'
-              : isConnector
-                ? 'Arrow label…'
-                : isShape
-                  ? 'Label…'
-                  : 'Type text…'
+        isTable
+          ? 'Cell…'
+          : isCard
+            ? 'Card title on first line\nDetails or findings below…'
+            : isFrame
+              ? 'Section title…'
+              : isSticky
+                ? 'Write research note…'
+                : isConnector
+                  ? 'Arrow label…'
+                  : isShape
+                    ? 'Label…'
+                    : 'Type text…'
       }
       rows={Math.max(1, measured.lines.length)}
       style={{
@@ -304,20 +370,22 @@ export function DrawTextOverlay({
         width: editorWidthPx,
         height: editorHeightPx,
         transform: transform || undefined,
-        transformOrigin: isShape || isConnector ? 'center center' : 'top left',
+        transformOrigin: isShape || isConnector || isTable ? 'center center' : 'top left',
         font: getFontCss(
-          isFrame || isCard ? 'sans' : element.fontFamily,
+          isFrame || isCard || isTable ? 'sans' : element.fontFamily,
           baseFontSize * zoom,
-          isFrame ? 600 : 500
+          isFrame || isTableHeader ? 600 : 500
         ),
         lineHeight: 1.32,
         color: textColor,
         textAlign: isConnector || isShape ? 'center' : isFrame || isSticky || isCard ? 'left' : element.textAlign,
       }}
-      className={`absolute z-30 outline-none resize-none overflow-hidden p-0 m-0 ${
+      className={`absolute z-30 outline-none resize-none overflow-hidden m-0 ${
         isConnector
           ? 'rounded-md px-1.5 py-0.5 bg-[#f9fafc]/96 dark:bg-[#0f1219]/96 ring-1 ring-[#2563EB]/45 dark:ring-[#60A5FA]/45 shadow-sm'
-          : 'bg-transparent border-0'
+          : isTable
+            ? 'rounded px-1.5 py-1 bg-[#ffffff]/92 dark:bg-[#151924]/92 ring-1.5 ring-[#2563EB] dark:ring-[#60A5FA]'
+            : 'p-0 bg-transparent border-0'
       }`}
     />
   );

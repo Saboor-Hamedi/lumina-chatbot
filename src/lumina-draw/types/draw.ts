@@ -16,6 +16,13 @@ export type ToolId =
   | 'rectangle'
   | 'diamond'
   | 'ellipse'
+  | 'triangle'
+  | 'cylinder'
+  | 'parallelogram'
+  | 'pill'
+  | 'cloud'
+  | 'callout'
+  | 'table'
   | 'frame'
   | 'sticky'
   | 'card'
@@ -30,6 +37,13 @@ export type ElementType =
   | 'rectangle'
   | 'diamond'
   | 'ellipse'
+  | 'triangle'
+  | 'cylinder'
+  | 'parallelogram'
+  | 'pill'
+  | 'cloud'
+  | 'callout'
+  | 'table'
   | 'frame'
   | 'sticky'
   | 'card'
@@ -138,6 +152,11 @@ export interface DrawElement {
   naturalHeight?: number;
   /** Text content for standalone text, shape labels, sticky notes, frame titles, or card body. */
   text?: string;
+  /** Lightweight grid properties for `type === 'table'`. */
+  tableRows?: number;
+  tableCols?: number;
+  tableData?: string[][];
+  tableHeader?: boolean;
   /** Structured header & source metadata for Lumina Research Cards (`type === 'card'`). */
   cardTitle?: string;
   cardKind?: ResearchCardKind;
@@ -219,6 +238,8 @@ export interface EditingTextState {
   elementId: string;
   initialText: string;
   isNewTextElement: boolean;
+  /** Present when editing a specific cell of a `table` element. */
+  tableCell?: { row: number; col: number };
 }
 
 export type AskLuminaMode = 'analyze' | 'expand' | 'implement' | 'papers';

@@ -35,12 +35,16 @@ import { measureTextBlock, resolveCommittedTextElements } from '../geometry/text
 import { autoLayoutElements } from '../geometry/autoLayout.ts';
 import {
   applyCreateDragTransform,
+  applyResizeTransform,
   applyRotateTransform,
   applyWaypointTransform,
+  createElementFromStyle,
   removeWaypointAt,
+  spawnConnectedNodeFromPort,
 } from '../engine/dragTransforms.ts';
 import {
   buildDiagramChatSummary,
+  buildMultiPagePdfFromJpegs,
   collectScopedDiagramElements,
   exportToMermaidCode,
   exportToSvgString,
@@ -50,7 +54,13 @@ import {
   serializeScene,
 } from '../engine/exportScene.ts';
 import { DEFAULT_STYLE, resolveLabelColorForFill } from '../constants/defaults.ts';
-import { hexToHsv, hsvToHex } from '../components/DrawColorPicker.tsx';
+import {
+  clearRecentColorsForTest,
+  getRecentColors,
+  hexToHsv,
+  hsvToHex,
+  recordRecentColor,
+} from '../components/DrawColorPicker.tsx';
 import { createArchIconElement, getArchIconPreset } from '../constants/archIcons.ts';
 import { parseDiagramTextToElements } from '../engine/mermaidImport.ts';
 import { parseSmartPasteText } from '../engine/smartPaste.ts';
@@ -61,7 +71,10 @@ import {
 } from '../hooks/useDrawKeyboard.ts';
 import {
   cloneElementsPreserveBindings,
+  hitTestSelectionHandle,
+  resolveHoverState,
   resolveSelectPointerDown,
+  ROTATE_CURSOR,
 } from '../engine/pointerHelpers.ts';
 import type { DrawElement } from '../types/draw.ts';
 
@@ -1114,5 +1127,164 @@ test('Group and multi-selection rotation orbits shapes rigidly, rotates connecto
     assert.ok(Math.abs(b360.x - b.x) < 1e-4 && Math.abs(b360.y - b.y) < 1e-4);
   }
 });
+
+test('Figma-style corner-outer rotate zone and proportional group resize', () => {
+  const rectA = makeRect('ra', 100, 100, 120, 80, { fontSize: 16 });
+  const rectB = makeRect('rb', 260, 120, 100, 60, { angle: Math.PI / 6, fontSize: 20 });
+  const group = [rectA, rectB];
+  const bounds = getSelectionBounds(group)!;
+
+  // Hovering slightly outside the NW corner activates rotate handle and rotate cursor
+  const outerNw = { x: bounds.x - 16, y: bounds.y - 16 };
+  assert.equal(hitTestSelectionHandle(group, outerNw, 1, 1)?.id, 'rotate');
+  const hover = resolveHoverState(
+    'select',
+    false,
+    false,
+    'mouse',
+    group,
+    ['ra', 'rb'],
+    outerNw,
+    1
+  );
+  assert.equal(hover.cursor, ROTATE_CURSOR);
+
+  // Resizing the group 2x scales both dimensions and font sizes proportionally
+  const origMap = new Map(group.map((el) => [el.id, { ...el }]));
+  const resized = applyResizeTransform(
+    group,
+    origMap,
+    bounds,
+    'se',
+    ['ra', 'rb'],
+    { x: bounds.x + bounds.width * 2, y: bounds.y + bounds.height * 2 },
+    false,
+    false
+  );
+  const nextA = resized.find((el) => el.id === 'ra')!;
+  const nextB = resized.find((el) => el.id === 'rb')!;
+  assert.ok(Math.abs(nextA.width - 240) < 1e-4);
+  assert.ok(Math.abs(nextA.height - 160) < 1e-4);
+  assert.equal(nextA.fontSize, 32);
+  assert.equal(nextB.fontSize, 40);
+});
+
+test('Rapid flowchart mode spawns connected nodes and cascades to avoid overlap', () => {
+  const start = makeRect('n0', 100, 100, 140, 70, {
+    backgroundColor: '#dbeafe',
+    fillStyle: 'solid',
+    text: 'Start',
+  });
+  const first = spawnConnectedNodeFromPort([start], 'n0', 'e', DEFAULT_STYLE);
+  assert.ok(first);
+  assert.equal(first.nextElements.length, 3); // start + newNode + connector
+  assert.equal(first.newNode.type, 'rectangle');
+  assert.equal(first.newNode.backgroundColor, '#dbeafe');
+  assert.equal(first.connector.startBinding?.elementId, 'n0');
+  assert.equal(first.connector.endBinding?.elementId, first.newNode.id);
+  assert.ok(first.newNode.x > start.x + start.width);
+
+  // Spawning a second node from the same East port cascades vertically to avoid overlapping the first
+  const second = spawnConnectedNodeFromPort(first.nextElements, 'n0', 'e', DEFAULT_STYLE);
+  assert.ok(second);
+  assert.equal(second.nextElements.length, 5);
+  assert.ok(
+    Math.abs(second.newNode.y - first.newNode.y) >= 40,
+    'Second spawned node should cascade neatly away from the first'
+  );
+});
+
+test('New diagram shapes and editable table support hit-test, shape swap, SVG export, and JSON round-trip', () => {
+  const shapes: DrawElement['type'][] = [
+    'triangle',
+    'cylinder',
+    'parallelogram',
+    'pill',
+    'cloud',
+    'callout',
+  ];
+  const created = shapes.map((type, idx) =>
+    createElementFromStyle(type, idx * 180, 40, DEFAULT_STYLE)
+  );
+  for (const el of created) {
+    el.width = 140;
+    el.height = 90;
+    el.backgroundColor = '#e0f2fe';
+    el.text = el.type;
+    // Center point must hit-test positively
+    assert.equal(
+      hitTestElement(el, { x: el.x + el.width / 2, y: el.y + el.height / 2 }),
+      true,
+      `Expected center hit on ${el.type}`
+    );
+  }
+
+  // Swapping shape type works across all new geometric shapes
+  const swapped = swapShapeType(created, [created[0].id], 'cylinder');
+  assert.equal(swapped[0].type, 'cylinder');
+
+  // Table creation, hit-test, SVG export, and JSON round-trip
+  const table = createElementFromStyle('table', 40, 220, DEFAULT_STYLE);
+  table.width = 320;
+  table.height = 136;
+  table.tableData = [
+    ['Service', 'Owner', 'SLA'],
+    ['Auth API', 'Core', '99.9%'],
+    ['Search', 'ML', '99.5%'],
+  ];
+  assert.equal(hitTestElement(table, { x: 200, y: 280 }), true);
+
+  const all = [...created, table];
+  const svg = exportToSvgString(all, false, true);
+  assert.ok(svg.includes('<svg'));
+  assert.ok(svg.includes('Auth API'));
+
+  const json = serializeScene(all, true, false, 'dots');
+  const parsed = parseSceneJson(json);
+  assert.equal(parsed.elements.length, all.length);
+  const parsedTable = parsed.elements.find((e) => e.type === 'table')!;
+  assert.ok(parsedTable);
+  assert.equal(parsedTable.tableRows, 3);
+  assert.equal(parsedTable.tableCols, 3);
+  assert.equal(parsedTable.tableHeader, true);
+  assert.equal(parsedTable.tableData?.[1]?.[0], 'Auth API');
+});
+
+test('Recent colors store deduplicates and caps at 7, and PDF generator produces valid PDF 1.4', () => {
+  clearRecentColorsForTest();
+  const palette = [
+    '#111111',
+    '#222222',
+    '#333333',
+    '#444444',
+    '#555555',
+    '#666666',
+    '#777777',
+    '#888888',
+  ];
+  for (const hex of palette) recordRecentColor(hex);
+  assert.equal(getRecentColors().length, 7);
+  assert.equal(getRecentColors()[0], '#888888');
+  assert.equal(getRecentColors().includes('#111111'), false);
+
+  // Re-picking an existing color moves it to the front without duplicating
+  recordRecentColor('#333');
+  assert.equal(getRecentColors().length, 7);
+  assert.equal(getRecentColors()[0], '#333333');
+
+  // Verify pure-TS multi-page PDF 1.4 binary structure
+  const dummyJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const pdf = buildMultiPagePdfFromJpegs([
+    { jpegBytes: dummyJpeg, widthPx: 1600, heightPx: 900 },
+    { jpegBytes: dummyJpeg, widthPx: 1600, heightPx: 900 },
+  ]);
+  const text = new TextDecoder('latin1').decode(pdf);
+  assert.ok(text.startsWith('%PDF-1.4\n'));
+  assert.ok(text.includes('/Count 2'));
+  assert.ok(text.includes('/Filter /DCTDecode'));
+  assert.ok(text.includes('xref\n'));
+  assert.ok(text.trimEnd().endsWith('%%EOF'));
+});
+
 
 

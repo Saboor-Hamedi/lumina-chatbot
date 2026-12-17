@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PaintBucket } from 'lucide-react';
+import { PaintBucket, Pipette } from 'lucide-react';
 import {
   FILL_SWATCHES,
   resolveBgForTheme,
@@ -8,6 +8,97 @@ import {
   STROKE_SWATCHES,
 } from '../constants/defaults';
 import type { FillStyle } from '../types/draw';
+
+const MAX_RECENT_COLORS = 7;
+let recentColorsStore: string[] = [];
+const recentColorListeners = new Set<() => void>();
+
+function normalizeHex6(raw: string): string | null {
+  const clean = raw.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    return `#${clean
+      .split('')
+      .map((c) => c + c)
+      .join('')
+      .toLowerCase()}`;
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return `#${clean.toLowerCase()}`;
+  }
+  return null;
+}
+
+/** Record a non-transparent hex color into the shared in-memory Recent Colors strip (max 7). */
+export function recordRecentColor(hex: string): string[] {
+  const normalized = normalizeHex6(hex);
+  if (!normalized) return recentColorsStore;
+  const next = [normalized, ...recentColorsStore.filter((c) => c !== normalized)].slice(
+    0,
+    MAX_RECENT_COLORS
+  );
+  if (
+    next.length === recentColorsStore.length &&
+    next.every((c, idx) => c === recentColorsStore[idx])
+  ) {
+    return recentColorsStore;
+  }
+  recentColorsStore = next;
+  recentColorListeners.forEach((fn) => fn());
+  return recentColorsStore;
+}
+
+export function getRecentColors(): string[] {
+  return recentColorsStore;
+}
+
+export function clearRecentColorsForTest(): void {
+  recentColorsStore = [];
+  recentColorListeners.forEach((fn) => fn());
+}
+
+type CanvasEyedropperLauncher = (onPick: (hex: string) => void) => void;
+let registeredEyedropperLauncher: CanvasEyedropperLauncher | null = null;
+const eyedropperAvailabilityListeners = new Set<() => void>();
+
+/** Register the workspace canvas pixel-sampler so every DrawColorPicker gets 1-click Eyedropper. */
+export function registerCanvasEyedropperHandler(handler: CanvasEyedropperLauncher | null): void {
+  registeredEyedropperLauncher = handler;
+  eyedropperAvailabilityListeners.forEach((fn) => fn());
+}
+
+function useRecentColors(): string[] {
+  const [colors, setColors] = useState<string[]>(() => recentColorsStore);
+  useEffect(() => {
+    const sync = () => setColors(recentColorsStore);
+    recentColorListeners.add(sync);
+    sync();
+    return () => {
+      recentColorListeners.delete(sync);
+    };
+  }, []);
+  return colors;
+}
+
+function useHasEyedropper(): boolean {
+  const [available, setAvailable] = useState<boolean>(
+    () =>
+      registeredEyedropperLauncher !== null ||
+      (typeof window !== 'undefined' && 'EyeDropper' in window)
+  );
+  useEffect(() => {
+    const sync = () =>
+      setAvailable(
+        registeredEyedropperLauncher !== null ||
+          (typeof window !== 'undefined' && 'EyeDropper' in window)
+      );
+    eyedropperAvailabilityListeners.add(sync);
+    sync();
+    return () => {
+      eyedropperAvailabilityListeners.delete(sync);
+    };
+  }, []);
+  return available;
+}
 
 interface HsvColor {
   h: number; // 0..360
@@ -108,13 +199,20 @@ export interface DrawColorSwatch {
 interface DrawColorPadProps {
   value: string;
   onChange: (hex: string) => void;
+  onCommitHex?: (hex: string) => void;
+  onPickEyedropper?: () => void;
 }
 
 /**
- * Ultra-lightweight pure-visual 2D Saturation/Value pad + Hue slider.
+ * Ultra-lightweight pure-visual 2D Saturation/Value pad + Hue slider (+ optional Eyedropper trigger).
  * Zero native OS dialog, zero number inputs, rAF-throttled 60fps dragging.
  */
-export const DrawColorPad = memo(function DrawColorPad({ value, onChange }: DrawColorPadProps) {
+export const DrawColorPad = memo(function DrawColorPad({
+  value,
+  onChange,
+  onCommitHex,
+  onPickEyedropper,
+}: DrawColorPadProps) {
   const [hsv, setHsv] = useState<HsvColor>(() =>
     value && value.startsWith('#') ? hexToHsv(value) : { h: 217, s: 0.84, v: 0.92 }
   );
@@ -219,6 +317,8 @@ export const DrawColorPad = memo(function DrawColorPad({ value, onChange }: Draw
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
             }
+            const finalHex = hsvToHex(hsvRef.current.h, hsvRef.current.s, hsvRef.current.v);
+            onCommitHex?.(finalHex);
           }
         }}
         onPointerCancel={() => {
@@ -241,46 +341,64 @@ export const DrawColorPad = memo(function DrawColorPad({ value, onChange }: Draw
         />
       </div>
 
-      {/* Slim Rainbow Hue Strip */}
-      <div
-        ref={hueRef}
-        role="slider"
-        aria-label="Color hue"
-        aria-valuemin={0}
-        aria-valuemax={360}
-        aria-valuenow={Math.round(hsv.h)}
-        tabIndex={0}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          draggingRef.current = 'hue';
-          updateHueFromClient(e.clientX);
-        }}
-        onPointerMove={(e) => {
-          if (draggingRef.current !== 'hue') return;
-          updateHueFromClient(e.clientX);
-        }}
-        onPointerUp={(e) => {
-          if (draggingRef.current === 'hue') {
-            draggingRef.current = null;
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-          }
-        }}
-        onPointerCancel={() => {
-          draggingRef.current = null;
-        }}
-        style={{ background: HUE_LINEAR }}
-        className="relative w-full h-3 rounded-full cursor-pointer ring-1 ring-inset ring-black/12 dark:ring-white/15 touch-none"
-      >
-        <span
-          style={{
-            left: `${(hsv.h / 360) * 100}%`,
-            backgroundColor: pureHueHex,
+      {/* Slim Rainbow Hue Strip + 1-click Canvas Eyedropper */}
+      <div className="flex items-center gap-2">
+        {onPickEyedropper && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPickEyedropper();
+            }}
+            title="Pick color from canvas"
+            aria-label="Pick color from canvas"
+            className="w-6 h-6 rounded-md shrink-0 flex items-center justify-center bg-black/[0.04] dark:bg-white/[0.06] text-[#475569] dark:text-[#CBD5E1] hover:bg-[#2563EB]/14 hover:text-[#2563EB] dark:hover:bg-[#3B82F6]/22 dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+          >
+            <Pipette className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <div
+          ref={hueRef}
+          role="slider"
+          aria-label="Color hue"
+          aria-valuemin={0}
+          aria-valuemax={360}
+          aria-valuenow={Math.round(hsv.h)}
+          tabIndex={0}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            draggingRef.current = 'hue';
+            updateHueFromClient(e.clientX);
           }}
-          className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow-[0_1px_3px_rgba(0,0,0,0.45)]"
-        />
+          onPointerMove={(e) => {
+            if (draggingRef.current !== 'hue') return;
+            updateHueFromClient(e.clientX);
+          }}
+          onPointerUp={(e) => {
+            if (draggingRef.current === 'hue') {
+              draggingRef.current = null;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+              const finalHex = hsvToHex(hsvRef.current.h, hsvRef.current.s, hsvRef.current.v);
+              onCommitHex?.(finalHex);
+            }
+          }}
+          onPointerCancel={() => {
+            draggingRef.current = null;
+          }}
+          style={{ background: HUE_LINEAR }}
+          className="relative flex-1 h-3 rounded-full cursor-pointer ring-1 ring-inset ring-black/12 dark:ring-white/15 touch-none"
+        >
+          <span
+            style={{
+              left: `${(hsv.h / 360) * 100}%`,
+              backgroundColor: pureHueHex,
+            }}
+            className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow-[0_1px_3px_rgba(0,0,0,0.45)]"
+          />
+        </div>
       </div>
     </div>
   );
@@ -329,6 +447,8 @@ export const DrawColorPicker = memo(function DrawColorPicker({
   const btnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; flipUp: boolean } | null>(null);
+  const recentColors = useRecentColors();
+  const hasEyedropper = useHasEyedropper();
 
   const palette: DrawColorSwatch[] = swatches ?? (mode === 'fill' ? FILL_SWATCHES : STROKE_SWATCHES);
   const isTransparent = !value || value === 'transparent';
@@ -340,6 +460,29 @@ export const DrawColorPicker = memo(function DrawColorPicker({
 
   const effectiveLabel = label ?? (mode === 'fill' ? 'Fill' : 'Stroke');
   const effectiveTooltip = tooltip ?? `${effectiveLabel} color`;
+
+  const handleLaunchEyedropper = useCallback(() => {
+    setOpen(false);
+    const applySampled = (hex: string) => {
+      recordRecentColor(hex);
+      onChange(hex, { kind: 'custom' });
+    };
+    if (registeredEyedropperLauncher) {
+      registeredEyedropperLauncher(applySampled);
+      return;
+    }
+    const WinEyeDropper = (
+      window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }
+    ).EyeDropper;
+    if (WinEyeDropper) {
+      void new WinEyeDropper()
+        .open()
+        .then((res) => {
+          if (res?.sRGBHex) applySampled(res.sRGBHex);
+        })
+        .catch(() => {});
+    }
+  }, [onChange]);
 
   useEffect(() => {
     setOpen(false);
@@ -357,7 +500,8 @@ export const DrawColorPicker = memo(function DrawColorPicker({
       const popW = 208;
       const hasFillBar = mode === 'fill' && showFillStyles && !isTransparent && Boolean(onChangeFillStyle);
       const swatchRows = Math.ceil(palette.length / 7);
-      const popH = 148 + swatchRows * 28 + (hasFillBar ? 34 : 0);
+      const recentExtra = recentColors.length > 0 ? 40 : 0;
+      const popH = 156 + swatchRows * 28 + recentExtra + (hasFillBar ? 34 : 0);
       const margin = 10;
       const left = Math.max(
         margin,
@@ -375,7 +519,7 @@ export const DrawColorPicker = memo(function DrawColorPicker({
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
-  }, [open, mode, palette.length, showFillStyles, isTransparent, onChangeFillStyle]);
+  }, [open, mode, palette.length, recentColors.length, showFillStyles, isTransparent, onChangeFillStyle]);
 
   useEffect(() => {
     if (!open) return;
@@ -520,7 +664,10 @@ export const DrawColorPicker = memo(function DrawColorPicker({
                   <button
                     key={swatch.value}
                     type="button"
-                    onClick={() => onChange(swatch.value, { kind: swatch.kind })}
+                    onClick={() => {
+                      if (swatch.value !== 'transparent') recordRecentColor(swatch.value);
+                      onChange(swatch.value, { kind: swatch.kind });
+                    }}
                     title={swatch.label}
                     aria-label={`${effectiveLabel}: ${swatch.label}`}
                     className={`w-[22px] h-[22px] rounded-md border cursor-pointer transition-transform ${
@@ -538,10 +685,44 @@ export const DrawColorPicker = memo(function DrawColorPicker({
               })}
             </div>
 
-            {/* Always-ready Lightweight Visual 2D Color Pad + Hue Strip (zero number inputs) */}
+            {/* Recent Colors Strip (in-memory, max 7) */}
+            {recentColors.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[9.5px] font-medium uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                  Recent
+                </div>
+                <div className="grid grid-cols-7 gap-1.5">
+                  {recentColors.map((hex) => {
+                    const isSelected = value.toLowerCase() === hex.toLowerCase();
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => {
+                          recordRecentColor(hex);
+                          onChange(hex, { kind: 'custom' });
+                        }}
+                        title={hex}
+                        aria-label={`Recent color ${hex}`}
+                        className={`w-[22px] h-[22px] rounded-md border cursor-pointer transition-transform ${
+                          isSelected
+                            ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#171b25] scale-105'
+                            : 'border-black/15 dark:border-white/15 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Always-ready Lightweight Visual 2D Color Pad + Hue Strip + Eyedropper (zero number inputs) */}
             <DrawColorPad
               value={value.startsWith('#') ? value : mode === 'fill' ? '#2563eb' : '#181b20'}
               onChange={(hex) => onChange(hex, { kind: 'custom' })}
+              onCommitHex={(hex) => recordRecentColor(hex)}
+              onPickEyedropper={hasEyedropper ? handleLaunchEyedropper : undefined}
             />
 
             {/* Optional Fill Style Toggle Bar (Solid / Glass / Hatch / Cross) */}

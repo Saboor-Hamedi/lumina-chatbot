@@ -95,6 +95,26 @@ export function isPointInsideShape(el: DrawElement, scenePt: Point, tolerance = 
     return Math.abs(local.x - center.x) / rx + Math.abs(local.y - center.y) / ry <= 1;
   }
 
+  if (el.type === 'triangle') {
+    const poly: Point[] = [
+      { x: bounds.x + bounds.width / 2, y: bounds.y - tolerance },
+      { x: bounds.x + bounds.width + tolerance, y: bounds.y + bounds.height + tolerance },
+      { x: bounds.x - tolerance, y: bounds.y + bounds.height + tolerance },
+    ];
+    return pointInPolygon(local, poly);
+  }
+
+  if (el.type === 'parallelogram') {
+    const skew = Math.min(bounds.width * 0.24, Math.max(12, bounds.height * 0.28));
+    const poly: Point[] = [
+      { x: bounds.x + skew - tolerance, y: bounds.y - tolerance },
+      { x: bounds.x + bounds.width + tolerance, y: bounds.y - tolerance },
+      { x: bounds.x + bounds.width - skew + tolerance, y: bounds.y + bounds.height + tolerance },
+      { x: bounds.x - tolerance, y: bounds.y + bounds.height + tolerance },
+    ];
+    return pointInPolygon(local, poly);
+  }
+
   return (
     local.x >= bounds.x - tolerance &&
     local.x <= bounds.x + bounds.width + tolerance &&
@@ -138,9 +158,16 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
     Boolean(el.text) ||
     el.type === 'image' ||
     el.type === 'sticky' ||
-    el.type === 'card';
+    el.type === 'card' ||
+    el.type === 'table';
 
-  if (el.type === 'text' || el.type === 'image' || el.type === 'sticky' || el.type === 'card') {
+  if (
+    el.type === 'text' ||
+    el.type === 'image' ||
+    el.type === 'sticky' ||
+    el.type === 'card' ||
+    el.type === 'table'
+  ) {
     return (
       local.x >= bounds.x - tolerance &&
       local.x <= bounds.x + bounds.width + tolerance &&
@@ -167,7 +194,13 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
     return !inner;
   }
 
-  if (el.type === 'rectangle') {
+  if (
+    el.type === 'rectangle' ||
+    el.type === 'pill' ||
+    el.type === 'cylinder' ||
+    el.type === 'cloud' ||
+    el.type === 'callout'
+  ) {
     const inside =
       local.x >= bounds.x - tolerance &&
       local.x <= bounds.x + bounds.width + tolerance &&
@@ -181,6 +214,32 @@ export function hitTestElement(el: DrawElement, scenePt: Point, tolerance = 8): 
       local.y > bounds.y + tolerance &&
       local.y < bounds.y + bounds.height - tolerance;
     return !inner;
+  }
+
+  if (el.type === 'triangle') {
+    const verts: Point[] = [
+      { x: bounds.x + bounds.width / 2, y: bounds.y },
+      { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+      { x: bounds.x, y: bounds.y + bounds.height },
+    ];
+    for (let i = 0; i < 3; i += 1) {
+      if (distToSegment(local, verts[i], verts[(i + 1) % 3]) <= tolerance) return true;
+    }
+    return filled && pointInPolygon(local, verts);
+  }
+
+  if (el.type === 'parallelogram') {
+    const skew = Math.min(bounds.width * 0.24, Math.max(12, bounds.height * 0.28));
+    const verts: Point[] = [
+      { x: bounds.x + skew, y: bounds.y },
+      { x: bounds.x + bounds.width, y: bounds.y },
+      { x: bounds.x + bounds.width - skew, y: bounds.y + bounds.height },
+      { x: bounds.x, y: bounds.y + bounds.height },
+    ];
+    for (let i = 0; i < 4; i += 1) {
+      if (distToSegment(local, verts[i], verts[(i + 1) % 4]) <= tolerance) return true;
+    }
+    return filled && pointInPolygon(local, verts);
   }
 
   if (el.type === 'ellipse') {
@@ -248,7 +307,19 @@ export function pickElementAtPoint(
   for (let i = elements.length - 1; i >= 0; i -= 1) {
     const el = elements[i];
     if (el.isHidden || el.isLocked) continue;
-    if (el.type !== 'rectangle' && el.type !== 'diamond' && el.type !== 'ellipse') continue;
+    if (
+      el.type !== 'rectangle' &&
+      el.type !== 'diamond' &&
+      el.type !== 'ellipse' &&
+      el.type !== 'triangle' &&
+      el.type !== 'cylinder' &&
+      el.type !== 'parallelogram' &&
+      el.type !== 'pill' &&
+      el.type !== 'cloud' &&
+      el.type !== 'callout'
+    ) {
+      continue;
+    }
     if (isPointInsideShape(el, scenePt, 0)) {
       const area = Math.max(1, el.width) * Math.max(1, el.height);
       if (area < bestArea) {
@@ -307,6 +378,26 @@ export function elementIntersectsRect(el: DrawElement, box: Bounds): boolean {
       { x: b.x + b.width, y: center.y },
       { x: center.x, y: b.y + b.height },
       { x: b.x, y: center.y },
+    ].map((p) => rotatePoint(p, center, el.angle));
+    return polygonIntersectsRect(verts, box);
+  }
+
+  if (el.type === 'triangle') {
+    const verts = [
+      { x: center.x, y: b.y },
+      { x: b.x + b.width, y: b.y + b.height },
+      { x: b.x, y: b.y + b.height },
+    ].map((p) => rotatePoint(p, center, el.angle));
+    return polygonIntersectsRect(verts, box);
+  }
+
+  if (el.type === 'parallelogram') {
+    const skew = Math.min(b.width * 0.24, Math.max(12, b.height * 0.28));
+    const verts = [
+      { x: b.x + skew, y: b.y },
+      { x: b.x + b.width, y: b.y },
+      { x: b.x + b.width - skew, y: b.y + b.height },
+      { x: b.x, y: b.y + b.height },
     ].map((p) => rotatePoint(p, center, el.angle));
     return polygonIntersectsRect(verts, box);
   }

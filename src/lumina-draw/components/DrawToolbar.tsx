@@ -1,8 +1,12 @@
-import { Fragment, memo, type ReactNode } from 'react';
+import { Fragment, memo, type ReactNode, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   BookMarked,
+  ChevronDown,
   Circle,
+  Cloud,
+  Database,
   Diamond,
   Eraser,
   Frame,
@@ -10,18 +14,46 @@ import {
   ImagePlus,
   Lock,
   LockOpen,
+  MessageSquare,
   Minus,
   MousePointer,
   Pencil,
   PenTool,
+  Shapes,
   Sparkles,
   Square,
   StickyNote,
+  Table2,
+  Triangle,
   Type,
 } from 'lucide-react';
 import { TOOL_LIST } from '../constants/defaults';
 import type { FillStyle, StyleConfig, ToolId } from '../types/draw';
 import { DrawColorPicker } from './DrawColorPicker';
+
+const ParallelogramIcon = (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M4.2 3.2H14L11.8 12.8H2L4.2 3.2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+  </svg>
+);
+
+const PillIcon = (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <rect x="1.8" y="4.2" width="12.4" height="7.6" rx="3.8" stroke="currentColor" strokeWidth="1.5" />
+  </svg>
+);
+
+const EXTRA_SHAPE_TOOLS: Array<{ id: ToolId; label: string; hint: string; icon: ReactNode }> = [
+  { id: 'triangle', label: 'Triangle', hint: 'Pyramid / Delta', icon: <Triangle className="w-4 h-4" strokeWidth={1.8} /> },
+  { id: 'cylinder', label: 'Database', hint: 'Cylinder Store', icon: <Database className="w-4 h-4" strokeWidth={1.8} /> },
+  { id: 'parallelogram', label: 'Data I/O', hint: 'Parallelogram', icon: ParallelogramIcon },
+  { id: 'pill', label: 'Terminator', hint: 'Pill / Start-End', icon: PillIcon },
+  { id: 'cloud', label: 'Cloud', hint: 'Service / Idea', icon: <Cloud className="w-4 h-4" strokeWidth={1.8} /> },
+  { id: 'callout', label: 'Callout', hint: 'Speech Bubble', icon: <MessageSquare className="w-4 h-4" strokeWidth={1.8} /> },
+  { id: 'table', label: 'Table Grid', hint: 'Editable 3×3', icon: <Table2 className="w-4 h-4" strokeWidth={1.8} /> },
+];
+
+const EXTRA_SHAPE_IDS = new Set<ToolId>(EXTRA_SHAPE_TOOLS.map((t) => t.id));
 
 const TOOL_ICONS: Record<ToolId, ReactNode> = {
   hand: <Hand className="w-4 h-4" strokeWidth={1.8} />,
@@ -29,6 +61,13 @@ const TOOL_ICONS: Record<ToolId, ReactNode> = {
   rectangle: <Square className="w-4 h-4" strokeWidth={1.8} />,
   diamond: <Diamond className="w-4 h-4" strokeWidth={1.8} />,
   ellipse: <Circle className="w-4 h-4" strokeWidth={1.8} />,
+  triangle: <Triangle className="w-4 h-4" strokeWidth={1.8} />,
+  cylinder: <Database className="w-4 h-4" strokeWidth={1.8} />,
+  parallelogram: ParallelogramIcon,
+  pill: PillIcon,
+  cloud: <Cloud className="w-4 h-4" strokeWidth={1.8} />,
+  callout: <MessageSquare className="w-4 h-4" strokeWidth={1.8} />,
+  table: <Table2 className="w-4 h-4" strokeWidth={1.8} />,
   arrow: <ArrowRight className="w-4 h-4" strokeWidth={1.8} />,
   line: <Minus className="w-4 h-4" strokeWidth={1.8} />,
   frame: <Frame className="w-4 h-4" strokeWidth={1.8} />,
@@ -70,6 +109,37 @@ export const DrawToolbar = memo(function DrawToolbar({
   onTogglePenOnly,
   onInsertImage,
 }: DrawToolbarProps) {
+  const [shapesMenuOpen, setShapesMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const shapesBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shapesPopoverRef = useRef<HTMLDivElement | null>(null);
+  const activeExtra = EXTRA_SHAPE_TOOLS.find((t) => t.id === activeTool) ?? null;
+
+  useEffect(() => {
+    if (!shapesMenuOpen) return;
+    const btn = shapesBtnRef.current;
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      const popW = 248;
+      const left = Math.max(8, Math.min(window.innerWidth - popW - 8, rect.left + rect.width / 2 - popW / 2));
+      setMenuPos({ top: rect.bottom + 8, left });
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (shapesBtnRef.current?.contains(t) || shapesPopoverRef.current?.contains(t)) return;
+      setShapesMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShapesMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [shapesMenuOpen]);
+
   return (
     <div
       className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/95 dark:bg-[#161a23]/95 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14),0_2px_6px_-1px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.58)] backdrop-blur-md select-none overflow-x-auto max-w-full [scrollbar-width:none] opacity-100"
@@ -127,6 +197,28 @@ export const DrawToolbar = memo(function DrawToolbar({
                 {tool.numericKey ?? tool.shortcut}
               </span>
             </button>
+
+            {tool.id === 'ellipse' && (
+              <button
+                ref={shapesBtnRef}
+                type="button"
+                onClick={() => setShapesMenuOpen((v) => !v)}
+                data-lumina-tooltip={activeExtra ? `${activeExtra.label} · More Shapes & Table` : 'More Shapes & Table'}
+                aria-label="More diagram shapes and table"
+                aria-expanded={shapesMenuOpen}
+                aria-pressed={EXTRA_SHAPE_IDS.has(activeTool)}
+                className={`relative h-8 px-1.5 shrink-0 rounded-lg flex items-center justify-center gap-0.5 transition-[background-color,color,transform] duration-150 active:scale-[0.94] cursor-pointer ${
+                  EXTRA_SHAPE_IDS.has(activeTool)
+                    ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-sm ring-1 ring-inset ring-white/20'
+                    : shapesMenuOpen
+                      ? 'bg-black/[0.07] dark:bg-white/[0.1] text-[#181B20] dark:text-[#ECEFF4]'
+                      : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                }`}
+              >
+                {activeExtra ? activeExtra.icon : <Shapes className="w-4 h-4" strokeWidth={1.8} />}
+                <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+              </button>
+            )}
           </Fragment>
         );
       })}
@@ -196,6 +288,54 @@ export const DrawToolbar = memo(function DrawToolbar({
           />
         </>
       )}
+
+      {shapesMenuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={shapesPopoverRef}
+            style={{ top: menuPos.top, left: menuPos.left }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed z-[9999] w-[248px] p-2 rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_14px_34px_-6px_rgba(15,23,42,0.22)] dark:shadow-[0_16px_38px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl select-none"
+          >
+            <div className="px-1.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+              Diagram Shapes &amp; Table
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {EXTRA_SHAPE_TOOLS.map((item) => {
+                const isSelected = activeTool === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTool(item.id);
+                      setShapesMenuOpen(false);
+                    }}
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6]'
+                        : 'text-[#1E293B] dark:text-[#E2E8F0] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <span className="shrink-0">{item.icon}</span>
+                    <span className="min-w-0 leading-tight">
+                      <span className="block text-[11px] font-medium truncate">{item.label}</span>
+                      <span
+                        className={`block text-[9.5px] truncate ${
+                          isSelected ? 'text-white/80' : 'text-[#64748B] dark:text-[#94A3B8]'
+                        }`}
+                      >
+                        {item.hint}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });
