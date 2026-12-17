@@ -22,7 +22,11 @@ import {
   syncBoundConnectors,
 } from '../geometry/arrows.ts';
 import { computeAlignmentSnap } from '../geometry/guides.ts';
-import { elementIntersectsRect, pickElementAtPoint } from '../geometry/hitTest.ts';
+import {
+  elementIntersectsRect,
+  getTableCellAtScenePoint,
+  pickElementAtPoint,
+} from '../geometry/hitTest.ts';
 import {
   getElementBounds,
   getElementCenter,
@@ -37,6 +41,7 @@ import {
   applyCreateDragTransform,
   applyResizeTransform,
   applyRotateTransform,
+  applyTableStructureAction,
   applyWaypointTransform,
   createElementFromStyle,
   removeWaypointAt,
@@ -1285,6 +1290,53 @@ test('Recent colors store deduplicates and caps at 7, and PDF generator produces
   assert.ok(text.includes('xref\n'));
   assert.ok(text.trimEnd().endsWith('%%EOF'));
 });
+
+test('Targeted table row/column deletion, insertion, and cell hit-testing work at any index', () => {
+  const table = createElementFromStyle('table', 100, 100, DEFAULT_STYLE);
+  table.width = 300;
+  table.height = 150;
+  table.tableRows = 3;
+  table.tableCols = 3;
+  table.tableData = [
+    ['H1', 'H2', 'H3'],
+    ['A1', 'A2', 'A3'],
+    ['B1', 'B2', 'B3'],
+  ];
+
+  // Hit-testing exact middle cell (row 1, col 1)
+  assert.deepEqual(getTableCellAtScenePoint(table, { x: 250, y: 175 }), { row: 1, col: 1 });
+  // Hit-testing top-right cell (row 0, col 2)
+  assert.deepEqual(getTableCellAtScenePoint(table, { x: 360, y: 120 }), { row: 0, col: 2 });
+
+  // Delete middle column (index 1 -> H2/A2/B2 removed, H1 & H3 preserved)
+  const afterDelCol = applyTableStructureAction(table, 'deleteColAt', 1);
+  assert.equal(afterDelCol.tableCols, 2);
+  assert.deepEqual(afterDelCol.tableData, [
+    ['H1', 'H3'],
+    ['A1', 'A3'],
+    ['B1', 'B3'],
+  ]);
+
+  // Delete middle row (index 1 -> A1/A3 removed, header & B row preserved)
+  const afterDelRow = applyTableStructureAction(afterDelCol, 'deleteRowAt', 1);
+  assert.equal(afterDelRow.tableRows, 2);
+  assert.deepEqual(afterDelRow.tableData, [
+    ['H1', 'H3'],
+    ['B1', 'B3'],
+  ]);
+
+  // Insert row above index 1 and column left of index 1
+  const afterInsRow = applyTableStructureAction(afterDelRow, 'insertRowAbove', 1);
+  assert.equal(afterInsRow.tableRows, 3);
+  assert.deepEqual(afterInsRow.tableData?.[1], ['', '']);
+  assert.deepEqual(afterInsRow.tableData?.[2], ['B1', 'B3']);
+
+  const afterInsCol = applyTableStructureAction(afterInsRow, 'insertColLeft', 1);
+  assert.equal(afterInsCol.tableCols, 3);
+  assert.equal(afterInsCol.tableData?.[0]?.[0], 'H1');
+  assert.equal(afterInsCol.tableData?.[0]?.[2], 'H3');
+});
+
 
 
 

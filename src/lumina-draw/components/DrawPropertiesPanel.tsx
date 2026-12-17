@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { LuminaSelect, type LuminaSelectOption } from '../../components/LuminaSelect';
 import { RESEARCH_CARD_META } from '../constants/defaults';
+import type { TableStructureAction } from '../engine/dragTransforms';
 import { getElementDisplayName, getOutermostGroupId } from '../geometry/align';
 import { DrawColorPicker } from './DrawColorPicker';
 import type {
@@ -65,7 +66,8 @@ interface DrawPropertiesPanelProps {
   onRotateSelection?: (deltaDeg: number) => void;
   onUpdateTableStructure?: (
     elementId: string,
-    action: 'addRow' | 'removeRow' | 'addCol' | 'removeCol' | 'toggleHeader'
+    action: TableStructureAction,
+    index?: number
   ) => void;
   onAlign: (mode: AlignMode) => void;
   onAutoLayout?: (direction: 'LR' | 'TB') => void;
@@ -613,37 +615,81 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       )}
 
-      {/* Table Structure Controls */}
-      {single && single.type === 'table' && !single.isLocked && onUpdateTableStructure && (
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-1 text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-            <span>
-              Grid ({single.tableRows ?? single.tableData?.length ?? 3}×{single.tableCols ?? single.tableData?.[0]?.length ?? 3})
-            </span>
-            <MiniSeg
-              active={single.tableHeader !== false}
-              onClick={() => onUpdateTableStructure(single.id, 'toggleHeader')}
-              title="Toggle tinted header row"
-            >
-              Header
-            </MiniSeg>
+      {/* Table Structure Controls (targeted per-row / per-column delete + append) */}
+      {single && single.type === 'table' && !single.isLocked && onUpdateTableStructure && (() => {
+        const rows = Math.max(1, single.tableRows ?? single.tableData?.length ?? 3);
+        const cols = Math.max(1, single.tableCols ?? single.tableData?.[0]?.length ?? 3);
+        return (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1 text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+              <span>
+                Table ({rows}×{cols})
+              </span>
+              <MiniSeg
+                active={single.tableHeader !== false}
+                onClick={() => onUpdateTableStructure(single.id, 'toggleHeader')}
+                title="Toggle tinted header row"
+              >
+                Header
+              </MiniSeg>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8] w-7 shrink-0">
+                  Rows
+                </span>
+                {Array.from({ length: rows }, (_, r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    disabled={rows <= 1}
+                    onClick={() => onUpdateTableStructure(single.id, 'deleteRowAt', r)}
+                    title={rows <= 1 ? 'At least 1 row required' : `Delete Row ${r + 1}`}
+                    className="h-5 px-1.5 rounded bg-black/[0.04] dark:bg-white/[0.06] hover:bg-rose-500/14 hover:text-rose-600 dark:hover:text-rose-400 text-[10px] font-mono tabular-nums text-[#334155] dark:text-[#CBD5E1] disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                  >
+                    R{r + 1}×
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={rows >= 20}
+                  onClick={() => onUpdateTableStructure(single.id, 'addRow')}
+                  title="Add row"
+                  className="h-5 px-1.5 rounded bg-[#2563EB]/10 hover:bg-[#2563EB]/18 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-semibold disabled:opacity-35 cursor-pointer transition-colors"
+                >
+                  +
+                </button>
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8] w-7 shrink-0">
+                  Cols
+                </span>
+                {Array.from({ length: cols }, (_, c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    disabled={cols <= 1}
+                    onClick={() => onUpdateTableStructure(single.id, 'deleteColAt', c)}
+                    title={cols <= 1 ? 'At least 1 column required' : `Delete Column ${c + 1}`}
+                    className="h-5 px-1.5 rounded bg-black/[0.04] dark:bg-white/[0.06] hover:bg-rose-500/14 hover:text-rose-600 dark:hover:text-rose-400 text-[10px] font-mono tabular-nums text-[#334155] dark:text-[#CBD5E1] disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                  >
+                    C{c + 1}×
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={cols >= 12}
+                  onClick={() => onUpdateTableStructure(single.id, 'addCol')}
+                  title="Add column"
+                  className="h-5 px-1.5 rounded bg-[#2563EB]/10 hover:bg-[#2563EB]/18 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-semibold disabled:opacity-35 cursor-pointer transition-colors"
+                >
+                  +
+                </button>
+              </div>
+            </div>
           </div>
-          <div className="grid grid-cols-4 gap-1">
-            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'addRow')} title="Add row">
-              +Row
-            </MiniSeg>
-            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'removeRow')} title="Remove row">
-              -Row
-            </MiniSeg>
-            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'addCol')} title="Add column">
-              +Col
-            </MiniSeg>
-            <MiniSeg active={false} onClick={() => onUpdateTableStructure(single.id, 'removeCol')} title="Remove column">
-              -Col
-            </MiniSeg>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Unified Standalone Stroke & Fill Color Pickers */}
       {(() => {

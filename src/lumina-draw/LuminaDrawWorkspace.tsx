@@ -33,7 +33,12 @@ import {
   renderLaserTrail,
   renderSelectionAndGuides,
 } from './engine/canvasOverlays';
-import { applyRotateTransform, spawnConnectedNodeFromPort } from './engine/dragTransforms';
+import {
+  applyRotateTransform,
+  applyTableStructureAction,
+  spawnConnectedNodeFromPort,
+  type TableStructureAction,
+} from './engine/dragTransforms';
 import {
   buildDiagramChatSummary,
   collectScopedDiagramElements,
@@ -66,7 +71,7 @@ import {
 } from './geometry/align';
 import { syncBoundConnectors } from './geometry/arrows';
 import { autoLayoutElements } from './geometry/autoLayout';
-import { pickElementAtPoint } from './geometry/hitTest';
+import { getTableCellAtScenePoint, pickElementAtPoint } from './geometry/hitTest';
 import { getElementCenter, getSelectionBounds, randomSeed, uid } from './geometry/math';
 import { applyStylePatchToElements, resolveCommittedTextElements } from './geometry/textMetrics';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
@@ -241,7 +246,7 @@ export function LuminaDrawWorkspace({
   const [toolLocked, setToolLocked] = useState(false);
   const [penOnlyDraw, setPenOnlyDraw] = useState(false);
   const [compactPropsOpen, setCompactPropsOpen] = useState(false);
-  const [inspectorDismissed, setInspectorDismissed] = useState(false);
+  const [inspectorDismissed, setInspectorDismissed] = useState(true);
   const [styleConfig, setStyleConfig] = useState<StyleConfig>(DEFAULT_STYLE);
   const styleConfigRef = useRef(styleConfig);
   styleConfigRef.current = styleConfig;
@@ -480,75 +485,32 @@ export function LuminaDrawWorkspace({
   );
 
   const handleUpdateTableStructure = useCallback(
-    (
-      elementId: string,
-      action: 'addRow' | 'removeRow' | 'addCol' | 'removeCol' | 'toggleHeader'
-    ) => {
+    (elementId: string, action: TableStructureAction, index?: number) => {
       clearLayoutResetBaseline();
       const prev = elementsRef.current;
       const target = prev.find((el) => el.id === elementId && el.type === 'table');
       if (!target || target.isLocked) return;
-      const curRows = Math.max(1, target.tableRows ?? target.tableData?.length ?? 3);
-      const curCols = Math.max(1, target.tableCols ?? target.tableData?.[0]?.length ?? 3);
-      const baseData: string[][] = Array.from({ length: curRows }, (_, r) =>
-        Array.from({ length: curCols }, (_, c) => target.tableData?.[r]?.[c] ?? '')
-      );
-
-      let nextRows = curRows;
-      let nextCols = curCols;
-      let nextData = baseData;
-      let nextHeader = target.tableHeader !== false;
-      let nextW = target.width;
-      let nextH = target.height;
-
-      if (action === 'addRow') {
-        if (curRows >= 20) return;
-        nextRows = curRows + 1;
-        nextData = [...baseData, Array.from({ length: curCols }, () => '')];
-        const rowH = Math.max(28, target.height / curRows);
-        nextH = Math.round(target.height + rowH);
-      } else if (action === 'removeRow') {
-        if (curRows <= 1) return;
-        nextRows = curRows - 1;
-        nextData = baseData.slice(0, nextRows);
-        const rowH = target.height / curRows;
-        nextH = Math.max(44, Math.round(target.height - rowH));
-      } else if (action === 'addCol') {
-        if (curCols >= 12) return;
-        nextCols = curCols + 1;
-        nextData = baseData.map((row, r) => [
-          ...row,
-          r === 0 && nextHeader ? `Col ${nextCols}` : '',
-        ]);
-        const colW = Math.max(64, target.width / curCols);
-        nextW = Math.round(target.width + colW);
-      } else if (action === 'removeCol') {
-        if (curCols <= 1) return;
-        nextCols = curCols - 1;
-        nextData = baseData.map((row) => row.slice(0, nextCols));
-        const colW = target.width / curCols;
-        nextW = Math.max(90, Math.round(target.width - colW));
-      } else if (action === 'toggleHeader') {
-        nextHeader = !nextHeader;
-      }
-
-      const updated = prev.map((el) =>
-        el.id === elementId
-          ? {
-              ...el,
-              width: nextW,
-              height: nextH,
-              tableRows: nextRows,
-              tableCols: nextCols,
-              tableData: nextData,
-              tableHeader: nextHeader,
-            }
-          : el
-      );
+      const mutated = applyTableStructureAction(target, action, index);
+      if (mutated === target) return;
+      const updated = prev.map((el) => (el.id === elementId ? mutated : el));
       const synced = syncBoundConnectors(updated, new Set([elementId]));
       commitSnapshot(cloneElementsSnapshot(prev), synced);
     },
     [clearLayoutResetBaseline, commitSnapshot, elementsRef]
+  );
+
+  const handleEditTableCell = useCallback(
+    (elementId: string, cell: { row: number; col: number }) => {
+      const target = elementsRef.current.find((el) => el.id === elementId && el.type === 'table');
+      if (!target || target.isLocked) return;
+      startEditText({
+        elementId,
+        initialText: target.tableData?.[cell.row]?.[cell.col] ?? '',
+        isNewTextElement: false,
+        tableCell: cell,
+      });
+    },
+    [elementsRef, startEditText]
   );
 
   // Register canvas pixel sampler so every DrawColorPicker instance gets 1-click Eyedropper
@@ -2249,11 +2211,32 @@ export function LuminaDrawWorkspace({
       const canSwapShape = selEls.some(
         (el) =>
           !el.isLocked &&
-          (el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse')
+          (el.type === 'rectangle' ||
+            el.type === 'diamond' ||
+            el.type === 'ellipse' ||
+            el.type === 'triangle' ||
+            el.type === 'cylinder' ||
+            el.type === 'parallelogram' ||
+            el.type === 'pill' ||
+            el.type === 'cloud' ||
+            el.type === 'callout')
       );
       const canReverseConnector = selEls.some(
         (el) => !el.isLocked && (el.type === 'arrow' || el.type === 'line')
       );
+
+      let tableTarget: CanvasContextMenuState['tableTarget'] = null;
+      if (singleEl && singleEl.type === 'table' && !singleEl.isLocked) {
+        const hitCell = getTableCellAtScenePoint(singleEl, scenePt) ?? { row: 0, col: 0 };
+        tableTarget = {
+          elementId: singleEl.id,
+          row: hitCell.row,
+          col: hitCell.col,
+          rows: Math.max(1, singleEl.tableRows ?? singleEl.tableData?.length ?? 3),
+          cols: Math.max(1, singleEl.tableCols ?? singleEl.tableData?.[0]?.length ?? 3),
+          hasHeader: singleEl.tableHeader !== false,
+        };
+      }
 
       const singleSelectedCard =
         selEls.length === 1 && selEls[0].type === 'card' ? selEls[0] : null;
@@ -2285,6 +2268,7 @@ export function LuminaDrawWorkspace({
         anyLocked: selEls.some((el) => el.isLocked),
         canResetLayout,
         paperRefId,
+        tableTarget,
       });
     },
     [
@@ -3700,6 +3684,8 @@ export function LuminaDrawWorkspace({
         onClose={closeContextMenu}
         onRename={handleTriggerRename}
         onEditText={handleEditSelectedText}
+        onEditTableCell={handleEditTableCell}
+        onUpdateTableStructure={handleUpdateTableStructure}
         onSwapShapeType={handleSwapShapeType}
         onReverseConnectors={handleReverseConnectors}
         onDuplicate={() => duplicateSelection()}

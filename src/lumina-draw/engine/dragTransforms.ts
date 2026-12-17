@@ -865,3 +865,121 @@ export function applyCreateDragTransform(
 
   return { nextElements, bindTarget, bindPoint };
 }
+
+export type TableStructureAction =
+  | 'addRow'
+  | 'removeRow'
+  | 'addCol'
+  | 'removeCol'
+  | 'insertRowAbove'
+  | 'insertRowBelow'
+  | 'insertColLeft'
+  | 'insertColRight'
+  | 'deleteRowAt'
+  | 'deleteColAt'
+  | 'toggleHeader';
+
+/**
+ * Pure table structure mutation supporting both end append/remove and targeted
+ * per-index row/column insertion or deletion (keeping at least 1 row and 1 column).
+ */
+export function applyTableStructureAction(
+  target: DrawElement,
+  action: TableStructureAction,
+  index?: number
+): DrawElement {
+  if (target.type !== 'table' || target.isLocked) return target;
+  const curRows = Math.max(1, target.tableRows ?? target.tableData?.length ?? 3);
+  const curCols = Math.max(1, target.tableCols ?? target.tableData?.[0]?.length ?? 3);
+  const baseData: string[][] = Array.from({ length: curRows }, (_, r) =>
+    Array.from({ length: curCols }, (_, c) => target.tableData?.[r]?.[c] ?? '')
+  );
+
+  let nextRows = curRows;
+  let nextCols = curCols;
+  let nextData = baseData;
+  let nextHeader = target.tableHeader !== false;
+  let nextW = target.width;
+  let nextH = target.height;
+
+  const clampRowIdx = (i: number | undefined, fallback: number) =>
+    Math.max(0, Math.min(curRows - 1, i ?? fallback));
+  const clampColIdx = (i: number | undefined, fallback: number) =>
+    Math.max(0, Math.min(curCols - 1, i ?? fallback));
+
+  if (action === 'addRow' || action === 'insertRowBelow') {
+    if (curRows >= 20) return target;
+    const insertAt = action === 'insertRowBelow' && index !== undefined
+      ? clampRowIdx(index, curRows - 1) + 1
+      : curRows;
+    nextRows = curRows + 1;
+    const emptyRow = Array.from({ length: curCols }, () => '');
+    nextData = [...baseData.slice(0, insertAt), emptyRow, ...baseData.slice(insertAt)];
+    const rowH = Math.max(28, target.height / curRows);
+    nextH = Math.round(target.height + rowH);
+  } else if (action === 'insertRowAbove') {
+    if (curRows >= 20) return target;
+    const insertAt = clampRowIdx(index, 0);
+    nextRows = curRows + 1;
+    const emptyRow = Array.from({ length: curCols }, () => '');
+    nextData = [...baseData.slice(0, insertAt), emptyRow, ...baseData.slice(insertAt)];
+    const rowH = Math.max(28, target.height / curRows);
+    nextH = Math.round(target.height + rowH);
+  } else if (action === 'removeRow' || action === 'deleteRowAt') {
+    if (curRows <= 1) return target;
+    const removeAt = action === 'deleteRowAt'
+      ? clampRowIdx(index, curRows - 1)
+      : curRows - 1;
+    nextRows = curRows - 1;
+    nextData = baseData.filter((_, r) => r !== removeAt);
+    const rowH = target.height / curRows;
+    nextH = Math.max(44, Math.round(target.height - rowH));
+  } else if (action === 'addCol' || action === 'insertColRight') {
+    if (curCols >= 12) return target;
+    const insertAt = action === 'insertColRight' && index !== undefined
+      ? clampColIdx(index, curCols - 1) + 1
+      : curCols;
+    nextCols = curCols + 1;
+    nextData = baseData.map((row, r) => [
+      ...row.slice(0, insertAt),
+      r === 0 && nextHeader ? `Col ${insertAt + 1}` : '',
+      ...row.slice(insertAt),
+    ]);
+    const colW = Math.max(64, target.width / curCols);
+    nextW = Math.round(target.width + colW);
+  } else if (action === 'insertColLeft') {
+    if (curCols >= 12) return target;
+    const insertAt = clampColIdx(index, 0);
+    nextCols = curCols + 1;
+    nextData = baseData.map((row, r) => [
+      ...row.slice(0, insertAt),
+      r === 0 && nextHeader ? `Col ${insertAt + 1}` : '',
+      ...row.slice(insertAt),
+    ]);
+    const colW = Math.max(64, target.width / curCols);
+    nextW = Math.round(target.width + colW);
+  } else if (action === 'removeCol' || action === 'deleteColAt') {
+    if (curCols <= 1) return target;
+    const removeAt = action === 'deleteColAt'
+      ? clampColIdx(index, curCols - 1)
+      : curCols - 1;
+    nextCols = curCols - 1;
+    nextData = baseData.map((row) => row.filter((_, c) => c !== removeAt));
+    const colW = target.width / curCols;
+    nextW = Math.max(90, Math.round(target.width - colW));
+  } else if (action === 'toggleHeader') {
+    nextHeader = !nextHeader;
+  }
+
+  return {
+    ...target,
+    width: nextW,
+    height: nextH,
+    tableRows: nextRows,
+    tableCols: nextCols,
+    tableData: nextData,
+    tableHeader: nextHeader,
+    updatedAt: Date.now(),
+  };
+}
+

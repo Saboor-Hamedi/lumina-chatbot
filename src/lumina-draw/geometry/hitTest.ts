@@ -430,3 +430,30 @@ export function isPointNearBox(pt: Point, box: Bounds, pad: number): boolean {
     pt.y === clamp(pt.y, box.y - pad, box.y + box.height + pad)
   );
 }
+
+/**
+ * Resolve which `{ row, col }` cell of a `table` element lies under a scene point,
+ * accounting for element rotation around its center.
+ */
+export function getTableCellAtScenePoint(
+  el: DrawElement,
+  scenePt: Point
+): { row: number; col: number } | null {
+  if (el.type !== 'table' || el.width <= 0 || el.height <= 0) return null;
+  const center = { x: el.x + el.width / 2, y: el.y + el.height / 2 };
+  const local = el.angle ? rotatePoint(scenePt, center, -el.angle) : scenePt;
+  if (
+    local.x < el.x ||
+    local.x > el.x + el.width ||
+    local.y < el.y ||
+    local.y > el.y + el.height
+  ) {
+    return null;
+  }
+  const rows = Math.max(1, el.tableRows ?? el.tableData?.length ?? 3);
+  const cols = Math.max(1, el.tableCols ?? el.tableData?.[0]?.length ?? 3);
+  const col = Math.max(0, Math.min(cols - 1, Math.floor(((local.x - el.x) / el.width) * cols)));
+  const row = Math.max(0, Math.min(rows - 1, Math.floor(((local.y - el.y) / el.height) * rows)));
+  return { row, col };
+}
+
