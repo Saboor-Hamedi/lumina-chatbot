@@ -28,6 +28,7 @@ import {
   GitBranch,
   Grid,
   HelpCircle,
+  History,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
@@ -40,6 +41,7 @@ import {
   Minus,
   Monitor,
   MoreHorizontal,
+  Palette,
   Play,
   Plus,
   Presentation,
@@ -153,9 +155,13 @@ interface DrawStudioHeaderProps {
   showStyleToggle: boolean;
   propertiesOpen: boolean;
   libraryOpen?: boolean;
+  themesOpen?: boolean;
+  historyOpen?: boolean;
   zenMode?: boolean;
   onToggleProperties: () => void;
   onToggleLibrary?: () => void;
+  onToggleThemes?: () => void;
+  onToggleHistory?: () => void;
   onOpenBoardHub?: () => void;
   onStartPresent?: () => void;
   activeProjectName?: string | null;
@@ -222,9 +228,13 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   showStyleToggle,
   propertiesOpen,
   libraryOpen = false,
+  themesOpen = false,
+  historyOpen = false,
   zenMode = false,
   onToggleProperties,
   onToggleLibrary,
+  onToggleThemes,
+  onToggleHistory,
   onOpenBoardHub,
   onStartPresent,
   activeProjectName,
@@ -722,6 +732,36 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             }`}
           >
             <Boxes className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {!isSmall && !isMedium && onToggleThemes && (
+          <button
+            type="button"
+            onClick={onToggleThemes}
+            data-lumina-tooltip={themesOpen ? 'Hide themes & style presets' : 'One-click diagram themes & style presets'}
+            aria-label="Toggle diagram themes and presets"
+            aria-pressed={themesOpen}
+            className={`${iconOnlyBtnCls} ${
+              themesOpen ? 'border-[#2563EB]/55 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]' : ''
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {!isSmall && !isMedium && onToggleHistory && (
+          <button
+            type="button"
+            onClick={onToggleHistory}
+            data-lumina-tooltip={historyOpen ? 'Hide version history' : 'Canvas version history & checkpoints'}
+            aria-label="Toggle canvas version history"
+            aria-pressed={historyOpen}
+            className={`${iconOnlyBtnCls} ${
+              historyOpen ? 'border-[#2563EB]/55 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]' : ''
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
           </button>
         )}
 
@@ -1259,6 +1299,40 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   <span className="flex-1">Icons &amp; stamps library</span>
                   <span className="text-[10.5px] font-mono text-[#64748B]">
                     {libraryOpen ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
+
+              {onToggleThemes && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAll();
+                    onToggleThemes();
+                  }}
+                  className={menuItemCls}
+                >
+                  <Palette className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">Diagram themes &amp; presets</span>
+                  <span className="text-[10.5px] font-mono text-[#64748B]">
+                    {themesOpen ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
+
+              {onToggleHistory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAll();
+                    onToggleHistory();
+                  }}
+                  className={menuItemCls}
+                >
+                  <History className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">Version history</span>
+                  <span className="text-[10.5px] font-mono text-[#64748B]">
+                    {historyOpen ? 'On' : 'Off'}
                   </span>
                 </button>
               )}

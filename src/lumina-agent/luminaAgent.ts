@@ -1060,7 +1060,7 @@ export class LuminaAgent {
 
     // Query Lumina's local self-knowledge brain (384-d embeddings + BM25 in %APPDATA%/ai.lumina.chatbot/brain/)
     const brainPromptBlock = lastUserMessage
-      ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 3))
+      ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 4))
       : '';
 
     const systemInstruction = this.buildSystemInstruction(

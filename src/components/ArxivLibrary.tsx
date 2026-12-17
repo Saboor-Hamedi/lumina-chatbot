@@ -10,6 +10,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Scissors,
   Search,
   Settings2,
   Trash2,
@@ -19,7 +20,9 @@ import {
 } from 'lucide-react';
 import { API_BASE, apiJson } from '../lib/apiClient';
 import { useIslandResize } from '../hooks/useIslandResize';
+import type { DrawElement, ResearchCardKind } from '../lumina-draw/types/draw';
 import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
+import { ResearchKnowledgeStudio } from './ResearchKnowledgeStudio';
 import type { ArxivPaper, DatabaseMigrationReport, IngestionSummary, PaperRecord } from '../types/lumina';
 
 interface FacultyOption {
@@ -57,6 +60,7 @@ interface ActivePdfState {
   pdfUrl?: string;
   landingUrl?: string;
   ingested: boolean;
+  pageNumber?: number;
 }
 
 type LibraryDbStatus = 'ready' | 'unconnected' | 'unmigrated' | 'auth_required';
@@ -69,6 +73,9 @@ export interface PaperCanvasCardPayload {
   faculty: string;
   abstract: string;
   publishedAt?: string | null;
+  pageNumber?: number;
+  quote?: string;
+  cardKind?: ResearchCardKind;
 }
 
 interface ArxivLibraryProps {
@@ -76,10 +83,12 @@ interface ArxivLibraryProps {
   activeDatabaseName?: string | null;
   refreshToken?: number;
   initialPdfArxivId: string | null;
+  initialPdfPageNumber?: number | null;
   onClearInitialPdf: () => void;
   onCorpusChanged: () => void;
   onOpenSettings?: () => void;
   onSendPaperToCanvas?: (paper: PaperCanvasCardPayload) => void;
+  onSendElementsToCanvas?: (elements: DrawElement[], label: string) => void;
   onNotify: (
     title: string,
     description: string,
@@ -88,16 +97,23 @@ interface ArxivLibraryProps {
   ) => void;
 }
 
-function buildPdfSrc(arxivId: string, pdfUrl?: string, download = false, paperId?: number): string {
+function buildPdfSrc(
+  arxivId: string,
+  pdfUrl?: string,
+  download = false,
+  paperId?: number,
+  pageNumber?: number
+): string {
+  const pageHash = !download && pageNumber && pageNumber > 0 ? `#page=${Math.round(pageNumber)}` : '';
   if (arxivId.startsWith('localpdf-')) {
     const key = paperId ? String(paperId) : arxivId;
-    return `${API_BASE}/api/papers/local-pdf/${encodeURIComponent(key)}${download ? '?download=1' : ''}`;
+    return `${API_BASE}/api/papers/local-pdf/${encodeURIComponent(key)}${download ? '?download=1' : ''}${pageHash}`;
   }
   const isExternal = arxivId.startsWith('oa-') || arxivId.startsWith('s2-');
   if (isExternal && pdfUrl) {
-    return `${API_BASE}/api/papers/pdf-proxy?url=${encodeURIComponent(pdfUrl)}${download ? '&download=1' : ''}`;
+    return `${API_BASE}/api/papers/pdf-proxy?url=${encodeURIComponent(pdfUrl)}${download ? '&download=1' : ''}${pageHash}`;
   }
-  return `${API_BASE}/api/arxiv/pdf/${encodeURIComponent(arxivId)}${download ? '?download=1' : ''}`;
+  return `${API_BASE}/api/arxiv/pdf/${encodeURIComponent(arxivId)}${download ? '?download=1' : ''}${pageHash}`;
 }
 
 export function ArxivLibrary({
@@ -105,13 +121,15 @@ export function ArxivLibrary({
   activeDatabaseName,
   refreshToken = 0,
   initialPdfArxivId,
+  initialPdfPageNumber = null,
   onClearInitialPdf,
   onCorpusChanged,
   onOpenSettings,
   onSendPaperToCanvas,
+  onSendElementsToCanvas,
   onNotify,
 }: ArxivLibraryProps) {
-  const [subTab, setSubTab] = useState<'arxiv' | 'library' | 'note'>('arxiv');
+  const [subTab, setSubTab] = useState<'arxiv' | 'library' | 'graph' | 'note'>('arxiv');
   const [source, setSource] = useState<SearchSource>('all');
   const [faculty, setFaculty] = useState('all');
   const [query, setQuery] = useState('');
@@ -126,6 +144,10 @@ export function ArxivLibrary({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activePdfPaper, setActivePdfPaper] = useState<ActivePdfState | null>(null);
+  const [clipPanelOpen, setClipPanelOpen] = useState(false);
+  const [clipPage, setClipPage] = useState<string>('1');
+  const [clipKind, setClipKind] = useState<ResearchCardKind>('claim');
+  const [clipQuote, setClipQuote] = useState('');
 
   const [noteTitle, setNoteTitle] = useState('');
   const [noteFaculty, setNoteFaculty] = useState('Research Notes');
@@ -223,10 +245,14 @@ export function ArxivLibrary({
         publishedAt: matched?.publishedAt || '',
         pdfUrl: matched?.pdfUrl || undefined,
         ingested: Boolean(matched),
+        pageNumber: initialPdfPageNumber && initialPdfPageNumber > 0 ? initialPdfPageNumber : undefined,
       });
+      if (initialPdfPageNumber && initialPdfPageNumber > 0) {
+        setClipPage(String(initialPdfPageNumber));
+      }
       onClearInitialPdf();
     }
-  }, [initialPdfArxivId, libraryPapers, onClearInitialPdf]);
+  }, [initialPdfArxivId, initialPdfPageNumber, libraryPapers, onClearInitialPdf]);
 
   const runSearch = useCallback(
     async (overrideQuery?: string, overrideSource?: SearchSource, overrideFaculty?: string) => {
@@ -686,6 +712,7 @@ export function ArxivLibrary({
               {[
                 { id: 'arxiv', label: 'Paper Search' },
                 { id: 'library', label: `Offline Library (${libraryPapers.length})` },
+                { id: 'graph', label: 'Graph & Matrix' },
                 { id: 'note', label: 'Upload & Notes' },
               ].map((t) => (
                 <button
@@ -1238,6 +1265,28 @@ export function ArxivLibrary({
             </form>
           </div>
         )}
+
+        {subTab === 'graph' && (
+          <ResearchKnowledgeStudio
+            papers={libraryPapers}
+            onOpenPaperPdf={(p) =>
+              setActivePdfPaper({
+                paperId: p.id,
+                arxivId: p.arxivId,
+                title: p.title,
+                authors: p.authors,
+                faculty: p.faculty,
+                abstract: p.abstract,
+                categories: p.categories.split(',').map((s) => s.trim()),
+                publishedAt: p.publishedAt || '',
+                pdfUrl: p.pdfUrl || undefined,
+                ingested: true,
+              })
+            }
+            onSendPaperToCanvas={onSendPaperToCanvas}
+            onSendElementsToCanvas={onSendElementsToCanvas}
+          />
+        )}
       </section>
 
       {activePdfPaper && (
@@ -1267,30 +1316,53 @@ export function ArxivLibrary({
                   </h2>
                   <p className="text-[11px] text-[#525A69] dark:text-[#8B94A7] font-mono truncate">
                     {activePdfPaper.arxivId} · {activePdfPaper.faculty}
+                    {activePdfPaper.pageNumber ? ` · p.${activePdfPaper.pageNumber}` : ''}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   {onSendPaperToCanvas && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSendPaperToCanvas({
-                          paperId: activePdfPaper.paperId,
-                          arxivId: activePdfPaper.arxivId,
-                          title: activePdfPaper.title,
-                          authors: activePdfPaper.authors,
-                          faculty: activePdfPaper.faculty,
-                          abstract: activePdfPaper.abstract,
-                          publishedAt: activePdfPaper.publishedAt,
-                        })
-                      }
-                      title="Place linked knowledge card on Lumina Draw canvas"
-                      className="px-2.5 py-1.5 rounded-[5px] border border-[#2563EB]/30 bg-[#2563EB]/[0.07] dark:bg-[#2563EB]/15 text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD] hover:bg-[#2563EB]/15 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>Canvas</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClipPanelOpen((v) => !v);
+                          if (activePdfPaper.pageNumber) {
+                            setClipPage(String(activePdfPaper.pageNumber));
+                          }
+                        }}
+                        title="Clip an evidence quote & page number directly onto Lumina Whiteboard"
+                        className={`px-2.5 py-1.5 rounded-[5px] border text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                          clipPanelOpen
+                            ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                            : 'border-[#2563EB]/30 bg-[#2563EB]/[0.07] dark:bg-[#2563EB]/15 text-[#1D4ED8] dark:text-[#93C5FD] hover:bg-[#2563EB]/15'
+                        }`}
+                      >
+                        <Scissors className="w-3.5 h-3.5" />
+                        <span>Clip</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSendPaperToCanvas({
+                            paperId: activePdfPaper.paperId,
+                            arxivId: activePdfPaper.arxivId,
+                            title: activePdfPaper.title,
+                            authors: activePdfPaper.authors,
+                            faculty: activePdfPaper.faculty,
+                            abstract: activePdfPaper.abstract,
+                            publishedAt: activePdfPaper.publishedAt,
+                            pageNumber: activePdfPaper.pageNumber,
+                          })
+                        }
+                        title="Place linked knowledge card on Lumina Draw canvas"
+                        className="px-2.5 py-1.5 rounded-[5px] border border-[#2563EB]/30 bg-[#2563EB]/[0.07] dark:bg-[#2563EB]/15 text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD] hover:bg-[#2563EB]/15 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>Canvas</span>
+                      </button>
+                    </>
                   )}
 
                   <a
@@ -1331,7 +1403,10 @@ export function ArxivLibrary({
 
                   <button
                     type="button"
-                    onClick={() => setActivePdfPaper(null)}
+                    onClick={() => {
+                      setClipPanelOpen(false);
+                      setActivePdfPaper(null);
+                    }}
                     className="p-1.5 rounded-[5px] text-[#8B94A7] hover:text-[#111318] dark:hover:text-[#ECEFF4] cursor-pointer"
                     aria-label="Close PDF reader"
                   >
@@ -1340,10 +1415,96 @@ export function ArxivLibrary({
                 </div>
               </header>
 
+              {/* PDF Evidence Clipper Bar */}
+              {clipPanelOpen && onSendPaperToCanvas && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsedPage = Math.max(1, parseInt(clipPage, 10) || 1);
+                    onSendPaperToCanvas({
+                      paperId: activePdfPaper.paperId,
+                      arxivId: activePdfPaper.arxivId,
+                      title: activePdfPaper.title,
+                      authors: activePdfPaper.authors,
+                      faculty: activePdfPaper.faculty,
+                      abstract: activePdfPaper.abstract,
+                      publishedAt: activePdfPaper.publishedAt,
+                      pageNumber: parsedPage,
+                      quote: clipQuote.trim() || undefined,
+                      cardKind: clipKind,
+                    });
+                    setClipQuote('');
+                    setClipPanelOpen(false);
+                  }}
+                  className="px-4 py-2.5 border-b border-[#E6EAF0] dark:border-[#222732] bg-[#F8FAFC] dark:bg-[#13161E] space-y-2 shrink-0"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#475569] dark:text-[#94A3B8]">
+                      <span>Page</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={9999}
+                        value={clipPage}
+                        onChange={(e) => setClipPage(e.target.value)}
+                        className="w-16 h-6 px-1.5 rounded border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B202C] text-xs font-mono text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB]"
+                      />
+                    </label>
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07]">
+                      {(['claim', 'metric', 'paper', 'code'] as ResearchCardKind[]).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setClipKind(k)}
+                          className={`px-2 py-0.5 rounded text-[10.5px] font-medium capitalize cursor-pointer ${
+                            clipKind === k
+                              ? 'bg-white dark:bg-[#262C3B] text-[#2563EB] dark:text-[#60A5FA] shadow-xs'
+                              : 'text-[#64748B] dark:text-[#94A3B8]'
+                          }`}
+                        >
+                          {k}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pg = Math.max(1, parseInt(clipPage, 10) || 1);
+                        setActivePdfPaper((prev) => (prev ? { ...prev, pageNumber: pg } : prev));
+                      }}
+                      className="ml-auto text-[11px] text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
+                    >
+                      Jump to p.{Math.max(1, parseInt(clipPage, 10) || 1)}
+                    </button>
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <textarea
+                      rows={2}
+                      value={clipQuote}
+                      onChange={(e) => setClipQuote(e.target.value)}
+                      placeholder="Paste key quote, metric, or equation from this page to pin on Whiteboard…"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B202C] text-xs text-[#181B20] dark:text-[#ECEFF4] placeholder-[#8E95A5] outline-none focus:border-[#2563EB] resize-none"
+                    />
+                    <button
+                      type="submit"
+                      className="h-8 px-3 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      Pin Evidence
+                    </button>
+                  </div>
+                </form>
+              )}
+
               <div className="flex-1 bg-[#EAECEF] dark:bg-[#0E1014] relative">
                 <iframe
-                  key={`${activePdfPaper.arxivId}:${activePdfPaper.paperId ?? ''}`}
-                  src={buildPdfSrc(activePdfPaper.arxivId, activePdfPaper.pdfUrl, false, activePdfPaper.paperId)}
+                  key={`${activePdfPaper.arxivId}:${activePdfPaper.paperId ?? ''}:${activePdfPaper.pageNumber ?? ''}`}
+                  src={buildPdfSrc(
+                    activePdfPaper.arxivId,
+                    activePdfPaper.pdfUrl,
+                    false,
+                    activePdfPaper.paperId,
+                    activePdfPaper.pageNumber
+                  )}
                   title={`PDF Viewer — ${activePdfPaper.title}`}
                   className={`w-full h-full border-0 ${pdfResize.isDragging ? 'pointer-events-none' : ''}`}
                 />

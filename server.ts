@@ -27,10 +27,14 @@ import {
   browseDirectories,
   bulkDeleteVaultEntries,
   bulkMoveVaultEntries,
+  createDrawingSnapshot,
   createVaultFolder,
+  deleteDrawingSnapshot,
   deleteVaultEntry,
   getVaultTree,
   hydrateVaultPreviewsBatch,
+  listDrawingSnapshots,
+  loadDrawingSnapshot,
   moveVaultEntry,
   queryVaultFilesPage,
   readVaultFile,
@@ -374,6 +378,54 @@ async function startServer() {
       );
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to move selected items.' });
+    }
+  });
+
+  // Canvas Version History Snapshots (100% local, DB-free)
+  app.get('/api/vault/snapshots', (req, res) => {
+    try {
+      const key = typeof req.query.key === 'string' ? req.query.key : '';
+      res.json({ snapshots: listDrawingSnapshots(key) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to load version history.' });
+    }
+  });
+
+  app.post('/api/vault/snapshots', (req, res) => {
+    try {
+      const key = typeof req.body?.key === 'string' ? req.body.key : '';
+      const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
+      const source =
+        req.body?.source === 'auto' || req.body?.source === 'restore-backup'
+          ? req.body.source
+          : 'manual';
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      res.json(createDrawingSnapshot({ key, label, source, content }));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to save snapshot.' });
+    }
+  });
+
+  app.get('/api/vault/snapshots/:id', (req, res) => {
+    try {
+      const key = typeof req.query.key === 'string' ? req.query.key : '';
+      res.json(loadDrawingSnapshot(key, req.params.id));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to load snapshot.' });
+    }
+  });
+
+  app.delete('/api/vault/snapshots/:id', (req, res) => {
+    try {
+      const key =
+        typeof req.query.key === 'string'
+          ? req.query.key
+          : typeof req.body?.key === 'string'
+            ? req.body.key
+            : '';
+      res.json({ snapshots: deleteDrawingSnapshot(key, req.params.id) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to delete snapshot.' });
     }
   });
 

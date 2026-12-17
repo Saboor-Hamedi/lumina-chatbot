@@ -162,6 +162,7 @@ export interface DrawElement {
   cardKind?: ResearchCardKind;
   cardSource?: string;
   cardRefId?: string;
+  cardPageNumber?: number;
   fontFamily: FontFamilyType;
   fontSize: number;
   textAlign: TextAlignType;

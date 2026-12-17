@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -108,6 +109,7 @@ const IGNORED_DIRS = new Set([
   '__pycache__',
   '.vscode',
   '.idea',
+  '.lumina-history',
 ]);
 
 const NATURAL_COLLATOR = new Intl.Collator(undefined, {
@@ -1791,3 +1793,179 @@ export function browseDirectories(rawDir?: string): BrowseDirPayload {
     directories,
   };
 }
+
+// ------------------------------------------------------------------
+// Local Canvas Version History Snapshots (.lumina-history)
+// ------------------------------------------------------------------
+export interface VaultSnapshotMeta {
+  id: string;
+  label: string;
+  source: 'manual' | 'auto' | 'restore-backup';
+  createdAt: number;
+  elementCount: number;
+  frameCount: number;
+  preview?: VaultScenePreview;
+}
+
+interface StoredSnapshotFile extends VaultSnapshotMeta {
+  key: string;
+  content: string;
+}
+
+const MAX_SNAPSHOTS_PER_DRAWING = 30;
+const SNAPSHOT_ID_PATTERN = /^[a-zA-Z0-9_-]{4,64}$/;
+
+function resolveSnapshotBucketDir(rawKey: string): { bucketDir: string; normalizedKey: string } {
+  const normalizedKey = String(rawKey || '').trim().replace(/\\/g, '/').slice(0, 512);
+  if (!normalizedKey) {
+    throw new Error('Snapshot key is required.');
+  }
+  const hash = crypto.createHash('sha256').update(normalizedKey).digest('hex').slice(0, 32);
+  const historyRoot = path.join(getActiveVaultRoot(), '.lumina-history');
+  const bucketDir = path.join(historyRoot, hash);
+  ensureDir(bucketDir);
+  return { bucketDir, normalizedKey };
+}
+
+function readSnapshotMetaFromFile(filePath: string): VaultSnapshotMeta | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<StoredSnapshotFile>;
+    if (!raw || typeof raw.id !== 'string' || typeof raw.createdAt !== 'number') return null;
+    return {
+      id: raw.id,
+      label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : 'Snapshot',
+      source:
+        raw.source === 'auto' || raw.source === 'restore-backup' ? raw.source : 'manual',
+      createdAt: raw.createdAt,
+      elementCount: typeof raw.elementCount === 'number' ? raw.elementCount : 0,
+      frameCount: typeof raw.frameCount === 'number' ? raw.frameCount : 0,
+      preview: raw.preview,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function listDrawingSnapshots(rawKey: string): VaultSnapshotMeta[] {
+  const { bucketDir } = resolveSnapshotBucketDir(rawKey);
+  if (!fs.existsSync(bucketDir)) return [];
+  const entries = fs.readdirSync(bucketDir, { withFileTypes: true });
+  const metas: VaultSnapshotMeta[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const meta = readSnapshotMetaFromFile(path.join(bucketDir, entry.name));
+    if (meta) metas.push(meta);
+  }
+  metas.sort((a, b) => b.createdAt - a.createdAt);
+  return metas;
+}
+
+export function createDrawingSnapshot(params: {
+  key: string;
+  label?: string;
+  source?: 'manual' | 'auto' | 'restore-backup';
+  content: string;
+}): { snapshot: VaultSnapshotMeta; snapshots: VaultSnapshotMeta[] } {
+  const { bucketDir, normalizedKey } = resolveSnapshotBucketDir(params.key);
+  const content = typeof params.content === 'string' ? params.content : '';
+  if (!content || Buffer.byteLength(content, 'utf8') > MAX_FILE_BYTES) {
+    throw new Error('Snapshot payload is empty or exceeds size limit.');
+  }
+
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(content) as Record<string, unknown>;
+  } catch {
+    throw new Error('Snapshot content must be valid JSON.');
+  }
+
+  const rawElements = Array.isArray(parsed?.elements) ? parsed.elements : [];
+  const { frameCount, preview } = extractScenePreview(rawElements);
+  const source: VaultSnapshotMeta['source'] =
+    params.source === 'auto' || params.source === 'restore-backup' ? params.source : 'manual';
+  const createdAt = Date.now();
+  const id = `snap_${createdAt.toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const defaultLabel =
+    source === 'auto'
+      ? 'Auto checkpoint'
+      : source === 'restore-backup'
+        ? 'Before restore'
+        : 'Checkpoint';
+  const label =
+    typeof params.label === 'string' && params.label.trim()
+      ? params.label.trim().slice(0, 80)
+      : defaultLabel;
+
+  const record: StoredSnapshotFile = {
+    id,
+    key: normalizedKey,
+    label,
+    source,
+    createdAt,
+    elementCount: rawElements.length,
+    frameCount,
+    preview,
+    content,
+  };
+
+  atomicWriteFile(path.join(bucketDir, `${id}.json`), JSON.stringify(record));
+
+  // Prune if over MAX_SNAPSHOTS_PER_DRAWING (prefer pruning oldest auto snapshots first)
+  const all = listDrawingSnapshots(normalizedKey);
+  if (all.length > MAX_SNAPSHOTS_PER_DRAWING) {
+    const excess = all.length - MAX_SNAPSHOTS_PER_DRAWING;
+    const autoOldestFirst = all
+      .filter((s) => s.source === 'auto')
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const otherOldestFirst = all
+      .filter((s) => s.source !== 'auto')
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const toRemove = [...autoOldestFirst, ...otherOldestFirst].slice(0, excess);
+    for (const item of toRemove) {
+      try {
+        fs.unlinkSync(path.join(bucketDir, `${item.id}.json`));
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  }
+
+  const { key: _k, content: _c, ...meta } = record;
+  return {
+    snapshot: meta,
+    snapshots: listDrawingSnapshots(normalizedKey),
+  };
+}
+
+export function loadDrawingSnapshot(
+  rawKey: string,
+  snapshotId: string
+): { snapshot: VaultSnapshotMeta; content: string } {
+  if (!SNAPSHOT_ID_PATTERN.test(snapshotId)) {
+    throw new Error('Invalid snapshot id.');
+  }
+  const { bucketDir } = resolveSnapshotBucketDir(rawKey);
+  const filePath = path.join(bucketDir, `${snapshotId}.json`);
+  if (!fs.existsSync(filePath)) {
+    throw new Error('Snapshot not found.');
+  }
+  const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as StoredSnapshotFile;
+  if (!raw || typeof raw.content !== 'string') {
+    throw new Error('Snapshot file is corrupted.');
+  }
+  const { key: _k, content, ...meta } = raw;
+  return { snapshot: meta, content };
+}
+
+export function deleteDrawingSnapshot(rawKey: string, snapshotId: string): VaultSnapshotMeta[] {
+  if (!SNAPSHOT_ID_PATTERN.test(snapshotId)) {
+    throw new Error('Invalid snapshot id.');
+  }
+  const { bucketDir, normalizedKey } = resolveSnapshotBucketDir(rawKey);
+  const filePath = path.join(bucketDir, `${snapshotId}.json`);
+  if (fs.existsSync(filePath)) {
+    fs.unlinkSync(filePath);
+  }
+  return listDrawingSnapshots(normalizedKey);
+}
+

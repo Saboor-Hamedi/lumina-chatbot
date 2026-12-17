@@ -11,6 +11,7 @@ import {
   Focus,
   GitBranch,
   Grid,
+  History,
   Image as ImageIcon,
   Layers,
   Magnet,
@@ -20,6 +21,7 @@ import {
   Minimize2,
   MousePointerClick,
   PaintBucket,
+  Palette,
   Pipette,
   Play,
   RotateCcw,
@@ -61,6 +63,8 @@ interface DrawCommandPaletteProps {
   minimapOpen: boolean;
   layersOpen: boolean;
   libraryOpen?: boolean;
+  themesOpen?: boolean;
+  historyOpen?: boolean;
   canResetLayout: boolean;
   onClose: () => void;
   onSelectTool: (tool: ToolId) => void;
@@ -68,6 +72,8 @@ interface DrawCommandPaletteProps {
   onToggleZenMode: () => void;
   onStartPresent?: () => void;
   onToggleLibrary?: () => void;
+  onToggleThemes?: () => void;
+  onToggleHistory?: () => void;
   onInsertArchIcon?: (preset: ArchIconPreset) => void;
   onSaveSelectionAsComponent?: () => void;
   onSendToChat?: (mode: AskLuminaMode) => void;
@@ -112,6 +118,8 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
   minimapOpen,
   layersOpen,
   libraryOpen = false,
+  themesOpen = false,
+  historyOpen = false,
   canResetLayout,
   onClose,
   onSelectTool,
@@ -119,6 +127,8 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
   onToggleZenMode,
   onStartPresent,
   onToggleLibrary,
+  onToggleThemes,
+  onToggleHistory,
   onInsertArchIcon,
   onSaveSelectionAsComponent,
   onSendToChat,
@@ -219,6 +229,30 @@ export const DrawCommandPalette = memo(function DrawCommandPalette({
               keywords: 'icons library components stamps database api llm gpu cloud',
               icon: <Boxes className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />,
               onRun: onToggleLibrary,
+            },
+          ]
+        : []),
+      ...(onToggleThemes
+        ? [
+            {
+              id: 'themes',
+              label: themesOpen ? 'Hide Diagram Themes & Presets' : 'Open Diagram Themes & Style Presets',
+              category: 'Style' as const,
+              keywords: 'theme preset academic ieee blueprint neon mono sketch style palette',
+              icon: <Palette className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />,
+              onRun: onToggleThemes,
+            },
+          ]
+        : []),
+      ...(onToggleHistory
+        ? [
+            {
+              id: 'history',
+              label: historyOpen ? 'Hide Canvas Version History' : 'Open Canvas Version History & Snapshots',
+              category: 'Canvas' as const,
+              keywords: 'history version snapshot checkpoint timeline restore backup',
+              icon: <History className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />,
+              onRun: onToggleHistory,
             },
           ]
         : []),

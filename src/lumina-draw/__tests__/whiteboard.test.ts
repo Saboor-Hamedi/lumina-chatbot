@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  applyDiagramThemeToElements,
+  DIAGRAM_THEMES,
+  findMatchesInElements,
+  replaceAllMatchesInElements,
+  replaceSingleMatchInElements,
+} from '../engine/diagramThemes.ts';
+import {
   alignElements,
   expandGroupSelection,
   getContainedFrameElementIds,
@@ -1401,6 +1408,74 @@ test('Touch-screen ergonomics pick nearest overlapping handle, tag touch drag se
   assert.equal(penHover.cursor, 'crosshair');
 });
 
+test('Diagram themes restyle unlocked elements by scope (selection vs whole board) while preserving geometry and text', () => {
+  const boxA = createElementFromStyle('rectangle', 40, 40, DEFAULT_STYLE);
+  boxA.text = 'Retriever';
+  const boxB = createElementFromStyle('rectangle', 260, 40, DEFAULT_STYLE);
+  boxB.text = 'Generator';
+  const lockedBox = createElementFromStyle('rectangle', 480, 40, DEFAULT_STYLE);
+  lockedBox.isLocked = true;
+  lockedBox.strokeColor = '#ff00ff';
 
+  assert.equal(DIAGRAM_THEMES.length, 5);
 
+  // Selection scope should only restyle boxA
+  const selectionStyled = applyDiagramThemeToElements(
+    [boxA, boxB, lockedBox],
+    new Set([boxA.id]),
+    'blueprint',
+    'selection'
+  );
+  assert.equal(selectionStyled[0].strokeColor, '#1D4ED8');
+  assert.equal(selectionStyled[0].fontFamily, 'mono');
+  assert.equal(selectionStyled[0].text, 'Retriever');
+  assert.equal(selectionStyled[1].strokeColor, boxB.strokeColor);
+  assert.equal(selectionStyled[2].strokeColor, '#ff00ff');
 
+  // Whole board scope restyles all unlocked elements and leaves locked untouched
+  const boardStyled = applyDiagramThemeToElements(
+    [boxA, boxB, lockedBox],
+    new Set(),
+    'warm-sketch',
+    'board'
+  );
+  assert.equal(boardStyled[0].fontFamily, 'hand');
+  assert.equal(boardStyled[0].roughness, 2);
+  assert.equal(boardStyled[1].strokeColor, '#7C2D12');
+  assert.equal(boardStyled[2].strokeColor, '#ff00ff');
+});
+
+test('Find & Replace locates and updates matches across shapes, research cards, and individual table cells', () => {
+  const shape = createElementFromStyle('rectangle', 0, 0, DEFAULT_STYLE);
+  shape.text = 'Vector DB latency';
+
+  const card = createElementFromStyle('card', 200, 0, DEFAULT_STYLE);
+  card.cardTitle = 'Vector Retrieval Study';
+  card.cardSource = 'arXiv:2501.00001';
+  card.text = 'Evaluates vector recall at scale';
+
+  const table = createElementFromStyle('table', 0, 220, DEFAULT_STYLE);
+  table.tableRows = 2;
+  table.tableCols = 2;
+  table.tableData = [
+    ['Metric', 'Vector Engine'],
+    ['P95', 'pgvector HNSW'],
+  ];
+
+  const allMatches = findMatchesInElements([shape, card, table], 'vector', false);
+  // shape.text + card.cardTitle + card.text + table[0][1] + table[1][1] = 5 matches
+  assert.equal(allMatches.length, 5);
+
+  const cellMatch = allMatches.find((m) => m.field === 'tableCell' && m.row === 0 && m.col === 1);
+  assert.ok(cellMatch);
+  const singleRes = replaceSingleMatchInElements([shape, card, table], cellMatch, 'Vector', 'Hybrid', true);
+  assert.equal(singleRes.replaced, true);
+  assert.equal(singleRes.elements[2].tableData?.[0]?.[1], 'Hybrid Engine');
+  assert.equal(singleRes.elements[2].tableData?.[1]?.[1], 'pgvector HNSW');
+
+  const allRes = replaceAllMatchesInElements([shape, card, table], 'vector', 'semantic', false);
+  assert.equal(allRes.replacedCount, 5);
+  assert.equal(allRes.elements[0].text, 'semantic DB latency');
+  assert.equal(allRes.elements[1].cardTitle, 'semantic Retrieval Study');
+  assert.equal(allRes.elements[2].tableData?.[1]?.[1], 'pgsemantic HNSW');
+});

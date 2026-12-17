@@ -92,3 +92,14 @@ export interface LoadedVaultScene {
 }
 
 export type VaultSaveStatus = 'saved' | 'saving' | 'dirty' | 'unsaved';
+
+export interface VaultSnapshotMeta {
+  id: string;
+  label: string;
+  source: 'manual' | 'auto' | 'restore-backup';
+  createdAt: number;
+  elementCount: number;
+  frameCount: number;
+  preview?: VaultScenePreview;
+}
+

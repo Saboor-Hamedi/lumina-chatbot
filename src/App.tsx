@@ -245,9 +245,15 @@ function LuminaWorkspace() {
   const abortRef = useRef<AbortController | null>(null);
 
   const [pendingPdfArxivId, setPendingPdfArxivId] = useState<string | null>(null);
+  const [pendingPdfPageNumber, setPendingPdfPageNumber] = useState<number | null>(null);
   const [pendingMermaidImport, setPendingMermaidImport] = useState<{ code: string; id: number } | null>(null);
   const [pendingPaperCardImport, setPendingPaperCardImport] = useState<{
     paper: PaperCanvasCardPayload;
+    id: number;
+  } | null>(null);
+  const [pendingElementsImport, setPendingElementsImport] = useState<{
+    elements: import('./lumina-draw/types/draw').DrawElement[];
+    label: string;
     id: number;
   } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -293,9 +299,13 @@ function LuminaWorkspace() {
     setShowSettings(true);
   }, []);
   const closeSettings = useCallback(() => setShowSettings(false), []);
-  const clearPendingPdf = useCallback(() => setPendingPdfArxivId(null), []);
+  const clearPendingPdf = useCallback(() => {
+    setPendingPdfArxivId(null);
+    setPendingPdfPageNumber(null);
+  }, []);
   const clearPendingMermaid = useCallback(() => setPendingMermaidImport(null), []);
   const clearPendingPaperCard = useCallback(() => setPendingPaperCardImport(null), []);
+  const clearPendingElementsImport = useCallback(() => setPendingElementsImport(null), []);
   const openShortcutsSettings = useCallback(() => {
     setSettingsInitialSection('shortcuts');
     setShowSettings(true);
@@ -1159,14 +1169,23 @@ function LuminaWorkspace() {
     toggleZenMode,
   });
 
-  const handleOpenPaperPdf = (arxivId: string) => {
+  const handleOpenPaperPdf = (arxivId: string, pageNumber?: number) => {
     setPendingPdfArxivId(arxivId);
+    setPendingPdfPageNumber(pageNumber && pageNumber > 0 ? Math.round(pageNumber) : null);
     selectTab('library');
   };
 
   const handleSendPaperToCanvas = useCallback(
     (paper: PaperCanvasCardPayload) => {
       setPendingPaperCardImport({ paper, id: Date.now() });
+      selectTab('draw');
+    },
+    [selectTab]
+  );
+
+  const handleSendElementsToCanvas = useCallback(
+    (elements: import('./lumina-draw/types/draw').DrawElement[], label: string) => {
+      setPendingElementsImport({ elements, label, id: Date.now() });
       selectTab('draw');
     },
     [selectTab]
@@ -1394,10 +1413,12 @@ function LuminaWorkspace() {
                 activeDatabaseName={activeDatabaseName}
                 refreshToken={dbGeneration}
                 initialPdfArxivId={pendingPdfArxivId}
+                initialPdfPageNumber={pendingPdfPageNumber}
                 onClearInitialPdf={clearPendingPdf}
                 onCorpusChanged={() => void loadBootstrap()}
                 onOpenSettings={openDatabaseSettings}
                 onSendPaperToCanvas={handleSendPaperToCanvas}
+                onSendElementsToCanvas={handleSendElementsToCanvas}
                 onNotify={notify}
               />
             </div>
@@ -1445,6 +1466,8 @@ function LuminaWorkspace() {
                 onClearPendingMermaid={clearPendingMermaid}
                 pendingPaperCardImport={pendingPaperCardImport}
                 onClearPendingPaperCard={clearPendingPaperCard}
+                pendingElementsImport={pendingElementsImport}
+                onClearPendingElementsImport={clearPendingElementsImport}
                 onOpenPaperPdf={handleOpenPaperPdf}
                 vaultTree={vault.vaultTree}
                 activeVaultFile={vault.activeFile}

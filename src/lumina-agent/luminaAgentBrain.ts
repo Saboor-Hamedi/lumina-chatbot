@@ -258,13 +258,13 @@ function cosineSimilarity(a: number[], b: number[]): number {
 }
 
 const APP_SELF_INTENT_REGEX =
-  /\b(lumina|shortcut|shortcuts|hotkey|hotkeys|keybind|keyboard|ctrl\+|develop\s+mode|clean\s+mode|theme|dark\s+mode|light\s+mode|voice|microphone|mic|memory|remember|forget|settings|sidebar|island|resize|update|updater|arxiv|database|search\s+lab|what\s+can\s+you\s+do|your\s+abilities|your\s+features|how\s+do\s+i\s+use|who\s+built\s+you|who\s+made\s+you|about\s+this\s+app)\b/i;
+  /\b(lumina|shortcut|shortcuts|hotkey|hotkeys|keybind|keyboard|ctrl\+|cmd\+|develop\s+mode|clean\s+mode|zen\s+mode|theme|themes|dark\s+mode|light\s+mode|preset|presets|voice|microphone|mic|memory|remember|forget|settings|sidebar|island|resize|scratchpad|command\s+palette|update|updater|arxiv|database|postgres|postgresql|pgvector|search\s+lab|rag|judge|whiteboard|canvas|draw|drawing|vault|project\s+board|snapshot|snapshots|checkpoint|version\s+history|restore|mermaid|diagram|table|row|column|find\s+and\s+replace|pdf|clip|evidence|knowledge\s+graph|comparison\s+matrix|present|presentation|slideshow|frame|frames|touch|touchscreen|stylus|excalidraw|layers|stamp|stamps|inspector|what\s+can\s+you\s+do|your\s+abilities|your\s+features|how\s+do\s+i|how\s+to\s+use|step\s+by\s+step|who\s+built\s+you|who\s+made\s+you|about\s+this\s+app)\b/i;
 
 /**
  * Hybrid (384-d semantic cosine + statistical BM25) retrieval over Lumina's local brain.
  * Returns only genuinely relevant app-knowledge chunks (< 2 ms).
  */
-export function queryLuminaBrain(query: string, topK = 3): BrainSearchHit[] {
+export function queryLuminaBrain(query: string, topK = 4): BrainSearchHit[] {
   const trimmed = query.trim();
   if (trimmed.length < 3) return [];
 
@@ -305,7 +305,7 @@ export function queryLuminaBrain(query: string, topK = 3): BrainSearchHit[] {
   scored.sort((a, bScore) => bScore.score - a.score);
 
   // Tight threshold for general queries so unrelated topics never pull app docs;
-  // relaxed threshold when the user explicitly asks about Lumina / shortcuts / features.
+  // relaxed threshold when the user explicitly asks about Lumina / features / how-to guides.
   const minThreshold = isAppSelfQuery ? 0.16 : 0.36;
   return scored.filter((h) => h.score >= minThreshold).slice(0, topK);
 }
@@ -317,7 +317,8 @@ export function formatBrainForPrompt(hits: BrainSearchHit[]): string {
     .map((h) => `### ${h.title} — ${h.heading}\n${h.content}`)
     .join('\n\n');
   return (
-    `LUMINA CHATBOT SELF-KNOWLEDGE BRAIN (verified facts about the Lumina Chatbot app, its abilities, shortcuts, and settings — use accurately when answering questions about yourself or the app):\n\n` +
+    `LUMINA CHATBOT SELF-KNOWLEDGE BRAIN (verified product skill & manual for the Lumina Chatbot app — use these exact UI labels, workflows, and shortcuts to guide the user clearly step by step whenever they ask about yourself or how to use any feature):\n\n` +
     body
   );
 }
+

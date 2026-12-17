@@ -15,6 +15,13 @@ export interface RecentDrawingRecord {
   openedAt: number;
 }
 
+export interface StoredDrawStylePreset {
+  id: string;
+  name: string;
+  style: Record<string, unknown>;
+  createdAt: number;
+}
+
 export interface AppSettingsPayload {
   theme: ThemeMode;
   uiDensity: UiDensity;
@@ -33,6 +40,7 @@ export interface AppSettingsPayload {
   vaultPath?: string;
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
+  drawStylePresets?: StoredDrawStylePreset[];
   scratchpadNote?: string;
   apiKeys: Record<CloudProviderKeyId, string>;
 }
@@ -62,6 +70,7 @@ interface StoredSettingsFile {
   vaultPath?: string;
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
+  drawStylePresets?: StoredDrawStylePreset[];
   scratchpadNote?: string;
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
 }
@@ -243,6 +252,21 @@ export function getAppSettings(): AppSettingsPayload {
           )
           .slice(0, 20)
       : [],
+    drawStylePresets: Array.isArray(raw.drawStylePresets)
+      ? raw.drawStylePresets
+          .filter(
+            (p): p is StoredDrawStylePreset =>
+              Boolean(
+                p &&
+                  typeof p.id === 'string' &&
+                  typeof p.name === 'string' &&
+                  p.name.trim().length > 0 &&
+                  p.style &&
+                  typeof p.style === 'object'
+              )
+          )
+          .slice(0, 24)
+      : [],
     scratchpadNote: typeof raw.scratchpadNote === 'string' ? raw.scratchpadNote.slice(0, 40000) : '',
     apiKeys,
   };
@@ -352,6 +376,27 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
           Boolean(r && typeof r.absPath === 'string' && typeof r.name === 'string')
       )
       .slice(0, 20);
+  }
+  if (Array.isArray(patch.drawStylePresets)) {
+    raw.drawStylePresets = patch.drawStylePresets
+      .filter(
+        (p): p is StoredDrawStylePreset =>
+          Boolean(
+            p &&
+              typeof p.id === 'string' &&
+              typeof p.name === 'string' &&
+              p.name.trim().length > 0 &&
+              p.style &&
+              typeof p.style === 'object'
+          )
+      )
+      .slice(0, 24)
+      .map((p) => ({
+        id: p.id.slice(0, 64),
+        name: p.name.trim().slice(0, 48),
+        style: p.style,
+        createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
+      }));
   }
   if (typeof patch.scratchpadNote === 'string') {
     raw.scratchpadNote = patch.scratchpadNote.slice(0, 40000);

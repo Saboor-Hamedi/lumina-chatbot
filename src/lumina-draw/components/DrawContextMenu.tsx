@@ -77,6 +77,7 @@ export interface CanvasContextMenuState {
   anyLocked: boolean;
   canResetLayout: boolean;
   paperRefId?: string | null;
+  paperPageNumber?: number | null;
   tableTarget?: ContextMenuTableTarget | null;
 }
 
@@ -119,7 +120,7 @@ interface DrawContextMenuProps {
   onSendSelectionToChat?: (mode: AskLuminaMode) => void;
   onToggleZenMode?: () => void;
   onOpenCommandPalette?: () => void;
-  onOpenPaperPdf?: (arxivId: string) => void;
+  onOpenPaperPdf?: (arxivId: string, pageNumber?: number) => void;
 }
 
 type SubMenuId = 'table' | 'transform' | 'arrange' | 'style' | 'lumina' | 'view';
@@ -807,12 +808,16 @@ export function DrawContextMenu({
                 <button
                   type="button"
                   onMouseEnter={scheduleCloseSub}
-                  onClick={() => run(() => onOpenPaperPdf(menu.paperRefId!))}
+                  onClick={() => run(() => onOpenPaperPdf(menu.paperRefId!, menu.paperPageNumber ?? undefined))}
                   className={`${ITEM_CLS} text-[#1D4ED8] dark:text-[#93C5FD] font-medium`}
                 >
                   <span className="inline-flex items-center gap-2">
                     <FileText className="w-3.5 h-3.5" />
-                    <span>Open linked PDF</span>
+                    <span>
+                      {menu.paperPageNumber && menu.paperPageNumber > 0
+                        ? `Open linked PDF (p.${menu.paperPageNumber})`
+                        : 'Open linked PDF'}
+                    </span>
                   </span>
                 </button>
                 {DIVIDER}

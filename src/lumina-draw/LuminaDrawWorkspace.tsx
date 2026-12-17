@@ -9,6 +9,7 @@ import { DrawBoardHub } from './components/DrawBoardHub';
 import { registerCanvasEyedropperHandler } from './components/DrawColorPicker';
 import { DrawCommandPalette } from './components/DrawCommandPalette';
 import { DrawContextMenu, type CanvasContextMenuState } from './components/DrawContextMenu';
+import { DrawHistoryPanel } from './components/DrawHistoryPanel';
 import { DrawLayersPanel } from './components/DrawLayersPanel';
 import {
   DrawLibraryPanel,
@@ -24,6 +25,7 @@ import { DrawPropertiesPanel } from './components/DrawPropertiesPanel';
 import { DrawSearchOverlay } from './components/DrawSearchOverlay';
 import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
 import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
+import { DrawThemesPanel } from './components/DrawThemesPanel';
 import { DrawToolbar } from './components/DrawToolbar';
 import { createArchIconElement, type ArchIconPreset } from './constants/archIcons';
 import { DEFAULT_STYLE } from './constants/defaults';
@@ -32,6 +34,15 @@ import {
   renderLaserTrail,
   renderSelectionAndGuides,
 } from './engine/canvasOverlays';
+import {
+  applyDiagramThemeToElements,
+  getDiagramTheme,
+  replaceAllMatchesInElements,
+  replaceSingleMatchInElements,
+  type CanvasTextMatch,
+  type DiagramThemeId,
+  type DrawStylePreset,
+} from './engine/diagramThemes';
 import {
   applyRotateTransform,
   applyTableStructureAction,
@@ -86,6 +97,7 @@ import type {
   LoadedVaultScene,
   VaultFileEntry,
   VaultSaveStatus,
+  VaultSnapshotMeta,
   VaultTreePayload,
 } from '../types/vault';
 import type {
@@ -108,7 +120,9 @@ export interface LuminaDrawWorkspaceProps {
   onClearPendingMermaid?: () => void;
   pendingPaperCardImport?: { paper: PaperCanvasCardPayload; id: number } | null;
   onClearPendingPaperCard?: () => void;
-  onOpenPaperPdf?: (arxivId: string) => void;
+  pendingElementsImport?: { elements: DrawElement[]; label: string; id: number } | null;
+  onClearPendingElementsImport?: () => void;
+  onOpenPaperPdf?: (arxivId: string, pageNumber?: number) => void;
   // Local Drawing Vault integration
   vaultTree?: VaultTreePayload | null;
   activeVaultFile?: VaultFileEntry | null;
@@ -179,6 +193,8 @@ export function LuminaDrawWorkspace({
   onClearPendingMermaid,
   pendingPaperCardImport,
   onClearPendingPaperCard,
+  pendingElementsImport,
+  onClearPendingElementsImport,
   onOpenPaperPdf,
   vaultTree,
   activeVaultFile,
@@ -223,6 +239,8 @@ export function LuminaDrawWorkspace({
   onClearPendingMermaidRef.current = onClearPendingMermaid;
   const onClearPendingPaperCardRef = useRef(onClearPendingPaperCard);
   onClearPendingPaperCardRef.current = onClearPendingPaperCard;
+  const onClearPendingElementsImportRef = useRef(onClearPendingElementsImport);
+  onClearPendingElementsImportRef.current = onClearPendingElementsImport;
   const onSaveToVaultRef = useRef(onSaveToVault);
   onSaveToVaultRef.current = onSaveToVault;
   const onMarkVaultDirtyRef = useRef(onMarkVaultDirty);
@@ -264,6 +282,13 @@ export function LuminaDrawWorkspace({
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [stylePresets, setStylePresets] = useState<DrawStylePreset[]>([]);
+  const [snapshots, setSnapshots] = useState<VaultSnapshotMeta[]>([]);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
+  const [restoringSnapshotId, setRestoringSnapshotId] = useState<string | null>(null);
   const [savedComponents, setSavedComponents] = useState<SavedComponentStamp[]>(() =>
     typeof window !== 'undefined' ? loadSavedComponents() : []
   );
@@ -648,6 +673,8 @@ export function LuminaDrawWorkspace({
   const closeCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
   const closeLayers = useCallback(() => setLayersOpen(false), []);
   const closeLibrary = useCallback(() => setLibraryOpen(false), []);
+  const closeThemes = useCallback(() => setThemesOpen(false), []);
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
 
   const handleLongPressContextMenu = useCallback(
     (clientX: number, clientY: number, touchScale: number) => {
@@ -1248,18 +1275,26 @@ export function LuminaDrawWorkspace({
     handledMermaidIdRef.current = pendingMermaidImport.id;
     setViewMode('canvas');
 
-    const parsed = parseDiagramTextToElements(pendingMermaidImport.code, 100, 90);
+    const raw = pendingMermaidImport.code.trim();
+    const fencedMatch = raw.match(/```mermaid\s*([\s\S]*?)```/i);
+    const mermaidCandidate = fencedMatch?.[1]?.trim() || raw;
+    const parsed = parseDiagramTextToElements(mermaidCandidate, 100, 90);
     if (parsed.elements.length > 0) {
       handleInsertImportedElements(
         parsed.elements,
         `${parsed.nodeCount} node${parsed.nodeCount === 1 ? '' : 's'} & ${parsed.edgeCount} edge${parsed.edgeCount === 1 ? '' : 's'} from Chat`
       );
     } else {
-      onNotifyRef.current?.(
-        'Unable to parse Mermaid diagram',
-        'Open Build -> Mermaid to paste or adjust the flowchart syntax.',
-        'warning'
-      );
+      const smart = parseSmartPasteText(raw, { x: 420, y: 260 }, styleConfigRef.current);
+      if (smart && smart.elements.length > 0) {
+        handleInsertImportedElements(smart.elements, `${smart.label} from Chat`);
+      } else {
+        onNotifyRef.current?.(
+          'Unable to convert to diagram',
+          'Ask Lumina for a Mermaid flowchart or structured step list, or open Build → Mermaid.',
+          'warning'
+        );
+      }
     }
     onClearPendingMermaidRef.current?.();
   }, [handleInsertImportedElements, pendingMermaidImport]);
@@ -1272,26 +1307,37 @@ export function LuminaDrawWorkspace({
     setViewMode('canvas');
 
     const p = pendingPaperCardImport.paper;
-    const cleanAbstract = (p.abstract || '').replace(/\s+/g, ' ').trim();
-    const snippet = cleanAbstract.length > 165 ? `${cleanAbstract.slice(0, 162)}…` : cleanAbstract;
-    const sourceTag = p.arxivId
+    const cleanAbstract = (p.quote || p.abstract || '').replace(/\s+/g, ' ').trim();
+    const snippet = cleanAbstract.length > 220 ? `${cleanAbstract.slice(0, 217)}…` : cleanAbstract;
+    const baseSource = p.arxivId
       ? p.arxivId.startsWith('localpdf-')
         ? 'Local PDF'
         : p.arxivId.startsWith('local')
           ? 'Local Note'
           : `arXiv:${p.arxivId}`
       : 'Local Corpus';
+    const sourceTag =
+      p.pageNumber && p.pageNumber > 0 ? `${baseSource} · p.${p.pageNumber}` : baseSource;
+    const kind = p.cardKind || 'paper';
+    const kindStroke =
+      kind === 'claim'
+        ? '#7c3aed'
+        : kind === 'metric'
+          ? '#059669'
+          : kind === 'code'
+            ? '#0284c7'
+            : '#2563eb';
 
     const card: DrawElement = {
       id: uid(),
       type: 'card',
       x: 120,
       y: 120,
-      width: 310,
-      height: 164,
+      width: 320,
+      height: p.quote ? 182 : 164,
       angle: 0,
       seed: randomSeed(),
-      strokeColor: '#2563eb',
+      strokeColor: kindStroke,
       backgroundColor: 'transparent',
       fillStyle: 'tint',
       strokeWidth: 1.5,
@@ -1299,24 +1345,337 @@ export function LuminaDrawWorkspace({
       roughness: 0,
       roundness: 'round',
       opacity: 100,
-      cardKind: 'paper',
+      cardKind: kind,
       cardTitle: p.title.trim(),
       cardSource: sourceTag,
       cardRefId: p.arxivId || (p.paperId ? String(p.paperId) : undefined),
+      cardPageNumber: p.pageNumber && p.pageNumber > 0 ? p.pageNumber : undefined,
       text: snippet || (p.authors ? `Authors: ${p.authors}` : p.faculty),
       fontFamily: 'sans',
       fontSize: 15,
       textAlign: 'left',
       updatedAt: Date.now(),
     };
-    handleInsertImportedElements([card], `Added paper card "${p.title.slice(0, 40)}"`);
+    handleInsertImportedElements(
+      [card],
+      p.pageNumber
+        ? `Clipped evidence (p.${p.pageNumber}) from "${p.title.slice(0, 34)}"`
+        : `Added paper card "${p.title.slice(0, 40)}"`
+    );
     onClearPendingPaperCardRef.current?.();
   }, [handleInsertImportedElements, pendingPaperCardImport]);
+
+  const handledElementsImportIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pendingElementsImport) return;
+    if (handledElementsImportIdRef.current === pendingElementsImport.id) return;
+    handledElementsImportIdRef.current = pendingElementsImport.id;
+    setViewMode('canvas');
+    if (pendingElementsImport.elements.length > 0) {
+      handleInsertImportedElements(pendingElementsImport.elements, pendingElementsImport.label);
+    }
+    onClearPendingElementsImportRef.current?.();
+  }, [handleInsertImportedElements, pendingElementsImport]);
+
+  // Load saved custom style presets from OS app-data settings.json
+  useEffect(() => {
+    let cancelled = false;
+    void apiJson<{ drawStylePresets?: DrawStylePreset[] }>('/api/settings')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.drawStylePresets)) {
+          setStylePresets(res.drawStylePresets);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const snapshotKey = activeVaultFile?.relativePath
+    ? `vault:${activeVaultFile.relativePath}`
+    : `board:${activeBoard.id}`;
+
+  const refreshSnapshots = useCallback(async () => {
+    setSnapshotsLoading(true);
+    try {
+      const qs = new URLSearchParams({ key: snapshotKey });
+      const res = await apiJson<{ snapshots: VaultSnapshotMeta[] }>(`/api/vault/snapshots?${qs.toString()}`);
+      setSnapshots(Array.isArray(res.snapshots) ? res.snapshots : []);
+    } catch {
+      setSnapshots([]);
+    } finally {
+      setSnapshotsLoading(false);
+    }
+  }, [snapshotKey]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    void refreshSnapshots();
+  }, [historyOpen, refreshSnapshots]);
+
+  const handleApplyDiagramTheme = useCallback(
+    (themeId: DiagramThemeId, scope: 'selection' | 'board') => {
+      const targetIds = new Set(selectedIds);
+      const effectiveScope: 'selection' | 'board' =
+        scope === 'selection' && targetIds.size > 0 ? 'selection' : 'board';
+      const theme = getDiagramTheme(themeId);
+      applyChange((prev) => applyDiagramThemeToElements(prev, targetIds, themeId, effectiveScope));
+      setStyleConfig((prev) => ({
+        ...prev,
+        strokeColor: theme.shapeStroke,
+        backgroundColor: theme.shapeFills[0] ?? prev.backgroundColor,
+        fillStyle: theme.fillStyle,
+        strokeWidth: theme.strokeWidth,
+        roughness: theme.roughness,
+        roundness: theme.roundness,
+        fontFamily: theme.fontFamily,
+      }));
+      onNotifyRef.current?.(
+        `Applied ${theme.name}`,
+        effectiveScope === 'selection'
+          ? `Restyled ${targetIds.size} selected element(s)`
+          : 'Restyled entire board (Ctrl+Z to undo)',
+        'info'
+      );
+    },
+    [applyChange, selectedIds]
+  );
+
+  const persistStylePresets = useCallback((nextPresets: DrawStylePreset[]) => {
+    setStylePresets(nextPresets);
+    void apiJson('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ drawStylePresets: nextPresets }),
+    }).catch(() => {});
+  }, []);
+
+  const handleSaveStylePreset = useCallback(
+    (name: string) => {
+      const src = selectedElements[0];
+      const style: Partial<StyleConfig> = src
+        ? {
+            strokeColor: src.strokeColor,
+            backgroundColor: src.backgroundColor,
+            fillStyle: src.fillStyle,
+            strokeWidth: src.strokeWidth,
+            strokeStyle: src.strokeStyle,
+            roughness: src.roughness,
+            roundness: src.roundness,
+            opacity: src.opacity,
+            fontFamily: src.fontFamily,
+            fontSize: src.fontSize,
+            textAlign: src.textAlign,
+          }
+        : {
+            strokeColor: styleConfigRef.current.strokeColor,
+            backgroundColor: styleConfigRef.current.backgroundColor,
+            fillStyle: styleConfigRef.current.fillStyle,
+            strokeWidth: styleConfigRef.current.strokeWidth,
+            strokeStyle: styleConfigRef.current.strokeStyle,
+            roughness: styleConfigRef.current.roughness,
+            roundness: styleConfigRef.current.roundness,
+            opacity: styleConfigRef.current.opacity,
+            fontFamily: styleConfigRef.current.fontFamily,
+            fontSize: styleConfigRef.current.fontSize,
+            textAlign: styleConfigRef.current.textAlign,
+          };
+      const next: DrawStylePreset = {
+        id: `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name: name.trim().slice(0, 48),
+        style,
+        createdAt: Date.now(),
+      };
+      persistStylePresets([next, ...stylePresets].slice(0, 24));
+      onNotifyRef.current?.('Style preset saved', `"${next.name}" saved to app settings`, 'info');
+    },
+    [persistStylePresets, selectedElements, stylePresets]
+  );
+
+  const handleApplyStylePreset = useCallback(
+    (preset: DrawStylePreset) => {
+      setStyleConfig((prev) => ({ ...prev, ...preset.style }));
+      if (selectedIds.length > 0) {
+        applyChange((prev) => applyStylePatchToElements(prev, selectedIds, preset.style));
+        onNotifyRef.current?.('Preset applied', `"${preset.name}" applied to ${selectedIds.length} item(s)`, 'info');
+      } else {
+        onNotifyRef.current?.('Tool style updated', `"${preset.name}" active for new shapes`, 'info');
+      }
+    },
+    [applyChange, selectedIds]
+  );
+
+  const handleDeleteStylePreset = useCallback(
+    (presetId: string) => {
+      persistStylePresets(stylePresets.filter((p) => p.id !== presetId));
+    },
+    [persistStylePresets, stylePresets]
+  );
+
+  const handleReplaceSearchMatch = useCallback(
+    (match: CanvasTextMatch, query: string, replacement: string, caseSensitive: boolean) => {
+      let didReplace = false;
+      applyChange((prev) => {
+        const res = replaceSingleMatchInElements(prev, match, query, replacement, caseSensitive);
+        didReplace = res.replaced;
+        return res.elements;
+      });
+      if (didReplace) {
+        onNotifyRef.current?.('Replaced match', 'Updated canvas text (Ctrl+Z to undo)', 'info');
+      }
+    },
+    [applyChange]
+  );
+
+  const handleReplaceAllSearchMatches = useCallback(
+    (query: string, replacement: string, caseSensitive: boolean) => {
+      let count = 0;
+      applyChange((prev) => {
+        const res = replaceAllMatchesInElements(prev, query, replacement, caseSensitive);
+        count = res.replacedCount;
+        return res.elements;
+      });
+      if (count > 0) {
+        onNotifyRef.current?.(
+          'Replace All complete',
+          `Replaced ${count} occurrence${count === 1 ? '' : 's'} (Ctrl+Z to undo)`,
+          'info'
+        );
+      }
+    },
+    [applyChange]
+  );
+
+  const handleSaveSnapshot = useCallback(
+    async (label: string) => {
+      if (elementsRef.current.length === 0) return;
+      setSavingSnapshot(true);
+      try {
+        const content = serializeScene(
+          elementsRef.current,
+          gridEnabled,
+          snapToGrid,
+          gridStyle,
+          groupNames
+        );
+        const res = await apiJson<{ snapshot: VaultSnapshotMeta; snapshots: VaultSnapshotMeta[] }>(
+          '/api/vault/snapshots',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              key: snapshotKey,
+              label,
+              source: 'manual',
+              content,
+            }),
+          }
+        );
+        setSnapshots(res.snapshots);
+        onNotifyRef.current?.('Checkpoint saved', `"${res.snapshot.label}" saved to version history`, 'info');
+      } catch (err) {
+        onNotifyRef.current?.(
+          'Snapshot failed',
+          err instanceof Error ? err.message : 'Unable to save checkpoint.',
+          'error'
+        );
+      } finally {
+        setSavingSnapshot(false);
+      }
+    },
+    [elementsRef, gridEnabled, gridStyle, groupNames, snapToGrid, snapshotKey]
+  );
+
+  const handleRestoreSnapshot = useCallback(
+    async (snapshot: VaultSnapshotMeta) => {
+      setRestoringSnapshotId(snapshot.id);
+      try {
+        // Save an automatic safety backup of the current canvas before restoring
+        if (elementsRef.current.length > 0) {
+          const currentContent = serializeScene(
+            elementsRef.current,
+            gridEnabled,
+            snapToGrid,
+            gridStyle,
+            groupNames
+          );
+          await apiJson('/api/vault/snapshots', {
+            method: 'POST',
+            body: JSON.stringify({
+              key: snapshotKey,
+              label: `Backup before "${snapshot.label}"`,
+              source: 'restore-backup',
+              content: currentContent,
+            }),
+          }).catch(() => {});
+        }
+
+        const qs = new URLSearchParams({ key: snapshotKey });
+        const loaded = await apiJson<{ snapshot: VaultSnapshotMeta; content: string }>(
+          `/api/vault/snapshots/${encodeURIComponent(snapshot.id)}?${qs.toString()}`
+        );
+        const scene = parseSceneJson(loaded.content);
+        if (!scene) {
+          throw new Error('Saved snapshot could not be parsed.');
+        }
+        clearLayoutResetBaseline();
+        applyChange(() => cloneElementsSnapshot(scene.elements));
+        setSelectedIds([]);
+        setEditingGroupId(null);
+        zoomToFit(scene.elements, viewportSize.width, viewportSize.height);
+        await refreshSnapshots();
+        onNotifyRef.current?.(
+          'Version restored',
+          `Restored "${snapshot.label}" (backup created · Ctrl+Z to undo)`,
+          'info'
+        );
+      } catch (err) {
+        onNotifyRef.current?.(
+          'Restore failed',
+          err instanceof Error ? err.message : 'Unable to restore snapshot.',
+          'error'
+        );
+      } finally {
+        setRestoringSnapshotId(null);
+      }
+    },
+    [
+      applyChange,
+      clearLayoutResetBaseline,
+      elementsRef,
+      gridEnabled,
+      gridStyle,
+      groupNames,
+      refreshSnapshots,
+      snapToGrid,
+      snapshotKey,
+      viewportSize.height,
+      viewportSize.width,
+      zoomToFit,
+    ]
+  );
+
+  const handleDeleteSnapshot = useCallback(
+    async (snapshotId: string) => {
+      try {
+        const qs = new URLSearchParams({ key: snapshotKey });
+        const res = await apiJson<{ snapshots: VaultSnapshotMeta[] }>(
+          `/api/vault/snapshots/${encodeURIComponent(snapshotId)}?${qs.toString()}`,
+          { method: 'DELETE' }
+        );
+        setSnapshots(res.snapshots);
+      } catch {
+        // Non-blocking
+      }
+    },
+    [snapshotKey]
+  );
 
   const handleTriggerRename = useCallback(() => {
     if (selectedElements.length === 0) return;
     setLayersOpen(false);
     setLibraryOpen(false);
+    setThemesOpen(false);
+    setHistoryOpen(false);
     setInspectorDismissed(false);
     if (viewportSize.width < 520) {
       setCompactPropsOpen(true);
@@ -1389,13 +1748,41 @@ export function LuminaDrawWorkspace({
 
   const handleToggleLayers = useCallback(() => {
     setLayersOpen((v) => {
-      if (!v) setLibraryOpen(false);
+      if (!v) {
+        setLibraryOpen(false);
+        setThemesOpen(false);
+        setHistoryOpen(false);
+      }
       return !v;
     });
   }, []);
   const handleToggleLibrary = useCallback(() => {
     setLibraryOpen((v) => {
-      if (!v) setLayersOpen(false);
+      if (!v) {
+        setLayersOpen(false);
+        setThemesOpen(false);
+        setHistoryOpen(false);
+      }
+      return !v;
+    });
+  }, []);
+  const handleToggleThemes = useCallback(() => {
+    setThemesOpen((v) => {
+      if (!v) {
+        setLayersOpen(false);
+        setLibraryOpen(false);
+        setHistoryOpen(false);
+      }
+      return !v;
+    });
+  }, []);
+  const handleToggleHistory = useCallback(() => {
+    setHistoryOpen((v) => {
+      if (!v) {
+        setLayersOpen(false);
+        setLibraryOpen(false);
+        setThemesOpen(false);
+      }
       return !v;
     });
   }, []);
@@ -2045,17 +2432,21 @@ export function LuminaDrawWorkspace({
         if (next) {
           setLayersOpen(false);
           setLibraryOpen(false);
+          setThemesOpen(false);
+          setHistoryOpen(false);
         }
         return next;
       });
-    } else if (layersOpen || libraryOpen) {
+    } else if (layersOpen || libraryOpen || themesOpen || historyOpen) {
       setLayersOpen(false);
       setLibraryOpen(false);
+      setThemesOpen(false);
+      setHistoryOpen(false);
       setInspectorDismissed(false);
     } else {
       setInspectorDismissed((v) => !v);
     }
-  }, [layersOpen, libraryOpen, viewportSize.width]);
+  }, [historyOpen, layersOpen, libraryOpen, themesOpen, viewportSize.width]);
 
   const handleCopyStyle = useCallback(() => {
     const src = selectedElements[0];
@@ -2370,6 +2761,7 @@ export function LuminaDrawWorkspace({
         anyLocked: selEls.some((el) => el.isLocked),
         canResetLayout,
         paperRefId,
+        paperPageNumber: singleSelectedCard?.cardPageNumber ?? null,
         tableTarget,
       });
     },
@@ -3135,7 +3527,9 @@ export function LuminaDrawWorkspace({
     !inspectorDismissed &&
     (!isCompactViewport || compactPropsOpen) &&
     !layersOpen &&
-    !libraryOpen;
+    !libraryOpen &&
+    !themesOpen &&
+    !historyOpen;
   const activeStrokeColor = selectedElements[0]?.strokeColor ?? styleConfig.strokeColor;
 
   const singleOuterGroupIdForCtx = useMemo(() => {
@@ -3167,12 +3561,16 @@ export function LuminaDrawWorkspace({
         selectedCount={selectedElements.length}
         frameCount={elements.filter((el) => el.type === 'frame' && !el.isHidden).length}
         activeStrokeColor={activeStrokeColor}
-        showStyleToggle={(isCompactViewport || inspectorDismissed || layersOpen || libraryOpen) && hasStyleContext}
+        showStyleToggle={(isCompactViewport || inspectorDismissed || layersOpen || libraryOpen || themesOpen || historyOpen) && hasStyleContext}
         propertiesOpen={showProperties}
         libraryOpen={libraryOpen}
+        themesOpen={themesOpen}
+        historyOpen={historyOpen}
         zenMode={effectiveZen}
         onToggleProperties={handleToggleInspector}
         onToggleLibrary={handleToggleLibrary}
+        onToggleThemes={handleToggleThemes}
+        onToggleHistory={handleToggleHistory}
         onOpenBoardHub={() => setViewMode('board')}
         onStartPresent={handleStartPresent}
         activeProjectName={activeProjectInfo?.name ?? null}
@@ -3736,11 +4134,46 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
+        {themesOpen && !presentMode && (
+          <div className="pointer-events-none absolute top-[62px] right-3 bottom-14 z-20 flex items-start">
+            <DrawThemesPanel
+              open={themesOpen}
+              selectedCount={selectedElements.length}
+              elementCount={elements.length}
+              presets={stylePresets}
+              onClose={closeThemes}
+              onApplyTheme={handleApplyDiagramTheme}
+              onSavePreset={handleSaveStylePreset}
+              onApplyPreset={handleApplyStylePreset}
+              onDeletePreset={handleDeleteStylePreset}
+            />
+          </div>
+        )}
+
+        {historyOpen && !presentMode && (
+          <div className="pointer-events-none absolute top-[62px] right-3 bottom-14 z-20 flex items-start">
+            <DrawHistoryPanel
+              open={historyOpen}
+              snapshots={snapshots}
+              loading={snapshotsLoading}
+              saving={savingSnapshot}
+              restoringId={restoringSnapshotId}
+              elementCount={elements.length}
+              onClose={closeHistory}
+              onSaveCheckpoint={(label) => void handleSaveSnapshot(label)}
+              onRestoreSnapshot={(snap) => void handleRestoreSnapshot(snap)}
+              onDeleteSnapshot={(id) => void handleDeleteSnapshot(id)}
+            />
+          </div>
+        )}
+
         <DrawSearchOverlay
           open={searchOpen}
           elements={elements}
           onClose={closeSearch}
           onFocusElement={handleFocusElement}
+          onReplaceMatch={handleReplaceSearchMatch}
+          onReplaceAll={handleReplaceAllSearchMatches}
         />
 
         {/* Floating 1-click Open PDF chip when a linked paper Knowledge Card is selected */}
@@ -3765,11 +4198,15 @@ export function LuminaDrawWorkspace({
               <div className="pointer-events-none absolute bottom-14 inset-x-0 z-20 flex justify-center">
                 <button
                   type="button"
-                  onClick={() => onOpenPaperPdf(ref)}
+                  onClick={() => onOpenPaperPdf(ref, card.cardPageNumber)}
                   className="pointer-events-auto h-8 px-3.5 rounded-xl bg-white/95 dark:bg-[#171b25]/95 border border-[#2563EB]/35 shadow-lg backdrop-blur-md text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD] hover:bg-[#2563EB]/10 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <FileText className="w-3.5 h-3.5" />
-                  <span>Open Linked PDF</span>
+                  <span>
+                    {card.cardPageNumber && card.cardPageNumber > 0
+                      ? `Open Linked PDF · p.${card.cardPageNumber}`
+                      : 'Open Linked PDF'}
+                  </span>
                 </button>
               </div>
             );
@@ -3789,7 +4226,7 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {!presentMode && minimapOpen && !layersOpen && !libraryOpen && !showProperties && elements.length > 0 && viewportSize.width >= 560 && (
+        {!presentMode && minimapOpen && !layersOpen && !libraryOpen && !themesOpen && !historyOpen && !showProperties && elements.length > 0 && viewportSize.width >= 560 && (
           <div className="pointer-events-none absolute bottom-14 right-3 z-20">
             <DrawMinimap
               elements={elements}
@@ -3912,6 +4349,8 @@ export function LuminaDrawWorkspace({
         minimapOpen={minimapOpen}
         layersOpen={layersOpen}
         libraryOpen={libraryOpen}
+        themesOpen={themesOpen}
+        historyOpen={historyOpen}
         canResetLayout={canResetLayout}
         onClose={closeCommandPalette}
         onSelectTool={handleSelectTool}
@@ -3919,6 +4358,8 @@ export function LuminaDrawWorkspace({
         onToggleZenMode={handleToggleZenMode}
         onStartPresent={handleStartPresent}
         onToggleLibrary={handleToggleLibrary}
+        onToggleThemes={handleToggleThemes}
+        onToggleHistory={handleToggleHistory}
         onInsertArchIcon={handleInsertArchIcon}
         onSaveSelectionAsComponent={() => handleSaveSelectionAsComponent()}
         onSendToChat={onSendToChat ? handleSendToChatMode : undefined}

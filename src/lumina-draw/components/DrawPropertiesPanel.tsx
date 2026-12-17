@@ -95,7 +95,7 @@ interface DrawPropertiesPanelProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onReorder: (direction: 'front' | 'forward' | 'backward' | 'back') => void;
-  onOpenPaperPdf?: (arxivId: string) => void;
+  onOpenPaperPdf?: (arxivId: string, pageNumber?: number) => void;
 }
 
 function MiniSeg({
@@ -648,11 +648,15 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
                   return (
                     <button
                       type="button"
-                      onClick={() => onOpenPaperPdf(ref)}
+                      onClick={() => onOpenPaperPdf(ref, first.cardPageNumber)}
                       className="w-full h-6 px-2 rounded-md bg-[#2563EB]/10 hover:bg-[#2563EB]/18 dark:bg-[#2563EB]/20 dark:hover:bg-[#2563EB]/30 text-[#1D4ED8] dark:text-[#93C5FD] text-[10.5px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <FileText className="w-3 h-3" />
-                      <span>Open Offline PDF</span>
+                      <span>
+                        {first.cardPageNumber && first.cardPageNumber > 0
+                          ? `Open PDF · p.${first.cardPageNumber}`
+                          : 'Open Offline PDF'}
+                      </span>
                     </button>
                   );
                 })()}

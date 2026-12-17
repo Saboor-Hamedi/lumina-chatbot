@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Send,
   User,
+  Workflow,
   X,
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
@@ -962,6 +963,28 @@ export function ChatWorkspace({
                             >
                               <RotateCcw className="w-3 h-3" />
                               <span>Regenerate</span>
+                            </button>
+                          )}
+
+                          {msg.content.trim().length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const mmdMatch = msg.content.match(/```mermaid\s*([\s\S]*?)```/i);
+                                const payloadCode = mmdMatch?.[1]?.trim() || msg.content;
+                                window.dispatchEvent(
+                                  new CustomEvent('lumina:open-mermaid-in-canvas', {
+                                    detail: { code: payloadCode },
+                                  })
+                                );
+                              }}
+                              title="Convert this response into an editable Lumina Whiteboard diagram"
+                              className="h-6 px-2 rounded text-[11px] text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 dark:hover:bg-[#60A5FA]/15 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Workflow className="w-3 h-3" />
+                              <span>
+                                {/```mermaid/i.test(msg.content) ? 'Apply to Whiteboard' : 'To Whiteboard'}
+                              </span>
                             </button>
                           )}
 
