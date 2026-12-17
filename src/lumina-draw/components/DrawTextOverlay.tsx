@@ -197,42 +197,51 @@ export function DrawTextOverlay({
               ? Math.min(element.fontSize, 22)
               : element.fontSize;
 
+  const isStandaloneText = !isTable && !isConnector && !isShape && !isSticky && !isCard && !isFrame;
   const horizPad =
     element.type === 'diamond' || element.type === 'triangle'
       ? Math.max(20, element.width * 0.3)
       : element.type === 'parallelogram'
         ? Math.max(24, element.width * 0.28)
-        : isSticky
-          ? 32
-          : isCard
-            ? 24
-            : 20;
+        : element.type === 'cloud'
+          ? Math.max(24, element.width * 0.24)
+          : isSticky
+            ? 32
+            : isCard
+              ? 24
+              : 20;
   const maxWrapScene = isTable
     ? Math.max(20, cellW - 10)
     : isConnector
-      ? 220
+      ? 260
       : isShape || isSticky || isCard || isFrame
         ? Math.max(24, element.width - horizPad)
         : Infinity;
-  const sampleText = draftText.length > 0 ? draftText : 'Label';
+  const sampleText = draftText.length > 0 ? draftText : isConnector ? 'Arrow label…' : 'Type text…';
   const measured = measureTextBlock(sampleText, element.fontFamily, baseFontSize, maxWrapScene);
+  const lineHeightPx = baseFontSize * 1.22 * zoom;
+  const exactTextHeightPx = Math.max(Math.ceil(lineHeightPx), Math.ceil(measured.lines.length * lineHeightPx));
 
+  const connectorPadX = 16;
+  const connectorPadY = 8;
   const editorWidthPx = isTable
     ? Math.max(36, (cellW - 4) * zoom)
     : isConnector
-      ? Math.max(76, (measured.width + 14) * zoom)
+      ? Math.max(88, Math.ceil((measured.width + 8) * zoom) + connectorPadX)
       : isShape || isSticky || isCard || isFrame
-        ? Math.max(64, maxWrapScene * zoom)
-        : Math.max(84, (measured.width + 12) * zoom);
+        ? Math.max(48, maxWrapScene * zoom)
+        : Math.max(84, Math.ceil((measured.width + 18) * zoom));
   const editorHeightPx = isTable
     ? Math.max(24, (cellH - 4) * zoom)
     : isFrame
-      ? Math.max(24 * zoom, baseFontSize * 1.4 * zoom)
+      ? Math.max(24 * zoom, exactTextHeightPx)
       : isSticky
-        ? Math.max((element.height - 32) * zoom, measured.height * zoom)
+        ? Math.max((element.height - 32) * zoom, exactTextHeightPx)
         : isCard
-          ? Math.max((element.height - 42) * zoom, measured.height * zoom)
-          : Math.max(baseFontSize * 1.35 * zoom, measured.height * zoom + (isConnector ? 6 : 2));
+          ? Math.max((element.height - 42) * zoom, exactTextHeightPx)
+          : isConnector
+            ? exactTextHeightPx + connectorPadY
+            : exactTextHeightPx;
 
   let leftPx = 0;
   let topPx = 0;
@@ -273,7 +282,14 @@ export function DrawTextOverlay({
         ? element.height * 0.64
         : element.type === 'callout'
           ? (element.height - Math.min(22, Math.max(10, element.height * 0.2))) / 2
-          : element.height / 2;
+          : element.type === 'cylinder'
+            ? (() => {
+                const ry = Math.min(20, Math.max(6, element.height * 0.14));
+                const bodyTop = ry * 1.6;
+                const bodyH = Math.max(baseFontSize * 1.22, element.height - ry * 2.2);
+                return bodyTop + bodyH / 2;
+              })()
+            : element.height / 2;
     const center = sceneToScreen(element.x + element.width / 2, element.y + cyOffset);
     leftPx = center.x;
     topPx = center.y;
@@ -364,6 +380,7 @@ export function DrawTextOverlay({
                     : 'Type text…'
       }
       rows={Math.max(1, measured.lines.length)}
+      wrap={isStandaloneText ? 'off' : 'soft'}
       style={{
         left: leftPx,
         top: topPx,
@@ -376,13 +393,15 @@ export function DrawTextOverlay({
           baseFontSize * zoom,
           isFrame || isTableHeader ? 600 : 500
         ),
-        lineHeight: 1.32,
+        lineHeight: 1.22,
+        whiteSpace: isStandaloneText ? 'pre' : 'pre-wrap',
+        overflowWrap: isStandaloneText ? 'normal' : 'anywhere',
         color: textColor,
         textAlign: isConnector || isShape ? 'center' : isFrame || isSticky || isCard ? 'left' : element.textAlign,
       }}
       className={`absolute z-30 outline-none resize-none overflow-hidden m-0 ${
         isConnector
-          ? 'rounded-md px-1.5 py-0.5 bg-[#f9fafc]/96 dark:bg-[#0f1219]/96 ring-1 ring-[#2563EB]/45 dark:ring-[#60A5FA]/45 shadow-sm'
+          ? 'rounded-md px-2 py-1 bg-[#f9fafc]/96 dark:bg-[#0f1219]/96 ring-1 ring-[#2563EB]/45 dark:ring-[#60A5FA]/45 shadow-sm'
           : isTable
             ? 'rounded px-1.5 py-1 bg-[#ffffff]/92 dark:bg-[#151924]/92 ring-1.5 ring-[#2563EB] dark:ring-[#60A5FA]'
             : 'p-0 bg-transparent border-0'

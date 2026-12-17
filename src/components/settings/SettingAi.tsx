@@ -7,6 +7,7 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  PlugZap,
   RefreshCw,
   Sliders,
   User,
@@ -95,6 +96,8 @@ export function SettingAi({
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [showKey, setShowKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
+  const [testingKey, setTestingKey] = useState(false);
+  const [testResult, setTestResult] = useState<{ provider: string; ok: boolean; message: string } | null>(null);
   const [justSavedProvider, setJustSavedProvider] = useState<string | null>(null);
   const [connectingOpenRouter, setConnectingOpenRouter] = useState(false);
   const [loadingFreeModels, setLoadingFreeModels] = useState(false);
@@ -151,6 +154,7 @@ export function SettingAi({
   useEffect(() => {
     setShowKey(false);
     setJustSavedProvider(null);
+    setTestResult(null);
     if (selectedProvider !== 'local' && savedKeys[selectedProvider] !== undefined) {
       setKeyDrafts((prev) => {
         if (prev[selectedProvider] !== undefined) return prev;
@@ -247,6 +251,34 @@ export function SettingAi({
       autoSaveTimerRef.current = null;
     }
     await saveApiKeyValue(selectedProvider, currentDraft, false);
+  };
+
+  const handleTestApiKey = async () => {
+    if (selectedProvider === 'local') return;
+    setTestingKey(true);
+    setTestResult(null);
+    try {
+      const res = await apiJson<{ ok: boolean; latencyMs?: number; message: string }>('/api/providers/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: selectedProvider,
+          apiKey: currentDraft.trim() || undefined,
+        }),
+      });
+      setTestResult({
+        provider: selectedProvider,
+        ok: Boolean(res.ok),
+        message: res.message || (res.ok ? 'Connected' : 'Verification failed'),
+      });
+    } catch (err) {
+      setTestResult({
+        provider: selectedProvider,
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to verify API key.',
+      });
+    } finally {
+      setTestingKey(false);
+    }
   };
 
   // Auto-save non-empty API keys shortly after typing/pasting so closing Settings never discards them
@@ -488,18 +520,41 @@ export function SettingAi({
                   type="button"
                   disabled={savingKey || !isDirty}
                   onClick={() => void handleSaveApiKey()}
-                  className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   {savingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                   <span>{savingKey ? 'Saving…' : !isDirty && (currentSaved.trim() || activeProviderObj?.configured) ? 'Saved' : 'Save'}</span>
                 </button>
+
+                <button
+                  type="button"
+                  disabled={testingKey || (!currentDraft.trim() && !activeProviderObj?.configured)}
+                  onClick={() => void handleTestApiKey()}
+                  title="Verify API key connection"
+                  className="h-8 px-2.5 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#16181F] hover:bg-black/[0.03] dark:hover:bg-white/[0.06] text-[#181B20] dark:text-[#ECEFF4] text-xs font-medium disabled:opacity-35 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  {testingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlugZap className="w-3.5 h-3.5" />}
+                  <span>{testingKey ? 'Testing…' : 'Test'}</span>
+                </button>
               </div>
-              {(savingKey || justSavedProvider === selectedProvider || (!isDirty && activeProviderObj?.configured)) && (
-                <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                  {savingKey
-                    ? 'Encrypting and saving key…'
-                    : `${activeProviderObj?.name ?? selectedProvider} key saved and ready.`}
+              {testResult && testResult.provider === selectedProvider ? (
+                <p
+                  className={`text-[11px] font-mono tabular-nums ${
+                    testResult.ok
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {testResult.message}
                 </p>
+              ) : (
+                (savingKey || justSavedProvider === selectedProvider || (!isDirty && activeProviderObj?.configured)) && (
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                    {savingKey
+                      ? 'Encrypting and saving key…'
+                      : `${activeProviderObj?.name ?? selectedProvider} key saved and ready.`}
+                  </p>
+                )
               )}
             </div>
           )}

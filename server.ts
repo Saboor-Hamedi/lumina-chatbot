@@ -1550,6 +1550,81 @@ async function startServer() {
     });
   });
 
+  app.post('/api/providers/test', async (req, res) => {
+    const provider = String(req.body?.provider ?? '').trim() as CloudProviderKeyId;
+    if (!['gemini', 'deepseek', 'anthropic', 'openrouter'].includes(provider)) {
+      return res.status(400).json({ ok: false, message: 'Unsupported provider.' });
+    }
+    const savedSettings = getAppSettings();
+    const draftKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const apiKey = draftKey || savedSettings.apiKeys[provider] || '';
+    if (!apiKey) {
+      return res.status(400).json({ ok: false, message: 'No API key configured for this provider.' });
+    }
+
+    const startedAt = Date.now();
+    try {
+      let response: globalThis.Response;
+      const signal = AbortSignal.timeout(7000);
+      if (provider === 'gemini') {
+        response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
+          method: 'GET',
+          headers: { 'x-goog-api-key': apiKey },
+          signal,
+        });
+      } else if (provider === 'deepseek') {
+        response = await fetch('https://api.deepseek.com/models', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal,
+        });
+      } else if (provider === 'anthropic') {
+        response = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+          method: 'GET',
+          headers: {
+            'x-api-key': apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+          signal,
+        });
+      } else {
+        response = await fetch('https://openrouter.ai/api/v1/key', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal,
+        });
+      }
+
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      if (response.ok) {
+        return res.json({
+          ok: true,
+          latencyMs,
+          message: `Connected (${latencyMs} ms)`,
+        });
+      }
+      const statusText =
+        response.status === 401 || response.status === 403
+          ? 'Invalid or unauthorized API key.'
+          : response.status === 429
+            ? 'Key valid, but rate limited.'
+            : `Provider responded with HTTP ${response.status}.`;
+      return res.json({
+        ok: response.status === 429,
+        latencyMs,
+        message: statusText,
+      });
+    } catch (err) {
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      return res.json({
+        ok: false,
+        latencyMs,
+        message: isTimeout ? 'Connection timed out after 7s.' : 'Unable to reach provider endpoint.',
+      });
+    }
+  });
+
   // ------------------------------------------------------------------
   // OpenRouter One-Click OAuth PKCE + Live Free Models Loader
   // ------------------------------------------------------------------

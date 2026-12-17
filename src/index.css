@@ -54,6 +54,57 @@
     linear-gradient(180deg, #0c0e13 0%, #0f121a 65%, #131929 100%);
 }
 
+[data-accent='indigo'] .lumina-shell {
+  background:
+    radial-gradient(120% 70% at 18% 100%, rgba(99, 102, 241, 0.16) 0%, transparent 60%),
+    radial-gradient(100% 65% at 85% 100%, rgba(139, 92, 246, 0.14) 0%, transparent 60%),
+    linear-gradient(180deg, #f0f1f8 0%, #eaecf7 68%, #e2e4f6 100%);
+}
+.dark[data-accent='indigo'] .lumina-shell {
+  background:
+    radial-gradient(110% 70% at 18% 100%, rgba(129, 140, 248, 0.14) 0%, transparent 58%),
+    radial-gradient(100% 65% at 82% 100%, rgba(139, 92, 246, 0.18) 0%, transparent 58%),
+    linear-gradient(180deg, #0c0d14 0%, #10111d 65%, #17162b 100%);
+}
+
+[data-accent='emerald'] .lumina-shell {
+  background:
+    radial-gradient(120% 70% at 15% 100%, rgba(16, 185, 129, 0.14) 0%, transparent 60%),
+    radial-gradient(100% 65% at 85% 100%, rgba(20, 184, 166, 0.13) 0%, transparent 60%),
+    linear-gradient(180deg, #eef5f2 0%, #e7f2ed 68%, #dcece5 100%);
+}
+.dark[data-accent='emerald'] .lumina-shell {
+  background:
+    radial-gradient(110% 70% at 18% 100%, rgba(16, 185, 129, 0.12) 0%, transparent 58%),
+    radial-gradient(100% 65% at 82% 100%, rgba(20, 184, 166, 0.14) 0%, transparent 58%),
+    linear-gradient(180deg, #0b100e 0%, #0d1513 65%, #101f1b 100%);
+}
+
+[data-accent='amber'] .lumina-shell {
+  background:
+    radial-gradient(120% 70% at 15% 100%, rgba(245, 158, 11, 0.14) 0%, transparent 60%),
+    radial-gradient(100% 65% at 85% 100%, rgba(249, 115, 22, 0.11) 0%, transparent 60%),
+    linear-gradient(180deg, #f6f3ee 0%, #f3eee6 68%, #ede4d8 100%);
+}
+.dark[data-accent='amber'] .lumina-shell {
+  background:
+    radial-gradient(110% 70% at 18% 100%, rgba(245, 158, 11, 0.11) 0%, transparent 58%),
+    radial-gradient(100% 65% at 82% 100%, rgba(234, 88, 12, 0.12) 0%, transparent 58%),
+    linear-gradient(180deg, #110f0c 0%, #171410 65%, #211a12 100%);
+}
+
+[data-accent='slate'] .lumina-shell {
+  background: linear-gradient(180deg, #f1f3f6 0%, #e9ecf1 68%, #e2e6ec 100%);
+}
+.dark[data-accent='slate'] .lumina-shell {
+  background: linear-gradient(180deg, #0d0f13 0%, #111318 65%, #15181f 100%);
+}
+
+[data-density='compact'] .lumina-island,
+[data-density='compact'] .island-panel {
+  border-radius: 10px;
+}
+
 /*
  * Floating Island surface — shared identically by the Left Sidebar,
  * Main Workspace (Chat / Search Lab / Library), and Right Sidebar.
@@ -211,6 +262,16 @@
   line-height: 1.68;
   letter-spacing: -0.005em;
   color: #1e293b;
+}
+
+[data-font-scale='sm'] .lumina-prose {
+  font-size: 0.855rem;
+  line-height: 1.6;
+}
+
+[data-font-scale='lg'] .lumina-prose {
+  font-size: 1.04rem;
+  line-height: 1.72;
 }
 
 .dark .lumina-prose {

@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Bot, Cpu, Database, Keyboard, MonitorDown, User } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Bot, Cpu, Database, Keyboard, MonitorDown, Palette, Search, X } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { Titlebar } from '../titlebar/Titlebar';
 import { useUpdater } from '../../contexts/UpdaterContext';
@@ -18,33 +18,96 @@ export interface SettingContainerProps extends SettingAiProps, SettingMigrationP
   onClose: () => void;
 }
 
-const SECTIONS: { id: SettingsSectionId; label: string; icon: ReactNode }[] = [
-  { id: 'ai', label: 'AI & Retrieval', icon: <Bot className="w-4 h-4" strokeWidth={1.7} /> },
-  { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: <Keyboard className="w-4 h-4" strokeWidth={1.7} /> },
-  { id: 'migration', label: 'Migration & Database', icon: <Database className="w-4 h-4" strokeWidth={1.7} /> },
-  { id: 'localModels', label: 'Local Models', icon: <Cpu className="w-4 h-4" strokeWidth={1.7} /> },
-  { id: 'account', label: 'Appearance', icon: <User className="w-4 h-4" strokeWidth={1.7} /> },
-  { id: 'updates', label: 'App Update', icon: <MonitorDown className="w-4 h-4" strokeWidth={1.7} /> },
+interface SettingsSectionMeta {
+  id: SettingsSectionId;
+  label: string;
+  shortLabel: string;
+  icon: ReactNode;
+  keywords: string[];
+}
+
+const SECTIONS: SettingsSectionMeta[] = [
+  {
+    id: 'ai',
+    label: 'AI & Retrieval',
+    shortLabel: 'AI',
+    icon: <Bot className="w-4 h-4" strokeWidth={1.7} />,
+    keywords: ['provider', 'model', 'api key', 'gemini', 'deepseek', 'claude', 'anthropic', 'openrouter', 'rag', 'hybrid', 'bm25', 'rrf', 'semantic', 'judge', 'develop', 'test'],
+  },
+  {
+    id: 'shortcuts',
+    label: 'Keyboard Shortcuts',
+    shortLabel: 'Shortcuts',
+    icon: <Keyboard className="w-4 h-4" strokeWidth={1.7} />,
+    keywords: ['keybind', 'hotkey', 'command', 'zen', 'sidebar', 'shortcut', 'ctrl'],
+  },
+  {
+    id: 'migration',
+    label: 'Migration & Database',
+    shortLabel: 'Database',
+    icon: <Database className="w-4 h-4" strokeWidth={1.7} />,
+    keywords: ['postgres', 'postgresql', 'pgvector', 'sql', 'migrate', 'database', 'connection', 'port', 'schema'],
+  },
+  {
+    id: 'localModels',
+    label: 'Local Models',
+    shortLabel: 'Local',
+    icon: <Cpu className="w-4 h-4" strokeWidth={1.7} />,
+    keywords: ['offline', 'gguf', 'llama', 'ollama', 'huggingface', 'download', 'gpu', 'threads'],
+  },
+  {
+    id: 'account',
+    label: 'Appearance',
+    shortLabel: 'Appearance',
+    icon: <Palette className="w-4 h-4" strokeWidth={1.7} />,
+    keywords: ['theme', 'light', 'dark', 'system', 'density', 'compact', 'comfortable', 'font', 'size', 'text', 'accent', 'gradient', 'color'],
+  },
+  {
+    id: 'updates',
+    label: 'App Update',
+    shortLabel: 'Updates',
+    icon: <MonitorDown className="w-4 h-4" strokeWidth={1.7} />,
+    keywords: ['version', 'release', 'upgrade', 'desktop', 'check', 'install'],
+  },
 ];
 
 /**
  * Settings modal shell. The modal header is the main app Titlebar
  * (38px, close button the full height of the bar) — the same titlebar
- * as the main window, in `close-only` mode. Each feature lives in its
- * own `Setting*` component in this folder.
+ * as the main window, in `close-only` mode.
  */
 export function SettingContainer(props: SettingContainerProps) {
   const { open, initialSection, onClose } = props;
   const [section, setSection] = useState<SettingsSectionId>(initialSection ?? 'ai');
+  const [searchQuery, setSearchQuery] = useState('');
   const updater = useUpdater();
   const { isRecording } = useShortcuts();
   const hasUpdate = updater.status === 'available' || updater.status === 'downloaded';
 
   useEffect(() => {
-    if (open && initialSection) {
-      setSection(initialSection);
+    if (open) {
+      setSearchQuery('');
+      if (initialSection) setSection(initialSection);
     }
   }, [open, initialSection]);
+
+  const filteredSections = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return SECTIONS;
+    return SECTIONS.filter(
+      (s) =>
+        s.label.toLowerCase().includes(q) ||
+        s.keywords.some((kw) => kw.includes(q))
+    );
+  }, [searchQuery]);
+
+  // Jump automatically to the first matching section while searching
+  useEffect(() => {
+    if (!searchQuery.trim() || filteredSections.length === 0) return;
+    if (!filteredSections.some((s) => s.id === section)) {
+      setSection(filteredSections[0].id);
+    }
+  }, [filteredSections, searchQuery, section]);
 
   useEffect(() => {
     if (!open || isRecording) return;
@@ -61,7 +124,7 @@ export function SettingContainer(props: SettingContainerProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4"
       onClick={onClose}
       role="presentation"
     >
@@ -75,39 +138,115 @@ export function SettingContainer(props: SettingContainerProps) {
         {/* Modal titlebar = the main window titlebar (38px, close-only controls) */}
         <Titlebar title={`Settings — ${activeLabel}`} controls="close-only" onClose={onClose} />
 
-        <div className="flex-1 min-h-0 flex gap-2 px-2 pb-2">
-          <nav
-            className="lumina-island w-52 shrink-0 flex flex-col gap-0.5 p-2.5 select-none"
-            aria-label="Settings sections"
-          >
-            {SECTIONS.map((item) => {
+        {/* Narrow-viewport horizontal tab bar + search */}
+        <div className="md:hidden px-2 pb-1.5 space-y-1.5 shrink-0">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search settings…"
+              aria-label="Search settings"
+              className="w-full h-8 pl-8 pr-7 rounded-lg text-xs bg-white/90 dark:bg-[#16181F]/90 border border-black/[0.08] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear settings search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {filteredSections.map((item) => {
               const isActive = section === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-left transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.16] text-[#1D4ED8] dark:text-[#93C5FD]'
-                      : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                      ? 'bg-white dark:bg-[#1E222E] text-[#1D4ED8] dark:text-[#93C5FD] shadow-xs border border-black/[0.06] dark:border-white/[0.08]'
+                      : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                   }`}
                 >
-                  <span className="shrink-0 opacity-85">{item.icon}</span>
-                  <span className="truncate flex-1">{item.label}</span>
+                  <span className="opacity-85">{item.icon}</span>
+                  <span>{item.shortLabel}</span>
                   {item.id === 'updates' && hasUpdate && (
-                    <span
-                      className="w-2 h-2 rounded-full bg-[#2563EB] dark:bg-[#60A5FA] shrink-0"
-                      aria-label="Update available"
-                    />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] dark:bg-[#60A5FA]" />
                   )}
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 flex gap-2 px-2 pb-2">
+          <nav
+            className="hidden md:flex lumina-island w-56 shrink-0 flex-col gap-1 p-2.5 select-none"
+            aria-label="Settings sections"
+          >
+            <div className="relative mb-1.5">
+              <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search settings…"
+                aria-label="Search settings"
+                className="w-full h-7.5 pl-8 pr-6 rounded-lg text-[11.5px] bg-[#F4F6FA] dark:bg-[#101218] border border-black/[0.06] dark:border-white/[0.07] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear settings search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {filteredSections.length === 0 ? (
+              <p className="px-2.5 py-3 text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
+                No settings match “{searchQuery}”.
+              </p>
+            ) : (
+              filteredSections.map((item) => {
+                const isActive = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSection(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-left transition-colors whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? 'bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.16] text-[#1D4ED8] dark:text-[#93C5FD]'
+                        : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                    }`}
+                  >
+                    <span className="shrink-0 opacity-85">{item.icon}</span>
+                    <span className="truncate flex-1">{item.label}</span>
+                    {item.id === 'updates' && hasUpdate && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#2563EB] dark:bg-[#60A5FA] shrink-0"
+                        aria-label="Update available"
+                      />
+                    )}
+                  </button>
+                );
+              })
+            )}
           </nav>
 
-          <div className="lumina-island flex-1 min-w-0 overflow-y-auto island-scroll p-6">
+          <div className="lumina-island flex-1 min-w-0 overflow-y-auto island-scroll p-5 sm:p-6">
             {section === 'ai' && <SettingAi {...props} />}
             {section === 'shortcuts' && <SettingShortcuts onNotify={props.onNotify} />}
             {section === 'migration' && <SettingMigration {...props} />}

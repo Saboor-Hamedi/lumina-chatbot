@@ -6,6 +6,12 @@ export type LocalInferenceEngine = 'llama.cpp' | 'ollama' | 'candle' | 'lumina-e
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type UiDensity = 'comfortable' | 'compact';
+
+export type FontScale = 'sm' | 'md' | 'lg';
+
+export type ShellAccent = 'ocean' | 'indigo' | 'emerald' | 'amber' | 'slate';
+
 export type JudgeMode = 'ai' | 'human';
 
 export interface SearchResultItem {

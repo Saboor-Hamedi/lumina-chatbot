@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { AIProviderId, JudgeMode, SearchAlgorithm, ThemeMode } from '../types/lumina.ts';
+import type { AIProviderId, FontScale, JudgeMode, SearchAlgorithm, ShellAccent, ThemeMode, UiDensity } from '../types/lumina.ts';
 import { sanitizeShortcutMap, type ShortcutOverrideMap } from '../shortcuts/shortcutRegistry.ts';
 
 export type CloudProviderKeyId = 'gemini' | 'deepseek' | 'anthropic' | 'openrouter';
@@ -17,6 +17,9 @@ export interface RecentDrawingRecord {
 
 export interface AppSettingsPayload {
   theme: ThemeMode;
+  uiDensity: UiDensity;
+  fontScale: FontScale;
+  shellAccent: ShellAccent;
   selectedProvider: AIProviderId;
   selectedModel: string;
   searchAlgorithm: SearchAlgorithm;
@@ -30,6 +33,7 @@ export interface AppSettingsPayload {
   vaultPath?: string;
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
+  scratchpadNote?: string;
   apiKeys: Record<CloudProviderKeyId, string>;
 }
 
@@ -42,6 +46,9 @@ interface StoredEncryptedBlob {
 interface StoredSettingsFile {
   version: 1;
   theme: ThemeMode;
+  uiDensity?: UiDensity;
+  fontScale?: FontScale;
+  shellAccent?: ShellAccent;
   selectedProvider: AIProviderId;
   selectedModel: string;
   searchAlgorithm: SearchAlgorithm;
@@ -55,6 +62,7 @@ interface StoredSettingsFile {
   vaultPath?: string;
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
+  scratchpadNote?: string;
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
 }
 
@@ -141,6 +149,9 @@ function decryptSecret(blob?: StoredEncryptedBlob): string {
 const DEFAULT_STORED: StoredSettingsFile = {
   version: 1,
   theme: 'system',
+  uiDensity: 'comfortable',
+  fontScale: 'md',
+  shellAccent: 'ocean',
   selectedProvider: 'deepseek',
   selectedModel: 'deepseek-flash',
   searchAlgorithm: 'hybrid',
@@ -198,6 +209,15 @@ export function getAppSettings(): AppSettingsPayload {
   };
   return {
     theme: raw.theme,
+    uiDensity: raw.uiDensity === 'compact' ? 'compact' : 'comfortable',
+    fontScale: raw.fontScale === 'sm' || raw.fontScale === 'lg' ? raw.fontScale : 'md',
+    shellAccent:
+      raw.shellAccent === 'indigo' ||
+      raw.shellAccent === 'emerald' ||
+      raw.shellAccent === 'amber' ||
+      raw.shellAccent === 'slate'
+        ? raw.shellAccent
+        : 'ocean',
     selectedProvider: raw.selectedProvider,
     selectedModel: raw.selectedModel,
     searchAlgorithm: raw.searchAlgorithm,
@@ -223,6 +243,7 @@ export function getAppSettings(): AppSettingsPayload {
           )
           .slice(0, 20)
       : [],
+    scratchpadNote: typeof raw.scratchpadNote === 'string' ? raw.scratchpadNote.slice(0, 40000) : '',
     apiKeys,
   };
 }
@@ -254,6 +275,21 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   const raw = readRawFile();
   if (patch.theme === 'system' || patch.theme === 'light' || patch.theme === 'dark') {
     raw.theme = patch.theme;
+  }
+  if (patch.uiDensity === 'comfortable' || patch.uiDensity === 'compact') {
+    raw.uiDensity = patch.uiDensity;
+  }
+  if (patch.fontScale === 'sm' || patch.fontScale === 'md' || patch.fontScale === 'lg') {
+    raw.fontScale = patch.fontScale;
+  }
+  if (
+    patch.shellAccent === 'ocean' ||
+    patch.shellAccent === 'indigo' ||
+    patch.shellAccent === 'emerald' ||
+    patch.shellAccent === 'amber' ||
+    patch.shellAccent === 'slate'
+  ) {
+    raw.shellAccent = patch.shellAccent;
   }
   if (
     patch.selectedProvider === 'gemini' ||
@@ -316,6 +352,9 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
           Boolean(r && typeof r.absPath === 'string' && typeof r.name === 'string')
       )
       .slice(0, 20);
+  }
+  if (typeof patch.scratchpadNote === 'string') {
+    raw.scratchpadNote = patch.scratchpadNote.slice(0, 40000);
   }
   if (patch.apiKeys) {
     for (const provider of Object.keys(ENV_KEY_MAP) as CloudProviderKeyId[]) {

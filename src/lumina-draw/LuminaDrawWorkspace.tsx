@@ -73,7 +73,7 @@ import { syncBoundConnectors } from './geometry/arrows';
 import { autoLayoutElements } from './geometry/autoLayout';
 import { getTableCellAtScenePoint, pickElementAtPoint } from './geometry/hitTest';
 import { getElementCenter, getSelectionBounds, randomSeed, uid } from './geometry/math';
-import { applyStylePatchToElements, resolveCommittedTextElements } from './geometry/textMetrics';
+import { applyStylePatchToElements, measureTextBlock, resolveCommittedTextElements } from './geometry/textMetrics';
 import { useCanvasViewport } from './hooks/useCanvasViewport';
 import { useDrawHistory } from './hooks/useDrawHistory';
 import { useDrawInteraction } from './hooks/useDrawInteraction';
@@ -404,16 +404,83 @@ export function LuminaDrawWorkspace({
   } = useCanvasViewport();
 
   const committingTextRef = useRef(false);
+  const preEditSnapshotRef = useRef<DrawElement[] | null>(null);
 
-  const startEditText = useCallback((state: EditingTextState) => {
-    committingTextRef.current = false;
-    setEditingText(state);
-    setDraftText(state.initialText);
-    window.setTimeout(() => {
-      textAreaRef.current?.focus();
-      textAreaRef.current?.select();
-    }, 0);
-  }, []);
+  const startEditText = useCallback(
+    (state: EditingTextState) => {
+      committingTextRef.current = false;
+      preEditSnapshotRef.current = state.isNewTextElement
+        ? cloneElementsSnapshot(elementsRef.current.filter((el) => el.id !== state.elementId))
+        : cloneElementsSnapshot(elementsRef.current);
+      setEditingText(state);
+      setDraftText(state.initialText);
+      window.setTimeout(() => {
+        textAreaRef.current?.focus();
+        textAreaRef.current?.select();
+      }, 0);
+    },
+    [elementsRef]
+  );
+
+  const handleDraftTextChange = useCallback(
+    (val: string) => {
+      setDraftText(val);
+      if (!editingText || editingText.tableCell) return;
+      const targetId = editingText.elementId;
+      const current = elementsRef.current;
+      const target = current.find((el) => el.id === targetId);
+      if (!target) return;
+
+      if (target.type === 'text') {
+        const measured = measureTextBlock(val.length > 0 ? val : 'Type text…', target.fontFamily, target.fontSize);
+        const nextW = Math.max(48, measured.width);
+        const nextH = measured.height;
+        if (nextW === target.width && nextH === target.height) return;
+        let nextX = target.x;
+        if (target.textAlign === 'center') {
+          nextX = target.x + (target.width - nextW) / 2;
+        } else if (target.textAlign === 'right') {
+          nextX = target.x + (target.width - nextW);
+        }
+        setLiveElements(
+          current.map((el) =>
+            el.id === targetId ? { ...el, x: nextX, width: nextW, height: nextH } : el
+          )
+        );
+      } else if (
+        target.type === 'rectangle' ||
+        target.type === 'pill' ||
+        target.type === 'diamond' ||
+        target.type === 'ellipse' ||
+        target.type === 'triangle' ||
+        target.type === 'cylinder' ||
+        target.type === 'parallelogram' ||
+        target.type === 'cloud' ||
+        target.type === 'callout'
+      ) {
+        const fontSize = Math.min(target.fontSize, 22);
+        const horizPad =
+          target.type === 'diamond' || target.type === 'triangle'
+            ? Math.max(20, target.width * 0.3)
+            : target.type === 'parallelogram'
+              ? Math.max(24, target.width * 0.28)
+              : target.type === 'cloud'
+                ? Math.max(24, target.width * 0.24)
+                : 20;
+        const maxWrap = Math.max(24, target.width - horizPad);
+        const measured = measureTextBlock(val || ' ', target.fontFamily, fontSize, maxWrap);
+        const neededH = Math.ceil(measured.height + (target.type === 'callout' ? 32 : 20));
+        // Auto-grow shape height gently when multi-line label exceeds interior height
+        if (neededH > target.height) {
+          const updated = current.map((el) =>
+            el.id === targetId ? { ...el, height: neededH } : el
+          );
+          setLiveElements(syncBoundConnectors(updated, new Set([targetId])));
+        }
+      }
+    },
+    [editingText, elementsRef, setLiveElements]
+  );
 
   const applyTableCellCommit = useCallback(
     (targetId: string, cell: { row: number; col: number }, rawText: string) => {
@@ -444,6 +511,8 @@ export function LuminaDrawWorkspace({
     const targetId = editingText.elementId;
     const isNewText = editingText.isNewTextElement;
     const tableCell = editingText.tableCell;
+    const preSnapshot = preEditSnapshotRef.current;
+    preEditSnapshotRef.current = null;
     setEditingText(null);
 
     if (tableCell) {
@@ -456,11 +525,13 @@ export function LuminaDrawWorkspace({
       if (res.clearedSelection) {
         setLiveElements(res.nextElements);
         setSelectedIds([]);
+      } else if (preSnapshot) {
+        setLiveElements(preSnapshot);
       }
       return;
     }
 
-    commitSnapshot(res.prevSnapshot, res.nextElements);
+    commitSnapshot(preSnapshot ?? res.prevSnapshot, res.nextElements);
     if (res.clearedSelection) setSelectedIds([]);
   }, [applyTableCellCommit, commitSnapshot, draftText, editingText, elementsRef, setLiveElements]);
 
@@ -3353,7 +3424,7 @@ export function LuminaDrawWorkspace({
             draftText={draftText}
             textAreaRef={textAreaRef}
             tableCell={editingText?.tableCell}
-            onChange={setDraftText}
+            onChange={handleDraftTextChange}
             onCommit={commitEditingText}
             onNavigateTableCell={handleNavigateTableCell}
           />

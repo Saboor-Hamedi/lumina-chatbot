@@ -10,6 +10,7 @@ import { HybridSearchLab } from './components/HybridSearchLab';
 import { LuminaDrawWorkspace } from './lumina-draw';
 import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
+import { QuickScratchpadIsland } from './components/rightactivitybar/QuickScratchpadIsland';
 import { RightActivitybar } from './components/rightactivitybar/RightActivitybar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Statusbar } from './components/statusbar/Statusbar';
@@ -135,8 +136,12 @@ function isBenignWebSocketNoise(msg: string): boolean {
 function LuminaWorkspace() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
   const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTab>>(() => new Set(['chat']));
-  const selectTab = useCallback((tab: WorkspaceTab) => {
-    setActiveTab(tab);
+  const [tabHistory, setTabHistory] = useState<WorkspaceTab[]>(['chat']);
+  const [tabHistoryIdx, setTabHistoryIdx] = useState(0);
+  const tabHistoryIdxRef = useRef(0);
+  tabHistoryIdxRef.current = tabHistoryIdx;
+
+  const markTabVisited = useCallback((tab: WorkspaceTab) => {
     setVisitedTabs((prev) => {
       if (prev.has(tab)) return prev;
       const next = new Set(prev);
@@ -144,6 +149,57 @@ function LuminaWorkspace() {
       return next;
     });
   }, []);
+
+  const selectTab = useCallback(
+    (tab: WorkspaceTab) => {
+      setActiveTab((prevTab) => {
+        if (prevTab !== tab) {
+          setTabHistory((hist) => {
+            const truncated = hist.slice(0, tabHistoryIdxRef.current + 1);
+            const next = [...truncated, tab].slice(-30);
+            const nextIdx = next.length - 1;
+            tabHistoryIdxRef.current = nextIdx;
+            setTabHistoryIdx(nextIdx);
+            return next;
+          });
+        }
+        return tab;
+      });
+      markTabVisited(tab);
+    },
+    [markTabVisited]
+  );
+
+  const canGoBack = tabHistoryIdx > 0;
+  const canGoForward = tabHistoryIdx < tabHistory.length - 1;
+
+  const handleGoBack = useCallback(() => {
+    setTabHistoryIdx((idx) => {
+      if (idx <= 0) return idx;
+      const nextIdx = idx - 1;
+      const target = tabHistory[nextIdx];
+      if (target) {
+        setActiveTab(target);
+        markTabVisited(target);
+      }
+      tabHistoryIdxRef.current = nextIdx;
+      return nextIdx;
+    });
+  }, [markTabVisited, tabHistory]);
+
+  const handleGoForward = useCallback(() => {
+    setTabHistoryIdx((idx) => {
+      if (idx >= tabHistory.length - 1) return idx;
+      const nextIdx = idx + 1;
+      const target = tabHistory[nextIdx];
+      if (target) {
+        setActiveTab(target);
+        markTabVisited(target);
+      }
+      tabHistoryIdxRef.current = nextIdx;
+      return nextIdx;
+    });
+  }, [markTabVisited, tabHistory]);
 
   const [activeDatabaseName, setActiveDatabaseName] = useState<string | null>(null);
   const activeDbRef = useRef<string | null | undefined>(undefined);
@@ -213,8 +269,20 @@ function LuminaWorkspace() {
     collapseThreshold: 130,
     onCollapse: () => setShowLeftSidebar(false),
   });
-  // Right sidebar (Retrieval Analytics), toggled from the right activity bar.
+  // Right sidebar (Retrieval Analytics) and Quick Scratchpad island.
   const [showRightSidebar, setShowRightSidebar] = useState(false);
+  const [showScratchpad, setShowScratchpad] = useState(false);
+  const [scratchpadNote, setScratchpadNote] = useState('');
+  const scratchpadSaveTimerRef = useRef<number | null>(null);
+  const scratchpadResize = useIslandResize({
+    storageKey: 'lumina:scratchpad-island-width',
+    defaultWidth: 296,
+    minWidth: 240,
+    maxWidth: 440,
+    side: 'right',
+    collapseThreshold: 170,
+    onCollapse: () => setShowScratchpad(false),
+  });
   // Settings modal (titlebar = main titlebar), opened from the activity bar / chat header.
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionId>('ai');
@@ -248,6 +316,7 @@ function LuminaWorkspace() {
   const [zenMode, setZenMode] = useState(false);
   const toggleLeftSidebar = useCallback(() => setShowLeftSidebar((v) => !v), []);
   const toggleRightSidebar = useCallback(() => setShowRightSidebar((v) => !v), []);
+  const toggleScratchpad = useCallback(() => setShowScratchpad((v) => !v), []);
   const toggleZenMode = useCallback(() => setZenMode((v) => !v), []);
   const openLibraryTab = useCallback(() => selectTab('library'), [selectTab]);
 
@@ -488,7 +557,18 @@ function LuminaWorkspace() {
     [persistSettingsPatch]
   );
 
-  // Hydrate saved provider, model, retrieval, and judge settings from app-data settings.json
+  const handleChangeScratchpadNote = useCallback(
+    (next: string) => {
+      setScratchpadNote(next);
+      if (scratchpadSaveTimerRef.current) window.clearTimeout(scratchpadSaveTimerRef.current);
+      scratchpadSaveTimerRef.current = window.setTimeout(() => {
+        persistSettingsPatch({ scratchpadNote: next });
+      }, 450);
+    },
+    [persistSettingsPatch]
+  );
+
+  // Hydrate saved provider, model, retrieval, judge, and scratchpad settings from app-data settings.json
   useEffect(() => {
     void (async () => {
       try {
@@ -502,6 +582,7 @@ function LuminaWorkspace() {
             developMode?: boolean;
             resultCount?: number;
             judgeMode?: JudgeMode;
+            scratchpadNote?: string;
           };
           providers?: ProviderStatusInfo[];
         }>('/api/settings');
@@ -512,17 +593,21 @@ function LuminaWorkspace() {
         if (typeof s?.alpha === 'number') setAlpha(s.alpha);
         if (typeof s?.developMode === 'boolean') {
           setDevelopMode(s.developMode);
-          setUseRag(s.developMode ? Boolean(s?.useRag ?? true) : true);
-        } else if (typeof s?.useRag === 'boolean') {
+        }
+        if (typeof s?.useRag === 'boolean') {
           setUseRag(s.useRag);
         }
         if (typeof s?.resultCount === 'number') setResultCount(s.resultCount);
         if (s?.judgeMode) setJudgeMode(s.judgeMode);
+        if (typeof s?.scratchpadNote === 'string') setScratchpadNote(s.scratchpadNote);
         if (res.providers?.length) setProviders(res.providers);
       } catch {
         // Fallback defaults remain active
       }
     })();
+    return () => {
+      if (scratchpadSaveTimerRef.current) window.clearTimeout(scratchpadSaveTimerRef.current);
+    };
   }, []);
 
   const refreshProviders = useCallback(async (): Promise<ProviderStatusInfo[] | null> => {
@@ -707,6 +792,34 @@ function LuminaWorkspace() {
     } catch {
       notify('Unable to delete thread', 'Try again in a moment.', 'error');
     }
+  };
+
+  const handleBulkDeleteSessions = async (sessionIds: number[]): Promise<number> => {
+    if (sessionIds.length === 0) return 0;
+    const deleted = new Set<number>();
+    await Promise.all(
+      sessionIds.map(async (id) => {
+        try {
+          await apiJson(`/api/sessions/${id}`, { method: 'DELETE' });
+          deleted.add(id);
+        } catch {
+          // continue deleting remaining selected threads
+        }
+      })
+    );
+    if (deleted.size > 0) {
+      setSessions((prev) => prev.filter((s) => !deleted.has(s.id)));
+      if (activeSessionId !== null && deleted.has(activeSessionId)) {
+        setActiveSessionId(null);
+        setMessages([]);
+      }
+      notify(
+        'Threads deleted',
+        `Removed ${deleted.size} ${deleted.size === 1 ? 'thread' : 'threads'}`,
+        'info'
+      );
+    }
+    return deleted.size;
   };
 
   const handleSendPrompt = async (
@@ -1085,6 +1198,10 @@ function LuminaWorkspace() {
       {!zenMode && (
         <Titlebar
           title={tabTitles[activeTab]}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onGoBack={handleGoBack}
+          onGoForward={handleGoForward}
           vaultTree={vault.vaultTree}
           onSwitchVaultRoot={(dir) => {
             void flushPendingVaultEdit()
@@ -1107,6 +1224,7 @@ function LuminaWorkspace() {
             sidebarOpen={showLeftSidebar}
             onToggleSidebar={toggleLeftSidebar}
             onOpenSettings={openSettings}
+            onToggleZenMode={toggleZenMode}
             developMode={developMode}
           />
         )}
@@ -1126,6 +1244,7 @@ function LuminaWorkspace() {
               onRenameSession={handleRenameSession}
               onTogglePinSession={handleTogglePin}
               onDeleteSession={handleDeleteSession}
+              onBulkDeleteSessions={handleBulkDeleteSessions}
               vaultTree={vault.vaultTree}
               vaultLoading={vault.loading}
               activeVaultFile={vault.activeFile}
@@ -1458,12 +1577,49 @@ function LuminaWorkspace() {
           )}
         </main>
 
+        {!zenMode && showScratchpad && (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize scratchpad"
+              title="Drag to resize · Double-click to reset"
+              className="island-resizer"
+              {...scratchpadResize.handleProps}
+            />
+            <QuickScratchpadIsland
+              note={scratchpadNote}
+              width={scratchpadResize.width}
+              isDragging={scratchpadResize.isDragging}
+              onChangeNote={handleChangeScratchpadNote}
+              onSendToChat={(text) => {
+                setShowSettings(false);
+                selectTab('chat');
+                window.setTimeout(() => {
+                  window.dispatchEvent(
+                    new CustomEvent('lumina:attach-diagram', {
+                      detail: {
+                        label: 'Scratchpad Note',
+                        content: text,
+                        promptHint: 'Using these scratchpad notes:',
+                      },
+                    })
+                  );
+                }, 30);
+              }}
+              onClose={() => setShowScratchpad(false)}
+            />
+          </>
+        )}
+
         {!zenMode && (
           <RightActivitybar
             active={showRightSidebar && activeTab === 'chat'}
             disabled={activeTab !== 'chat'}
             developMode={developMode}
             onToggle={toggleRightSidebar}
+            scratchpadOpen={showScratchpad}
+            onToggleScratchpad={toggleScratchpad}
           />
         )}
       </div>
@@ -1476,6 +1632,16 @@ function LuminaWorkspace() {
           isStreaming={isStreaming}
           corpusPapersCount={corpusStats.papers}
           corpusChunksCount={corpusStats.chunks}
+          providers={providers}
+          selectedProvider={selectedProvider}
+          selectedModel={selectedModel}
+          useRag={useRag}
+          onChangeProvider={handleChangeProvider}
+          onChangeModel={handleChangeModel}
+          onToggleRag={handleToggleRag}
+          onOpenSettings={openSettings}
+          activeDrawingName={vault.activeFile?.displayName ?? vault.activeFile?.name ?? null}
+          vaultSaveStatus={vault.saveStatus}
           errors={globalErrors}
           statusNotice={statusNotice}
           onOpenErrorModal={toggleErrorMenu}

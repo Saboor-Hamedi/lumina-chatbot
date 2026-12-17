@@ -21,6 +21,7 @@ export function wrapTextWithCtx(
 ): string[] {
   const paragraphs = text.split('\n');
   const lines: string[] = [];
+  const measure = (s: string) => (ctx ? ctx.measureText(s).width : s.length * fallbackCharWidth);
 
   for (const para of paragraphs) {
     if (!para) {
@@ -35,12 +36,26 @@ export function wrapTextWithCtx(
     let current = '';
     for (const word of words) {
       const candidate = current ? `${current} ${word}` : word;
-      const w = ctx ? ctx.measureText(candidate).width : candidate.length * fallbackCharWidth;
-      if (w <= maxWidth) {
+      if (measure(candidate) <= maxWidth) {
         current = candidate;
       } else {
         if (current) lines.push(current);
-        current = word;
+        // Break single unspaced words that exceed maxWidth so text never overflows out of shapes/labels
+        if (measure(word) > maxWidth && word.length > 1) {
+          let chunk = '';
+          for (const ch of word) {
+            const nextChunk = chunk + ch;
+            if (chunk && measure(nextChunk) > maxWidth) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk = nextChunk;
+            }
+          }
+          current = chunk;
+        } else {
+          current = word;
+        }
       }
     }
     lines.push(current);
@@ -65,7 +80,7 @@ export function measureTextBlock(
   fontSize: number,
   maxWidth = Infinity
 ): MeasuredTextBlock {
-  const lineHeight = fontSize * 1.28;
+  const lineHeight = fontSize * 1.22;
   const ctx = getMeasureCtx();
   if (ctx) {
     ctx.font = getFontCss(fontFamily, fontSize);

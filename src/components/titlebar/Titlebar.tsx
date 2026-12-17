@@ -1,5 +1,16 @@
 import { memo, useEffect, useState } from 'react';
-import { Copy, Download, Loader2, Minus, RotateCw, Search, Square, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Loader2,
+  Minus,
+  RotateCw,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
 import './css/titlebar.css';
 import luminaLogo3d from '../../assets/lumina-logo-3d.png';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
@@ -27,6 +38,10 @@ export const Titlebar = memo(function Titlebar({
   appName = 'lumina-chatbot',
   controls = 'window',
   onClose,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
   vaultTree,
   onSwitchVaultRoot,
   onOpenChangeVaultDir,
@@ -60,8 +75,8 @@ export const Titlebar = memo(function Titlebar({
       }}
       aria-label={title ? `${appName} — ${title}` : appName}
     >
-      <div className="titlebar__brand gap-2" title={appName}>
-        <span className="titlebar__logo3d">
+      <div className="titlebar__brand gap-2 min-w-0" title={appName}>
+        <span className="titlebar__logo3d shrink-0">
           <img
             src={luminaLogo3d}
             alt={appName}
@@ -69,6 +84,37 @@ export const Titlebar = memo(function Titlebar({
             className="titlebar__logo3d-img"
           />
         </span>
+
+        {!closeOnly && (onGoBack || onGoForward) && (
+          <div
+            className="hidden sm:flex items-center gap-0.5 shrink-0"
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={!canGoBack}
+              onClick={onGoBack}
+              data-lumina-tooltip="Back"
+              data-tooltip-side="bottom"
+              aria-label="Go back to previous workspace"
+              className="w-6 h-6 rounded-md flex items-center justify-center text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.9} />
+            </button>
+            <button
+              type="button"
+              disabled={!canGoForward}
+              onClick={onGoForward}
+              data-lumina-tooltip="Forward"
+              data-tooltip-side="bottom"
+              aria-label="Go forward to next workspace"
+              className="w-6 h-6 rounded-md flex items-center justify-center text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.9} />
+            </button>
+          </div>
+        )}
 
         {!closeOnly && onSwitchVaultRoot && onOpenChangeVaultDir && onOpenVaultFile && (
           <>
@@ -86,7 +132,7 @@ export const Titlebar = memo(function Titlebar({
         )}
       </div>
 
-      <div className="titlebar__center" aria-hidden={title || onOpenCommandPalette ? undefined : true}>
+      <div className="titlebar__center min-w-0 px-2" aria-hidden={title || onOpenCommandPalette ? undefined : true}>
         {!closeOnly && onOpenCommandPalette ? (
           <button
             type="button"
@@ -95,25 +141,26 @@ export const Titlebar = memo(function Titlebar({
             data-lumina-tooltip="Open Global Command Palette"
             data-tooltip-shortcut={commandPaletteShortcut}
             data-tooltip-side="bottom"
+            aria-label="Open Global Command Palette"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            className="h-8 px-3.5 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[12px] text-[#525A69] dark:text-[#9CA3B4] inline-flex items-center justify-between gap-3 transition-colors cursor-pointer min-w-[200px] sm:min-w-[260px] max-w-[360px]"
+            className="h-7.5 w-8 sm:w-auto sm:px-3 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[12px] text-[#525A69] dark:text-[#9CA3B4] inline-flex items-center justify-center sm:justify-between gap-2.5 transition-colors cursor-pointer sm:min-w-[190px] md:min-w-[260px] max-w-[360px]"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <Search className="w-3.5 h-3.5 shrink-0 opacity-80" />
-              <span className="truncate">{title || 'Search workspace…'}</span>
+              <span className="hidden sm:inline truncate">{title || 'Search workspace…'}</span>
             </span>
             {commandPaletteBadge && (
-              <kbd className="px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[10px] opacity-85 shrink-0">
+              <kbd className="hidden md:inline-block px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[10px] opacity-85 shrink-0">
                 {commandPaletteBadge}
               </kbd>
             )}
           </button>
         ) : (
-          title ?? ''
+          <span className="truncate">{title ?? ''}</span>
         )}
       </div>
 
-      <div className="titlebar__controls">
+      <div className="titlebar__controls shrink-0">
         {!closeOnly && updater.isDesktop && updater.status === 'available' && (
           <button
             type="button"

@@ -1026,9 +1026,9 @@ function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeC
   const fontSize = isShapeLabel ? Math.min(el.fontSize, 22) : el.fontSize;
   ctx.font = getFontCss(el.fontFamily, fontSize);
   ctx.fillStyle = strokeColor;
-  ctx.textBaseline = 'top';
+  ctx.textBaseline = 'middle';
 
-  const lineHeight = fontSize * 1.28;
+  const lineHeight = fontSize * 1.22;
   const horizPad =
     el.type === 'diamond' || el.type === 'triangle'
       ? Math.max(20, el.width * 0.3)
@@ -1046,7 +1046,7 @@ function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeC
 
   const anchorX =
     align === 'center' ? el.x + el.width / 2 : align === 'right' ? el.x + el.width : el.x;
-  let startY = isShapeLabel ? el.y + (el.height - totalHeight) / 2 : el.y;
+  let startY = isShapeLabel ? el.y + (el.height - totalHeight) / 2 : el.y + Math.max(0, (el.height - totalHeight) / 2);
   if (isShapeLabel && el.type === 'triangle') {
     startY = el.y + el.height * 0.64 - totalHeight / 2;
   } else if (isShapeLabel && el.type === 'callout') {
@@ -1068,7 +1068,7 @@ function drawElementText(ctx: CanvasRenderingContext2D, el: DrawElement, strokeC
   }
 
   lines.forEach((line, idx) => {
-    ctx.fillText(line, anchorX, startY + idx * lineHeight);
+    ctx.fillText(line, anchorX, startY + (idx + 0.5) * lineHeight);
   });
   ctx.restore();
 }
@@ -1077,11 +1077,11 @@ function drawConnectorLabel(ctx: CanvasRenderingContext2D, el: DrawElement, stro
   if (!el.text) return;
   const mid = getConnectorLabelCenter(el);
   const fontSize = Math.min(el.fontSize, 18);
-  const measured = measureTextBlock(el.text, el.fontFamily, fontSize, 220);
+  const measured = measureTextBlock(el.text, el.fontFamily, fontSize, 260);
 
   ctx.save();
   const padX = 8;
-  const padY = 3.5;
+  const padY = 4;
   const boxW = measured.width + padX * 2;
   const boxH = measured.height + padY * 2;
   ctx.save();
@@ -1105,10 +1105,10 @@ function drawConnectorLabel(ctx: CanvasRenderingContext2D, el: DrawElement, stro
   ctx.font = getFontCss(el.fontFamily, fontSize);
   ctx.fillStyle = strokeColor;
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
+  ctx.textBaseline = 'middle';
   const startY = mid.y - measured.height / 2;
   measured.lines.forEach((line, idx) => {
-    ctx.fillText(line, mid.x, startY + idx * measured.lineHeight);
+    ctx.fillText(line, mid.x, startY + (idx + 0.5) * measured.lineHeight);
   });
   ctx.restore();
 }
