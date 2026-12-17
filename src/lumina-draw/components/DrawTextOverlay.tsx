@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileUp, GitBranch, LayoutGrid, Maximize2, Monitor, Terminal } from 'lucide-react';
+import { FileUp, GitBranch, LayoutGrid, Maximize2, Terminal } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { getFontCss, resolveStrokeForTheme } from '../constants/defaults';
 import { getConnectorLabelCenter } from '../geometry/arrows';
@@ -14,7 +14,6 @@ interface DrawEmptyStateProps {
   onImportExcalidraw: () => void;
   onToggleZenMode?: () => void;
   onOpenBoardHub?: () => void;
-  onAddDisplayFrame?: (preset: '16:9' | '4:3' | 'board') => void;
 }
 
 export function DrawEmptyState({
@@ -25,7 +24,6 @@ export function DrawEmptyState({
   onImportExcalidraw,
   onToggleZenMode,
   onOpenBoardHub,
-  onAddDisplayFrame,
 }: DrawEmptyStateProps) {
   const { getShortcutTokens } = useShortcuts();
   const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
@@ -42,9 +40,9 @@ export function DrawEmptyState({
 
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6">
-      <div className="max-w-lg space-y-3.5 text-center">
+      <div className="max-w-md space-y-3 text-center">
         <div className="space-y-1">
-          <h2 className="font-display text-base font-medium tracking-[-0.015em] text-[#181B20]/75 dark:text-[#ECEFF4]/75">
+          <h2 className="font-display text-base font-medium tracking-[-0.015em] text-[#181B20]/70 dark:text-[#ECEFF4]/70">
             {boardName}
           </h2>
           <p className="text-[11.5px] text-[#64748B]/85 dark:text-[#94A3B8]/80">
@@ -66,22 +64,7 @@ export function DrawEmptyState({
           </p>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
-          {onAddDisplayFrame && (
-            <>
-              <button
-                type="button"
-                onClick={() => onAddDisplayFrame('16:9')}
-                className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#60A5FA] hover:opacity-80 font-medium cursor-pointer transition-opacity"
-              >
-                <Monitor className="w-3 h-3" />
-                <span>Add 16:9 Display Frame</span>
-              </button>
-              <span aria-hidden="true" className="text-black/15 dark:text-white/15">
-                ·
-              </span>
-            </>
-          )}
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
           {onOpenBoardHub && (
             <>
               <button
@@ -90,7 +73,7 @@ export function DrawEmptyState({
                 className="inline-flex items-center gap-1 hover:text-[#2563EB] dark:hover:text-[#60A5FA] font-medium cursor-pointer transition-colors"
               >
                 <LayoutGrid className="w-3 h-3" />
-                <span>Project Board</span>
+                <span>Board</span>
               </button>
               <span aria-hidden="true" className="text-black/15 dark:text-white/15">
                 ·

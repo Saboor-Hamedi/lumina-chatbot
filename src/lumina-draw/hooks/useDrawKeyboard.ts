@@ -91,6 +91,7 @@ interface UseDrawKeyboardArgs {
   onFlipSelection?: (axis: 'h' | 'v') => void;
   onZoomToSelection?: () => void;
   applyChange: (updater: (prev: DrawElement[]) => DrawElement[], coalesceKey?: string) => void;
+  stepZoomCenter?: (deltaPct: number, w: number, h: number) => void;
   zoomByFactor?: (factor: number, w: number, h: number) => void;
   resetZoom: (w: number, h: number) => void;
   zoomToFit: (elements: DrawElement[], w: number, h: number) => void;
@@ -214,16 +215,22 @@ export function useDrawKeyboard(args: UseDrawKeyboardArgs) {
         return;
       }
       if (mod && (e.key === '=' || e.key === '+')) {
-        if (a.zoomByFactor) {
+        if (a.stepZoomCenter) {
           e.preventDefault();
-          a.zoomByFactor(1.15, a.viewportSize.width, a.viewportSize.height);
+          a.stepZoomCenter(10, a.viewportSize.width, a.viewportSize.height);
+        } else if (a.zoomByFactor) {
+          e.preventDefault();
+          a.zoomByFactor(1.1, a.viewportSize.width, a.viewportSize.height);
         }
         return;
       }
       if (mod && (e.key === '-' || e.key === '_')) {
-        if (a.zoomByFactor) {
+        if (a.stepZoomCenter) {
           e.preventDefault();
-          a.zoomByFactor(0.87, a.viewportSize.width, a.viewportSize.height);
+          a.stepZoomCenter(-10, a.viewportSize.width, a.viewportSize.height);
+        } else if (a.zoomByFactor) {
+          e.preventDefault();
+          a.zoomByFactor(0.9, a.viewportSize.width, a.viewportSize.height);
         }
         return;
       }

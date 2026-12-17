@@ -4,6 +4,8 @@ import {
   Boxes,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCopy,
   Code2,
   CopyPlus,
@@ -64,8 +66,10 @@ interface DrawStudioHeaderProps {
   onToggleLibrary?: () => void;
   onOpenBoardHub?: () => void;
   onStartPresent?: () => void;
+  activeProjectName?: string | null;
+  activeProjectCount?: number;
+  onDisplayActiveProject?: () => void;
   onAddDisplayFrame?: (preset: '16:9' | '4:3' | 'board') => void;
-  onZoomToFit?: () => void;
   onToggleZenMode?: () => void;
   onOpenCommandPalette?: () => void;
   onSelectBoard: (id: string) => void;
@@ -129,8 +133,10 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   onToggleLibrary,
   onOpenBoardHub,
   onStartPresent,
+  activeProjectName,
+  activeProjectCount = 0,
+  onDisplayActiveProject,
   onAddDisplayFrame,
-  onZoomToFit,
   onToggleZenMode,
   onOpenCommandPalette,
   onSelectBoard,
@@ -400,12 +406,12 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               setAskMenuOpen(false);
               onOpenBoardHub();
             }}
-            data-lumina-tooltip="Project Board — create projects, browse boards, and launch Display"
+            data-lumina-tooltip="Project Board — group drawings under projects & display them"
             aria-label="Open Project Board"
             className={isCompact ? iconOnlyBtnCls : headerBtnCls}
           >
             <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-            {!isCompact && <span>Projects</span>}
+            {!isCompact && <span>Board</span>}
           </button>
         )}
 
@@ -635,27 +641,31 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
         )}
 
-        {(onStartPresent || onAddDisplayFrame) && (
+        {(onStartPresent || onDisplayActiveProject) && (
           <div ref={displayRef} className="relative flex items-center shrink-0">
             <button
               type="button"
-              disabled={elementCount === 0}
+              disabled={elementCount === 0 && activeProjectCount === 0}
               onClick={() => {
                 setDisplayOpen(false);
-                onStartPresent?.();
+                if (activeProjectName && activeProjectCount > 1 && onDisplayActiveProject) {
+                  onDisplayActiveProject();
+                } else {
+                  onStartPresent?.();
+                }
               }}
               data-lumina-tooltip={
-                frameCount > 0
-                  ? `Display ${frameCount} slide${frameCount === 1 ? '' : 's'} (Shift+P)`
-                  : 'Display board fullscreen (Shift+P)'
+                activeProjectName && activeProjectCount > 1
+                  ? `Display "${activeProjectName}" (${activeProjectCount} drawings)`
+                  : frameCount > 0
+                    ? `Display ${frameCount} slide${frameCount === 1 ? '' : 's'} (Shift+P)`
+                    : 'Display board fullscreen (Shift+P)'
               }
-              aria-label="Display project"
+              aria-label="Display"
               className="h-8 pl-2.5 pr-2 rounded-l-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             >
               <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-              {!isCompact && (
-                <span>{frameCount > 0 ? `Display (${frameCount})` : 'Display'}</span>
-              )}
+              {!isCompact && <span>Display</span>}
             </button>
             <button
               type="button"
@@ -666,7 +676,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 setAskMenuOpen(false);
                 setDisplayOpen((v) => !v);
               }}
-              data-lumina-tooltip="Display options & slide frames"
+              data-lumina-tooltip="Display options"
               aria-label="Display options"
               aria-expanded={displayOpen}
               className="h-8 px-1.5 rounded-r-lg border-y border-r border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#64748B] dark:text-[#94A3B8] inline-flex items-center justify-center cursor-pointer transition-colors"
@@ -679,7 +689,23 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             </button>
 
             {displayOpen && (
-              <div className={`absolute right-0 top-9.5 w-60 ${popoverCls}`}>
+              <div className={`absolute right-0 top-9.5 w-64 ${popoverCls}`}>
+                {activeProjectName && activeProjectCount > 0 && onDisplayActiveProject && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDisplayOpen(false);
+                      onDisplayActiveProject();
+                    }}
+                    className={menuItemCls}
+                  >
+                    <Presentation className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span className="flex-1 truncate">
+                      Display "{activeProjectName}" ({activeProjectCount})
+                    </span>
+                  </button>
+                )}
+
                 {onStartPresent && (
                   <button
                     type="button"
@@ -690,9 +716,11 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                     }}
                     className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
                   >
-                    <Presentation className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <Play className="w-3.5 h-3.5 text-[#64748B]" />
                     <span className="flex-1">
-                      {frameCount > 0 ? `Present ${frameCount} slide${frameCount === 1 ? '' : 's'}` : 'Present full board'}
+                      {frameCount > 0
+                        ? `Present ${frameCount} frame${frameCount === 1 ? '' : 's'}`
+                        : 'Display this drawing'}
                     </span>
                     <kbd className="text-[10px] font-mono text-[#8E95A5]">Shift+P</kbd>
                   </button>
@@ -701,9 +729,6 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 {onAddDisplayFrame && (
                   <>
                     <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-                    <div className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                      Add Display Frame
-                    </div>
                     <button
                       type="button"
                       onClick={() => {
@@ -712,64 +737,28 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                       }}
                       className={menuItemCls}
                     >
-                      <Monitor className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                      <span className="flex-1">16:9 Presentation Slide</span>
-                      <span className="text-[10px] font-mono tabular-nums text-[#8E95A5]">960×540</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDisplayOpen(false);
-                        onAddDisplayFrame('4:3');
-                      }}
-                      className={menuItemCls}
-                    >
                       <Monitor className="w-3.5 h-3.5 text-[#64748B]" />
-                      <span className="flex-1">4:3 Showcase Slide</span>
-                      <span className="text-[10px] font-mono tabular-nums text-[#8E95A5]">800×600</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDisplayOpen(false);
-                        onAddDisplayFrame('board');
-                      }}
-                      className={menuItemCls}
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5 text-[#64748B]" />
-                      <span className="flex-1">Wide Project Board</span>
-                      <span className="text-[10px] font-mono tabular-nums text-[#8E95A5]">1200×720</span>
+                      <span className="flex-1">Add 16:9 Slide Frame</span>
                     </button>
                   </>
                 )}
 
-                <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-                {onZoomToFit && (
-                  <button
-                    type="button"
-                    disabled={elementCount === 0}
-                    onClick={() => {
-                      setDisplayOpen(false);
-                      onZoomToFit();
-                    }}
-                    className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
-                  >
-                    <Scan className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span className="flex-1">Fit board to screen</span>
-                    <kbd className="text-[10px] font-mono text-[#8E95A5]">Shift+1</kbd>
-                  </button>
+                {onOpenBoardHub && (
+                  <>
+                    <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayOpen(false);
+                        onOpenBoardHub();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                      <span>Open Project Board</span>
+                    </button>
+                  </>
                 )}
-                <button
-                  type="button"
-                  onClick={onCycleGridMode}
-                  className={menuItemCls}
-                >
-                  <Grid className="w-3.5 h-3.5 text-[#64748B]" />
-                  <span className="flex-1">Canvas surface</span>
-                  <span className="text-[11px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
-                    {gridLabel}
-                  </span>
-                </button>
               </div>
             )}
           </div>
@@ -1105,6 +1094,16 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   );
 });
 
+interface DrawBottomBarProjectNav {
+  projectName: string;
+  currentIndex: number;
+  totalCount: number;
+  onPrev: () => void;
+  onNext: () => void;
+  onAddDrawing: () => void;
+  onOpenBoard: () => void;
+}
+
 interface DrawBottomBarProps {
   zoom: number;
   canUndo: boolean;
@@ -1114,6 +1113,7 @@ interface DrawBottomBarProps {
   minimapOpen: boolean;
   layersOpen: boolean;
   zenMode?: boolean;
+  projectNav?: DrawBottomBarProjectNav | null;
   onToggleLayers: () => void;
   onToggleMinimap: () => void;
   onToggleZenMode?: () => void;
@@ -1135,6 +1135,7 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   minimapOpen,
   layersOpen,
   zenMode = false,
+  projectNav = null,
   onToggleLayers,
   onToggleMinimap,
   onToggleZenMode,
@@ -1149,6 +1150,7 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   const { getShortcutLabel } = useShortcuts();
   const zenShortcutLabel = getShortcutLabel('toggleZenMode');
   const ultraNarrow = containerWidth < 460;
+  const showProjectNav = Boolean(projectNav) && containerWidth >= 660;
   const dockCls =
     'flex items-center gap-0.5 p-1 rounded-xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_8px_22px_-6px_rgba(15,23,42,0.13)] dark:shadow-[0_10px_26px_-6px_rgba(0,0,0,0.52)] backdrop-blur-md';
   const btnCls =
@@ -1214,6 +1216,55 @@ export const DrawBottomBar = memo(function DrawBottomBar({
           </button>
         )}
       </div>
+
+      {/* Centered Project Drawing Switcher (only visible when inside a project folder) */}
+      {showProjectNav && projectNav && (
+        <div className={`pointer-events-auto ${dockCls}`}>
+          <button
+            type="button"
+            disabled={projectNav.currentIndex <= 0}
+            onClick={projectNav.onPrev}
+            data-lumina-tooltip="Previous drawing in project"
+            aria-label="Previous drawing in project"
+            className={btnCls}
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={projectNav.onOpenBoard}
+            data-lumina-tooltip={`Open "${projectNav.projectName}" in Project Board`}
+            className="h-7 px-2 rounded-lg flex items-center gap-1.5 max-w-[190px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
+          >
+            <span className="text-[11.5px] font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
+              {projectNav.projectName}
+            </span>
+            <span className="text-[11px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8] shrink-0">
+              {projectNav.currentIndex + 1}/{projectNav.totalCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={projectNav.currentIndex >= projectNav.totalCount - 1}
+            onClick={projectNav.onNext}
+            data-lumina-tooltip="Next drawing in project"
+            aria-label="Next drawing in project"
+            className={btnCls}
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+          <button
+            type="button"
+            onClick={projectNav.onAddDrawing}
+            data-lumina-tooltip={`New drawing in "${projectNav.projectName}"`}
+            aria-label="Add drawing to project"
+            className={`${btnCls} text-[#2563EB] dark:text-[#60A5FA]`}
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Unified Bottom-Right Dock: Layers, Minimap, Zen, Shortcuts */}
       <div className={`pointer-events-auto ${dockCls}`}>

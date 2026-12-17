@@ -28,7 +28,9 @@ import {
   createVaultFolder,
   deleteVaultEntry,
   getVaultTree,
+  hydrateVaultPreviewsBatch,
   moveVaultEntry,
+  queryVaultFilesPage,
   readVaultFile,
   renameVaultEntry,
   saveVaultFile,
@@ -215,12 +217,38 @@ async function startServer() {
   // ------------------------------------------------------------------
   // Local Drawing Vault API (DB-free, ~/Documents/lumina-chatbot default)
   // ------------------------------------------------------------------
-  app.get('/api/vault/tree', (_req, res) => {
+  app.get('/api/vault/tree', (req, res) => {
     try {
-      res.json(getVaultTree());
+      const force = req.query.force === '1' || req.query.force === 'true';
+      res.json(getVaultTree(force));
     } catch (error) {
       logError('Vault tree failed:', error);
       res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to read drawing vault.' });
+    }
+  });
+
+  app.get('/api/vault/files', (req, res) => {
+    try {
+      const rawFolder = typeof req.query.folder === 'string' ? req.query.folder : undefined;
+      const folder = rawFolder === undefined || rawFolder === '__all__' ? null : rawFolder;
+      const query = typeof req.query.q === 'string' ? req.query.q : '';
+      const offset = typeof req.query.offset === 'string' ? Number(req.query.offset) : 0;
+      const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
+      const withPreviews = req.query.withPreviews === '1' || req.query.withPreviews === 'true';
+      res.json(queryVaultFilesPage({ folder, query, offset, limit, withPreviews }));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to query vault files.' });
+    }
+  });
+
+  app.post('/api/vault/previews', (req, res) => {
+    try {
+      const paths = Array.isArray(req.body?.paths)
+        ? req.body.paths.filter((p: unknown): p is string => typeof p === 'string')
+        : [];
+      res.json({ previews: hydrateVaultPreviewsBatch(paths) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to load previews.' });
     }
   });
 

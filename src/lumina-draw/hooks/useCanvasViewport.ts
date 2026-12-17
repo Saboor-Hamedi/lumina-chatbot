@@ -101,6 +101,57 @@ export function useCanvasViewport() {
     [cancelAnimation]
   );
 
+  const computeSteppedZoom = (currentZoom: number, deltaPct: number): number => {
+    const minPct = Math.round(MIN_ZOOM * 100);
+    const maxPct = Math.round(MAX_ZOOM * 100);
+    const step = Math.max(1, Math.abs(Math.round(deltaPct)));
+    const currentPct = Math.round(currentZoom * 100);
+    const nextPct =
+      deltaPct > 0
+        ? Math.min(maxPct, Math.floor(currentPct / step) * step + step)
+        : Math.max(minPct, Math.ceil(currentPct / step) * step - step);
+    return clamp(nextPct / 100, MIN_ZOOM, MAX_ZOOM);
+  };
+
+  const stepZoom = useCallback(
+    (deltaPct: number, screenX: number, screenY: number) => {
+      cancelAnimation();
+      setCamera((prev) => {
+        const nextZoom = computeSteppedZoom(prev.zoom, deltaPct);
+        if (Math.abs(nextZoom - prev.zoom) < 1e-4) return prev;
+        const sceneX = (screenX - prev.x) / prev.zoom;
+        const sceneY = (screenY - prev.y) / prev.zoom;
+        return {
+          x: screenX - sceneX * nextZoom,
+          y: screenY - sceneY * nextZoom,
+          zoom: nextZoom,
+        };
+      });
+    },
+    [cancelAnimation]
+  );
+
+  const stepZoomCenter = useCallback(
+    (deltaPct: number, viewW: number, viewH: number) => {
+      const curr = cameraRef.current;
+      const nextZoom = computeSteppedZoom(curr.zoom, deltaPct);
+      if (Math.abs(nextZoom - curr.zoom) < 1e-4) return;
+      const cx = viewW / 2;
+      const cy = viewH / 2;
+      const sceneX = (cx - curr.x) / curr.zoom;
+      const sceneY = (cy - curr.y) / curr.zoom;
+      animateCameraTo(
+        {
+          x: cx - sceneX * nextZoom,
+          y: cy - sceneY * nextZoom,
+          zoom: nextZoom,
+        },
+        130
+      );
+    },
+    [animateCameraTo]
+  );
+
   const zoomByFactor = useCallback(
     (factor: number, viewW: number, viewH: number) => {
       const curr = cameraRef.current;
@@ -214,6 +265,8 @@ export function useCanvasViewport() {
     panBy,
     centerOnPoint,
     zoomAtPoint,
+    stepZoom,
+    stepZoomCenter,
     zoomByFactor,
     resetZoom,
     zoomToFit,

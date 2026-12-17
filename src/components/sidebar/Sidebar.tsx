@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Check,
@@ -8,7 +8,6 @@ import {
   FileUp,
   Folder,
   FolderInput,
-  FolderOpen,
   FolderPlus,
   MessageSquare,
   PenTool,
@@ -20,9 +19,15 @@ import {
   X,
 } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
+import { apiJson } from '../../lib/apiClient';
 import type { WorkspaceTab } from '../activitybar/Activitybar';
 import type { ChatSessionRecord } from '../../types/lumina';
-import type { VaultFileEntry, VaultFolderEntry, VaultTreePayload } from '../../types/vault';
+import type {
+  VaultFileEntry,
+  VaultFilesPagePayload,
+  VaultFolderEntry,
+  VaultTreePayload,
+} from '../../types/vault';
 
 export type SidebarSection = 'agent' | 'drawing';
 
@@ -123,6 +128,147 @@ export const Sidebar = memo(function Sidebar({
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const excalidrawInputRef = useRef<HTMLInputElement>(null);
 
+  const vaultListParentRef = useRef<HTMLDivElement>(null);
+
+  // Per-folder paginated extras & server search state for million-drawing vaults
+  const [extraFolderFiles, setExtraFolderFiles] = useState<Record<string, VaultFileEntry[]>>({});
+  const [loadingFolderPage, setLoadingFolderPage] = useState<Record<string, boolean>>({});
+  const [serverSearchState, setServerSearchState] = useState<{
+    query: string;
+    files: VaultFileEntry[];
+    total: number;
+    hasMore: boolean;
+    loading: boolean;
+  } | null>(null);
+
+  // Reset paginated cache when vault root changes or vaultTree refreshes
+  useEffect(() => {
+    setExtraFolderFiles({});
+    setLoadingFolderPage({});
+  }, [vaultTree?.vaultRoot, vaultTree?.totalFiles]);
+
+  const isTruncatedVault = Boolean(vaultTree?.truncated);
+
+  // Server-side debounced search when vault has more files than the inline window
+  useEffect(() => {
+    const needle = vaultFilter.trim();
+    if (!isTruncatedVault || !needle) {
+      setServerSearchState(null);
+      return;
+    }
+    let cancelled = false;
+    setServerSearchState((prev) => ({
+      query: needle,
+      files: prev?.query === needle ? prev.files : [],
+      total: prev?.query === needle ? prev.total : 0,
+      hasMore: false,
+      loading: true,
+    }));
+    const timer = window.setTimeout(() => {
+      const qs = new URLSearchParams({
+        folder: '__all__',
+        q: needle,
+        offset: '0',
+        limit: '150',
+        withPreviews: '0',
+      });
+      void apiJson<VaultFilesPagePayload>(`/api/vault/files?${qs.toString()}`)
+        .then((page) => {
+          if (cancelled) return;
+          setServerSearchState({
+            query: needle,
+            files: page.files,
+            total: page.total,
+            hasMore: page.hasMore,
+            loading: false,
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setServerSearchState({
+            query: needle,
+            files: [],
+            total: 0,
+            hasMore: false,
+            loading: false,
+          });
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isTruncatedVault, vaultFilter]);
+
+  const loadMoreFolderFiles = useCallback(
+    async (folderPath: string, currentCount: number) => {
+      if (loadingFolderPage[folderPath]) return;
+      setLoadingFolderPage((prev) => ({ ...prev, [folderPath]: true }));
+      try {
+        const qs = new URLSearchParams({
+          folder: folderPath,
+          offset: String(currentCount),
+          limit: '150',
+          withPreviews: '0',
+        });
+        const page = await apiJson<VaultFilesPagePayload>(`/api/vault/files?${qs.toString()}`);
+        setExtraFolderFiles((prev) => {
+          const existing = prev[folderPath] ?? [];
+          const seen = new Set(existing.map((f) => f.relativePath));
+          const merged = [...existing];
+          for (const f of page.files) {
+            if (!seen.has(f.relativePath)) {
+              seen.add(f.relativePath);
+              merged.push(f);
+            }
+          }
+          return { ...prev, [folderPath]: merged };
+        });
+      } catch {
+        // Non-fatal pagination error
+      } finally {
+        setLoadingFolderPage((prev) => ({ ...prev, [folderPath]: false }));
+      }
+    },
+    [loadingFolderPage]
+  );
+
+  const loadMoreSearchResults = useCallback(async () => {
+    if (!serverSearchState || serverSearchState.loading || !serverSearchState.hasMore) return;
+    const { query, files } = serverSearchState;
+    setServerSearchState((prev) => (prev ? { ...prev, loading: true } : prev));
+    try {
+      const qs = new URLSearchParams({
+        folder: '__all__',
+        q: query,
+        offset: String(files.length),
+        limit: '150',
+        withPreviews: '0',
+      });
+      const page = await apiJson<VaultFilesPagePayload>(`/api/vault/files?${qs.toString()}`);
+      setServerSearchState((prev) => {
+        if (!prev || prev.query !== query) return prev;
+        const seen = new Set(prev.files.map((f) => f.relativePath));
+        const merged = [...prev.files];
+        for (const f of page.files) {
+          if (!seen.has(f.relativePath)) {
+            seen.add(f.relativePath);
+            merged.push(f);
+          }
+        }
+        return {
+          query,
+          files: merged,
+          total: page.total,
+          hasMore: page.hasMore,
+          loading: false,
+        };
+      });
+    } catch {
+      setServerSearchState((prev) => (prev ? { ...prev, loading: false } : prev));
+    }
+  }, [serverSearchState]);
+
   // Follow workspace tab gently when entering Draw or Chat
   useEffect(() => {
     if (activeTab === 'draw') {
@@ -150,28 +296,59 @@ export const Sidebar = memo(function Sidebar({
     overscan: 12,
   });
 
-  const filteredVaultFiles = useMemo(() => {
-    const files = vaultTree?.files ?? [];
-    const needle = vaultFilter.trim().toLowerCase();
-    if (!needle) return files;
-    return files.filter(
-      (f) =>
-        f.displayName.toLowerCase().includes(needle) ||
-        f.relativePath.toLowerCase().includes(needle) ||
-        f.format.toLowerCase().includes(needle)
-    );
-  }, [vaultTree?.files, vaultFilter]);
-
-  const filesByFolder = useMemo(() => {
+  const mergedFilesByFolder = useMemo(() => {
     const map = new Map<string, VaultFileEntry[]>();
-    for (const file of filteredVaultFiles) {
-      const key = file.folder || '';
+    const seenByFolder = new Map<string, Set<string>>();
+    const addFile = (f: VaultFileEntry) => {
+      const key = f.folder || '';
+      let seen = seenByFolder.get(key);
+      if (!seen) {
+        seen = new Set<string>();
+        seenByFolder.set(key, seen);
+      }
+      if (seen.has(f.relativePath)) return;
+      seen.add(f.relativePath);
       const arr = map.get(key) ?? [];
-      arr.push(file);
+      arr.push(f);
       map.set(key, arr);
+    };
+    for (const file of vaultTree?.files ?? []) {
+      addFile(file);
+    }
+    for (const extras of Object.values(extraFolderFiles)) {
+      for (const file of extras) {
+        addFile(file);
+      }
+    }
+    // Stable natural alphanumeric sort — NEVER jumps on open or save!
+    for (const arr of map.values()) {
+      if (arr.length > 1) {
+        arr.sort((a, b) =>
+          (a.displayName || a.name).localeCompare(b.displayName || b.name, undefined, {
+            numeric: true,
+            sensitivity: 'base',
+          })
+        );
+      }
     }
     return map;
-  }, [filteredVaultFiles]);
+  }, [extraFolderFiles, vaultTree?.files]);
+
+  const filesByFolder = useMemo(() => {
+    const needle = vaultFilter.trim().toLowerCase();
+    if (!needle) return mergedFilesByFolder;
+    const map = new Map<string, VaultFileEntry[]>();
+    for (const [folderKey, list] of mergedFilesByFolder.entries()) {
+      const matches = list.filter(
+        (f) =>
+          f.displayName.toLowerCase().includes(needle) ||
+          f.relativePath.toLowerCase().includes(needle) ||
+          f.format.toLowerCase().includes(needle)
+      );
+      if (matches.length > 0) map.set(folderKey, matches);
+    }
+    return map;
+  }, [mergedFilesByFolder, vaultFilter]);
 
   const visibleFolders = useMemo(() => {
     const folders = vaultTree?.folders ?? [];
@@ -184,6 +361,99 @@ export const Sidebar = memo(function Sidebar({
         (filesByFolder.get(folder.relativePath)?.length ?? 0) > 0
     );
   }, [vaultTree?.folders, vaultFilter, filesByFolder]);
+
+  type VaultVirtualRow =
+    | { kind: 'folder'; key: string; folder: VaultFolderEntry; isCollapsed: boolean; loadedCount: number; totalCount: number }
+    | { kind: 'empty-folder'; key: string; folderPath: string }
+    | { kind: 'file'; key: string; file: VaultFileEntry; indented: boolean }
+    | { kind: 'load-more-folder'; key: string; folderPath: string; loadedCount: number; totalCount: number }
+    | { kind: 'load-more-search'; key: string; loadedCount: number; totalCount: number };
+
+  const vaultRows = useMemo<VaultVirtualRow[]>(() => {
+    const needle = vaultFilter.trim();
+    if (isTruncatedVault && needle && serverSearchState) {
+      const rows: VaultVirtualRow[] = serverSearchState.files.map((file) => ({
+        kind: 'file',
+        key: `sf:${file.relativePath}`,
+        file,
+        indented: false,
+      }));
+      if (serverSearchState.hasMore) {
+        rows.push({
+          kind: 'load-more-search',
+          key: '__load_more_search__',
+          loadedCount: serverSearchState.files.length,
+          totalCount: serverSearchState.total,
+        });
+      }
+      return rows;
+    }
+
+    const rows: VaultVirtualRow[] = [];
+    for (const folder of visibleFolders) {
+      const isCollapsed = Boolean(collapsedFolders[folder.relativePath]) && !needle;
+      const folderFiles = filesByFolder.get(folder.relativePath) ?? [];
+      const totalCount = needle ? folderFiles.length : Math.max(folder.fileCount, folderFiles.length);
+      rows.push({
+        kind: 'folder',
+        key: `dir:${folder.relativePath}`,
+        folder,
+        isCollapsed,
+        loadedCount: folderFiles.length,
+        totalCount,
+      });
+      if (!isCollapsed) {
+        if (folderFiles.length === 0 && totalCount === 0) {
+          rows.push({ kind: 'empty-folder', key: `empty:${folder.relativePath}`, folderPath: folder.relativePath });
+        } else {
+          for (let i = 0; i < folderFiles.length; i += 1) {
+            const file = folderFiles[i];
+            rows.push({
+              kind: 'file',
+              key: `file:${file.relativePath}`,
+              file,
+              indented: true,
+            });
+          }
+          if (!needle && totalCount > folderFiles.length) {
+            rows.push({
+              kind: 'load-more-folder',
+              key: `more:${folder.relativePath}`,
+              folderPath: folder.relativePath,
+              loadedCount: folderFiles.length,
+              totalCount,
+            });
+          }
+        }
+      }
+    }
+
+    const rootList = filesByFolder.get('') ?? [];
+    for (let i = 0; i < rootList.length; i += 1) {
+      const file = rootList[i];
+      rows.push({
+        kind: 'file',
+        key: `file:${file.relativePath}`,
+        file,
+        indented: false,
+      });
+    }
+    return rows;
+  }, [collapsedFolders, filesByFolder, isTruncatedVault, serverSearchState, vaultFilter, visibleFolders]);
+
+  const vaultVirtualizer = useVirtualizer({
+    count: vaultRows.length,
+    getScrollElement: () => vaultListParentRef.current,
+    estimateSize: (index) => {
+      const row = vaultRows[index];
+      if (!row) return 44;
+      if (row.kind === 'folder') return 34;
+      if (row.kind === 'empty-folder') return 26;
+      if (row.kind === 'load-more-folder' || row.kind === 'load-more-search') return 30;
+      return 46;
+    },
+    overscan: 14,
+  });
 
   const innerWidth = Math.max(width, MIN_INNER_WIDTH);
 
@@ -222,8 +492,12 @@ export const Sidebar = memo(function Sidebar({
     }
   };
 
-  const toggleFolder = (relPath: string) => {
+  const toggleFolder = (relPath: string, loadedCount: number, totalCount: number) => {
+    const currentlyCollapsed = Boolean(collapsedFolders[relPath]);
     setCollapsedFolders((prev) => ({ ...prev, [relPath]: !prev[relPath] }));
+    if (currentlyCollapsed && loadedCount === 0 && totalCount > 0) {
+      void loadMoreFolderFiles(relPath, 0);
+    }
   };
 
   const handleDropOnFolder = (e: React.DragEvent, targetFolder: string) => {
@@ -254,11 +528,10 @@ export const Sidebar = memo(function Sidebar({
       activeVaultFile &&
       (activeVaultFile.absPath === file.absPath || activeVaultFile.relativePath === file.relativePath);
     const isRenaming = renamingVaultPath === file.relativePath;
-    const relTime = formatRelativeTime(file.updatedAt);
+    const relTime = file.updatedAt > 0 ? formatRelativeTime(file.updatedAt) : '';
 
     return (
       <div
-        key={file.relativePath}
         draggable={!isRenaming}
         onDragStart={(e) => {
           e.dataTransfer.setData('application/x-lumina-vault-file', file.relativePath);
@@ -280,7 +553,7 @@ export const Sidebar = memo(function Sidebar({
             onOpenVaultFile({ relativePath: file.relativePath, absPath: file.absPath });
           }
         }}
-        className={`group relative py-1.5 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+        className={`group relative h-[42px] rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
           indented ? 'pl-5 pr-2' : 'px-2.5'
         } ${
           isActive
@@ -346,7 +619,9 @@ export const Sidebar = memo(function Sidebar({
                 {file.format === 'excalidraw' ? 'Excalidraw · ' : ''}
                 {typeof file.elementCount === 'number'
                   ? `${file.elementCount} ${file.elementCount === 1 ? 'item' : 'items'}`
-                  : 'Diagram'}
+                  : file.folder && !indented
+                    ? file.folder
+                    : 'Diagram'}
                 {relTime ? ` · ${relTime}` : ''}
               </p>
             </div>
@@ -392,127 +667,125 @@ export const Sidebar = memo(function Sidebar({
     );
   };
 
-  const renderFolderBlock = (folder: VaultFolderEntry) => {
-    const isCollapsed = Boolean(collapsedFolders[folder.relativePath]) && !vaultFilter.trim();
-    const folderFiles = filesByFolder.get(folder.relativePath) ?? [];
+  const renderFolderHeaderRow = (
+    folder: VaultFolderEntry,
+    isCollapsed: boolean,
+    loadedCount: number,
+    totalCount: number
+  ) => {
     const isRenaming = renamingVaultPath === folder.relativePath;
     const isDropTarget = dragOverFolder === folder.relativePath;
 
     return (
-      <div key={folder.relativePath} className="mb-1">
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            if (dragOverFolder !== folder.relativePath) setDragOverFolder(folder.relativePath);
-          }}
-          onDragLeave={() => {
-            if (dragOverFolder === folder.relativePath) setDragOverFolder(null);
-          }}
-          onDrop={(e) => handleDropOnFolder(e, folder.relativePath)}
-          onClick={() => {
-            if (!isRenaming) toggleFolder(folder.relativePath);
-          }}
-          className={`group px-2 py-1.5 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
-            isDropTarget
-              ? 'bg-[#2563EB]/15 dark:bg-[#3B82F6]/25 ring-1 ring-[#2563EB]/50'
-              : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045]'
-          }`}
-        >
-          {isRenaming ? (
-            <div
-              className="flex-1 min-w-0 flex items-center gap-1"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <input
-                type="text"
-                autoFocus
-                value={vaultRenameDraft}
-                onChange={(e) => setVaultRenameDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    commitVaultRename(folder.relativePath, folder.name);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setRenamingVaultPath(null);
-                  }
-                }}
-                onBlur={() => commitVaultRename(folder.relativePath, folder.name)}
-                className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-white dark:bg-[#101218] border border-[#2563EB]/60 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
-              />
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center gap-1.5 min-w-0 flex-1 text-[#334155] dark:text-[#CBD5E1]">
-                {isCollapsed ? (
-                  <ChevronRight className="w-3.5 h-3.5 text-[#8E95A5] shrink-0" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-[#8E95A5] shrink-0" />
-                )}
-                <Folder className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8] shrink-0" />
-                <span className="text-[12px] font-medium truncate">{folder.relativePath}</span>
-              </div>
-
-              <span className="text-[10px] font-mono tabular-nums text-[#8E95A5] group-hover:hidden">
-                {folderFiles.length}
-              </span>
-
-              <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectTab('draw');
-                    onCreateVaultDrawing(folder.relativePath);
-                  }}
-                  title={`New drawing in ${folder.name}`}
-                  className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    beginVaultRename(folder.relativePath, folder.name);
-                  }}
-                  title="Rename folder"
-                  className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
-                >
-                  <Edit3 className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteVaultEntry(folder.relativePath);
-                  }}
-                  title="Delete folder"
-                  className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-
-        {!isCollapsed && (
-          <div className="mt-0.5 space-y-0.5">
-            {folderFiles.length === 0 ? (
-              <div className="pl-7 pr-2 py-1 text-[10px] text-[#8E95A5]">Empty folder</div>
-            ) : (
-              folderFiles.map((file) => renderVaultFileRow(file, true))
-            )}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (dragOverFolder !== folder.relativePath) setDragOverFolder(folder.relativePath);
+        }}
+        onDragLeave={() => {
+          if (dragOverFolder === folder.relativePath) setDragOverFolder(null);
+        }}
+        onDrop={(e) => handleDropOnFolder(e, folder.relativePath)}
+        onClick={() => {
+          if (!isRenaming) toggleFolder(folder.relativePath, loadedCount, totalCount);
+        }}
+        className={`group h-[30px] px-2 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+          isDropTarget
+            ? 'bg-[#2563EB]/15 dark:bg-[#3B82F6]/25 ring-1 ring-[#2563EB]/50'
+            : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045]'
+        }`}
+      >
+        {isRenaming ? (
+          <div
+            className="flex-1 min-w-0 flex items-center gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <input
+              type="text"
+              autoFocus
+              value={vaultRenameDraft}
+              onChange={(e) => setVaultRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitVaultRename(folder.relativePath, folder.name);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setRenamingVaultPath(null);
+                }
+              }}
+              onBlur={() => commitVaultRename(folder.relativePath, folder.name)}
+              className="flex-1 min-w-0 px-1.5 py-0.5 text-xs rounded bg-white dark:bg-[#101218] border border-[#2563EB]/60 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+            />
           </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 text-[#334155] dark:text-[#CBD5E1]">
+              {isCollapsed ? (
+                <ChevronRight className="w-3.5 h-3.5 text-[#8E95A5] shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-[#8E95A5] shrink-0" />
+              )}
+              <Folder className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8] shrink-0" />
+              <span className="text-[12px] font-medium truncate">{folder.relativePath}</span>
+            </div>
+
+            <span className="text-[10px] font-mono tabular-nums text-[#8E95A5] group-hover:hidden">
+              {totalCount.toLocaleString()}
+            </span>
+
+            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectTab('draw');
+                  onCreateVaultDrawing(folder.relativePath);
+                }}
+                title={`New drawing in ${folder.name}`}
+                className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  beginVaultRename(folder.relativePath, folder.name);
+                }}
+                title="Rename folder"
+                className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteVaultEntry(folder.relativePath);
+                }}
+                title="Delete folder"
+                className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </>
         )}
       </div>
     );
   };
 
-  const rootFiles = filesByFolder.get('') ?? [];
-  const totalDrawings = vaultTree?.files.length ?? 0;
+  const totalDrawings = vaultTree?.totalFiles ?? vaultTree?.files.length ?? 0;
+  const compactTotalDrawings =
+    totalDrawings >= 1_000_000
+      ? `${(totalDrawings / 1_000_000).toFixed(1)}M`
+      : totalDrawings >= 10_000
+        ? `${Math.round(totalDrawings / 1_000)}k`
+        : totalDrawings >= 1_000
+          ? `${(totalDrawings / 1_000).toFixed(1)}k`
+          : String(totalDrawings);
 
   return (
     <aside
@@ -548,6 +821,7 @@ export const Sidebar = memo(function Sidebar({
                 setSection('drawing');
                 onSelectTab('draw');
               }}
+              title={`${totalDrawings.toLocaleString()} drawings in vault`}
               className={`py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
                 section === 'drawing'
                   ? 'bg-white dark:bg-[#1C202B] text-[#181B20] dark:text-[#ECEFF4] shadow-xs'
@@ -556,7 +830,9 @@ export const Sidebar = memo(function Sidebar({
             >
               <PenTool className="w-3 h-3 shrink-0" />
               <span>Drawing</span>
-              <span className="text-[10px] font-mono tabular-nums opacity-65">{totalDrawings}</span>
+              <span className="text-[10px] font-mono tabular-nums opacity-65">
+                {compactTotalDrawings}
+              </span>
             </button>
           </div>
         </div>
@@ -893,6 +1169,7 @@ export const Sidebar = memo(function Sidebar({
               </div>
 
               <div
+                ref={vaultListParentRef}
                 className={`flex-1 overflow-y-auto island-scroll rounded-lg transition-colors ${
                   dragOverFolder === '' ? 'bg-[#2563EB]/[0.07] ring-1 ring-[#2563EB]/40' : ''
                 }`}
@@ -914,12 +1191,14 @@ export const Sidebar = memo(function Sidebar({
                   }
                 }}
               >
-                {visibleFolders.length === 0 && rootFiles.length === 0 ? (
+                {vaultRows.length === 0 ? (
                   <div className="px-3 py-8 text-center space-y-2">
                     <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
-                      {totalDrawings === 0
-                        ? 'Your drawing vault is empty.'
-                        : 'No matching drawings.'}
+                      {serverSearchState?.loading
+                        ? 'Searching vault…'
+                        : totalDrawings === 0
+                          ? 'Your drawing vault is empty.'
+                          : 'No matching drawings.'}
                     </p>
                     {totalDrawings === 0 && (
                       <p className="text-[10px] text-[#8E95A5]">
@@ -928,9 +1207,71 @@ export const Sidebar = memo(function Sidebar({
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-0.5 pb-2">
-                    {visibleFolders.map((folder) => renderFolderBlock(folder))}
-                    {rootFiles.map((file) => renderVaultFileRow(file, false))}
+                  <div
+                    style={{
+                      height: `${vaultVirtualizer.getTotalSize()}px`,
+                      width: '100%',
+                      position: 'relative',
+                    }}
+                  >
+                    {vaultVirtualizer.getVirtualItems().map((virtualRow) => {
+                      const row = vaultRows[virtualRow.index];
+                      if (!row) return null;
+                      return (
+                        <div
+                          key={row.key}
+                          style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '100%',
+                            height: `${virtualRow.size}px`,
+                            transform: `translateY(${virtualRow.start}px)`,
+                          }}
+                          className="py-0.5"
+                        >
+                          {row.kind === 'folder' &&
+                            renderFolderHeaderRow(
+                              row.folder,
+                              row.isCollapsed,
+                              row.loadedCount,
+                              row.totalCount
+                            )}
+                          {row.kind === 'empty-folder' && (
+                            <div className="pl-7 pr-2 py-1 text-[10px] text-[#8E95A5]">
+                              Empty folder
+                            </div>
+                          )}
+                          {row.kind === 'file' && renderVaultFileRow(row.file, row.indented)}
+                          {row.kind === 'load-more-folder' && (
+                            <button
+                              type="button"
+                              disabled={Boolean(loadingFolderPage[row.folderPath])}
+                              onClick={() =>
+                                void loadMoreFolderFiles(row.folderPath, row.loadedCount)
+                              }
+                              className="w-full pl-6 pr-2 py-1 text-left text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline disabled:opacity-50 cursor-pointer"
+                            >
+                              {loadingFolderPage[row.folderPath]
+                                ? 'Loading…'
+                                : `Load more (${row.loadedCount.toLocaleString()} / ${row.totalCount.toLocaleString()})`}
+                            </button>
+                          )}
+                          {row.kind === 'load-more-search' && (
+                            <button
+                              type="button"
+                              disabled={Boolean(serverSearchState?.loading)}
+                              onClick={() => void loadMoreSearchResults()}
+                              className="w-full px-2.5 py-1 text-left text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline disabled:opacity-50 cursor-pointer"
+                            >
+                              {serverSearchState?.loading
+                                ? 'Loading…'
+                                : `Load more matches (${row.loadedCount.toLocaleString()} / ${row.totalCount.toLocaleString()})`}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

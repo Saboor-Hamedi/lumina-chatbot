@@ -6,7 +6,7 @@ import { useShortcuts } from '../contexts/ShortcutsContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { apiJson } from '../lib/apiClient';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
-import { DrawBoardHub, type CreateProjectRequest } from './components/DrawBoardHub';
+import { DrawBoardHub } from './components/DrawBoardHub';
 import { DrawCommandPalette } from './components/DrawCommandPalette';
 import { DrawContextMenu, type CanvasContextMenuState } from './components/DrawContextMenu';
 import { DrawLayersPanel } from './components/DrawLayersPanel';
@@ -74,11 +74,7 @@ import {
   parseDrawClipboardText,
   useDrawKeyboard,
 } from './hooks/useDrawKeyboard';
-import {
-  createDisplaySlideFrame,
-  STARTER_TEMPLATES,
-  type DiagramTemplate,
-} from './templates/starterDiagrams';
+import { createDisplaySlideFrame, type DiagramTemplate } from './templates/starterDiagrams';
 import type {
   LoadedVaultScene,
   VaultFileEntry,
@@ -112,22 +108,36 @@ export interface LuminaDrawWorkspaceProps {
   loadedVaultScene?: LoadedVaultScene | null;
   onMarkVaultDirty?: () => void;
   onOpenVaultFile?: (target: { relativePath?: string; absPath?: string }) => void;
-  onSaveToVault?: (content: string, fallbackName?: string) => Promise<void> | void;
+  onSaveToVault?: (content: string, fallbackName?: string, targetAbsPath?: string) => Promise<void> | void;
   flushVaultSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onCreateVaultDrawing?: (options?: {
     name?: string;
     folder?: string;
     initialContent?: string;
   }) => Promise<void> | void;
-  onCreateVaultFolder?: (folderPath: string) => void;
+  onCreateVaultFolder?: (folderPath: string) => Promise<string | null> | void;
   onRenameActiveVaultFile?: (newName: string) => void;
   onRenameVaultFile?: (fromPath: string, newName: string) => void;
   onDuplicateVaultFile?: (file: VaultFileEntry) => void;
+  onMoveVaultFileToFolder?: (file: VaultFileEntry, targetFolder: string) => void;
   onDeleteVaultFile?: (relativePath: string) => void;
   onRequestMoveVaultFile?: (file: VaultFileEntry) => void;
   onSwitchVaultRoot?: (vaultPath: string) => void;
   onOpenChangeVaultDir?: () => void;
   onImportExcalidrawToVault?: (fileName: string, rawContent: string) => Promise<void> | void;
+}
+
+interface ProjectDisplaySlide {
+  id: string;
+  title: string;
+  file: VaultFileEntry;
+}
+
+interface ProjectDisplaySession {
+  projectTitle: string;
+  folderPath?: string;
+  totalCount: number;
+  slides: ProjectDisplaySlide[];
 }
 
 function cloneElementsSnapshot(list: DrawElement[]): DrawElement[] {
@@ -167,6 +177,7 @@ export function LuminaDrawWorkspace({
   onRenameActiveVaultFile,
   onRenameVaultFile,
   onDuplicateVaultFile,
+  onMoveVaultFileToFolder,
   onDeleteVaultFile,
   onRequestMoveVaultFile,
   onSwitchVaultRoot,
@@ -242,17 +253,22 @@ export function LuminaDrawWorkspace({
     typeof window !== 'undefined' ? loadSavedComponents() : []
   );
   const dropCascadeRef = useRef(0);
-  const [viewMode, setViewMode] = useState<'canvas' | 'board'>(() =>
-    activeVaultFile || pendingMermaidImport || pendingPaperCardImport ? 'canvas' : 'board'
-  );
+  const [viewMode, setViewMode] = useState<'canvas' | 'board'>('canvas');
   const [presentMode, setPresentMode] = useState(false);
   const [presentSlideIndex, setPresentSlideIndex] = useState(0);
   const [presentOverview, setPresentOverview] = useState(false);
   const [presentAutoPlay, setPresentAutoPlay] = useState(false);
   const [presentShowGrid, setPresentShowGrid] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [projectDisplaySession, setProjectDisplaySession] = useState<ProjectDisplaySession | null>(null);
+  const projectSlideCacheRef = useRef<Map<string, DrawElement[]>>(new Map());
+  const projectSlideInflightRef = useRef<Set<string>>(new Set());
+  const projectSlideLoadingPageRef = useRef(false);
+  const [projectSlideCacheTick, setProjectSlideCacheTick] = useState(0);
   const presentEnteredZenRef = useRef(false);
-  const pendingPresentAfterLoadRef = useRef(false);
+  const wheelZoomAccumRef = useRef(0);
+  const wheelZoomResetTimerRef = useRef<number | null>(null);
+  const presentWheelCooldownRef = useRef(0);
   const [minimapOpen, setMinimapOpen] = useState(false);
   const [imageTick, setImageTick] = useState(0);
   const [renameRequestTick, setRenameRequestTick] = useState(0);
@@ -339,6 +355,8 @@ export function LuminaDrawWorkspace({
     centerOnPoint,
     zoomAtPoint,
     zoomByFactor,
+    stepZoom,
+    stepZoomCenter,
     resetZoom,
     zoomToFit,
     animateToBounds,
@@ -458,38 +476,53 @@ export function LuminaDrawWorkspace({
     ctx.translate(camera.x, camera.y);
     ctx.scale(camera.zoom, camera.zoom);
 
-    for (const el of elements) {
+    const activeProjectSlide =
+      presentMode && projectDisplaySession
+        ? projectDisplaySession.slides[
+            Math.max(0, Math.min(projectDisplaySession.slides.length - 1, presentSlideIndex))
+          ]
+        : null;
+    const activeProjectSlideElements = activeProjectSlide
+      ? activeVaultFile && activeVaultFile.relativePath === activeProjectSlide.file.relativePath
+        ? elements
+        : projectSlideCacheRef.current.get(activeProjectSlide.id) ?? []
+      : null;
+    const renderList = activeProjectSlideElements ?? elements;
+
+    for (const el of renderList) {
       renderDrawElement(
         ctx,
         el,
         isDark,
-        interaction.eraseHoverIds.has(el.id),
-        editingText?.elementId === el.id,
+        activeProjectSlide ? false : interaction.eraseHoverIds.has(el.id),
+        activeProjectSlide ? false : editingText?.elementId === el.id,
         handleImageReady
       );
     }
 
-    const selectedEls = elements.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
-    const hoveredEl = interaction.hoveredElementId
-      ? elements.find((el) => el.id === interaction.hoveredElementId && !el.isHidden) ?? null
-      : null;
-    renderSelectionAndGuides(
-      ctx,
-      selectedEls,
-      interaction.marqueeBox,
-      interaction.snapBindTarget,
-      interaction.alignmentGuides,
-      camera.zoom,
-      isDark,
-      hoveredEl,
-      interaction.snapBindPoint,
-      interaction.transformHud,
-      elements,
-      editingGroupId,
-      groupNames,
-      interaction.isInteracting,
-      interaction.hoveredQuickPort
-    );
+    if (!activeProjectSlide) {
+      const selectedEls = elements.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
+      const hoveredEl = interaction.hoveredElementId
+        ? elements.find((el) => el.id === interaction.hoveredElementId && !el.isHidden) ?? null
+        : null;
+      renderSelectionAndGuides(
+        ctx,
+        selectedEls,
+        interaction.marqueeBox,
+        interaction.snapBindTarget,
+        interaction.alignmentGuides,
+        camera.zoom,
+        isDark,
+        hoveredEl,
+        interaction.snapBindPoint,
+        interaction.transformHud,
+        elements,
+        editingGroupId,
+        groupNames,
+        interaction.isInteracting,
+        interaction.hoveredQuickPort
+      );
+    }
 
     if (interaction.laserPoints.length > 0) {
       renderLaserTrail(ctx, interaction.laserPoints, Date.now(), camera.zoom);
@@ -517,8 +550,12 @@ export function LuminaDrawWorkspace({
     interaction.snapBindTarget,
     interaction.transformHud,
     isDark,
+    activeVaultFile,
     presentMode,
     presentShowGrid,
+    presentSlideIndex,
+    projectDisplaySession,
+    projectSlideCacheTick,
     selectedIds,
     showingBoardHub,
     viewportSize.height,
@@ -1187,11 +1224,16 @@ export function LuminaDrawWorkspace({
     }
   }, []);
 
+  const activeDisplaySlideCount = projectDisplaySession
+    ? projectDisplaySession.slides.length
+    : presentationSlides.length;
+
   const handleStartPresent = useCallback(() => {
     if (presentationSlides.length === 0) {
-      onNotifyRef.current?.('Canvas is empty', 'Add shapes or Display Frames before presenting.', 'warning');
+      onNotifyRef.current?.('Canvas is empty', 'Add shapes or frames before displaying.', 'warning');
       return;
     }
+    setProjectDisplaySession(null);
     setViewMode('canvas');
     setSelectedIds([]);
     setEditingGroupId(null);
@@ -1211,8 +1253,106 @@ export function LuminaDrawWorkspace({
     }
   }, [effectiveZen, handleToggleZenMode, presentationSlides.length]);
 
+  const loadProjectSlideElements = useCallback(
+    async (slide: ProjectDisplaySlide) => {
+      if (activeVaultFile && activeVaultFile.relativePath === slide.file.relativePath) {
+        projectSlideCacheRef.current.set(slide.id, elementsRef.current);
+        return elementsRef.current;
+      }
+      const cached = projectSlideCacheRef.current.get(slide.id);
+      if (cached) return cached;
+      if (projectSlideInflightRef.current.has(slide.id)) return null;
+
+      projectSlideInflightRef.current.add(slide.id);
+      try {
+        const params = new URLSearchParams({ path: slide.file.relativePath });
+        const res = await apiJson<{ file: VaultFileEntry; content: string }>(
+          `/api/vault/file?${params.toString()}`
+        );
+        const parsed = parseSceneJson(res.content);
+        const cache = projectSlideCacheRef.current;
+        if (cache.size >= 28) {
+          const oldestKey = cache.keys().next().value;
+          if (oldestKey !== undefined) cache.delete(oldestKey);
+        }
+        cache.set(slide.id, parsed.elements);
+        setProjectSlideCacheTick((t) => t + 1);
+        return parsed.elements;
+      } catch {
+        return null;
+      } finally {
+        projectSlideInflightRef.current.delete(slide.id);
+      }
+    },
+    [activeVaultFile, elementsRef]
+  );
+
+  const handleDisplayProject = useCallback(
+    async (
+      projectTitle: string,
+      files: VaultFileEntry[],
+      startIndex = 0,
+      folderPath?: string,
+      totalCount?: number
+    ) => {
+      if (files.length === 0) {
+        onNotifyRef.current?.('Empty project', `Add a drawing to "${projectTitle}" first.`, 'warning');
+        return;
+      }
+      const ordered = [...files].sort((a, b) =>
+        (a.displayName || a.name).localeCompare(b.displayName || b.name, undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        })
+      );
+
+      // Instant startup with lazy LRU slide loading — scales seamlessly to 1,000,000+ drawings!
+      projectSlideCacheRef.current.clear();
+      projectSlideInflightRef.current.clear();
+      const slides: ProjectDisplaySlide[] = ordered.map((file) => ({
+        id: file.relativePath,
+        title: file.displayName || file.name,
+        file,
+      }));
+
+      const clampedStart = Math.max(0, Math.min(slides.length - 1, startIndex));
+      const initialSlide = slides[clampedStart];
+      if (initialSlide) {
+        await loadProjectSlideElements(initialSlide);
+      }
+
+      setProjectDisplaySession({
+        projectTitle,
+        folderPath,
+        totalCount: Math.max(slides.length, totalCount ?? slides.length),
+        slides,
+      });
+      setViewMode('canvas');
+      setSelectedIds([]);
+      setEditingGroupId(null);
+      setLibraryOpen(false);
+      setLayersOpen(false);
+      setCommandPaletteOpen(false);
+      setPresentSlideIndex(clampedStart);
+      setPresentOverview(false);
+      setPresentAutoPlay(false);
+      setPresentMode(true);
+      setActiveTool('hand');
+      if (!effectiveZen) {
+        presentEnteredZenRef.current = true;
+        handleToggleZenMode();
+      } else {
+        presentEnteredZenRef.current = false;
+      }
+    },
+    [effectiveZen, handleToggleZenMode, loadProjectSlideElements]
+  );
+
   const handleExitPresent = useCallback(() => {
     setPresentMode(false);
+    setProjectDisplaySession(null);
+    projectSlideCacheRef.current.clear();
+    projectSlideInflightRef.current.clear();
     setPresentAutoPlay(false);
     setPresentOverview(false);
     setActiveTool('select');
@@ -1225,8 +1365,98 @@ export function LuminaDrawWorkspace({
     }
   }, [effectiveZen, handleToggleZenMode]);
 
+  const handleEditCurrentProjectSlide = useCallback(() => {
+    if (!projectDisplaySession) return;
+    const targetSlide = projectDisplaySession.slides[presentSlideIndex];
+    handleExitPresent();
+    if (targetSlide) {
+      setViewMode('canvas');
+      onOpenVaultFile?.({ relativePath: targetSlide.file.relativePath });
+    }
+  }, [handleExitPresent, onOpenVaultFile, presentSlideIndex, projectDisplaySession]);
+
   useEffect(() => {
     if (!presentMode) return;
+
+    if (projectDisplaySession) {
+      const total = projectDisplaySession.slides.length;
+      if (total === 0) return;
+      const clampedIdx = Math.max(0, Math.min(total - 1, presentSlideIndex));
+      if (clampedIdx !== presentSlideIndex) {
+        setPresentSlideIndex(clampedIdx);
+        return;
+      }
+      const slide = projectDisplaySession.slides[clampedIdx];
+      const slideElements =
+        activeVaultFile && activeVaultFile.relativePath === slide.file.relativePath
+          ? elements
+          : projectSlideCacheRef.current.get(slide.id);
+
+      if (!slideElements) {
+        void loadProjectSlideElements(slide);
+      } else {
+        const visible = slideElements.filter((el) => !el.isHidden);
+        const bounds = getSelectionBounds(visible);
+        if (bounds) {
+          animateToBounds(bounds, viewportSize.width, viewportSize.height, 56, 360);
+        } else {
+          resetZoom(viewportSize.width, viewportSize.height);
+        }
+      }
+
+      // Prefetch neighbor slides so stepping left/right is instantaneous
+      const nextSlide = projectDisplaySession.slides[clampedIdx + 1];
+      const prevSlide = projectDisplaySession.slides[clampedIdx - 1];
+      if (nextSlide && !projectSlideCacheRef.current.has(nextSlide.id)) {
+        void loadProjectSlideElements(nextSlide);
+      }
+      if (prevSlide && !projectSlideCacheRef.current.has(prevSlide.id)) {
+        void loadProjectSlideElements(prevSlide);
+      }
+
+      // Stream next page of slides when approaching the end of a huge project
+      if (
+        projectDisplaySession.folderPath !== undefined &&
+        projectDisplaySession.slides.length < projectDisplaySession.totalCount &&
+        clampedIdx >= projectDisplaySession.slides.length - 8 &&
+        !projectSlideLoadingPageRef.current
+      ) {
+        projectSlideLoadingPageRef.current = true;
+        const offset = projectDisplaySession.slides.length;
+        const qs = new URLSearchParams({
+          folder: projectDisplaySession.folderPath,
+          offset: String(offset),
+          limit: '60',
+          withPreviews: '0',
+        });
+        void apiJson<{ files: VaultFileEntry[]; total: number }>(`/api/vault/files?${qs.toString()}`)
+          .then((page) => {
+            setProjectDisplaySession((prev) => {
+              if (!prev) return prev;
+              const seen = new Set(prev.slides.map((s) => s.id));
+              const appended: ProjectDisplaySlide[] = [];
+              for (const f of page.files) {
+                if (!seen.has(f.relativePath)) {
+                  seen.add(f.relativePath);
+                  appended.push({ id: f.relativePath, title: f.displayName || f.name, file: f });
+                }
+              }
+              if (appended.length === 0) return prev;
+              return {
+                ...prev,
+                totalCount: Math.max(prev.totalCount, page.total),
+                slides: [...prev.slides, ...appended],
+              };
+            });
+          })
+          .catch(() => {})
+          .finally(() => {
+            projectSlideLoadingPageRef.current = false;
+          });
+      }
+      return;
+    }
+
     if (presentOverview) {
       const visible = elements.filter((el) => !el.isHidden);
       const allBounds = getSelectionBounds(visible);
@@ -1244,24 +1474,29 @@ export function LuminaDrawWorkspace({
     if (!slide) return;
     animateToBounds(slide.bounds, viewportSize.width, viewportSize.height, 56, 420);
   }, [
+    activeVaultFile,
     animateToBounds,
     elements,
+    loadProjectSlideElements,
     presentMode,
     presentOverview,
     presentSlideIndex,
     presentationSlides,
+    projectDisplaySession,
+    projectSlideCacheTick,
+    resetZoom,
     viewportSize.height,
     viewportSize.width,
   ]);
 
   useEffect(() => {
-    if (!presentMode || !presentAutoPlay || presentationSlides.length <= 1) return;
+    if (!presentMode || !presentAutoPlay || activeDisplaySlideCount <= 1) return;
     const timer = window.setInterval(() => {
       setPresentOverview(false);
-      setPresentSlideIndex((i) => (i + 1) % presentationSlides.length);
+      setPresentSlideIndex((i) => (i + 1) % activeDisplaySlideCount);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [presentAutoPlay, presentMode, presentationSlides.length]);
+  }, [activeDisplaySlideCount, presentAutoPlay, presentMode]);
 
   useEffect(() => {
     if (!presentMode || !isActive) return;
@@ -1273,7 +1508,7 @@ export function LuminaDrawWorkspace({
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
         setPresentOverview(false);
-        setPresentSlideIndex((i) => Math.min(presentationSlides.length - 1, i + 1));
+        setPresentSlideIndex((i) => Math.min(activeDisplaySlideCount - 1, i + 1));
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         setPresentOverview(false);
@@ -1285,15 +1520,15 @@ export function LuminaDrawWorkspace({
       } else if (e.key === 'End') {
         e.preventDefault();
         setPresentOverview(false);
-        setPresentSlideIndex(Math.max(0, presentationSlides.length - 1));
+        setPresentSlideIndex(Math.max(0, activeDisplaySlideCount - 1));
       } else if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const targetIdx = Number(e.key) - 1;
-        if (targetIdx < presentationSlides.length) {
+        if (targetIdx < activeDisplaySlideCount) {
           e.preventDefault();
           setPresentOverview(false);
           setPresentSlideIndex(targetIdx);
         }
-      } else if (e.key.toLowerCase() === 'o') {
+      } else if (e.key.toLowerCase() === 'o' && !projectDisplaySession) {
         e.preventDefault();
         setPresentOverview((v) => !v);
       } else if (e.key.toLowerCase() === 'g') {
@@ -1309,7 +1544,14 @@ export function LuminaDrawWorkspace({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [handleExitPresent, handleToggleFullscreen, isActive, presentMode, presentationSlides.length]);
+  }, [
+    activeDisplaySlideCount,
+    handleExitPresent,
+    handleToggleFullscreen,
+    isActive,
+    presentMode,
+    projectDisplaySession,
+  ]);
 
   const handleToggleInspector = useCallback(() => {
     if (effectiveZen) {
@@ -1506,6 +1748,7 @@ export function LuminaDrawWorkspace({
     onEditSelectedText: handleEditSelectedText,
     applyChange,
     zoomByFactor,
+    stepZoomCenter,
     resetZoom,
     zoomToFit,
     onNotify: onNotifyRef.current,
@@ -1733,36 +1976,105 @@ export function LuminaDrawWorkspace({
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         const rawDelta = e.deltaMode === 1 ? e.deltaY * 28 : e.deltaY;
-        const clamped = Math.max(-120, Math.min(120, rawDelta));
-        const factor = Math.exp(-clamped * 0.0085);
-        zoomAtPoint(
-          e.clientX - rect.left,
-          e.clientY - rect.top,
-          cameraRef.current.zoom * factor
-        );
+        if (rawDelta === 0) return;
+        const mouseX = e.clientX - rect.left;
+        const mouseY = e.clientY - rect.top;
+
+        // Discrete mouse wheel notch -> exact ±10% step immediately
+        if (Math.abs(rawDelta) >= 24) {
+          wheelZoomAccumRef.current = 0;
+          stepZoom(rawDelta < 0 ? 10 : -10, mouseX, mouseY);
+          return;
+        }
+
+        // Smooth trackpad pinch -> accumulate small deltas and step cleanly by ±10%
+        wheelZoomAccumRef.current += rawDelta;
+        if (wheelZoomResetTimerRef.current !== null) {
+          window.clearTimeout(wheelZoomResetTimerRef.current);
+        }
+        wheelZoomResetTimerRef.current = window.setTimeout(() => {
+          wheelZoomAccumRef.current = 0;
+          wheelZoomResetTimerRef.current = null;
+        }, 140);
+
+        if (Math.abs(wheelZoomAccumRef.current) >= 24) {
+          const dir = wheelZoomAccumRef.current < 0 ? 10 : -10;
+          wheelZoomAccumRef.current = 0;
+          stepZoom(dir, mouseX, mouseY);
+        }
+        return;
+      }
+
+      // In Display Mode, allow wheel / horizontal swipe to smoothly advance slides
+      if (presentMode && activeDisplaySlideCount > 1) {
+        const primaryDelta =
+          Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (Math.abs(primaryDelta) >= 18) {
+          const now = Date.now();
+          if (now - presentWheelCooldownRef.current >= 320) {
+            presentWheelCooldownRef.current = now;
+            setPresentOverview(false);
+            if (primaryDelta > 0) {
+              setPresentSlideIndex((i) => Math.min(activeDisplaySlideCount - 1, i + 1));
+            } else {
+              setPresentSlideIndex((i) => Math.max(0, i - 1));
+            }
+          }
+        }
+        return;
+      }
+
+      if (e.shiftKey && Math.abs(e.deltaX) < Math.abs(e.deltaY)) {
+        panBy(-e.deltaY, 0);
       } else {
         panBy(-e.deltaX, -e.deltaY);
       }
     },
-    [cameraRef, panBy, zoomAtPoint]
+    [activeDisplaySlideCount, panBy, presentMode, stepZoom]
   );
+
+  // Keep volatile refs so auto-save ONLY fires when actual drawing content changes
+  const activeVaultFileRef = useRef(activeVaultFile);
+  activeVaultFileRef.current = activeVaultFile;
+  const gridEnabledRef = useRef(gridEnabled);
+  gridEnabledRef.current = gridEnabled;
+  const gridStyleRef = useRef(gridStyle);
+  gridStyleRef.current = gridStyle;
+  const groupNamesRef = useRef(groupNames);
+  groupNamesRef.current = groupNames;
+  const snapToGridRef = useRef(snapToGrid);
+  snapToGridRef.current = snapToGrid;
 
   const serializeCurrentForVault = useCallback(
-    (targetFile?: VaultFileEntry | null): string => {
-      if (targetFile?.format === 'excalidraw' || targetFile?.extension === '.excalidraw') {
-        return serializeExcalidrawScene(elementsRef.current);
+    (
+      targetFile?: VaultFileEntry | null,
+      override?: {
+        elements?: DrawElement[];
+        groupNames?: Record<string, string>;
+        snapToGrid?: boolean;
       }
-      return serializeScene(elementsRef.current, gridEnabled, snapToGrid, gridStyle, groupNames);
+    ): string => {
+      const els = override?.elements ?? elementsRef.current;
+      if (targetFile?.format === 'excalidraw' || targetFile?.extension === '.excalidraw') {
+        return serializeExcalidrawScene(els);
+      }
+      return serializeScene(
+        els,
+        gridEnabledRef.current,
+        override?.snapToGrid ?? snapToGridRef.current,
+        gridStyleRef.current,
+        override?.groupNames ?? groupNamesRef.current
+      );
     },
-    [elementsRef, gridEnabled, gridStyle, groupNames, snapToGrid]
+    [elementsRef]
   );
 
-  // Sync canvas whenever a vault file is loaded from Sidebar or IntelliJ-style Vault Dropdown
+  // Sync canvas whenever a vault file is loaded from Sidebar, Project Board, or Vault Dropdown
   const lastLoadedVaultVersionRef = useRef<number>(0);
-  const suppressVaultAutosaveRef = useRef<boolean>(false);
   const pendingVaultDirtyRef = useRef<boolean>(false);
   const autosaveTimerRef = useRef<number | null>(null);
-  const lastSavedDigestRef = useRef<string>('');
+  const lastPersistedRef = useRef<{ absPath: string; content: string } | null>(null);
+  const inFlightSaveRef = useRef<{ absPath: string; content: string } | null>(null);
 
   useEffect(() => {
     if (!loadedVaultScene) return;
@@ -1772,12 +2084,14 @@ export function LuminaDrawWorkspace({
     try {
       clearLayoutResetBaseline();
       const parsed = parseSceneJson(loadedVaultScene.content);
-      suppressVaultAutosaveRef.current = true;
       pendingVaultDirtyRef.current = false;
+      inFlightSaveRef.current = null;
       if (autosaveTimerRef.current !== null) {
         window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
+      const nextGroupNames = parsed.groupNames ?? {};
+      const nextSnap = typeof parsed.snapToGrid === 'boolean' ? parsed.snapToGrid : snapToGridRef.current;
       clearHistory();
       setLiveElements(parsed.elements);
       if (parsed.groupNames) setBoardGroupNames(parsed.groupNames);
@@ -1791,39 +2105,17 @@ export function LuminaDrawWorkspace({
       } else {
         resetZoom(viewportSize.width, viewportSize.height);
       }
-      lastSavedDigestRef.current = `${loadedVaultScene.file.absPath}::${parsed.elements.length}::${loadedVaultScene.version}`;
-
-      if (pendingPresentAfterLoadRef.current) {
-        pendingPresentAfterLoadRef.current = false;
-        if (parsed.elements.length > 0) {
-          window.setTimeout(() => {
-            setSelectedIds([]);
-            setEditingGroupId(null);
-            setLibraryOpen(false);
-            setLayersOpen(false);
-            setCommandPaletteOpen(false);
-            setPresentSlideIndex(0);
-            setPresentOverview(false);
-            setPresentAutoPlay(false);
-            setPresentMode(true);
-            setActiveTool('hand');
-            if (!effectiveZen) {
-              presentEnteredZenRef.current = true;
-              handleToggleZenMode();
-            } else {
-              presentEnteredZenRef.current = false;
-            }
-          }, 50);
-        } else {
-          onNotifyRef.current?.(
-            'Project is blank',
-            'Add a 16:9 Display Frame or diagram elements before launching Display Mode.',
-            'info'
-          );
-        }
-      }
+      // Record exact canonical snapshot so loading NEVER triggers a false dirty/auto-save loop!
+      const canonical = serializeCurrentForVault(loadedVaultScene.file, {
+        elements: parsed.elements,
+        groupNames: nextGroupNames,
+        snapToGrid: nextSnap,
+      });
+      lastPersistedRef.current = {
+        absPath: loadedVaultScene.file.absPath,
+        content: canonical,
+      };
     } catch (err) {
-      pendingPresentAfterLoadRef.current = false;
       onNotifyRef.current?.(
         'Unable to open diagram',
         err instanceof Error ? err.message : 'Invalid drawing JSON',
@@ -1833,10 +2125,9 @@ export function LuminaDrawWorkspace({
   }, [
     clearHistory,
     clearLayoutResetBaseline,
-    effectiveZen,
-    handleToggleZenMode,
     loadedVaultScene,
     resetZoom,
+    serializeCurrentForVault,
     setBoardGroupNames,
     setLiveElements,
     setSnapToGrid,
@@ -1845,12 +2136,43 @@ export function LuminaDrawWorkspace({
     zoomToFit,
   ]);
 
-  // Auto-save active vault drawing after a brief idle pause when edits occur
+  const activeVaultAbsPath = activeVaultFile?.absPath ?? null;
+
+  // Auto-save active vault drawing ONLY when serialized scene content genuinely differs from disk
   useEffect(() => {
-    if (!activeVaultFile || !onSaveToVaultRef.current) return;
+    const file = activeVaultFileRef.current;
+    if (!activeVaultAbsPath || !file || !onSaveToVaultRef.current) return;
     if (interaction.isInteracting || editingText) return;
-    if (suppressVaultAutosaveRef.current) {
-      suppressVaultAutosaveRef.current = false;
+    // Skip transient render right after loadedVaultScene calls setLiveElements() before React commits the new elements
+    if (elements !== elementsRef.current) return;
+    if (
+      loadedVaultScene &&
+      loadedVaultScene.file.absPath === activeVaultAbsPath &&
+      loadedVaultScene.version !== lastLoadedVaultVersionRef.current
+    ) {
+      return;
+    }
+
+    const nextContent = serializeCurrentForVault(file, {
+      elements,
+      groupNames,
+      snapToGrid,
+    });
+
+    // Already persisted (or identical save in-flight) -> ZERO dirty flip, ZERO redundant write!
+    if (
+      lastPersistedRef.current &&
+      lastPersistedRef.current.absPath === activeVaultAbsPath &&
+      lastPersistedRef.current.content === nextContent
+    ) {
+      pendingVaultDirtyRef.current = false;
+      return;
+    }
+    if (
+      inFlightSaveRef.current &&
+      inFlightSaveRef.current.absPath === activeVaultAbsPath &&
+      inFlightSaveRef.current.content === nextContent
+    ) {
       return;
     }
 
@@ -1859,12 +2181,25 @@ export function LuminaDrawWorkspace({
     if (autosaveTimerRef.current !== null) {
       window.clearTimeout(autosaveTimerRef.current);
     }
+    const targetAbs = activeVaultAbsPath;
+    const targetName = file.displayName;
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
       pendingVaultDirtyRef.current = false;
-      const payload = serializeCurrentForVault(activeVaultFile);
-      void onSaveToVaultRef.current?.(payload, activeVaultFile.displayName);
-    }, 750);
+      inFlightSaveRef.current = { absPath: targetAbs, content: nextContent };
+      void Promise.resolve(onSaveToVaultRef.current?.(nextContent, targetName, targetAbs))
+        .then(() => {
+          lastPersistedRef.current = { absPath: targetAbs, content: nextContent };
+        })
+        .finally(() => {
+          if (
+            inFlightSaveRef.current?.absPath === targetAbs &&
+            inFlightSaveRef.current?.content === nextContent
+          ) {
+            inFlightSaveRef.current = null;
+          }
+        });
+    }, 800);
     return () => {
       if (autosaveTimerRef.current !== null) {
         window.clearTimeout(autosaveTimerRef.current);
@@ -1872,11 +2207,13 @@ export function LuminaDrawWorkspace({
       }
     };
   }, [
-    activeVaultFile,
+    activeVaultAbsPath,
     editingText,
     elements,
+    elementsRef,
     groupNames,
     interaction.isInteracting,
+    loadedVaultScene,
     serializeCurrentForVault,
     snapToGrid,
   ]);
@@ -1888,28 +2225,50 @@ export function LuminaDrawWorkspace({
       autosaveTimerRef.current = null;
     }
     pendingVaultDirtyRef.current = false;
-    const payload = serializeCurrentForVault(activeVaultFile);
-    const fallbackName = activeVaultFile?.displayName || activeBoard.name || 'Untitled Diagram';
-    await onSaveToVaultRef.current(payload, fallbackName);
-  }, [activeBoard.name, activeVaultFile, serializeCurrentForVault]);
+    const file = activeVaultFileRef.current;
+    const payload = serializeCurrentForVault(file);
+    const fallbackName = file?.displayName || activeBoard.name || 'Untitled Diagram';
+    const targetAbs = file?.absPath;
+    if (targetAbs) {
+      inFlightSaveRef.current = { absPath: targetAbs, content: payload };
+    }
+    try {
+      await onSaveToVaultRef.current(payload, fallbackName, targetAbs);
+      if (targetAbs) {
+        lastPersistedRef.current = { absPath: targetAbs, content: payload };
+      }
+    } finally {
+      if (targetAbs && inFlightSaveRef.current?.absPath === targetAbs) {
+        inFlightSaveRef.current = null;
+      }
+    }
+  }, [activeBoard.name, serializeCurrentForVault]);
 
   // Register immediate dirty-flush callback so switching vault files or creating a new drawing never drops edits
   useEffect(() => {
     if (!flushVaultSaveRef) return;
     flushVaultSaveRef.current = async () => {
-      if (!pendingVaultDirtyRef.current || !activeVaultFile || !onSaveToVaultRef.current) return;
+      const file = activeVaultFileRef.current;
+      if (!pendingVaultDirtyRef.current || !file || !onSaveToVaultRef.current) return;
       if (autosaveTimerRef.current !== null) {
         window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
       pendingVaultDirtyRef.current = false;
-      const payload = serializeCurrentForVault(activeVaultFile);
-      await onSaveToVaultRef.current(payload, activeVaultFile.displayName);
+      const payload = serializeCurrentForVault(file);
+      if (
+        lastPersistedRef.current?.absPath === file.absPath &&
+        lastPersistedRef.current?.content === payload
+      ) {
+        return;
+      }
+      await onSaveToVaultRef.current(payload, file.displayName, file.absPath);
+      lastPersistedRef.current = { absPath: file.absPath, content: payload };
     };
     return () => {
       flushVaultSaveRef.current = null;
     };
-  }, [activeVaultFile, flushVaultSaveRef, serializeCurrentForVault]);
+  }, [flushVaultSaveRef, serializeCurrentForVault]);
 
   // Ctrl+S / Cmd+S saves directly into the local Drawing Vault (never triggers browser save-page)
   useEffect(() => {
@@ -2121,74 +2480,51 @@ export function LuminaDrawWorkspace({
     setImportModalOpen(true);
   }, []);
 
-  const handleOpenProjectFromHub = useCallback(
-    (target: { relativePath?: string; absPath?: string }, launchDisplay = false) => {
-      const isAlreadyOpen =
-        Boolean(activeVaultFile) &&
-        ((target.relativePath && activeVaultFile?.relativePath === target.relativePath) ||
-          (target.absPath && activeVaultFile?.absPath === target.absPath));
+  // Active project folder (if current drawing belongs to a project folder in vault)
+  const activeProjectInfo = useMemo(() => {
+    if (!activeVaultFile || !vaultTree?.files) return null;
+    const folder = activeVaultFile.folder || '';
+    const siblingFiles = vaultTree.files
+      .filter((f) => (f.folder || '') === folder)
+      .sort((a, b) =>
+        (a.displayName || a.name).localeCompare(b.displayName || b.name, undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        })
+      );
+    if (!folder && siblingFiles.length <= 1) return null;
+    const name = folder ? folder.split('/').pop() || folder : 'General';
+    const currentIndex = Math.max(
+      0,
+      siblingFiles.findIndex((f) => f.relativePath === activeVaultFile.relativePath)
+    );
+    return { name, folder, files: siblingFiles, currentIndex };
+  }, [activeVaultFile, vaultTree?.files]);
 
-      if (isAlreadyOpen) {
-        setViewMode('canvas');
-        if (launchDisplay) {
-          window.setTimeout(() => {
-            handleStartPresent();
-          }, 50);
-        }
-        return;
-      }
-
-      pendingPresentAfterLoadRef.current = launchDisplay;
+  const handleOpenDrawingFromBoard = useCallback(
+    (file: VaultFileEntry) => {
       setViewMode('canvas');
-      onOpenVaultFile?.(target);
+      if (activeVaultFile?.relativePath === file.relativePath) return;
+      onOpenVaultFile?.({ relativePath: file.relativePath });
     },
-    [activeVaultFile, handleStartPresent, onOpenVaultFile]
+    [activeVaultFile?.relativePath, onOpenVaultFile]
   );
 
-  const handleCreateProjectFromHub = useCallback(
-    async (req: CreateProjectRequest) => {
-      const tpl =
-        req.templateId !== 'blank'
-          ? STARTER_TEMPLATES.find((t) => t.id === req.templateId) ?? null
-          : null;
-      const initialElements = tpl ? tpl.createElements() : [];
-      const initialContent = serializeScene(initialElements, true, false, 'dots');
-
+  const handleCreateDrawingInProject = useCallback(
+    async (folder: string, name: string) => {
+      const emptyScene = serializeScene([], true, false, 'dots');
+      setViewMode('canvas');
       if (onCreateVaultDrawing) {
-        pendingPresentAfterLoadRef.current = Boolean(req.launchDisplay && initialElements.length > 0);
-        setViewMode('canvas');
-        await onCreateVaultDrawing({
-          name: req.name,
-          folder: req.folder,
-          initialContent,
-        });
+        await onCreateVaultDrawing({ name, folder, initialContent: emptyScene });
         return;
       }
-
-      // Local fallback when vault is unavailable
       clearLayoutResetBaseline();
       createBoard();
-      setLiveElements(initialElements);
+      setLiveElements([]);
       setSelectedIds([]);
       setEditingGroupId(null);
-      setViewMode('canvas');
-      if (initialElements.length > 0) {
-        zoomToFit(initialElements, viewportSize.width, viewportSize.height);
-        if (req.launchDisplay) {
-          window.setTimeout(() => handleStartPresent(), 50);
-        }
-      }
     },
-    [
-      clearLayoutResetBaseline,
-      createBoard,
-      handleStartPresent,
-      onCreateVaultDrawing,
-      setLiveElements,
-      viewportSize.height,
-      viewportSize.width,
-      zoomToFit,
-    ]
+    [clearLayoutResetBaseline, createBoard, onCreateVaultDrawing, setLiveElements]
   );
 
   const handleSendToChatMode = useCallback(
@@ -2285,8 +2621,21 @@ export function LuminaDrawWorkspace({
         onToggleLibrary={handleToggleLibrary}
         onOpenBoardHub={() => setViewMode('board')}
         onStartPresent={handleStartPresent}
+        activeProjectName={activeProjectInfo?.name ?? null}
+        activeProjectCount={activeProjectInfo?.files.length ?? 0}
+        onDisplayActiveProject={
+          activeProjectInfo
+            ? () =>
+                void handleDisplayProject(
+                  activeProjectInfo.name,
+                  activeProjectInfo.files,
+                  activeProjectInfo.currentIndex,
+                  activeProjectInfo.folder,
+                  activeProjectInfo.files.length
+                )
+            : undefined
+        }
         onAddDisplayFrame={handleAddDisplayFrame}
-        onZoomToFit={() => zoomToFit(elements, viewportSize.width, viewportSize.height)}
         onToggleZenMode={handleToggleZenMode}
         onOpenCommandPalette={handleOpenCommandPalette}
         onSelectBoard={(id) => {
@@ -2369,20 +2718,18 @@ export function LuminaDrawWorkspace({
         <DrawBoardHub
           vaultTree={vaultTree ?? null}
           activeVaultFile={activeVaultFile ?? null}
-          activeCanvasName={activeDisplayName}
-          activeCanvasElementCount={elements.length}
           isDark={isDark}
           onReturnToCanvas={() => setViewMode('canvas')}
-          onOpenProject={handleOpenProjectFromHub}
-          onCreateProject={handleCreateProjectFromHub}
-          onCreateFolder={(folderPath) => onCreateVaultFolder?.(folderPath)}
-          onRenameProject={(fromPath, newName) => onRenameVaultFile?.(fromPath, newName)}
-          onDuplicateProject={(file) => onDuplicateVaultFile?.(file)}
-          onMoveProject={(file) => onRequestMoveVaultFile?.(file)}
-          onDeleteProject={(relPath) => onDeleteVaultFile?.(relPath)}
-          onImportExcalidraw={() => excalidrawInputRef.current?.click()}
-          onOpenMermaidBuilder={() => handleOpenImportModal('mermaid')}
-          onOpenChangeVaultDir={() => onOpenChangeVaultDir?.()}
+          onOpenDrawing={handleOpenDrawingFromBoard}
+          onCreateDrawingInProject={handleCreateDrawingInProject}
+          onDisplayProject={(projectTitle, files, startIndex, folderPath, totalCount) =>
+            void handleDisplayProject(projectTitle, files, startIndex ?? 0, folderPath, totalCount)
+          }
+          onCreateProject={(projectName) => onCreateVaultFolder?.(projectName)}
+          onRenameEntry={(fromPath, newName) => onRenameVaultFile?.(fromPath, newName)}
+          onDuplicateDrawing={onDuplicateVaultFile}
+          onMoveDrawing={onMoveVaultFileToFolder}
+          onDeleteEntry={(relPath) => onDeleteVaultFile?.(relPath)}
         />
       )}
 
@@ -2403,7 +2750,7 @@ export function LuminaDrawWorkspace({
           className="absolute inset-0 block w-full h-full"
         />
 
-        {elements.length === 0 && !editingText && (
+        {!presentMode && elements.length === 0 && !editingText && (
           <DrawEmptyState
             boardName={activeDisplayName}
             zenMode={effectiveZen}
@@ -2412,9 +2759,38 @@ export function LuminaDrawWorkspace({
             onImportExcalidraw={() => excalidrawInputRef.current?.click()}
             onToggleZenMode={handleToggleZenMode}
             onOpenBoardHub={() => setViewMode('board')}
-            onAddDisplayFrame={handleAddDisplayFrame}
           />
         )}
+
+        {presentMode &&
+          projectDisplaySession &&
+          (() => {
+            const activeSlide = projectDisplaySession.slides[presentSlideIndex];
+            if (!activeSlide) return null;
+            const slideEls =
+              activeVaultFile && activeVaultFile.relativePath === activeSlide.file.relativePath
+                ? elements
+                : projectSlideCacheRef.current.get(activeSlide.id);
+            if (slideEls === undefined) {
+              return (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+                  <p className="text-xs font-medium text-[#94A3B8] dark:text-[#64748B]">
+                    Loading {activeSlide.title}…
+                  </p>
+                </div>
+              );
+            }
+            if (slideEls.length === 0) {
+              return (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+                  <p className="text-xs font-medium text-[#94A3B8] dark:text-[#64748B]">
+                    {activeSlide.title} · Blank drawing
+                  </p>
+                </div>
+              );
+            }
+            return null;
+          })()}
 
         {editingElement && (
           <DrawTextOverlay
@@ -2510,11 +2886,16 @@ export function LuminaDrawWorkspace({
           </div>
         )}
 
-        {presentMode && presentationSlides.length > 0 && (
+        {presentMode && activeDisplaySlideCount > 0 && (
           <DrawPresentationHud
-            slides={presentationSlides.map((s) => ({ id: s.id, title: s.title }))}
+            projectTitle={projectDisplaySession?.projectTitle}
+            slides={
+              projectDisplaySession
+                ? projectDisplaySession.slides.map((s) => ({ id: s.id, title: s.title }))
+                : presentationSlides.map((s) => ({ id: s.id, title: s.title }))
+            }
             slideIndex={presentSlideIndex}
-            overviewMode={presentOverview}
+            overviewMode={projectDisplaySession ? false : presentOverview}
             autoPlay={presentAutoPlay}
             showGrid={presentShowGrid}
             isFullscreen={isFullscreen}
@@ -2525,17 +2906,20 @@ export function LuminaDrawWorkspace({
             }}
             onNext={() => {
               setPresentOverview(false);
-              setPresentSlideIndex((i) => Math.min(presentationSlides.length - 1, i + 1));
+              setPresentSlideIndex((i) => Math.min(activeDisplaySlideCount - 1, i + 1));
             }}
             onSelectSlide={(idx) => {
               setPresentOverview(false);
               setPresentSlideIndex(idx);
             }}
-            onToggleOverview={() => setPresentOverview((v) => !v)}
+            onToggleOverview={
+              projectDisplaySession ? undefined : () => setPresentOverview((v) => !v)
+            }
             onToggleAutoPlay={() => setPresentAutoPlay((v) => !v)}
             onToggleGrid={() => setPresentShowGrid((v) => !v)}
             onToggleFullscreen={handleToggleFullscreen}
             onToggleLaser={() => setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'))}
+            onEditCurrentSlide={projectDisplaySession ? handleEditCurrentProjectSlide : undefined}
             onExit={handleExitPresent}
           />
         )}
@@ -2687,13 +3071,36 @@ export function LuminaDrawWorkspace({
             minimapOpen={minimapOpen}
             layersOpen={layersOpen}
             zenMode={effectiveZen}
+            projectNav={
+              activeProjectInfo
+                ? {
+                    projectName: activeProjectInfo.name,
+                    currentIndex: activeProjectInfo.currentIndex,
+                    totalCount: activeProjectInfo.files.length,
+                    onPrev: () => {
+                      const prevFile = activeProjectInfo.files[activeProjectInfo.currentIndex - 1];
+                      if (prevFile) onOpenVaultFile?.({ relativePath: prevFile.relativePath });
+                    },
+                    onNext: () => {
+                      const nextFile = activeProjectInfo.files[activeProjectInfo.currentIndex + 1];
+                      if (nextFile) onOpenVaultFile?.({ relativePath: nextFile.relativePath });
+                    },
+                    onAddDrawing: () =>
+                      void handleCreateDrawingInProject(
+                        activeProjectInfo.folder,
+                        `Drawing ${activeProjectInfo.files.length + 1}`
+                      ),
+                    onOpenBoard: () => setViewMode('board'),
+                  }
+                : null
+            }
             onToggleLayers={handleToggleLayers}
             onToggleMinimap={handleToggleMinimap}
             onToggleZenMode={handleToggleZenMode}
             onUndo={() => handleUndo()}
             onRedo={() => handleRedo()}
-            onZoomIn={() => zoomByFactor(1.15, viewportSize.width, viewportSize.height)}
-            onZoomOut={() => zoomByFactor(0.87, viewportSize.width, viewportSize.height)}
+            onZoomIn={() => stepZoomCenter(10, viewportSize.width, viewportSize.height)}
+            onZoomOut={() => stepZoomCenter(-10, viewportSize.width, viewportSize.height)}
             onResetZoom={() => resetZoom(viewportSize.width, viewportSize.height)}
             onZoomToFit={() => zoomToFit(elements, viewportSize.width, viewportSize.height)}
             onToggleShortcuts={() => setShortcutsOpen((v) => !v)}

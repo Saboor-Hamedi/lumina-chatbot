@@ -63,6 +63,24 @@ export interface VaultTreePayload {
   recentFiles: VaultRecentEntry[];
   folders: VaultFolderEntry[];
   files: VaultFileEntry[];
+  totalFiles: number;
+  truncated: boolean;
+}
+
+export interface VaultFilesPagePayload {
+  folder: string | null;
+  query: string;
+  offset: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+  files: VaultFileEntry[];
+}
+
+export interface VaultPreviewItemPayload {
+  elementCount?: number;
+  frameCount?: number;
+  preview?: VaultScenePreview;
 }
 
 export interface BrowseDirPayload {
@@ -74,6 +92,11 @@ export interface BrowseDirPayload {
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_WALK_DEPTH = 6;
+const MAX_INLINE_TREE_FILES = 2000;
+const EAGER_PREVIEW_FILE_LIMIT = 48;
+const MAX_PREVIEW_CACHE_ENTRIES = 3000;
+const MAX_PREVIEW_BATCH_SIZE = 60;
+const INDEX_TTL_MS = 5 * 60 * 1000;
 
 const ALLOWED_EXTENSIONS = ['.lumina.json', '.lumina-draw.json', '.excalidraw', '.json'] as const;
 
@@ -86,6 +109,74 @@ const IGNORED_DIRS = new Set([
   '.vscode',
   '.idea',
 ]);
+
+const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+function compareNatural(a: string, b: string): number {
+  return NATURAL_COLLATOR.compare(a, b);
+}
+
+function compareFileEntries(a: VaultFileEntry, b: VaultFileEntry): number {
+  const folderCmp = compareNatural(a.folder, b.folder);
+  if (folderCmp !== 0) return folderCmp;
+  const nameCmp = compareNatural(a.displayName || a.name, b.displayName || b.name);
+  if (nameCmp !== 0) return nameCmp;
+  return compareNatural(a.relativePath, b.relativePath);
+}
+
+interface PreviewCacheEntry {
+  mtimeMs: number;
+  sizeBytes: number;
+  format: 'lumina' | 'excalidraw';
+  elementCount?: number;
+  frameCount?: number;
+  preview?: VaultScenePreview;
+}
+
+interface VaultIndex {
+  vaultRoot: string;
+  builtAt: number;
+  folders: VaultFolderEntry[];
+  folderByPath: Map<string, VaultFolderEntry>;
+  filesByFolder: Map<string, VaultFileEntry[]>;
+  fileByRelPath: Map<string, VaultFileEntry>;
+  totalFiles: number;
+}
+
+// LRU preview cache keyed by absolute file path
+const previewCache = new Map<string, PreviewCacheEntry>();
+// Active in-memory vault index (invalidated on vault root switch or explicit refresh)
+let activeIndex: VaultIndex | null = null;
+
+function getPreviewFromCache(absPath: string, mtimeMs: number, sizeBytes: number): PreviewCacheEntry | null {
+  const hit = previewCache.get(absPath);
+  if (!hit) return null;
+  if (hit.mtimeMs !== mtimeMs || hit.sizeBytes !== sizeBytes) {
+    previewCache.delete(absPath);
+    return null;
+  }
+  // Refresh LRU order
+  previewCache.delete(absPath);
+  previewCache.set(absPath, hit);
+  return hit;
+}
+
+function setPreviewInCache(absPath: string, entry: PreviewCacheEntry) {
+  if (previewCache.has(absPath)) {
+    previewCache.delete(absPath);
+  } else if (previewCache.size >= MAX_PREVIEW_CACHE_ENTRIES) {
+    const oldestKey = previewCache.keys().next().value;
+    if (oldestKey !== undefined) previewCache.delete(oldestKey);
+  }
+  previewCache.set(absPath, entry);
+}
+
+export function invalidateVaultIndex() {
+  activeIndex = null;
+}
 
 export function getDefaultVaultPath(): string {
   const home = os.homedir();
@@ -347,32 +438,287 @@ function extractScenePreview(rawElements: unknown[]): {
   };
 }
 
-function inspectQuickMeta(filePath: string, fileName: string, sizeBytes: number): {
+function extractMetaFromParsed(
+  fileName: string,
+  parsed: Record<string, unknown>
+): {
   format: 'lumina' | 'excalidraw';
   elementCount?: number;
   frameCount?: number;
   preview?: VaultScenePreview;
 } {
-  const defaultFmt = detectFormat(fileName);
-  if (sizeBytes > 4 * 1024 * 1024) {
-    return { format: defaultFmt };
-  }
+  const elements = Array.isArray(parsed?.elements)
+    ? parsed.elements.filter(
+        (item) => !(item && typeof item === 'object' && (item as Record<string, unknown>).isDeleted === true)
+      )
+    : null;
+  const summary = elements ? extractScenePreview(elements) : null;
+  return {
+    format: detectFormat(fileName, parsed),
+    elementCount: elements ? elements.length : undefined,
+    frameCount: summary?.frameCount,
+    preview: summary?.preview,
+  };
+}
+
+function hydrateFileMeta(entry: VaultFileEntry, includePreview: boolean): VaultFileEntry {
+  let stat: fs.Stats;
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const elements = Array.isArray(parsed?.elements)
-      ? parsed.elements.filter((item) => !(item && typeof item === 'object' && (item as Record<string, unknown>).isDeleted === true))
-      : null;
-    const summary = elements ? extractScenePreview(elements) : null;
-    return {
-      format: detectFormat(fileName, parsed),
-      elementCount: elements ? elements.length : undefined,
-      frameCount: summary?.frameCount,
-      preview: summary?.preview,
-    };
+    stat = fs.statSync(entry.absPath);
   } catch {
-    return { format: defaultFmt };
+    return entry;
   }
+
+  entry.sizeBytes = stat.size;
+  entry.updatedAt = stat.mtimeMs;
+
+  if (!includePreview) {
+    // Still opportunistically attach already-cached preview metadata at zero disk cost
+    const cached = getPreviewFromCache(entry.absPath, stat.mtimeMs, stat.size);
+    if (cached) {
+      entry.format = cached.format;
+      entry.elementCount = cached.elementCount;
+      entry.frameCount = cached.frameCount;
+      entry.preview = cached.preview;
+    }
+    return entry;
+  }
+
+  const cached = getPreviewFromCache(entry.absPath, stat.mtimeMs, stat.size);
+  if (cached) {
+    entry.format = cached.format;
+    entry.elementCount = cached.elementCount;
+    entry.frameCount = cached.frameCount;
+    entry.preview = cached.preview;
+    return entry;
+  }
+
+  if (stat.size > 4 * 1024 * 1024) {
+    return entry;
+  }
+
+  try {
+    const raw = fs.readFileSync(entry.absPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const meta = extractMetaFromParsed(entry.name, parsed);
+    setPreviewInCache(entry.absPath, {
+      mtimeMs: stat.mtimeMs,
+      sizeBytes: stat.size,
+      format: meta.format,
+      elementCount: meta.elementCount,
+      frameCount: meta.frameCount,
+      preview: meta.preview,
+    });
+    entry.format = meta.format;
+    entry.elementCount = meta.elementCount;
+    entry.frameCount = meta.frameCount;
+    entry.preview = meta.preview;
+  } catch {
+    // Keep lightweight file metadata if file cannot be parsed
+  }
+  return entry;
+}
+
+function buildVaultIndex(vaultRoot: string): VaultIndex {
+  const folders: VaultFolderEntry[] = [];
+  const folderByPath = new Map<string, VaultFolderEntry>();
+  const filesByFolder = new Map<string, VaultFileEntry[]>();
+  const fileByRelPath = new Map<string, VaultFileEntry>();
+  const folderCounts = new Map<string, number>();
+  let totalFiles = 0;
+
+  filesByFolder.set('', []);
+
+  // Directory-only Dirent walk: ZERO per-file statSync/readFileSync so 100k-1M files scan rapidly.
+  const walk = (dir: string, folderRel: string, depth: number) => {
+    if (depth > MAX_WALK_DEPTH) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    let folderList = filesByFolder.get(folderRel);
+    if (!folderList) {
+      folderList = [];
+      filesByFolder.set(folderRel, folderList);
+    }
+
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      const name = entry.name;
+      if (name.charCodeAt(0) === 46 /* '.' */) continue;
+
+      if (entry.isDirectory()) {
+        if (IGNORED_DIRS.has(name)) continue;
+        const relPosix = folderRel ? `${folderRel}/${name}` : name;
+        const folderObj: VaultFolderEntry = {
+          relativePath: relPosix,
+          name,
+          parentFolder: folderRel,
+          fileCount: 0,
+        };
+        folders.push(folderObj);
+        folderByPath.set(relPosix, folderObj);
+        filesByFolder.set(relPosix, []);
+        walk(path.join(dir, name), relPosix, depth + 1);
+      } else if (entry.isFile()) {
+        const ext = getDrawingExtension(name);
+        if (!ext) continue;
+        const relPosix = folderRel ? `${folderRel}/${name}` : name;
+        const fullPath = path.join(dir, name);
+        const fileObj: VaultFileEntry = {
+          relativePath: relPosix,
+          absPath: fullPath,
+          name,
+          displayName: stripDrawingExtension(name),
+          folder: folderRel,
+          extension: ext,
+          format: detectFormat(name),
+          sizeBytes: 0,
+          updatedAt: 0,
+        };
+        folderList.push(fileObj);
+        fileByRelPath.set(relPosix, fileObj);
+        totalFiles += 1;
+
+        if (folderRel) {
+          const parts = folderRel.split('/');
+          let acc = '';
+          for (let p = 0; p < parts.length; p += 1) {
+            acc = acc ? `${acc}/${parts[p]}` : parts[p];
+            folderCounts.set(acc, (folderCounts.get(acc) ?? 0) + 1);
+          }
+        }
+      }
+    }
+  };
+
+  walk(vaultRoot, '', 0);
+
+  for (const folder of folders) {
+    folder.fileCount = folderCounts.get(folder.relativePath) ?? 0;
+  }
+
+  // Stable natural alphanumeric sort — NEVER jumps when opening or saving drawings!
+  folders.sort((a, b) => compareNatural(a.relativePath, b.relativePath));
+  for (const list of filesByFolder.values()) {
+    if (list.length > 1) {
+      list.sort(compareFileEntries);
+    }
+  }
+
+  return {
+    vaultRoot,
+    builtAt: Date.now(),
+    folders,
+    folderByPath,
+    filesByFolder,
+    fileByRelPath,
+    totalFiles,
+  };
+}
+
+function getOrBuildIndex(vaultRoot: string, forceRebuild = false): VaultIndex {
+  if (
+    !forceRebuild &&
+    activeIndex &&
+    activeIndex.vaultRoot === vaultRoot &&
+    Date.now() - activeIndex.builtAt < INDEX_TTL_MS
+  ) {
+    return activeIndex;
+  }
+  activeIndex = buildVaultIndex(vaultRoot);
+  return activeIndex;
+}
+
+function insertSortedFile(list: VaultFileEntry[], item: VaultFileEntry) {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (compareFileEntries(list[mid], item) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  list.splice(lo, 0, item);
+}
+
+function adjustAncestorFolderCounts(index: VaultIndex, folderRel: string, delta: number) {
+  if (!folderRel || delta === 0) return;
+  const parts = folderRel.split('/');
+  let acc = '';
+  for (let i = 0; i < parts.length; i += 1) {
+    acc = acc ? `${acc}/${parts[i]}` : parts[i];
+    const folder = index.folderByPath.get(acc);
+    if (folder) {
+      folder.fileCount = Math.max(0, folder.fileCount + delta);
+    }
+  }
+}
+
+function ensureFolderInIndex(index: VaultIndex, folderRel: string) {
+  if (!folderRel) return;
+  const parts = folderRel.split('/');
+  let acc = '';
+  let parent = '';
+  let inserted = false;
+  for (let i = 0; i < parts.length; i += 1) {
+    acc = acc ? `${acc}/${parts[i]}` : parts[i];
+    if (!index.folderByPath.has(acc)) {
+      const entry: VaultFolderEntry = {
+        relativePath: acc,
+        name: parts[i],
+        parentFolder: parent,
+        fileCount: 0,
+      };
+      index.folders.push(entry);
+      index.folderByPath.set(acc, entry);
+      if (!index.filesByFolder.has(acc)) {
+        index.filesByFolder.set(acc, []);
+      }
+      inserted = true;
+    }
+    parent = acc;
+  }
+  if (inserted) {
+    index.folders.sort((a, b) => compareNatural(a.relativePath, b.relativePath));
+  }
+}
+
+function upsertFileInIndex(index: VaultIndex, file: VaultFileEntry): boolean {
+  const existing = index.fileByRelPath.get(file.relativePath);
+  if (existing) {
+    Object.assign(existing, file);
+    return false;
+  }
+
+  ensureFolderInIndex(index, file.folder);
+  let folderList = index.filesByFolder.get(file.folder);
+  if (!folderList) {
+    folderList = [];
+    index.filesByFolder.set(file.folder, folderList);
+  }
+  insertSortedFile(folderList, file);
+  index.fileByRelPath.set(file.relativePath, file);
+  index.totalFiles += 1;
+  adjustAncestorFolderCounts(index, file.folder, 1);
+  return true;
+}
+
+function removeFileFromIndex(index: VaultIndex, relativePath: string): boolean {
+  const existing = index.fileByRelPath.get(relativePath);
+  if (!existing) return false;
+  index.fileByRelPath.delete(relativePath);
+  const list = index.filesByFolder.get(existing.folder);
+  if (list) {
+    const idx = list.findIndex((f) => f.relativePath === relativePath);
+    if (idx >= 0) list.splice(idx, 1);
+  }
+  index.totalFiles = Math.max(0, index.totalFiles - 1);
+  adjustAncestorFolderCounts(index, existing.folder, -1);
+  previewCache.delete(existing.absPath);
+  return true;
 }
 
 function recordRecentDrawing(absPath: string, format: 'lumina' | 'excalidraw') {
@@ -431,86 +777,13 @@ function replaceRecentDrawingPath(oldAbs: string, newAbs: string | null) {
   updateAppSettings({ recentDrawings: next.slice(0, 18) });
 }
 
-export function getVaultTree(): VaultTreePayload {
-  const vaultRoot = getActiveVaultRoot();
+function buildRecentPayload(vaultRoot: string): {
+  defaultVaultRoot: string;
+  recentFiles: VaultRecentEntry[];
+  recentVaults: string[];
+} {
   const defaultVaultRoot = getDefaultVaultPath();
   const settings = getAppSettings();
-
-  const folders: VaultFolderEntry[] = [];
-  const files: VaultFileEntry[] = [];
-  const folderCounts = new Map<string, number>();
-
-  const walk = (dir: string, depth: number) => {
-    if (depth > MAX_WALK_DEPTH) return;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue;
-      const fullPath = path.join(dir, entry.name);
-      const relPosix = toPosixRelative(path.relative(vaultRoot, fullPath));
-
-      if (entry.isDirectory()) {
-        if (IGNORED_DIRS.has(entry.name)) continue;
-        const parentRel = toPosixRelative(path.relative(vaultRoot, dir));
-        folders.push({
-          relativePath: relPosix,
-          name: entry.name,
-          parentFolder: parentRel,
-          fileCount: 0,
-        });
-        walk(fullPath, depth + 1);
-      } else if (entry.isFile()) {
-        const ext = getDrawingExtension(entry.name);
-        if (!ext) continue;
-        try {
-          const stat = fs.statSync(fullPath);
-          if (stat.size > MAX_FILE_BYTES) continue;
-          const folderRel = toPosixRelative(path.relative(vaultRoot, dir));
-          const meta = inspectQuickMeta(fullPath, entry.name, stat.size);
-          files.push({
-            relativePath: relPosix,
-            absPath: fullPath,
-            name: entry.name,
-            displayName: stripDrawingExtension(entry.name),
-            folder: folderRel,
-            extension: ext,
-            format: meta.format,
-            sizeBytes: stat.size,
-            updatedAt: stat.mtimeMs,
-            elementCount: meta.elementCount,
-            frameCount: meta.frameCount,
-            preview: meta.preview,
-          });
-          if (folderRel) {
-            // Increment direct and ancestor folder counts
-            const parts = folderRel.split('/');
-            let acc = '';
-            for (const part of parts) {
-              acc = acc ? `${acc}/${part}` : part;
-              folderCounts.set(acc, (folderCounts.get(acc) ?? 0) + 1);
-            }
-          }
-        } catch {
-          // Skip unreadable file
-        }
-      }
-    }
-  };
-
-  walk(vaultRoot, 0);
-
-  for (const folder of folders) {
-    folder.fileCount = folderCounts.get(folder.relativePath) ?? 0;
-  }
-
-  folders.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
-  files.sort((a, b) => b.updatedAt - a.updatedAt);
-
   const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
   const recentFiles: VaultRecentEntry[] = [];
   for (const rec of settings.recentDrawings ?? []) {
@@ -543,14 +816,176 @@ export function getVaultTree(): VaultTreePayload {
   }
 
   return {
+    defaultVaultRoot,
+    recentFiles,
+    recentVaults: Array.from(recentVaultSet),
+  };
+}
+
+export function getVaultTree(forceRebuild = false): VaultTreePayload {
+  const vaultRoot = getActiveVaultRoot();
+  const index = getOrBuildIndex(vaultRoot, forceRebuild);
+  const { defaultVaultRoot, recentFiles, recentVaults } = buildRecentPayload(vaultRoot);
+
+  // Collect up to MAX_INLINE_TREE_FILES across folders in stable natural order.
+  // For vaults with millions of drawings, folders still carry exact fileCount,
+  // while files are streamed in pages via /api/vault/files.
+  const files: VaultFileEntry[] = [];
+  const truncated = index.totalFiles > MAX_INLINE_TREE_FILES;
+  const shouldEagerPreview = index.totalFiles <= EAGER_PREVIEW_FILE_LIMIT;
+
+  const pushSlice = (list: VaultFileEntry[] | undefined) => {
+    if (!list || files.length >= MAX_INLINE_TREE_FILES) return;
+    const remaining = MAX_INLINE_TREE_FILES - files.length;
+    const take = Math.min(list.length, remaining);
+    for (let i = 0; i < take; i += 1) {
+      const entry = list[i];
+      if (shouldEagerPreview) {
+        hydrateFileMeta(entry, true);
+      } else if (entry.updatedAt === 0 && files.length < 300) {
+        // Hydrate lightweight stat/cached preview for top rows only
+        hydrateFileMeta(entry, false);
+      }
+      files.push(entry);
+    }
+  };
+
+  for (const folder of index.folders) {
+    pushSlice(index.filesByFolder.get(folder.relativePath));
+    if (files.length >= MAX_INLINE_TREE_FILES) break;
+  }
+  pushSlice(index.filesByFolder.get(''));
+
+  return {
     vaultRoot,
     defaultVaultRoot,
     displayRoot: formatDisplayPath(vaultRoot),
-    recentVaults: Array.from(recentVaultSet),
+    recentVaults,
     recentFiles,
-    folders,
+    folders: index.folders,
     files,
+    totalFiles: index.totalFiles,
+    truncated,
   };
+}
+
+export function queryVaultFilesPage(params: {
+  folder?: string | null;
+  query?: string;
+  offset?: number;
+  limit?: number;
+  withPreviews?: boolean;
+}): VaultFilesPagePayload {
+  const vaultRoot = getActiveVaultRoot();
+  const index = getOrBuildIndex(vaultRoot, false);
+  const folderParam = params.folder === undefined ? null : params.folder;
+  const needle = (params.query ?? '').trim().toLowerCase();
+  const offset = Math.max(0, Math.floor(Number(params.offset) || 0));
+  const limit = Math.max(1, Math.min(500, Math.floor(Number(params.limit) || 100)));
+  const withPreviews = params.withPreviews === true;
+
+  const page: VaultFileEntry[] = [];
+  let total = 0;
+
+  if (folderParam !== null) {
+    const folderList = index.filesByFolder.get(folderParam) ?? [];
+    if (!needle) {
+      total = folderList.length;
+      const end = Math.min(folderList.length, offset + limit);
+      for (let i = offset; i < end; i += 1) {
+        page.push(hydrateFileMeta(folderList[i], withPreviews && page.length < MAX_PREVIEW_BATCH_SIZE));
+      }
+    } else {
+      for (let i = 0; i < folderList.length; i += 1) {
+        const f = folderList[i];
+        if (
+          f.displayName.toLowerCase().includes(needle) ||
+          f.relativePath.toLowerCase().includes(needle) ||
+          f.format.includes(needle)
+        ) {
+          if (total >= offset && page.length < limit) {
+            page.push(hydrateFileMeta(f, withPreviews && page.length < MAX_PREVIEW_BATCH_SIZE));
+          }
+          total += 1;
+        }
+      }
+    }
+  } else {
+    // Query across all folders in deterministic natural order
+    const orderedLists: VaultFileEntry[][] = [];
+    for (const folder of index.folders) {
+      const list = index.filesByFolder.get(folder.relativePath);
+      if (list && list.length > 0) orderedLists.push(list);
+    }
+    const rootList = index.filesByFolder.get('');
+    if (rootList && rootList.length > 0) orderedLists.push(rootList);
+
+    if (!needle) {
+      total = index.totalFiles;
+      let cursor = 0;
+      for (let l = 0; l < orderedLists.length; l += 1) {
+        const list = orderedLists[l];
+        const nextCursor = cursor + list.length;
+        if (nextCursor <= offset) {
+          cursor = nextCursor;
+          continue;
+        }
+        const startInList = Math.max(0, offset - cursor);
+        for (let i = startInList; i < list.length && page.length < limit; i += 1) {
+          page.push(hydrateFileMeta(list[i], withPreviews && page.length < MAX_PREVIEW_BATCH_SIZE));
+        }
+        cursor = nextCursor;
+        if (page.length >= limit) break;
+      }
+    } else {
+      for (let l = 0; l < orderedLists.length; l += 1) {
+        const list = orderedLists[l];
+        for (let i = 0; i < list.length; i += 1) {
+          const f = list[i];
+          if (
+            f.displayName.toLowerCase().includes(needle) ||
+            f.relativePath.toLowerCase().includes(needle) ||
+            f.format.includes(needle)
+          ) {
+            if (total >= offset && page.length < limit) {
+              page.push(hydrateFileMeta(f, withPreviews && page.length < MAX_PREVIEW_BATCH_SIZE));
+            }
+            total += 1;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    folder: folderParam,
+    query: params.query ?? '',
+    offset,
+    limit,
+    total,
+    hasMore: offset + page.length < total,
+    files: page,
+  };
+}
+
+export function hydrateVaultPreviewsBatch(relativePaths: string[]): Record<string, VaultPreviewItemPayload> {
+  const vaultRoot = getActiveVaultRoot();
+  const index = getOrBuildIndex(vaultRoot, false);
+  const result: Record<string, VaultPreviewItemPayload> = {};
+  const capped = relativePaths.slice(0, MAX_PREVIEW_BATCH_SIZE);
+
+  for (const rel of capped) {
+    if (typeof rel !== 'string' || !rel) continue;
+    const entry = index.fileByRelPath.get(rel);
+    if (!entry) continue;
+    const hydrated = hydrateFileMeta(entry, true);
+    result[rel] = {
+      elementCount: hydrated.elementCount,
+      frameCount: hydrated.frameCount,
+      preview: hydrated.preview,
+    };
+  }
+  return result;
 }
 
 export function setActiveVaultRoot(rawPath: string, createIfMissing = true): VaultTreePayload {
@@ -574,7 +1009,8 @@ export function setActiveVaultRoot(rawPath: string, createIfMissing = true): Vau
   }
 
   recordRecentVault(resolved);
-  return getVaultTree();
+  invalidateVaultIndex();
+  return getVaultTree(true);
 }
 
 export function readVaultFile(params: { relativePath?: string; absPath?: string }): {
@@ -620,29 +1056,43 @@ export function readVaultFile(params: { relativePath?: string; absPath?: string 
     throw new Error('Drawing file is not valid JSON.');
   }
 
-  const format = detectFormat(fileName, parsed);
-  recordRecentDrawing(targetPath, format);
+  const meta = extractMetaFromParsed(fileName, parsed);
+  setPreviewInCache(targetPath, {
+    mtimeMs: stat.mtimeMs,
+    sizeBytes: stat.size,
+    format: meta.format,
+    elementCount: meta.elementCount,
+    frameCount: meta.frameCount,
+    preview: meta.preview,
+  });
+  recordRecentDrawing(targetPath, meta.format);
 
   const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
   const inVault = targetPath.startsWith(rootWithSep);
   const relativePath = inVault ? toPosixRelative(path.relative(vaultRoot, targetPath)) : fileName;
   const folder = inVault ? toPosixRelative(path.relative(vaultRoot, path.dirname(targetPath))) : '';
 
-  return {
-    file: {
-      relativePath,
-      absPath: targetPath,
-      name: fileName,
-      displayName: stripDrawingExtension(fileName),
-      folder,
-      extension: ext,
-      format,
-      sizeBytes: stat.size,
-      updatedAt: stat.mtimeMs,
-      elementCount: Array.isArray(parsed?.elements) ? parsed.elements.length : undefined,
-    },
-    content,
+  const file: VaultFileEntry = {
+    relativePath,
+    absPath: targetPath,
+    name: fileName,
+    displayName: stripDrawingExtension(fileName),
+    folder,
+    extension: ext,
+    format: meta.format,
+    sizeBytes: stat.size,
+    updatedAt: stat.mtimeMs,
+    elementCount: meta.elementCount,
+    frameCount: meta.frameCount,
+    preview: meta.preview,
   };
+
+  if (inVault && activeIndex && activeIndex.vaultRoot === vaultRoot) {
+    const indexed = activeIndex.fileByRelPath.get(relativePath);
+    if (indexed) Object.assign(indexed, file);
+  }
+
+  return { file, content };
 }
 
 function buildUniqueFilePath(dir: string, baseName: string, ext: string): string {
@@ -662,7 +1112,7 @@ export function saveVaultFile(params: {
   name?: string;
   content: string;
   overwrite?: boolean;
-}): { file: VaultFileEntry; tree: VaultTreePayload } {
+}): { file: VaultFileEntry; isNew: boolean; totalFiles: number; folders: VaultFolderEntry[] } {
   const vaultRoot = getActiveVaultRoot();
   if (typeof params.content !== 'string' || Buffer.byteLength(params.content, 'utf8') > MAX_FILE_BYTES) {
     throw new Error('Drawing content is invalid or exceeds 25 MB.');
@@ -707,8 +1157,16 @@ export function saveVaultFile(params: {
 
   const stat = fs.statSync(targetPath);
   const fileName = path.basename(targetPath);
-  const format = detectFormat(fileName, parsed);
-  recordRecentDrawing(targetPath, format);
+  const meta = extractMetaFromParsed(fileName, parsed);
+  setPreviewInCache(targetPath, {
+    mtimeMs: stat.mtimeMs,
+    sizeBytes: stat.size,
+    format: meta.format,
+    elementCount: meta.elementCount,
+    frameCount: meta.frameCount,
+    preview: meta.preview,
+  });
+  recordRecentDrawing(targetPath, meta.format);
 
   const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
   const inVault = targetPath.startsWith(rootWithSep);
@@ -720,13 +1178,24 @@ export function saveVaultFile(params: {
     displayName: stripDrawingExtension(fileName),
     folder: inVault ? toPosixRelative(path.relative(vaultRoot, path.dirname(targetPath))) : '',
     extension: getDrawingExtension(fileName) ?? '.lumina.json',
-    format,
+    format: meta.format,
     sizeBytes: stat.size,
     updatedAt: stat.mtimeMs,
-    elementCount: Array.isArray(parsed.elements) ? parsed.elements.length : undefined,
+    elementCount: meta.elementCount,
+    frameCount: meta.frameCount,
+    preview: meta.preview,
   };
 
-  return { file, tree: getVaultTree() };
+  // O(1) incremental index update — NEVER rescans 1,000,000 files on save!
+  const index = getOrBuildIndex(vaultRoot, false);
+  const isNew = inVault ? upsertFileInIndex(index, file) : false;
+
+  return {
+    file,
+    isNew,
+    totalFiles: index.totalFiles,
+    folders: index.folders,
+  };
 }
 
 export function createVaultFolder(folderPath: string): { relativePath: string; tree: VaultTreePayload } {
@@ -742,7 +1211,10 @@ export function createVaultFolder(folderPath: string): { relativePath: string; t
   const rel = cleanSegments.join('/');
   const resolved = resolveInsideVault(vaultRoot, rel);
   ensureDir(resolved);
-  return { relativePath: rel, tree: getVaultTree() };
+
+  const index = getOrBuildIndex(vaultRoot, false);
+  ensureFolderInIndex(index, rel);
+  return { relativePath: rel, tree: getVaultTree(false) };
 }
 
 export function renameVaultEntry(fromPath: string, rawNewName: string): {
@@ -779,15 +1251,45 @@ export function renameVaultEntry(fromPath: string, rawNewName: string): {
     throw new Error(`"${finalName}" already exists in this folder.`);
   }
 
+  const newRelativePath = toPosixRelative(path.relative(vaultRoot, destAbs));
+
   if (destAbs !== sourceAbs) {
     fs.renameSync(sourceAbs, destAbs);
     replaceRecentDrawingPath(sourceAbs, destAbs);
+
+    const cached = previewCache.get(sourceAbs);
+    if (cached) {
+      previewCache.delete(sourceAbs);
+      setPreviewInCache(destAbs, cached);
+    }
+
+    if (stat.isFile() && activeIndex && activeIndex.vaultRoot === vaultRoot) {
+      const oldRel = toPosixRelative(path.relative(vaultRoot, sourceAbs));
+      const oldEntry = activeIndex.fileByRelPath.get(oldRel);
+      removeFileFromIndex(activeIndex, oldRel);
+      const updatedFile: VaultFileEntry = {
+        ...(oldEntry ?? {
+          extension: getDrawingExtension(finalName) ?? '.lumina.json',
+          format: detectFormat(finalName),
+          sizeBytes: stat.size,
+          updatedAt: stat.mtimeMs,
+        }),
+        relativePath: newRelativePath,
+        absPath: destAbs,
+        name: finalName,
+        displayName: stripDrawingExtension(finalName),
+        folder: toPosixRelative(path.relative(vaultRoot, path.dirname(destAbs))),
+      };
+      upsertFileInIndex(activeIndex, updatedFile);
+    } else {
+      invalidateVaultIndex();
+    }
   }
 
   return {
-    newRelativePath: toPosixRelative(path.relative(vaultRoot, destAbs)),
+    newRelativePath,
     newAbsPath: destAbs,
-    tree: getVaultTree(),
+    tree: getVaultTree(false),
   };
 }
 
@@ -852,7 +1354,7 @@ export function moveVaultEntry(params: {
         newRelativePath: inVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null,
         newAbsPath: destAbs,
         inActiveVault: inVault,
-        tree: getVaultTree(),
+        tree: getVaultTree(false),
       };
     }
   } else if (fs.existsSync(destAbs)) {
@@ -869,12 +1371,40 @@ export function moveVaultEntry(params: {
 
   const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
   const inActiveVault = destAbs.startsWith(rootWithSep);
+  const newRelativePath = inActiveVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null;
+
+  const index = getOrBuildIndex(vaultRoot, false);
+  const srcInVault = sourceAbs.startsWith(rootWithSep);
+  const oldRel = srcInVault ? toPosixRelative(path.relative(vaultRoot, sourceAbs)) : null;
+  const oldEntry = oldRel ? index.fileByRelPath.get(oldRel) : undefined;
+  if (mode === 'move' && oldRel) {
+    removeFileFromIndex(index, oldRel);
+  }
+  if (inActiveVault && newRelativePath) {
+    const destStat = fs.statSync(destAbs);
+    const destName = path.basename(destAbs);
+    const newEntry: VaultFileEntry = {
+      relativePath: newRelativePath,
+      absPath: destAbs,
+      name: destName,
+      displayName: stripDrawingExtension(destName),
+      folder: toPosixRelative(path.relative(vaultRoot, path.dirname(destAbs))),
+      extension: getDrawingExtension(destName) ?? ext,
+      format: oldEntry?.format ?? detectFormat(destName),
+      sizeBytes: destStat.size,
+      updatedAt: destStat.mtimeMs,
+      elementCount: oldEntry?.elementCount,
+      frameCount: oldEntry?.frameCount,
+      preview: oldEntry?.preview,
+    };
+    upsertFileInIndex(index, newEntry);
+  }
 
   return {
-    newRelativePath: inActiveVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null,
+    newRelativePath,
     newAbsPath: destAbs,
     inActiveVault,
-    tree: getVaultTree(),
+    tree: getVaultTree(false),
   };
 }
 
@@ -890,11 +1420,15 @@ export function deleteVaultEntry(relativePath: string): { deleted: boolean; tree
   const stat = fs.statSync(targetAbs);
   if (stat.isDirectory()) {
     fs.rmSync(targetAbs, { recursive: true, force: true });
+    invalidateVaultIndex();
   } else {
     fs.unlinkSync(targetAbs);
+    if (activeIndex && activeIndex.vaultRoot === vaultRoot) {
+      removeFileFromIndex(activeIndex, toPosixRelative(path.relative(vaultRoot, targetAbs)));
+    }
   }
   replaceRecentDrawingPath(targetAbs, null);
-  return { deleted: true, tree: getVaultTree() };
+  return { deleted: true, tree: getVaultTree(false) };
 }
 
 export function browseDirectories(rawDir?: string): BrowseDirPayload {
@@ -920,7 +1454,7 @@ export function browseDirectories(rawDir?: string): BrowseDirPayload {
       if (isBlockedSystemPath(full)) continue;
       directories.push({ name: entry.name, path: full });
     }
-    directories.sort((a, b) => a.name.localeCompare(b.name));
+    directories.sort((a, b) => compareNatural(a.name, b.name));
   } catch {
     currentPath = home;
   }

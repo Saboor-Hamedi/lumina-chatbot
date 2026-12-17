@@ -58,6 +58,24 @@ export interface VaultTreePayload {
   recentFiles: VaultRecentEntry[];
   folders: VaultFolderEntry[];
   files: VaultFileEntry[];
+  totalFiles?: number;
+  truncated?: boolean;
+}
+
+export interface VaultFilesPagePayload {
+  folder: string | null;
+  query: string;
+  offset: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+  files: VaultFileEntry[];
+}
+
+export interface VaultPreviewItemPayload {
+  elementCount?: number;
+  frameCount?: number;
+  preview?: VaultScenePreview;
 }
 
 export interface BrowseDirPayload {

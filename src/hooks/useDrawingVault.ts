@@ -4,6 +4,8 @@ import type {
   BrowseDirPayload,
   LoadedVaultScene,
   VaultFileEntry,
+  VaultFolderEntry,
+  VaultRecentEntry,
   VaultSaveStatus,
   VaultTreePayload,
 } from '../types/vault';
@@ -18,6 +20,82 @@ const EMPTY_LUMINA_SCENE = JSON.stringify(
   2
 );
 
+const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+function compareVaultFiles(a: VaultFileEntry, b: VaultFileEntry): number {
+  const folderCmp = NATURAL_COLLATOR.compare(a.folder || '', b.folder || '');
+  if (folderCmp !== 0) return folderCmp;
+  const nameCmp = NATURAL_COLLATOR.compare(a.displayName || a.name, b.displayName || b.name);
+  if (nameCmp !== 0) return nameCmp;
+  return NATURAL_COLLATOR.compare(a.relativePath, b.relativePath);
+}
+
+function buildUpdatedRecentFiles(
+  prev: VaultRecentEntry[],
+  file: VaultFileEntry,
+  vaultRoot: string
+): VaultRecentEntry[] {
+  const inActiveVault = Boolean(vaultRoot) && file.absPath.startsWith(vaultRoot);
+  const folderLabel = file.folder || vaultRoot.split(/[\\/]/).filter(Boolean).pop() || 'Vault';
+  const entry: VaultRecentEntry = {
+    absPath: file.absPath,
+    relativePath: inActiveVault ? file.relativePath : null,
+    name: file.name,
+    displayName: file.displayName,
+    folderLabel,
+    format: file.format,
+    openedAt: Date.now(),
+    inActiveVault,
+  };
+  return [entry, ...prev.filter((r) => r.absPath !== file.absPath)].slice(0, 18);
+}
+
+function patchVaultTreeWithFile(
+  prev: VaultTreePayload | null,
+  file: VaultFileEntry,
+  options?: { isNew?: boolean; totalFiles?: number; folders?: VaultFolderEntry[] }
+): VaultTreePayload | null {
+  if (!prev) return prev;
+  const inActiveVault =
+    Boolean(prev.vaultRoot) &&
+    (file.absPath === prev.vaultRoot ||
+      file.absPath.startsWith(`${prev.vaultRoot}/`) ||
+      file.absPath.startsWith(`${prev.vaultRoot}\\`));
+
+  let nextFiles = prev.files;
+  if (inActiveVault) {
+    const existingIdx = prev.files.findIndex(
+      (f) => f.relativePath === file.relativePath || f.absPath === file.absPath
+    );
+    if (existingIdx >= 0) {
+      nextFiles = prev.files.slice();
+      nextFiles[existingIdx] = { ...prev.files[existingIdx], ...file };
+    } else if (options?.isNew || !prev.truncated) {
+      // Binary-insert in stable natural alphanumeric order so the sidebar NEVER jumps!
+      nextFiles = prev.files.slice();
+      let lo = 0;
+      let hi = nextFiles.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (compareVaultFiles(nextFiles[mid], file) < 0) lo = mid + 1;
+        else hi = mid;
+      }
+      nextFiles.splice(lo, 0, file);
+    }
+  }
+
+  return {
+    ...prev,
+    folders: options?.folders ?? prev.folders,
+    files: nextFiles,
+    totalFiles: options?.totalFiles ?? prev.totalFiles ?? nextFiles.length,
+    recentFiles: buildUpdatedRecentFiles(prev.recentFiles, file, prev.vaultRoot),
+  };
+}
+
 export function useDrawingVault(onError?: (msg: string) => void) {
   const [vaultTree, setVaultTree] = useState<VaultTreePayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -25,6 +103,8 @@ export function useDrawingVault(onError?: (msg: string) => void) {
   const [loadedScene, setLoadedScene] = useState<LoadedVaultScene | null>(null);
   const [saveStatus, setSaveStatus] = useState<VaultSaveStatus>('unsaved');
   const loadCounterRef = useRef(0);
+  const activeFileRef = useRef<VaultFileEntry | null>(null);
+  activeFileRef.current = activeFile;
 
   const reportErr = useCallback(
     (err: unknown, fallback: string) => {
@@ -35,22 +115,26 @@ export function useDrawingVault(onError?: (msg: string) => void) {
     [onError]
   );
 
-  const refreshTree = useCallback(async (): Promise<VaultTreePayload | null> => {
-    setLoading(true);
-    try {
-      const tree = await apiJson<VaultTreePayload>('/api/vault/tree');
-      setVaultTree(tree);
-      return tree;
-    } catch (err) {
-      reportErr(err, 'Unable to read drawing vault.');
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, [reportErr]);
+  const refreshTree = useCallback(
+    async (force = false): Promise<VaultTreePayload | null> => {
+      setLoading(true);
+      try {
+        const url = force ? '/api/vault/tree?force=1' : '/api/vault/tree';
+        const tree = await apiJson<VaultTreePayload>(url);
+        setVaultTree(tree);
+        return tree;
+      } catch (err) {
+        reportErr(err, 'Unable to read drawing vault.');
+        return null;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [reportErr]
+  );
 
   useEffect(() => {
-    void refreshTree();
+    void refreshTree(false);
   }, [refreshTree]);
 
   const openFile = useCallback(
@@ -71,10 +155,8 @@ export function useDrawingVault(onError?: (msg: string) => void) {
         setActiveFile(res.file);
         setLoadedScene(payload);
         setSaveStatus('saved');
-        // Refresh tree silently so recentFiles updates immediately
-        void apiJson<VaultTreePayload>('/api/vault/tree')
-          .then((t) => setVaultTree(t))
-          .catch(() => {});
+        // Update tree & recentFiles in-place (O(1), zero disk rescan, zero sidebar jump)
+        setVaultTree((prev) => patchVaultTreeWithFile(prev, res.file));
         return payload;
       } catch (err) {
         reportErr(err, 'Unable to open drawing file.');
@@ -94,25 +176,52 @@ export function useDrawingVault(onError?: (msg: string) => void) {
       overwrite?: boolean;
       makeActive?: boolean;
     }): Promise<VaultFileEntry | null> => {
+      const targetAbsAtStart = params.absPath ?? activeFileRef.current?.absPath ?? null;
       setSaveStatus('saving');
       try {
-        const res = await apiJson<{ file: VaultFileEntry; tree: VaultTreePayload }>(
-          '/api/vault/file',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              relativePath: params.relativePath,
-              absPath: params.absPath,
-              folder: params.folder,
-              name: params.name,
-              content: params.content,
-              overwrite: params.overwrite ?? false,
-            }),
-          }
+        const res = await apiJson<{
+          file: VaultFileEntry;
+          isNew?: boolean;
+          totalFiles?: number;
+          folders?: VaultFolderEntry[];
+        }>('/api/vault/file', {
+          method: 'POST',
+          body: JSON.stringify({
+            relativePath: params.relativePath,
+            absPath: params.absPath,
+            folder: params.folder,
+            name: params.name,
+            content: params.content,
+            overwrite: params.overwrite ?? false,
+          }),
+        });
+        // O(1) incremental patch — NEVER replaces the entire tree or re-sorts files!
+        setVaultTree((prev) =>
+          patchVaultTreeWithFile(prev, res.file, {
+            isNew: res.isNew,
+            totalFiles: res.totalFiles,
+            folders: res.folders,
+          })
         );
-        setVaultTree(res.tree);
+        const currentAbs = activeFileRef.current?.absPath ?? null;
         if (params.makeActive !== false) {
-          setActiveFile(res.file);
+          // Only update activeFile if this is a brand-new file or still the active file
+          if (!targetAbsAtStart || !currentAbs || currentAbs === targetAbsAtStart) {
+            setActiveFile((prev) => {
+              if (
+                prev &&
+                prev.absPath === res.file.absPath &&
+                prev.relativePath === res.file.relativePath &&
+                prev.displayName === res.file.displayName &&
+                prev.sizeBytes === res.file.sizeBytes &&
+                prev.elementCount === res.file.elementCount &&
+                prev.updatedAt === res.file.updatedAt
+              ) {
+                return prev;
+              }
+              return res.file;
+            });
+          }
         }
         setSaveStatus('saved');
         return res.file;
@@ -126,7 +235,11 @@ export function useDrawingVault(onError?: (msg: string) => void) {
   );
 
   const createNewDrawing = useCallback(
-    async (name = 'Untitled Diagram', folder = '', initialContent = EMPTY_LUMINA_SCENE): Promise<LoadedVaultScene | null> => {
+    async (
+      name = 'Untitled Diagram',
+      folder = '',
+      initialContent = EMPTY_LUMINA_SCENE
+    ): Promise<LoadedVaultScene | null> => {
       const saved = await saveFile({
         name,
         folder,
@@ -142,6 +255,7 @@ export function useDrawingVault(onError?: (msg: string) => void) {
         version: loadCounterRef.current,
       };
       setLoadedScene(payload);
+      setSaveStatus('saved');
       return payload;
     },
     [saveFile]
@@ -165,6 +279,7 @@ export function useDrawingVault(onError?: (msg: string) => void) {
         version: loadCounterRef.current,
       };
       setLoadedScene(payload);
+      setSaveStatus('saved');
       return payload;
     },
     [saveFile]
@@ -208,7 +323,6 @@ export function useDrawingVault(onError?: (msg: string) => void) {
             const matched = res.tree.files.find((f) => f.relativePath === res.newRelativePath);
             return matched ?? { ...prev, relativePath: res.newRelativePath, absPath: res.newAbsPath };
           }
-          // If a parent folder was renamed, update activeFile path seamlessly
           if (prev.relativePath.startsWith(`${fromPath}/`)) {
             const updatedRel = `${res.newRelativePath}${prev.relativePath.slice(fromPath.length)}`;
             const matched = res.tree.files.find((f) => f.relativePath === updatedRel);

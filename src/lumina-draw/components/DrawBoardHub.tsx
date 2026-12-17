@@ -1,73 +1,67 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowLeft,
   Check,
   Copy,
   Edit3,
-  FileUp,
   Folder,
-  FolderInput,
-  FolderOpen,
   FolderPlus,
-  GitBranch,
-  LayoutGrid,
-  List,
   PenTool,
   Play,
   Plus,
-  Presentation,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { ConfirmModal } from '../../components/ConfirmModal';
-import { STARTER_TEMPLATES, type DiagramTemplate } from '../templates/starterDiagrams';
-import type { VaultFileEntry, VaultScenePreview, VaultTreePayload } from '../../types/vault';
-
-export interface CreateProjectRequest {
-  name: string;
-  folder: string;
-  templateId: string | 'blank';
-  launchDisplay?: boolean;
-}
+import { apiJson } from '../../lib/apiClient';
+import type {
+  VaultFileEntry,
+  VaultFilesPagePayload,
+  VaultPreviewItemPayload,
+  VaultScenePreview,
+  VaultTreePayload,
+} from '../../types/vault';
 
 interface DrawBoardHubProps {
   vaultTree: VaultTreePayload | null;
   activeVaultFile: VaultFileEntry | null;
-  activeCanvasName: string;
-  activeCanvasElementCount: number;
   isDark: boolean;
   onReturnToCanvas: () => void;
-  onOpenProject: (target: { relativePath?: string; absPath?: string }, launchDisplay?: boolean) => void;
-  onCreateProject: (req: CreateProjectRequest) => void | Promise<void>;
-  onCreateFolder: (folderPath: string) => void;
-  onRenameProject: (fromPath: string, newName: string) => void;
-  onDuplicateProject: (file: VaultFileEntry) => void;
-  onMoveProject: (file: VaultFileEntry) => void;
-  onDeleteProject: (relativePath: string) => void;
-  onImportExcalidraw: () => void;
-  onOpenMermaidBuilder: () => void;
-  onOpenChangeVaultDir: () => void;
+  onOpenDrawing: (file: VaultFileEntry) => void;
+  onCreateDrawingInProject: (folder: string, name: string) => void | Promise<void>;
+  onDisplayProject: (
+    projectTitle: string,
+    files: VaultFileEntry[],
+    startIndex?: number,
+    folderPath?: string,
+    totalCount?: number
+  ) => void | Promise<void>;
+  onCreateProject: (projectName: string) => Promise<string | null> | void;
+  onRenameEntry: (fromPath: string, newName: string) => void;
+  onDuplicateDrawing?: (file: VaultFileEntry) => void;
+  onMoveDrawing?: (file: VaultFileEntry, targetFolder: string) => void;
+  onDeleteEntry: (relativePath: string) => void;
 }
 
-type SortKey = 'updated' | 'name' | 'elements';
-type ViewLayout = 'grid' | 'list';
+interface ProjectGroup {
+  id: string; // folder relative path, or '' for ungrouped root drawings
+  name: string;
+  isRoot: boolean;
+  files: VaultFileEntry[];
+  totalCount: number;
+}
 
-function formatRelativeTime(ts: number): string {
-  if (!Number.isFinite(ts) || ts <= 0) return '';
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'Just now';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay}d ago`;
-  try {
-    return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  } catch {
-    return '';
-  }
+const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+function naturalSortFiles(files: VaultFileEntry[]): VaultFileEntry[] {
+  return [...files].sort((a, b) =>
+    NATURAL_COLLATOR.compare(a.displayName || a.name, b.displayName || b.name)
+  );
 }
 
 function resolvePreviewStroke(stroke: string | undefined, isDark: boolean): string {
@@ -102,59 +96,38 @@ function resolvePreviewFill(bg: string | undefined, type: string, isDark: boolea
   return bg;
 }
 
-const ScenePreviewSvg = memo(function ScenePreviewSvg({
+const DrawingPreviewThumb = memo(function DrawingPreviewThumb({
   preview,
   isDark,
-  compact = false,
 }: {
   preview?: VaultScenePreview;
   isDark: boolean;
-  compact?: boolean;
 }) {
   if (!preview || preview.items.length === 0) {
     return (
-      <div className="w-full h-full flex items-center justify-center">
-        <div className="flex flex-col items-center gap-1.5 text-[#94A3B8] dark:text-[#64748B]">
-          <PenTool className={compact ? 'w-3.5 h-3.5 opacity-60' : 'w-5 h-5 opacity-50'} strokeWidth={1.5} />
-          {!compact && <span className="text-[11px] font-normal">Blank canvas</span>}
-        </div>
+      <div className="w-full h-full flex items-center justify-center text-[#94A3B8] dark:text-[#64748B]">
+        <PenTool className="w-4 h-4 opacity-45" strokeWidth={1.5} />
       </div>
     );
   }
 
-  const pad = Math.max(preview.width, preview.height) * 0.09 + 24;
-  const vbX = preview.minX - pad;
-  const vbY = preview.minY - pad;
-  const vbW = preview.width + pad * 2;
-  const vbH = preview.height + pad * 2;
-  const sw = Math.max(1.4, Math.max(vbW, vbH) / 140);
+  const pad = Math.max(24, Math.max(preview.width, preview.height) * 0.08);
+  const vx = preview.minX - pad;
+  const vy = preview.minY - pad;
+  const vw = Math.max(120, preview.width + pad * 2);
+  const vh = Math.max(80, preview.height + pad * 2);
+  const strokeW = Math.max(1.5, Math.min(vw, vh) * 0.009);
 
   return (
     <svg
-      viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
-      className="w-full h-full block"
+      viewBox={`${vx} ${vy} ${vw} ${vh}`}
       preserveAspectRatio="xMidYMid meet"
+      className="w-full h-full block"
       aria-hidden="true"
     >
       {preview.items.map((item, idx) => {
         const stroke = resolvePreviewStroke(item.stroke, isDark);
         const fill = resolvePreviewFill(item.bg, item.type, isDark);
-
-        if (item.type === 'line' && item.pts && item.pts.length >= 2) {
-          const d = item.pts.map(([px, py], i) => `${i === 0 ? 'M' : 'L'}${px} ${py}`).join(' ');
-          return (
-            <path
-              key={idx}
-              d={d}
-              fill="none"
-              stroke={stroke}
-              strokeWidth={sw}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={0.78}
-            />
-          );
-        }
 
         if (item.type === 'ellipse') {
           return (
@@ -162,11 +135,11 @@ const ScenePreviewSvg = memo(function ScenePreviewSvg({
               key={idx}
               cx={item.x + item.w / 2}
               cy={item.y + item.h / 2}
-              rx={item.w / 2}
-              ry={item.h / 2}
+              rx={Math.max(1, item.w / 2)}
+              ry={Math.max(1, item.h / 2)}
               fill={fill}
               stroke={stroke}
-              strokeWidth={sw}
+              strokeWidth={strokeW}
             />
           );
         }
@@ -174,99 +147,76 @@ const ScenePreviewSvg = memo(function ScenePreviewSvg({
         if (item.type === 'diamond') {
           const cx = item.x + item.w / 2;
           const cy = item.y + item.h / 2;
-          const points = `${cx},${item.y} ${item.x + item.w},${cy} ${cx},${item.y + item.h} ${item.x},${cy}`;
+          const pts = `${cx},${item.y} ${item.x + item.w},${cy} ${cx},${item.y + item.h} ${item.x},${cy}`;
           return (
             <polygon
               key={idx}
-              points={points}
+              points={pts}
               fill={fill}
               stroke={stroke}
-              strokeWidth={sw}
+              strokeWidth={strokeW}
               strokeLinejoin="round"
+            />
+          );
+        }
+
+        if (item.type === 'line') {
+          if (item.pts && item.pts.length >= 2) {
+            const poly = item.pts.map(([px, py]) => `${px},${py}`).join(' ');
+            return (
+              <polyline
+                key={idx}
+                points={poly}
+                fill="none"
+                stroke={stroke}
+                strokeWidth={strokeW * 1.05}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            );
+          }
+          return (
+            <line
+              key={idx}
+              x1={item.x}
+              y1={item.y}
+              x2={item.x + item.w}
+              y2={item.y + item.h}
+              stroke={stroke}
+              strokeWidth={strokeW * 1.05}
+              strokeLinecap="round"
             />
           );
         }
 
         if (item.type === 'text') {
           return (
-            <rect
+            <line
               key={idx}
-              x={item.x}
-              y={item.y + item.h * 0.25}
-              width={item.w}
-              height={Math.max(sw * 2.2, item.h * 0.42)}
-              rx={sw}
-              fill={stroke}
-              opacity={0.45}
+              x1={item.x}
+              y1={item.y + item.h / 2}
+              x2={item.x + Math.max(20, item.w)}
+              y2={item.y + item.h / 2}
+              stroke={stroke}
+              strokeWidth={Math.max(strokeW * 1.4, item.h * 0.25)}
+              strokeLinecap="round"
+              opacity={0.55}
             />
           );
         }
 
-        if (item.type === 'frame') {
-          return (
-            <g key={idx}>
-              <rect
-                x={item.x}
-                y={item.y}
-                width={item.w}
-                height={item.h}
-                rx={sw * 3.5}
-                fill={fill}
-                stroke={stroke}
-                strokeWidth={sw * 0.85}
-                opacity={0.85}
-              />
-              <line
-                x1={item.x}
-                y1={item.y + Math.min(item.h * 0.14, sw * 10)}
-                x2={item.x + item.w}
-                y2={item.y + Math.min(item.h * 0.14, sw * 10)}
-                stroke={stroke}
-                strokeWidth={sw * 0.5}
-                opacity={0.28}
-              />
-            </g>
-          );
-        }
-
-        if (item.type === 'card') {
-          const headerH = Math.min(item.h * 0.26, sw * 7.5);
-          return (
-            <g key={idx}>
-              <rect
-                x={item.x}
-                y={item.y}
-                width={item.w}
-                height={item.h}
-                rx={sw * 2.8}
-                fill={fill}
-                stroke={stroke}
-                strokeWidth={sw * 0.8}
-              />
-              <rect
-                x={item.x}
-                y={item.y}
-                width={item.w}
-                height={headerH}
-                rx={sw * 2.5}
-                fill={stroke}
-                opacity={0.18}
-              />
-            </g>
-          );
-        }
-
+        const rx = item.type === 'frame' ? strokeW * 3 : strokeW * 2;
         return (
           <rect
             key={idx}
             x={item.x}
             y={item.y}
-            width={item.w}
-            height={item.h}
-            rx={item.type === 'sticky' ? sw : sw * 2.5}
+            width={Math.max(4, item.w)}
+            height={Math.max(4, item.h)}
+            rx={rx}
             fill={fill}
-            stroke={item.type === 'sticky' ? 'none' : stroke}
-            strokeWidth={sw}
+            stroke={stroke}
+            strokeWidth={item.type === 'frame' ? strokeW * 0.85 : strokeW}
           />
         );
       })}
@@ -274,1041 +224,981 @@ const ScenePreviewSvg = memo(function ScenePreviewSvg({
   );
 });
 
-const TemplateMiniPreview = memo(function TemplateMiniPreview({
-  templateId,
-  isDark,
-}: {
-  templateId: string;
-  isDark: boolean;
-}) {
-  const preview = useMemo<VaultScenePreview | undefined>(() => {
-    if (templateId === 'blank') return undefined;
-    const tpl = STARTER_TEMPLATES.find((t) => t.id === templateId);
-    if (!tpl) return undefined;
-    const els = tpl.createElements();
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    const items: VaultScenePreview['items'] = [];
-
-    for (const el of els) {
-      if (el.type === 'arrow' || el.type === 'line') {
-        const pts: [number, number][] = (el.points ?? []).map((p) => [
-          Math.round(el.x + p.x),
-          Math.round(el.y + p.y),
-        ]);
-        for (const [px, py] of pts) {
-          if (px < minX) minX = px;
-          if (py < minY) minY = py;
-          if (px > maxX) maxX = px;
-          if (py > maxY) maxY = py;
-        }
-        if (pts.length >= 2) {
-          items.push({ type: 'line', x: el.x, y: el.y, w: el.width, h: el.height, stroke: el.strokeColor, pts });
-        }
-        continue;
-      }
-      if (el.x < minX) minX = el.x;
-      if (el.y < minY) minY = el.y;
-      if (el.x + el.width > maxX) maxX = el.x + el.width;
-      if (el.y + el.height > maxY) maxY = el.y + el.height;
-      const mapped =
-        el.type === 'ellipse' || el.type === 'diamond' || el.type === 'frame' || el.type === 'sticky' || el.type === 'card' || el.type === 'text'
-          ? el.type
-          : 'rect';
-      items.push({
-        type: mapped,
-        x: el.x,
-        y: el.y,
-        w: el.width,
-        h: el.height,
-        stroke: el.strokeColor,
-        bg: el.backgroundColor,
-      });
-    }
-
-    if (!Number.isFinite(minX)) return undefined;
-    return {
-      minX,
-      minY,
-      width: Math.max(40, maxX - minX),
-      height: Math.max(40, maxY - minY),
-      items,
-    };
-  }, [templateId]);
-
-  if (templateId === 'blank') {
-    return (
-      <div className="w-full h-full flex items-center justify-center">
-        <div className="w-9 h-9 rounded-lg border border-dashed border-[#94A3B8]/55 dark:border-[#64748B]/55 flex items-center justify-center text-[#64748B] dark:text-[#94A3B8]">
-          <Plus className="w-4 h-4" />
-        </div>
-      </div>
-    );
-  }
-
-  return <ScenePreviewSvg preview={preview} isDark={isDark} />;
-});
+const PAGE_SIZE = 60;
 
 export const DrawBoardHub = memo(function DrawBoardHub({
   vaultTree,
   activeVaultFile,
-  activeCanvasName,
-  activeCanvasElementCount,
   isDark,
   onReturnToCanvas,
-  onOpenProject,
+  onOpenDrawing,
+  onCreateDrawingInProject,
+  onDisplayProject,
   onCreateProject,
-  onCreateFolder,
-  onRenameProject,
-  onDuplicateProject,
-  onMoveProject,
-  onDeleteProject,
-  onImportExcalidraw,
-  onOpenMermaidBuilder,
-  onOpenChangeVaultDir,
+  onRenameEntry,
+  onDuplicateDrawing,
+  onMoveDrawing,
+  onDeleteEntry,
 }: DrawBoardHubProps) {
+  const projects = useMemo<ProjectGroup[]>(() => {
+    const allFiles = vaultTree?.files ?? [];
+    const folderEntries = vaultTree?.folders ?? [];
+    const byFolder = new Map<string, VaultFileEntry[]>();
+    const countByFolder = new Map<string, number>();
+
+    for (const folder of folderEntries) {
+      byFolder.set(folder.relativePath, []);
+      countByFolder.set(folder.relativePath, folder.fileCount);
+    }
+
+    const rootFiles: VaultFileEntry[] = [];
+    for (const file of allFiles) {
+      if (!file.folder) {
+        rootFiles.push(file);
+      } else {
+        const list = byFolder.get(file.folder);
+        if (list) list.push(file);
+        else byFolder.set(file.folder, [file]);
+      }
+    }
+
+    const groups: ProjectGroup[] = [];
+    let folderTotalSum = 0;
+    for (const [folderPath, files] of byFolder.entries()) {
+      const sorted = naturalSortFiles(files);
+      const count = Math.max(countByFolder.get(folderPath) ?? 0, sorted.length);
+      folderTotalSum += count;
+      groups.push({
+        id: folderPath,
+        name: folderPath.split('/').pop() || folderPath,
+        isRoot: false,
+        files: sorted,
+        totalCount: count,
+      });
+    }
+    groups.sort((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
+
+    const totalAll = vaultTree?.totalFiles ?? allFiles.length;
+    const estimatedRootCount = Math.max(rootFiles.length, Math.max(0, totalAll - folderTotalSum));
+    if (rootFiles.length > 0 || estimatedRootCount > 0 || groups.length === 0) {
+      groups.push({
+        id: '',
+        name: 'General',
+        isRoot: true,
+        files: naturalSortFiles(rootFiles),
+        totalCount: Math.max(rootFiles.length, estimatedRootCount),
+      });
+    }
+
+    return groups;
+  }, [vaultTree]);
+
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
+    if (activeVaultFile?.folder) return activeVaultFile.folder;
+    const firstNamed = (vaultTree?.folders ?? [])[0]?.relativePath;
+    return firstNamed ?? '';
+  });
+
+  // Keep selectedProjectId valid if folders change
+  useEffect(() => {
+    if (projects.length === 0) return;
+    if (!projects.some((p) => p.id === selectedProjectId)) {
+      setSelectedProjectId(projects[0].id);
+    }
+  }, [projects, selectedProjectId]);
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null,
+    [projects, selectedProjectId]
+  );
+
+  // Search query (shown automatically when a project has > 12 drawings so small projects stay ultra-minimal)
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedFolder, setSelectedFolder] = useState<string>('__all__');
-  const [sortKey, setSortKey] = useState<SortKey>('updated');
-  const [layout, setLayout] = useState<ViewLayout>('grid');
+  useEffect(() => {
+    setSearchQuery('');
+  }, [selectedProjectId]);
 
-  // Create Project modal state
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [projectName, setProjectName] = useState('');
-  const [projectFolder, setProjectFolder] = useState('');
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('blank');
+  // Paginated server-backed state for massive projects (tens of thousands to millions of drawings)
+  const [pagedState, setPagedState] = useState<{
+    folder: string;
+    query: string;
+    files: VaultFileEntry[];
+    total: number;
+    hasMore: boolean;
+    loading: boolean;
+  } | null>(null);
+
+  const needsServerPagination = Boolean(
+    activeProject &&
+      (vaultTree?.truncated || activeProject.totalCount > activeProject.files.length)
+  );
+
+  // Fetch initial page from server whenever viewing a huge/truncated project or searching inside it
+  useEffect(() => {
+    if (!activeProject || !needsServerPagination) {
+      setPagedState(null);
+      return;
+    }
+    const folderId = activeProject.id;
+    const q = searchQuery.trim();
+    let cancelled = false;
+
+    const timer = window.setTimeout(
+      () => {
+        setPagedState((prev) => ({
+          folder: folderId,
+          query: q,
+          files: prev && prev.folder === folderId && prev.query === q ? prev.files : [],
+          total: activeProject.totalCount,
+          hasMore: true,
+          loading: true,
+        }));
+        const qs = new URLSearchParams({
+          folder: folderId,
+          q,
+          offset: '0',
+          limit: String(PAGE_SIZE),
+          withPreviews: '1',
+        });
+        void apiJson<VaultFilesPagePayload>(`/api/vault/files?${qs.toString()}`)
+          .then((page) => {
+            if (cancelled) return;
+            setPagedState({
+              folder: folderId,
+              query: q,
+              files: page.files,
+              total: page.total,
+              hasMore: page.hasMore,
+              loading: false,
+            });
+          })
+          .catch(() => {
+            if (cancelled) return;
+            setPagedState({
+              folder: folderId,
+              query: q,
+              files: activeProject.files,
+              total: activeProject.files.length,
+              hasMore: false,
+              loading: false,
+            });
+          });
+      },
+      q ? 160 : 0
+    );
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeProject?.id, activeProject?.totalCount, needsServerPagination, searchQuery, vaultTree?.totalFiles]);
+
+  const loadNextProjectPage = useCallback(async () => {
+    if (!pagedState || pagedState.loading || !pagedState.hasMore) return;
+    const { folder, query, files } = pagedState;
+    setPagedState((prev) => (prev ? { ...prev, loading: true } : prev));
+    try {
+      const qs = new URLSearchParams({
+        folder,
+        q: query,
+        offset: String(files.length),
+        limit: String(PAGE_SIZE),
+        withPreviews: '1',
+      });
+      const page = await apiJson<VaultFilesPagePayload>(`/api/vault/files?${qs.toString()}`);
+      setPagedState((prev) => {
+        if (!prev || prev.folder !== folder || prev.query !== query) return prev;
+        const seen = new Set(prev.files.map((f) => f.relativePath));
+        const merged = [...prev.files];
+        for (const f of page.files) {
+          if (!seen.has(f.relativePath)) {
+            seen.add(f.relativePath);
+            merged.push(f);
+          }
+        }
+        return {
+          folder,
+          query,
+          files: merged,
+          total: page.total,
+          hasMore: page.hasMore,
+          loading: false,
+        };
+      });
+    } catch {
+      setPagedState((prev) => (prev ? { ...prev, loading: false } : prev));
+    }
+  }, [pagedState]);
+
+  const visibleFiles = useMemo<VaultFileEntry[]>(() => {
+    if (!activeProject) return [];
+    if (needsServerPagination && pagedState && pagedState.folder === activeProject.id) {
+      return pagedState.files;
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return activeProject.files;
+    return activeProject.files.filter(
+      (f) =>
+        f.displayName.toLowerCase().includes(q) ||
+        f.name.toLowerCase().includes(q)
+    );
+  }, [activeProject, needsServerPagination, pagedState, searchQuery]);
+
+  const displayedTotalCount = useMemo(() => {
+    if (!activeProject) return 0;
+    if (needsServerPagination && pagedState && pagedState.folder === activeProject.id) {
+      return pagedState.total;
+    }
+    return searchQuery.trim() ? visibleFiles.length : activeProject.totalCount;
+  }, [activeProject, needsServerPagination, pagedState, searchQuery, visibleFiles.length]);
+
+  // Lazy visible preview cache (only hydrates cards currently scrolled into view)
+  const [previewMap, setPreviewMap] = useState<Record<string, VaultPreviewItemPayload>>({});
+  const requestedPreviewRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    requestedPreviewRef.current.clear();
+    setPreviewMap({});
+  }, [vaultTree?.vaultRoot]);
+
+  // Virtualized left Projects column (scales to thousands of projects)
+  const projectsScrollRef = useRef<HTMLDivElement>(null);
+  const projectVirtualizer = useVirtualizer({
+    count: projects.length,
+    getScrollElement: () => projectsScrollRef.current,
+    estimateSize: () => 36,
+    overscan: 12,
+  });
+
+  // Virtualized right Drawings Grid (scales to 1,000,000+ drawings at 60 FPS)
+  const gridScrollRef = useRef<HTMLDivElement>(null);
+  const gridContainerRef = useRef<HTMLDivElement>(null);
+  const [gridWidth, setGridWidth] = useState(900);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 0) setGridWidth((prev) => (prev === w ? prev : w));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeProject?.id]);
+
+  const cols = gridWidth >= 780 ? 3 : gridWidth >= 480 ? 2 : 1;
+  const totalSlots = visibleFiles.length + (searchQuery.trim() ? 0 : 1); // +1 for "Add Drawing" tile
+  const rowCount = Math.ceil(totalSlots / cols);
+  const estimatedCardWidth = Math.max(200, Math.floor((gridWidth - (cols - 1) * 16) / cols));
+  const estimatedRowHeight = Math.round(estimatedCardWidth * (10 / 16)) + 54;
+
+  const gridVirtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => gridScrollRef.current,
+    estimateSize: () => estimatedRowHeight,
+    overscan: 3,
+  });
+
+  useEffect(() => {
+    gridVirtualizer.measure();
+  }, [cols, estimatedRowHeight, gridVirtualizer]);
+
+  const virtualRows = gridVirtualizer.getVirtualItems();
+
+  // Auto-fetch next server page when scrolling near the bottom of a huge project
+  useEffect(() => {
+    if (!pagedState || !pagedState.hasMore || pagedState.loading) return;
+    const last = virtualRows[virtualRows.length - 1];
+    if (!last) return;
+    if (last.index >= rowCount - 3) {
+      void loadNextProjectPage();
+    }
+  }, [loadNextProjectPage, pagedState, rowCount, virtualRows]);
+
+  // On-demand LRU preview batch hydration ONLY for visible cards lacking a preview
+  useEffect(() => {
+    if (virtualRows.length === 0 || visibleFiles.length === 0) return;
+    const missing: string[] = [];
+    for (const vRow of virtualRows) {
+      const start = vRow.index * cols;
+      const end = Math.min(visibleFiles.length, start + cols);
+      for (let i = start; i < end; i += 1) {
+        const f = visibleFiles[i];
+        if (!f || f.preview !== undefined) continue;
+        if (previewMap[f.relativePath] !== undefined) continue;
+        if (requestedPreviewRef.current.has(f.relativePath)) continue;
+        missing.push(f.relativePath);
+        if (missing.length >= 40) break;
+      }
+      if (missing.length >= 40) break;
+    }
+    if (missing.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      for (const p of missing) requestedPreviewRef.current.add(p);
+      void apiJson<{ previews: Record<string, VaultPreviewItemPayload> }>('/api/vault/previews', {
+        method: 'POST',
+        body: JSON.stringify({ paths: missing }),
+      })
+        .then((res) => {
+          if (res?.previews && Object.keys(res.previews).length > 0) {
+            setPreviewMap((prev) => ({ ...prev, ...res.previews }));
+          }
+        })
+        .catch(() => {
+          // Allow retry later if transient error
+          for (const p of missing) requestedPreviewRef.current.delete(p);
+        });
+    }, 45);
+
+    return () => window.clearTimeout(timer);
+  }, [cols, previewMap, virtualRows, visibleFiles]);
+
+  // Inline create project
   const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const newProjectInputRef = useRef<HTMLInputElement>(null);
 
-  // Inline folder creation
-  const [addingFolder, setAddingFolder] = useState(false);
-  const [newFolderDraft, setNewFolderDraft] = useState('');
+  // Inline create drawing inside active project
+  const [creatingDrawing, setCreatingDrawing] = useState(false);
+  const [newDrawingName, setNewDrawingName] = useState('');
+  const newDrawingInputRef = useRef<HTMLInputElement>(null);
 
-  // Inline project rename
+  // Inline rename (for either a project folder or a drawing file)
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
-  // Delete confirmation
-  const [deleteTarget, setDeleteTarget] = useState<VaultFileEntry | null>(null);
-
-  const folders = vaultTree?.folders ?? [];
-  const allFiles = vaultTree?.files ?? [];
-
-  const filteredFiles = useMemo(() => {
-    const needle = searchQuery.trim().toLowerCase();
-    const list = allFiles.filter((file) => {
-      if (selectedFolder !== '__all__') {
-        if (selectedFolder === '__root__') {
-          if (file.folder !== '') return false;
-        } else if (file.folder !== selectedFolder && !file.folder.startsWith(`${selectedFolder}/`)) {
-          return false;
-        }
-      }
-      if (!needle) return true;
-      return (
-        file.displayName.toLowerCase().includes(needle) ||
-        file.folder.toLowerCase().includes(needle) ||
-        file.relativePath.toLowerCase().includes(needle)
-      );
-    });
-
-    const sorted = [...list];
-    if (sortKey === 'name') {
-      sorted.sort((a, b) => a.displayName.localeCompare(b.displayName));
-    } else if (sortKey === 'elements') {
-      sorted.sort((a, b) => (b.elementCount ?? 0) - (a.elementCount ?? 0));
-    } else {
-      sorted.sort((a, b) => b.updatedAt - a.updatedAt);
-    }
-    return sorted;
-  }, [allFiles, searchQuery, selectedFolder, sortKey]);
-
-  const openCreateModalWithTemplate = (templateId: string | 'blank', defaultName?: string) => {
-    setSelectedTemplateId(templateId);
-    setProjectName(defaultName ?? '');
-    setProjectFolder(
-      selectedFolder !== '__all__' && selectedFolder !== '__root__' ? selectedFolder : ''
-    );
-    setCreateModalOpen(true);
-  };
-
-  const handleSubmitCreate = async (launchDisplay = false) => {
-    if (creatingProject) return;
-    setCreatingProject(true);
-    try {
-      const tpl = STARTER_TEMPLATES.find((t) => t.id === selectedTemplateId);
-      const finalName = projectName.trim() || (tpl ? tpl.label : 'Untitled Project');
-      await onCreateProject({
-        name: finalName,
-        folder: projectFolder.trim(),
-        templateId: selectedTemplateId,
-        launchDisplay,
-      });
-      setCreateModalOpen(false);
-      setProjectName('');
-    } finally {
-      setCreatingProject(false);
-    }
-  };
-
-  const commitInlineRename = (file: VaultFileEntry) => {
-    const clean = renameDraft.trim();
-    setRenamingPath(null);
-    if (clean && clean !== file.displayName) {
-      onRenameProject(file.relativePath, clean);
-    }
-  };
-
-  const commitNewFolder = () => {
-    const clean = newFolderDraft.trim();
-    setAddingFolder(false);
-    setNewFolderDraft('');
-    if (clean) {
-      onCreateFolder(clean);
-    }
-  };
-
-  const totalSlides = useMemo(
-    () => allFiles.reduce((acc, f) => acc + (f.frameCount ?? 0), 0),
-    [allFiles]
+  // Confirm delete
+  const [deleteTarget, setDeleteTarget] = useState<{ path: string; label: string; isProject: boolean } | null>(
+    null
   );
 
-  const quickTemplates: Array<{ id: string; label: string; subtitle: string; tpl?: DiagramTemplate }> = [
-    { id: 'blank', label: 'Blank Canvas', subtitle: 'Freeform infinite board' },
-    ...STARTER_TEMPLATES.slice(0, 3).map((tpl) => ({
-      id: tpl.id,
-      label: tpl.label,
-      subtitle: tpl.description,
-      tpl,
-    })),
-  ];
+  const [busyDisplay, setBusyDisplay] = useState(false);
+  const [draggingFile, setDraggingFile] = useState<VaultFileEntry | null>(null);
+  const [dropProjectId, setDropProjectId] = useState<string | null>(null);
+
+  const handleSubmitNewProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newProjectName.trim();
+    if (!clean) {
+      setCreatingProject(false);
+      return;
+    }
+    const createdRel = await onCreateProject(clean);
+    setNewProjectName('');
+    setCreatingProject(false);
+    if (typeof createdRel === 'string' && createdRel) {
+      setSelectedProjectId(createdRel);
+    } else {
+      setSelectedProjectId(clean);
+    }
+  };
+
+  const openNewDrawingPrompt = () => {
+    if (!activeProject) return;
+    const nextNum = activeProject.totalCount + 1;
+    setNewDrawingName(`Drawing ${nextNum}`);
+    setCreatingDrawing(true);
+    window.setTimeout(() => {
+      newDrawingInputRef.current?.focus();
+      newDrawingInputRef.current?.select();
+    }, 0);
+  };
+
+  const handleSubmitNewDrawing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeProject) return;
+    const clean = newDrawingName.trim() || `Drawing ${activeProject.totalCount + 1}`;
+    setCreatingDrawing(false);
+    setNewDrawingName('');
+    await onCreateDrawingInProject(activeProject.id, clean);
+  };
+
+  const handleDisplayActiveProject = async (startIndex = 0) => {
+    if (!activeProject || displayedTotalCount === 0 || busyDisplay) return;
+    setBusyDisplay(true);
+    try {
+      await onDisplayProject(
+        activeProject.name,
+        visibleFiles,
+        startIndex,
+        activeProject.id,
+        displayedTotalCount
+      );
+    } finally {
+      setBusyDisplay(false);
+    }
+  };
 
   return (
-    <div className="flex flex-col w-full h-full overflow-hidden bg-[#f9fafc] dark:bg-[#0f1219] text-[#181B20] dark:text-[#ECEFF4]">
-      {/* Clean 3-Zone Top Header Bar */}
-      <header className="shrink-0 h-12 px-5 flex items-center justify-between gap-6 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/90 dark:bg-[#151923]/92 backdrop-blur-md select-none">
-        <div className="flex items-center gap-3 min-w-0">
-          <h1 className="font-display text-[15px] font-semibold tracking-[-0.015em] whitespace-nowrap shrink-0">
-            Project Board
-          </h1>
-          <span aria-hidden="true" className="text-black/15 dark:text-white/15 shrink-0">
-            /
-          </span>
-          <button
-            type="button"
-            onClick={onOpenChangeVaultDir}
-            title={vaultTree?.vaultRoot}
-            className="text-xs font-mono text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1.5 truncate cursor-pointer transition-colors"
-          >
-            <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{vaultTree?.displayRoot || '~/Documents/lumina-chatbot'}</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
+    <div className="flex flex-col w-full h-full overflow-hidden bg-[#f8f9fb] dark:bg-[#0f1219] text-[#181B20] dark:text-[#ECEFF4]">
+      {/* Minimal Header */}
+      <header className="shrink-0 h-11 px-3 flex items-center justify-between gap-3 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/86 dark:bg-[#151923]/88 backdrop-blur-md">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onReturnToCanvas}
-            className="h-8 px-3 rounded-lg border border-black/[0.08] dark:border-white/[0.1] bg-[#F7F8FA] dark:bg-[#1E222B] hover:bg-[#EFF1F5] dark:hover:bg-[#252A36] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            className="h-7 px-2.5 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-[#64748B]" />
-            <span>
-              {activeVaultFile
-                ? `Canvas: ${activeVaultFile.displayName.slice(0, 22)}${activeVaultFile.displayName.length > 22 ? '…' : ''}`
-                : activeCanvasElementCount > 0
-                  ? `Canvas: ${activeCanvasName.slice(0, 18)}`
-                  : 'Open Canvas'}
-            </span>
+            <span>Canvas</span>
           </button>
+          <span className="text-xs font-semibold tracking-[-0.01em] text-[#181B20] dark:text-[#ECEFF4]">
+            Project Board
+          </span>
+        </div>
 
-          <button
-            type="button"
-            onClick={() => openCreateModalWithTemplate('blank')}
-            className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
-            <span>New Project</span>
-          </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {activeProject && displayedTotalCount > 0 && (
+            <button
+              type="button"
+              disabled={busyDisplay}
+              onClick={() => void handleDisplayActiveProject(0)}
+              className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>
+                {busyDisplay
+                  ? 'Loading…'
+                  : `Display "${activeProject.name}" (${displayedTotalCount.toLocaleString()})`}
+              </span>
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Main Scrollable Board Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto island-scroll">
-        <div className="max-w-[1280px] mx-auto px-6 py-6 space-y-8">
-          {/* Section 1: Create & Start a New Project */}
-          <section aria-label="Start a new project" className="space-y-3.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <div>
-                <h2 className="font-display text-sm font-semibold text-[#181B20] dark:text-[#ECEFF4]">
-                  Create a New Project
-                </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
-                  Start from a blank canvas, a presentation storyboard, or import an existing diagram.
-                </p>
-              </div>
+      {/* Clean Split Body: Virtualized Left Projects List + Virtualized Right Drawings Grid */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Projects Column */}
+        <aside className="w-56 sm:w-64 shrink-0 border-r border-black/[0.06] dark:border-white/[0.07] bg-white/60 dark:bg-[#121620]/60 flex flex-col overflow-hidden">
+          <div className="px-3 pt-3 pb-2 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B] dark:text-[#94A3B8]">
+              Projects
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setCreatingProject(true);
+                setNewProjectName('');
+                window.setTimeout(() => newProjectInputRef.current?.focus(), 0);
+              }}
+              className="h-6 px-2 rounded-md text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              <span>New</span>
+            </button>
+          </div>
 
-              <div className="flex items-center gap-4 text-xs text-[#64748B] dark:text-[#94A3B8]">
+          {creatingProject && (
+            <form onSubmit={(e) => void handleSubmitNewProject(e)} className="px-2.5 pb-2">
+              <div className="flex items-center gap-1 h-8 px-2 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a]">
+                <input
+                  ref={newProjectInputRef}
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  placeholder="Project name…"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setCreatingProject(false);
+                    }
+                  }}
+                  className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:text-[#94A3B8]"
+                />
+                <button
+                  type="submit"
+                  aria-label="Create project"
+                  className="p-0.5 text-emerald-600 dark:text-emerald-400 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
                 <button
                   type="button"
-                  onClick={onOpenMermaidBuilder}
-                  className="inline-flex items-center gap-1.5 hover:text-[#2563EB] dark:hover:text-[#60A5FA] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  aria-label="Cancel"
+                  onClick={() => setCreatingProject(false)}
+                  className="p-0.5 text-[#64748B] cursor-pointer"
                 >
-                  <GitBranch className="w-3.5 h-3.5" />
-                  <span>From Mermaid</span>
-                </button>
-                <span aria-hidden="true" className="text-black/15 dark:text-white/15">
-                  ·
-                </span>
-                <button
-                  type="button"
-                  onClick={onImportExcalidraw}
-                  className="inline-flex items-center gap-1.5 hover:text-[#2563EB] dark:hover:text-[#60A5FA] font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  <span>Import Excalidraw</span>
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </div>
+            </form>
+          )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {quickTemplates.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() =>
-                    openCreateModalWithTemplate(
-                      item.id,
-                      item.id === 'blank' ? '' : item.label
-                    )
-                  }
-                  className="group text-left rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#161923] hover:border-[#2563EB]/45 dark:hover:border-[#60A5FA]/45 transition-all duration-150 overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/35"
-                >
-                  <div className="h-[112px] w-full bg-[#F4F6FA] dark:bg-[#10131C] border-b border-black/[0.05] dark:border-white/[0.06] p-3 overflow-hidden">
-                    <TemplateMiniPreview templateId={item.id} isDark={isDark} />
-                  </div>
-                  <div className="px-3.5 py-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-semibold text-[#181B20] dark:text-[#ECEFF4] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] transition-colors truncate">
-                        {item.label}
-                      </span>
-                      <Plus className="w-3.5 h-3.5 text-[#94A3B8] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] shrink-0 transition-colors" />
-                    </div>
-                    <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8] truncate mt-0.5">
-                      {item.subtitle}
-                    </p>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <div className="border-t border-black/[0.06] dark:border-white/[0.07]" />
-
-          {/* Section 2: Project Gallery & Display Launcher */}
-          <section aria-label="Saved projects" className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-baseline gap-3 min-w-0">
-                <h2 className="font-display text-sm font-semibold text-[#181B20] dark:text-[#ECEFF4] whitespace-nowrap">
-                  Your Projects
-                </h2>
-                <div className="flex items-center gap-2 text-xs text-[#64748B] dark:text-[#94A3B8] tabular-nums">
-                  <span>
-                    {allFiles.length} {allFiles.length === 1 ? 'project' : 'projects'}
-                  </span>
-                  {totalSlides > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {totalSlides} display {totalSlides === 1 ? 'frame' : 'frames'}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Search input */}
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#8E95A5] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search projects…"
-                    aria-label="Search projects"
-                    className="h-8 w-48 sm:w-56 pl-8 pr-7 text-xs rounded-lg bg-white dark:bg-[#161923] border border-black/[0.08] dark:border-white/[0.09] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none focus:border-[#2563EB]/60"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      aria-label="Clear search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Sort segmented control */}
-                <div
-                  role="group"
-                  aria-label="Sort projects"
-                  className="h-8 p-0.5 rounded-lg bg-[#EFF2F7] dark:bg-[#161923] border border-black/[0.06] dark:border-white/[0.08] inline-flex items-center"
-                >
-                  {(
-                    [
-                      { id: 'updated', label: 'Recent' },
-                      { id: 'name', label: 'Name' },
-                      { id: 'elements', label: 'Size' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setSortKey(opt.id)}
-                      className={`h-7 px-2.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                        sortKey === opt.id
-                          ? 'bg-white dark:bg-[#222736] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
-                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+          <div ref={projectsScrollRef} className="flex-1 overflow-y-auto px-2 pb-3">
+            <div
+              style={{
+                height: `${projectVirtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {projectVirtualizer.getVirtualItems().map((vRow) => {
+                const proj = projects[vRow.index];
+                if (!proj) return null;
+                const isSelected = activeProject?.id === proj.id;
+                const isRenaming = !proj.isRoot && renamingPath === proj.id;
+                const isDropTarget =
+                  dropProjectId === proj.id &&
+                  Boolean(draggingFile) &&
+                  (draggingFile?.folder || '') !== proj.id;
+                return (
+                  <div
+                    key={proj.id || '__root__'}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                    className="py-0.5"
+                  >
+                    <div
+                      onDragOver={(e) => {
+                        if (!draggingFile || !onMoveDrawing) return;
+                        if ((draggingFile.folder || '') === proj.id) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dropProjectId !== proj.id) setDropProjectId(proj.id);
+                      }}
+                      onDragLeave={() => {
+                        if (dropProjectId === proj.id) setDropProjectId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDropProjectId(null);
+                        if (draggingFile && onMoveDrawing && (draggingFile.folder || '') !== proj.id) {
+                          onMoveDrawing(draggingFile, proj.id);
+                        }
+                        setDraggingFile(null);
+                      }}
+                      className={`group h-full rounded-lg px-2.5 flex items-center gap-2 transition-colors ${
+                        isDropTarget
+                          ? 'bg-[#2563EB]/16 ring-1 ring-[#2563EB] text-[#1D4ED8] dark:text-[#93C5FD]'
+                          : isSelected
+                            ? 'bg-[#2563EB]/10 text-[#1D4ED8] dark:bg-[#60A5FA]/14 dark:text-[#93C5FD]'
+                            : 'text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                       }`}
                     >
-                      {opt.label}
-                    </button>
-                  ))}
+                      <Folder
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isSelected ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'text-[#64748B]'
+                        }`}
+                      />
+
+                      {isRenaming ? (
+                        <form
+                          className="flex-1 min-w-0 flex items-center gap-1"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const clean = renameDraft.trim();
+                            if (clean && clean !== proj.name) {
+                              onRenameEntry(proj.id, clean);
+                              setSelectedProjectId(clean);
+                            }
+                            setRenamingPath(null);
+                          }}
+                        >
+                          <input
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => setRenamingPath(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') setRenamingPath(null);
+                            }}
+                            className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#2563EB] bg-white dark:bg-[#0f1219] text-xs text-[#181B20] dark:text-[#ECEFF4] outline-none"
+                          />
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedProjectId(proj.id);
+                              setCreatingDrawing(false);
+                            }}
+                            className="flex-1 min-w-0 text-left text-xs font-medium truncate cursor-pointer"
+                          >
+                            {proj.name}
+                          </button>
+
+                          <span className="text-[11px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8] shrink-0">
+                            {proj.totalCount.toLocaleString()}
+                          </span>
+
+                          {!proj.isRoot && (
+                            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingPath(proj.id);
+                                  setRenameDraft(proj.name);
+                                }}
+                                title="Rename project"
+                                aria-label={`Rename ${proj.name}`}
+                                className="p-1 rounded hover:bg-black/[0.07] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteTarget({
+                                    path: proj.id,
+                                    label: proj.name,
+                                    isProject: true,
+                                  });
+                                }}
+                                title="Delete project"
+                                aria-label={`Delete ${proj.name}`}
+                                className="p-1 rounded hover:bg-rose-500/15 text-rose-500 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+
+        {/* Active Project Drawings Area */}
+        <section ref={gridScrollRef} className="flex-1 min-w-0 overflow-y-auto px-6 py-5">
+          {activeProject && (
+            <div ref={gridContainerRef} className="max-w-5xl mx-auto space-y-5">
+              {/* Project Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-black/[0.06] dark:border-white/[0.07]">
+                <div className="min-w-0">
+                  <h1 className="font-display text-lg font-semibold tracking-[-0.02em] truncate">
+                    {activeProject.name}
+                  </h1>
+                  <p className="text-xs text-[#64748B] dark:text-[#94A3B8] tabular-nums mt-0.5">
+                    {displayedTotalCount.toLocaleString()}{' '}
+                    {displayedTotalCount === 1 ? 'drawing' : 'drawings'}
+                    {displayedTotalCount > 1 ? ' · Click Display to slide through all' : ''}
+                  </p>
                 </div>
 
-                {/* Grid / List layout toggle */}
-                <div
-                  role="group"
-                  aria-label="View layout"
-                  className="h-8 p-0.5 rounded-lg bg-[#EFF2F7] dark:bg-[#161923] border border-black/[0.06] dark:border-white/[0.08] inline-flex items-center"
-                >
+                <div className="flex items-center gap-2 shrink-0">
+                  {(activeProject.totalCount > 12 || searchQuery.length > 0) && (
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Find drawing…"
+                        aria-label="Find drawing in project"
+                        className="h-8 w-40 sm:w-48 pl-8 pr-6 text-xs rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#151923] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB]"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear search"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setLayout('grid')}
-                    aria-label="Grid view"
-                    aria-pressed={layout === 'grid'}
-                    className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                      layout === 'grid'
-                        ? 'bg-white dark:bg-[#222736] text-[#2563EB] dark:text-[#60A5FA] shadow-2xs'
-                        : 'text-[#64748B] dark:text-[#94A3B8]'
-                    }`}
+                    onClick={openNewDrawingPrompt}
+                    className="h-8 px-3 rounded-lg border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1a1f2b] hover:bg-[#F1F5F9] dark:hover:bg-[#232938] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span>New Drawing</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setLayout('list')}
-                    aria-label="List view"
-                    aria-pressed={layout === 'list'}
-                    className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-                      layout === 'list'
-                        ? 'bg-white dark:bg-[#222736] text-[#2563EB] dark:text-[#60A5FA] shadow-2xs'
-                        : 'text-[#64748B] dark:text-[#94A3B8]'
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
+                  {displayedTotalCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={busyDisplay}
+                      onClick={() => void handleDisplayActiveProject(0)}
+                      className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Display</span>
+                    </button>
+                  )}
                 </div>
               </div>
-            </div>
 
-            {/* Folder filter bar */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedFolder('__all__')}
-                className={`h-7 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  selectedFolder === '__all__'
-                    ? 'bg-[#181B20] text-white dark:bg-[#ECEFF4] dark:text-[#111319]'
-                    : 'text-[#475569] dark:text-[#94A3B8] hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
-                }`}
-              >
-                All Projects
-              </button>
-
-              {folders.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolder('__root__')}
-                  className={`h-7 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    selectedFolder === '__root__'
-                      ? 'bg-[#181B20] text-white dark:bg-[#ECEFF4] dark:text-[#111319]'
-                      : 'text-[#475569] dark:text-[#94A3B8] hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
-                  }`}
-                >
-                  Root
-                </button>
-              )}
-
-              {folders.map((folder) => (
-                <button
-                  key={folder.relativePath}
-                  type="button"
-                  onClick={() => setSelectedFolder(folder.relativePath)}
-                  className={`h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    selectedFolder === folder.relativePath
-                      ? 'bg-[#181B20] text-white dark:bg-[#ECEFF4] dark:text-[#111319]'
-                      : 'text-[#475569] dark:text-[#94A3B8] hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
-                  }`}
-                >
-                  <Folder className="w-3 h-3 opacity-75" />
-                  <span>{folder.relativePath}</span>
-                  <span className="text-[10.5px] font-mono tabular-nums opacity-65">
-                    {folder.fileCount}
-                  </span>
-                </button>
-              ))}
-
-              {addingFolder ? (
+              {/* Inline New Drawing Name Prompt */}
+              {creatingDrawing && (
                 <form
-                  className="inline-flex items-center gap-1"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    commitNewFolder();
-                  }}
+                  onSubmit={(e) => void handleSubmitNewDrawing(e)}
+                  className="flex items-center gap-2 p-2.5 rounded-xl bg-white dark:bg-[#151923] border border-[#2563EB]/45 max-w-md"
                 >
                   <input
-                    type="text"
-                    autoFocus
-                    value={newFolderDraft}
-                    onChange={(e) => setNewFolderDraft(e.target.value)}
+                    ref={newDrawingInputRef}
+                    value={newDrawingName}
+                    onChange={(e) => setNewDrawingName(e.target.value)}
+                    placeholder="Drawing name (e.g. Drawing 1)…"
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') {
-                        setAddingFolder(false);
-                        setNewFolderDraft('');
+                        e.preventDefault();
+                        setCreatingDrawing(false);
                       }
                     }}
-                    placeholder="Folder name…"
-                    className="h-7 w-36 px-2 text-xs rounded-lg bg-white dark:bg-[#161923] border border-[#2563EB]/60 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+                    className="flex-1 min-w-0 px-2 py-1 text-xs bg-transparent outline-none"
                   />
                   <button
                     type="submit"
-                    aria-label="Create folder"
-                    className="h-7 w-7 rounded-lg bg-[#2563EB] text-white inline-flex items-center justify-center cursor-pointer"
+                    className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer transition-colors"
                   >
-                    <Check className="w-3.5 h-3.5" />
+                    Create &amp; Draw
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setAddingFolder(false);
-                      setNewFolderDraft('');
-                    }}
-                    aria-label="Cancel folder creation"
-                    className="h-7 w-7 rounded-lg text-[#64748B] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] inline-flex items-center justify-center cursor-pointer"
+                    onClick={() => setCreatingDrawing(false)}
+                    className="h-7 px-2 rounded-lg text-xs text-[#64748B] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    Cancel
                   </button>
                 </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingFolder(true)}
-                  className="h-7 px-2.5 rounded-lg text-xs font-medium text-[#64748B] dark:text-[#94A3B8] hover:text-[#2563EB] dark:hover:text-[#60A5FA] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span>New Folder</span>
-                </button>
               )}
-            </div>
 
-            {/* Populated / Empty States */}
-            {filteredFiles.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-black/[0.12] dark:border-white/[0.12] bg-white/60 dark:bg-[#141822]/60 py-14 px-6 text-center space-y-3">
-                <p className="font-display text-sm font-semibold text-[#181B20] dark:text-[#ECEFF4]">
-                  {allFiles.length === 0 ? 'No projects in this vault yet' : 'No projects match your filter'}
-                </p>
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] max-w-md mx-auto">
-                  {allFiles.length === 0
-                    ? 'Create your first project to sketch diagrams, organize slides, and present your work in Display Mode.'
-                    : 'Try clearing your search query or switching to All Projects.'}
-                </p>
-                <div className="pt-1 flex items-center justify-center gap-2">
-                  {allFiles.length === 0 ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openCreateModalWithTemplate('presentation-deck', 'Project Presentation')}
-                        className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <Presentation className="w-3.5 h-3.5" />
-                        <span>Create Presentation Project</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openCreateModalWithTemplate('blank')}
-                        className="h-8 px-3.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C202B] text-xs font-medium cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors"
-                      >
-                        Blank Canvas
-                      </button>
-                    </>
-                  ) : (
+              {/* Virtualized Drawings Grid */}
+              {visibleFiles.length === 0 ? (
+                <div className="py-16 text-center space-y-3">
+                  <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">
+                    {pagedState?.loading ? (
+                      'Loading drawings…'
+                    ) : searchQuery.trim() ? (
+                      <>No drawings matching &ldquo;{searchQuery.trim()}&rdquo;.</>
+                    ) : (
+                      <>
+                        No drawings in{' '}
+                        <span className="font-medium text-[#181B20] dark:text-[#ECEFF4]">
+                          {activeProject.name}
+                        </span>{' '}
+                        yet.
+                      </>
+                    )}
+                  </p>
+                  {!searchQuery.trim() && !pagedState?.loading && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setSelectedFolder('__all__');
-                      }}
-                      className="h-8 px-3.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1C202B] text-xs font-medium cursor-pointer transition-colors"
+                      onClick={openNewDrawingPrompt}
+                      className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
-                      Reset Filters
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Create First Drawing</span>
                     </button>
                   )}
                 </div>
-              </div>
-            ) : layout === 'grid' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 pb-6">
-                {filteredFiles.map((file) => {
-                  const isActive =
-                    activeVaultFile &&
-                    (activeVaultFile.absPath === file.absPath ||
-                      activeVaultFile.relativePath === file.relativePath);
-                  const isRenaming = renamingPath === file.relativePath;
-                  const relTime = formatRelativeTime(file.updatedAt);
-                  const canDisplay = (file.elementCount ?? 0) > 0;
-
-                  return (
-                    <article
-                      key={file.relativePath}
-                      className={`group rounded-xl border bg-white dark:bg-[#161923] transition-all duration-150 overflow-hidden flex flex-col ${
-                        isActive
-                          ? 'border-[#2563EB]/65 dark:border-[#60A5FA]/65 ring-1 ring-[#2563EB]/20'
-                          : 'border-black/[0.08] dark:border-white/[0.08] hover:border-black/[0.18] dark:hover:border-white/[0.18]'
-                      }`}
-                    >
-                      {/* Live Vector Preview Surface */}
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        onClick={() =>
-                          onOpenProject({ relativePath: file.relativePath, absPath: file.absPath }, false)
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onOpenProject({ relativePath: file.relativePath, absPath: file.absPath }, false);
-                          }
-                        }}
-                        aria-label={`Open ${file.displayName}`}
-                        className="relative h-[156px] w-full bg-[#F4F6FA] dark:bg-[#10131C] border-b border-black/[0.05] dark:border-white/[0.06] p-3 cursor-pointer overflow-hidden"
-                      >
-                        <ScenePreviewSvg preview={file.preview} isDark={isDark} />
-
-                        {/* Hover Display & Open overlay actions */}
-                        <div className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between gap-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
-                          <span className="h-7 px-2.5 rounded-lg bg-white/95 dark:bg-[#161923]/95 border border-black/[0.08] dark:border-white/[0.1] text-[11px] font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center shadow-xs">
-                            Edit Canvas
-                          </span>
-                          {canDisplay && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenProject(
-                                  { relativePath: file.relativePath, absPath: file.absPath },
-                                  true
-                                );
-                              }}
-                              className="h-7 px-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shadow-xs transition-colors"
-                            >
-                              <Play className="w-3 h-3" />
-                              <span>Display</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Card Body: Title + Unboxed Metadata + Actions */}
-                      <div className="px-3.5 py-3 flex-1 flex flex-col justify-between gap-2">
-                        <div className="min-w-0">
-                          {isRenaming ? (
-                            <form
-                              className="flex items-center gap-1"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                commitInlineRename(file);
-                              }}
-                            >
-                              <input
-                                type="text"
-                                autoFocus
-                                value={renameDraft}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                onBlur={() => commitInlineRename(file)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Escape') setRenamingPath(null);
-                                }}
-                                className="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-medium rounded bg-[#F4F6FA] dark:bg-[#10131C] border border-[#2563EB]/60 focus:outline-none"
-                              />
-                              <button
-                                type="submit"
-                                aria-label="Save name"
-                                className="p-1 text-emerald-600 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                              </button>
-                            </form>
-                          ) : (
-                            <div className="flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenProject(
-                                    { relativePath: file.relativePath, absPath: file.absPath },
-                                    false
-                                  )
-                                }
-                                className="text-[13px] font-semibold text-left text-[#181B20] dark:text-[#ECEFF4] hover:text-[#2563EB] dark:hover:text-[#60A5FA] truncate cursor-pointer transition-colors"
-                              >
-                                {file.displayName}
-                              </button>
-                              {isActive && (
-                                <span className="text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] shrink-0">
-                                  Active
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Zero-pill unboxed metadata line */}
-                          <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate tabular-nums mt-0.5">
-                            {file.folder ? `${file.folder} · ` : ''}
-                            {typeof file.elementCount === 'number'
-                              ? `${file.elementCount} ${file.elementCount === 1 ? 'item' : 'items'}`
-                              : 'Canvas'}
-                            {(file.frameCount ?? 0) > 0
-                              ? ` · ${file.frameCount} ${file.frameCount === 1 ? 'slide' : 'slides'}`
-                              : ''}
-                            {relTime ? ` · ${relTime}` : ''}
-                          </p>
-                        </div>
-
-                        <div className="pt-2 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-1">
-                          <button
-                            type="button"
-                            disabled={!canDisplay}
-                            onClick={() =>
-                              onOpenProject(
-                                { relativePath: file.relativePath, absPath: file.absPath },
-                                true
-                              )
-                            }
-                            className="h-7 px-2 rounded-md text-[11.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <Presentation className="w-3.5 h-3.5" />
-                            <span>Display</span>
-                          </button>
-
-                          <div className="flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingPath(file.relativePath);
-                                setRenameDraft(file.displayName);
-                              }}
-                              title="Rename project"
-                              aria-label={`Rename ${file.displayName}`}
-                              className="w-7 h-7 rounded-md flex items-center justify-center text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDuplicateProject(file)}
-                              title="Duplicate project"
-                              aria-label={`Duplicate ${file.displayName}`}
-                              className="w-7 h-7 rounded-md flex items-center justify-center text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onMoveProject(file)}
-                              title="Move project"
-                              aria-label={`Move ${file.displayName}`}
-                              className="w-7 h-7 rounded-md flex items-center justify-center text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
-                            >
-                              <FolderInput className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(file)}
-                              title="Delete project"
-                              aria-label={`Delete ${file.displayName}`}
-                              className="w-7 h-7 rounded-md flex items-center justify-center text-[#64748B] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            ) : (
-              /* Clean High-Density List View */
-              <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white dark:bg-[#161923] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden mb-6">
-                {filteredFiles.map((file) => {
-                  const isActive =
-                    activeVaultFile &&
-                    (activeVaultFile.absPath === file.absPath ||
-                      activeVaultFile.relativePath === file.relativePath);
-                  const relTime = formatRelativeTime(file.updatedAt);
-                  const canDisplay = (file.elementCount ?? 0) > 0;
-
-                  return (
-                    <div
-                      key={file.relativePath}
-                      onClick={() =>
-                        onOpenProject({ relativePath: file.relativePath, absPath: file.absPath }, false)
-                      }
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onOpenProject({ relativePath: file.relativePath, absPath: file.absPath }, false);
-                        }
-                      }}
-                      className={`px-3.5 py-2.5 flex items-center gap-3.5 cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-[#2563EB]/[0.07] dark:bg-[#3B82F6]/[0.14]'
-                          : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
-                      }`}
-                    >
-                      <div className="w-16 h-10 rounded-md bg-[#F4F6FA] dark:bg-[#10131C] border border-black/[0.06] dark:border-white/[0.07] p-1 shrink-0 overflow-hidden">
-                        <ScenePreviewSvg preview={file.preview} isDark={isDark} compact />
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[13px] font-semibold truncate">{file.displayName}</span>
-                          {isActive && (
-                            <span className="text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] shrink-0">
-                              Active
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate tabular-nums">
-                          {file.folder || 'Root'} · {file.elementCount ?? 0} items
-                          {(file.frameCount ?? 0) > 0 ? ` · ${file.frameCount} slides` : ''}
-                          {relTime ? ` · ${relTime}` : ''}
-                        </p>
-                      </div>
-
-                      <div
-                        className="flex items-center gap-1 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          disabled={!canDisplay}
-                          onClick={() =>
-                            onOpenProject(
-                              { relativePath: file.relativePath, absPath: file.absPath },
-                              true
-                            )
-                          }
-                          className="h-7 px-2.5 rounded-lg text-xs font-medium text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 disabled:opacity-35 inline-flex items-center gap-1 cursor-pointer transition-colors"
-                        >
-                          <Play className="w-3 h-3" />
-                          <span>Display</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDuplicateProject(file)}
-                          title="Duplicate"
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onMoveProject(file)}
-                          title="Move"
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
-                        >
-                          <FolderInput className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(file)}
-                          title="Delete"
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#64748B] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
-      </div>
-
-      {/* Create New Project Modal */}
-      {createModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4"
-          onMouseDown={() => setCreateModalOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="create-project-title"
-            onMouseDown={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-[#161923] border border-black/[0.1] dark:border-white/[0.1] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
-          >
-            <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
-              <div>
-                <h2 id="create-project-title" className="font-display text-base font-semibold">
-                  Create New Project
-                </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
-                  Configure your board name, folder location, and starter layout.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCreateModalOpen(false)}
-                aria-label="Close"
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#64748B] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSubmitCreate(false);
-              }}
-              className="flex-1 min-h-0 overflow-y-auto island-scroll p-5 space-y-5"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
-                    Project Name
-                  </span>
-                  <input
-                    type="text"
-                    autoFocus
-                    value={projectName}
-                    onChange={(e) => setProjectName(e.target.value)}
-                    placeholder="e.g. Architecture Review Deck"
-                    className="w-full h-9 px-3 text-xs rounded-lg bg-[#F4F6FA] dark:bg-[#10131C] border border-black/[0.09] dark:border-white/[0.1] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:border-[#2563EB]"
-                  />
-                </label>
-
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
-                    Folder (optional)
-                  </span>
-                  <input
-                    type="text"
-                    list="lumina-vault-folders"
-                    value={projectFolder}
-                    onChange={(e) => setProjectFolder(e.target.value)}
-                    placeholder="Vault root or folder name"
-                    className="w-full h-9 px-3 text-xs rounded-lg bg-[#F4F6FA] dark:bg-[#10131C] border border-black/[0.09] dark:border-white/[0.1] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:border-[#2563EB]"
-                  />
-                  <datalist id="lumina-vault-folders">
-                    {folders.map((f) => (
-                      <option key={f.relativePath} value={f.relativePath} />
-                    ))}
-                  </datalist>
-                </label>
-              </div>
-
-              <div className="space-y-2">
-                <span className="text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
-                  Choose Starter Layout
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {[
-                    { id: 'blank', label: 'Blank Canvas', category: 'Empty' },
-                    ...STARTER_TEMPLATES.map((t) => ({
-                      id: t.id,
-                      label: t.label,
-                      category: t.category,
-                    })),
-                  ].map((opt) => {
-                    const selected = selectedTemplateId === opt.id;
+              ) : (
+                <div
+                  style={{
+                    height: `${gridVirtualizer.getTotalSize()}px`,
+                    width: '100%',
+                    position: 'relative',
+                  }}
+                >
+                  {virtualRows.map((vRow) => {
+                    const startIdx = vRow.index * cols;
                     return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setSelectedTemplateId(opt.id)}
-                        className={`text-left rounded-xl border overflow-hidden transition-all cursor-pointer ${
-                          selected
-                            ? 'border-[#2563EB] dark:border-[#60A5FA] ring-2 ring-[#2563EB]/20 bg-[#2563EB]/[0.04]'
-                            : 'border-black/[0.08] dark:border-white/[0.09] hover:border-black/[0.2] dark:hover:border-white/[0.2]'
-                        }`}
+                      <div
+                        key={vRow.key}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          transform: `translateY(${vRow.start}px)`,
+                          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                        }}
+                        className="grid gap-4 pb-4"
                       >
-                        <div className="h-[74px] bg-[#F4F6FA] dark:bg-[#10131C] border-b border-black/[0.05] dark:border-white/[0.06] p-2">
-                          <TemplateMiniPreview templateId={opt.id} isDark={isDark} />
-                        </div>
-                        <div className="px-2.5 py-2">
-                          <p className="text-[11.5px] font-semibold truncate">{opt.label}</p>
-                          <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8] truncate">
-                            {opt.category}
-                          </p>
-                        </div>
-                      </button>
+                        {Array.from({ length: cols }).map((_, colIdx) => {
+                          const itemIdx = startIdx + colIdx;
+                          if (itemIdx === visibleFiles.length && !searchQuery.trim()) {
+                            return (
+                              <button
+                                key="__add_drawing_tile__"
+                                type="button"
+                                onClick={openNewDrawingPrompt}
+                                className="rounded-xl border border-dashed border-black/[0.14] dark:border-white/[0.14] hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60 bg-transparent hover:bg-[#2563EB]/[0.03] dark:hover:bg-[#60A5FA]/[0.04] min-h-[154px] flex flex-col items-center justify-center gap-1.5 text-xs font-medium text-[#64748B] dark:text-[#94A3B8] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer transition-colors"
+                              >
+                                <Plus className="w-4 h-4" />
+                                <span>Add Drawing</span>
+                              </button>
+                            );
+                          }
+                          const file = visibleFiles[itemIdx];
+                          if (!file) return <div key={`empty-${colIdx}`} />;
+                          const isCurrent = activeVaultFile?.relativePath === file.relativePath;
+                          const isRenaming = renamingPath === file.relativePath;
+                          const resolvedPreview =
+                            file.preview ?? previewMap[file.relativePath]?.preview;
+
+                          return (
+                            <div
+                              key={file.relativePath}
+                              draggable={Boolean(onMoveDrawing)}
+                              onDragStart={(e) => {
+                                setDraggingFile(file);
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('text/plain', file.relativePath);
+                              }}
+                              onDragEnd={() => {
+                                setDraggingFile(null);
+                                setDropProjectId(null);
+                              }}
+                              className={`group rounded-xl border bg-white dark:bg-[#151923] overflow-hidden transition-[border-color,box-shadow,opacity] duration-150 ${
+                                draggingFile?.relativePath === file.relativePath ? 'opacity-50' : ''
+                              } ${
+                                isCurrent
+                                  ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 shadow-sm'
+                                  : 'border-black/[0.07] dark:border-white/[0.08] hover:border-black/[0.16] dark:hover:border-white/[0.18]'
+                              }`}
+                            >
+                              <div className="relative w-full aspect-[16/10] bg-[#f4f6fa] dark:bg-[#10141d] border-b border-black/[0.05] dark:border-white/[0.06] overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenDrawing(file)}
+                                  className="block w-full h-full cursor-pointer"
+                                  aria-label={`Open ${file.displayName}`}
+                                >
+                                  <DrawingPreviewThumb preview={resolvedPreview} isDark={isDark} />
+                                </button>
+                                <span className="pointer-events-none absolute top-2 left-2 text-[10.5px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+                                  {itemIdx + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDisplayActiveProject(itemIdx);
+                                  }}
+                                  title={`Display starting from ${file.displayName}`}
+                                  aria-label={`Display starting from ${file.displayName}`}
+                                  className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-white/90 dark:bg-[#151923]/90 border border-black/[0.08] dark:border-white/[0.1] text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB] hover:text-white dark:hover:bg-[#2563EB] dark:hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer transition-all"
+                                >
+                                  <Play className="w-3 h-3 fill-current" />
+                                </button>
+                              </div>
+
+                              <div className="px-3 py-2 flex items-center gap-1.5">
+                                {isRenaming ? (
+                                  <form
+                                    className="flex-1 flex items-center gap-1"
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      const clean = renameDraft.trim();
+                                      if (clean && clean !== file.displayName) {
+                                        onRenameEntry(file.relativePath, clean);
+                                      }
+                                      setRenamingPath(null);
+                                    }}
+                                  >
+                                    <input
+                                      autoFocus
+                                      value={renameDraft}
+                                      onChange={(e) => setRenameDraft(e.target.value)}
+                                      onBlur={() => setRenamingPath(null)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Escape') setRenamingPath(null);
+                                      }}
+                                      className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#2563EB] bg-white dark:bg-[#0f1219] text-xs outline-none"
+                                    />
+                                  </form>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenDrawing(file)}
+                                      className="flex-1 min-w-0 text-left text-xs font-medium truncate cursor-pointer hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors"
+                                    >
+                                      {file.displayName}
+                                    </button>
+                                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                                      {onDuplicateDrawing && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onDuplicateDrawing(file)}
+                                          title="Duplicate drawing"
+                                          aria-label={`Duplicate ${file.displayName}`}
+                                          className="p-1 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#64748B] cursor-pointer"
+                                        >
+                                          <Copy className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setRenamingPath(file.relativePath);
+                                          setRenameDraft(file.displayName);
+                                        }}
+                                        title="Rename drawing"
+                                        aria-label={`Rename ${file.displayName}`}
+                                        className="p-1 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#64748B] cursor-pointer"
+                                      >
+                                        <Edit3 className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setDeleteTarget({
+                                            path: file.relativePath,
+                                            label: file.displayName,
+                                            isProject: false,
+                                          })
+                                        }
+                                        title="Delete drawing"
+                                        aria-label={`Delete ${file.displayName}`}
+                                        className="p-1 rounded hover:bg-rose-500/15 text-rose-500 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     );
                   })}
                 </div>
-              </div>
+              )}
 
-              <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateModalOpen(false)}
-                  className="h-9 px-3.5 rounded-lg text-xs font-medium text-[#64748B] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
-                >
-                  Cancel
-                </button>
-                <div className="flex items-center gap-2">
-                  {selectedTemplateId !== 'blank' && (
-                    <button
-                      type="button"
-                      disabled={creatingProject}
-                      onClick={() => void handleSubmitCreate(true)}
-                      className="h-9 px-3.5 rounded-lg border border-[#2563EB]/35 text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                    >
-                      <Presentation className="w-3.5 h-3.5" />
-                      <span>Create &amp; Display</span>
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={creatingProject}
-                    className="h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{creatingProject ? 'Creating…' : 'Create Project'}</span>
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              {pagedState?.loading && visibleFiles.length > 0 && (
+                <p className="text-center text-[11px] text-[#64748B] dark:text-[#94A3B8] py-2">
+                  Loading more drawings…
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
-        title={`Delete "${deleteTarget?.displayName ?? ''}"?`}
-        description="This permanently removes the project file from your local drawing vault."
-        confirmLabel="Delete project"
+        title={deleteTarget?.isProject ? `Delete project "${deleteTarget.label}"?` : `Delete "${deleteTarget?.label}"?`}
+        description={
+          deleteTarget?.isProject
+            ? 'This removes the project folder and all drawings inside it from your local vault.'
+            : 'This removes the drawing file from your local vault.'
+        }
+        confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {
-          if (deleteTarget) onDeleteProject(deleteTarget.relativePath);
+          if (deleteTarget) onDeleteEntry(deleteTarget.path);
           setDeleteTarget(null);
         }}
         onCancel={() => setDeleteTarget(null)}

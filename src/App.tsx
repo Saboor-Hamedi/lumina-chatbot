@@ -347,10 +347,11 @@ function LuminaWorkspace() {
   );
 
   const handleSaveCanvasToVault = useCallback(
-    async (content: string, fallbackName?: string) => {
-      if (vault.activeFile) {
+    async (content: string, fallbackName?: string, targetAbsPath?: string) => {
+      const absToSave = targetAbsPath ?? vault.activeFile?.absPath;
+      if (absToSave) {
         await vault.saveFile({
-          absPath: vault.activeFile.absPath,
+          absPath: absToSave,
           content,
           overwrite: true,
         });
@@ -1157,7 +1158,7 @@ function LuminaWorkspace() {
                   if (ok) notify('Removed from vault', relativePath, 'info');
                 });
               }}
-              onRefreshVault={() => void vault.refreshTree()}
+              onRefreshVault={() => void vault.refreshTree(true)}
               onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
               onImportExcalidrawFile={(fileName, rawContent, folder) => {
                 void handleImportExcalidrawFromUi(fileName, rawContent, folder).then(() => {
@@ -1309,10 +1310,10 @@ function LuminaWorkspace() {
                 onSaveToVault={handleSaveCanvasToVault}
                 flushVaultSaveRef={flushVaultSaveRef}
                 onCreateVaultDrawing={(options) => handleCreateVaultDrawingFromUi(options)}
-                onCreateVaultFolder={(folderPath) => {
-                  void vault.createFolder(folderPath).then((rel) => {
-                    if (rel) notify('Folder created', rel, 'info');
-                  });
+                onCreateVaultFolder={async (folderPath) => {
+                  const rel = await vault.createFolder(folderPath);
+                  if (rel) notify('Project created', rel, 'info');
+                  return rel;
                 }}
                 onRenameActiveVaultFile={(newName) => {
                   if (vault.activeFile) {
@@ -1330,14 +1331,29 @@ function LuminaWorkspace() {
                       mode: 'copy',
                     })
                     .then((res) => {
+                      if (res) notify('Drawing duplicated', file.displayName, 'info');
+                    });
+                }}
+                onMoveVaultFileToFolder={(file, targetFolder) => {
+                  void vault
+                    .moveEntry({
+                      fromPath: file.relativePath,
+                      targetFolder,
+                      mode: 'move',
+                    })
+                    .then((res) => {
                       if (res) {
-                        notify('Project duplicated', `Copied ${file.displayName}`, 'info');
+                        notify(
+                          'Drawing moved',
+                          targetFolder ? `Moved to ${targetFolder}` : 'Moved to General',
+                          'info'
+                        );
                       }
                     });
                 }}
                 onDeleteVaultFile={(relativePath) => {
                   void vault.deleteEntry(relativePath).then((ok) => {
-                    if (ok) notify('Removed project', relativePath, 'info');
+                    if (ok) notify('Removed', relativePath, 'info');
                   });
                 }}
                 onRequestMoveVaultFile={(file) => setVaultDialog({ open: true, mode: 'move', file })}
