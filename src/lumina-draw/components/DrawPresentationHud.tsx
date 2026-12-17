@@ -1,66 +1,211 @@
-import { memo } from 'react';
-import { ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react';
+import { memo, useEffect, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Grid,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  Sparkles,
+  X,
+} from 'lucide-react';
+
+export interface PresentationSlideMeta {
+  id: string;
+  title: string;
+}
 
 interface DrawPresentationHudProps {
+  slides: PresentationSlideMeta[];
   slideIndex: number;
-  slideCount: number;
-  slideTitle: string;
+  overviewMode: boolean;
+  autoPlay: boolean;
+  showGrid: boolean;
+  isFullscreen: boolean;
   laserActive: boolean;
   onPrev: () => void;
   onNext: () => void;
+  onSelectSlide: (index: number) => void;
+  onToggleOverview: () => void;
+  onToggleAutoPlay: () => void;
+  onToggleGrid: () => void;
+  onToggleFullscreen: () => void;
   onToggleLaser: () => void;
   onExit: () => void;
 }
 
 export const DrawPresentationHud = memo(function DrawPresentationHud({
+  slides,
   slideIndex,
-  slideCount,
-  slideTitle,
+  overviewMode,
+  autoPlay,
+  showGrid,
+  isFullscreen,
   laserActive,
   onPrev,
   onNext,
+  onSelectSlide,
+  onToggleOverview,
+  onToggleAutoPlay,
+  onToggleGrid,
+  onToggleFullscreen,
   onToggleLaser,
   onExit,
 }: DrawPresentationHudProps) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const hudRef = useRef<HTMLDivElement>(null);
+
+  const slideCount = Math.max(1, slides.length);
+  const activeSlide = slides[slideIndex] ?? slides[0];
+  const slideTitle = overviewMode
+    ? 'Board Overview'
+    : activeSlide?.title ?? 'Display';
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (hudRef.current && !hudRef.current.contains(e.target as Node)) {
+        setPickerOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [pickerOpen]);
+
+  const iconBtnCls =
+    'w-7 h-7 rounded-lg flex items-center justify-center text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors';
+
+  const activeToggleCls =
+    'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]';
+
   return (
     <div className="pointer-events-none absolute bottom-4 inset-x-0 z-30 flex justify-center px-4 select-none">
       <div
+        ref={hudRef}
         role="region"
-        aria-label="Presentation controls"
-        className="pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-white/92 dark:bg-[#141822]/92 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_14px_34px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.72)] backdrop-blur-md opacity-45 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200"
+        aria-label="Display presentation controls"
+        className={`pointer-events-auto relative flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-white/94 dark:bg-[#141822]/94 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_14px_34px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.72)] backdrop-blur-md transition-opacity duration-200 ${
+          pickerOpen ? 'opacity-100' : 'opacity-50 hover:opacity-100 focus-within:opacity-100'
+        }`}
       >
+        {/* Slide Picker Popover */}
+        {pickerOpen && slides.length > 0 && (
+          <div className="absolute left-2 bottom-12 w-72 max-h-64 overflow-y-auto rounded-xl bg-white/98 dark:bg-[#161923]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_16px_40px_-10px_rgba(15,23,42,0.28)] dark:shadow-[0_20px_48px_-10px_rgba(0,0,0,0.75)] backdrop-blur-md p-1.5 space-y-0.5 z-40">
+            <div className="px-2 py-1 flex items-center justify-between text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+              <span>Slides ({slides.length})</span>
+              <span className="font-mono text-[10px]">Keys 1–9</span>
+            </div>
+            {slides.map((slide, idx) => {
+              const isCurrent = !overviewMode && idx === slideIndex;
+              return (
+                <button
+                  key={slide.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectSlide(idx);
+                    setPickerOpen(false);
+                  }}
+                  className={`w-full px-2 py-1.5 rounded-lg flex items-center gap-2 text-left text-xs cursor-pointer transition-colors ${
+                    isCurrent
+                      ? 'bg-[#2563EB]/12 text-[#2563EB] dark:bg-[#60A5FA]/15 dark:text-[#60A5FA] font-medium'
+                      : 'text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <span className="w-5 text-[10.5px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8] shrink-0">
+                    {idx + 1}
+                  </span>
+                  <span className="flex-1 truncate">{slide.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={onPrev}
-          disabled={slideIndex <= 0}
+          disabled={slideCount <= 1 || (!overviewMode && slideIndex <= 0)}
           title="Previous slide (Left Arrow)"
           aria-label="Previous slide"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          className={iconBtnCls}
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
 
-        <div className="px-2.5 flex items-center gap-2 min-w-[140px] max-w-[260px] justify-center">
+        <button
+          type="button"
+          onClick={() => {
+            if (slides.length > 0) setPickerOpen((v) => !v);
+          }}
+          title="Jump to slide"
+          aria-expanded={pickerOpen}
+          className="h-7 px-2.5 rounded-lg flex items-center gap-2 min-w-[136px] max-w-[240px] justify-center hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
+        >
           <span className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
             {slideTitle}
           </span>
           <span className="text-[11px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8] shrink-0">
-            {slideIndex + 1} / {Math.max(1, slideCount)}
+            {overviewMode ? `${slideCount}` : `${slideIndex + 1} / ${slideCount}`}
           </span>
-        </div>
+          {slides.length > 1 && (
+            <ChevronUp
+              className={`w-3 h-3 text-[#64748B] shrink-0 transition-transform duration-150 ${
+                pickerOpen ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
+              }`}
+            />
+          )}
+        </button>
 
         <button
           type="button"
           onClick={onNext}
-          disabled={slideIndex >= slideCount - 1}
+          disabled={slideCount <= 1 || (!overviewMode && slideIndex >= slideCount - 1)}
           title="Next slide (Right Arrow / Space)"
           aria-label="Next slide"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          className={iconBtnCls}
         >
           <ChevronRight className="w-4 h-4" />
         </button>
 
-        <div className="w-px h-4 bg-black/[0.09] dark:bg-white/[0.1] mx-1" />
+        <div className="w-px h-4 bg-black/[0.09] dark:bg-white/[0.1] mx-0.5" />
+
+        <button
+          type="button"
+          onClick={onToggleOverview}
+          title={overviewMode ? 'Return to active slide (O)' : 'Board overview (O)'}
+          aria-label="Toggle board overview"
+          aria-pressed={overviewMode}
+          className={`${iconBtnCls} ${overviewMode ? activeToggleCls : ''}`}
+        >
+          <LayoutGrid className="w-3.5 h-3.5" />
+        </button>
+
+        {slideCount > 1 && (
+          <button
+            type="button"
+            onClick={onToggleAutoPlay}
+            title={autoPlay ? 'Pause slideshow' : 'Auto-play slides (5s interval)'}
+            aria-label={autoPlay ? 'Pause slideshow' : 'Start slideshow'}
+            aria-pressed={autoPlay}
+            className={`${iconBtnCls} ${autoPlay ? activeToggleCls : ''}`}
+          >
+            {autoPlay ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onToggleGrid}
+          title={showGrid ? 'Hide background grid (G)' : 'Show background grid (G)'}
+          aria-label="Toggle display grid"
+          aria-pressed={showGrid}
+          className={`${iconBtnCls} ${showGrid ? activeToggleCls : ''}`}
+        >
+          <Grid className="w-3.5 h-3.5" />
+        </button>
 
         <button
           type="button"
@@ -75,14 +220,27 @@ export const DrawPresentationHud = memo(function DrawPresentationHud({
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>Laser</span>
+          <span className="hidden sm:inline">Laser</span>
         </button>
 
         <button
           type="button"
+          onClick={onToggleFullscreen}
+          title={isFullscreen ? 'Exit fullscreen (F)' : 'Enter fullscreen (F)'}
+          aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          aria-pressed={isFullscreen}
+          className={iconBtnCls}
+        >
+          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+        </button>
+
+        <div className="w-px h-4 bg-black/[0.09] dark:bg-white/[0.1] mx-0.5" />
+
+        <button
+          type="button"
           onClick={onExit}
-          title="Exit presentation (Esc)"
-          aria-label="Exit presentation"
+          title="Exit display mode (Esc)"
+          aria-label="Exit display mode"
           className="h-7 px-2.5 rounded-lg text-[11.5px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 cursor-pointer transition-colors"
         >
           <X className="w-3.5 h-3.5 text-[#64748B]" />

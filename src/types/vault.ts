@@ -5,6 +5,25 @@ export interface VaultFolderEntry {
   fileCount: number;
 }
 
+export interface VaultPreviewPrimitive {
+  type: 'rect' | 'ellipse' | 'diamond' | 'frame' | 'sticky' | 'card' | 'line' | 'text';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  stroke?: string;
+  bg?: string;
+  pts?: [number, number][];
+}
+
+export interface VaultScenePreview {
+  minX: number;
+  minY: number;
+  width: number;
+  height: number;
+  items: VaultPreviewPrimitive[];
+}
+
 export interface VaultFileEntry {
   relativePath: string;
   absPath: string;
@@ -16,6 +35,8 @@ export interface VaultFileEntry {
   sizeBytes: number;
   updatedAt: number;
   elementCount?: number;
+  frameCount?: number;
+  preview?: VaultScenePreview;
 }
 
 export interface VaultRecentEntry {

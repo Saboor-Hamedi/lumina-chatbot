@@ -197,7 +197,167 @@ function makeArrowBetween(
   };
 }
 
+function makeDisplayFrame(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  title: string
+): DrawElement {
+  return {
+    id: uid(),
+    type: 'frame',
+    x,
+    y,
+    width,
+    height,
+    angle: 0,
+    seed: randomSeed(),
+    strokeColor: '#2563eb',
+    backgroundColor: 'transparent',
+    fillStyle: 'solid',
+    strokeWidth: 1.5,
+    strokeStyle: 'solid',
+    roughness: 0,
+    roundness: 'round',
+    opacity: 100,
+    text: title,
+    fontFamily: 'sans',
+    fontSize: 16,
+    textAlign: 'left',
+    updatedAt: Date.now(),
+  };
+}
+
+export function createDisplaySlideFrame(
+  x: number,
+  y: number,
+  preset: '16:9' | '4:3' | 'board',
+  slideNumber: number
+): DrawElement {
+  const dims =
+    preset === '16:9'
+      ? { width: 960, height: 540 }
+      : preset === '4:3'
+        ? { width: 840, height: 630 }
+        : { width: 1080, height: 680 };
+  const idx = String(slideNumber).padStart(2, '0');
+  const label = preset === 'board' ? `${idx}. Project Display Board` : `${idx}. Slide ${slideNumber}`;
+  return makeDisplayFrame(x, y, dims.width, dims.height, label);
+}
+
 export const STARTER_TEMPLATES: DiagramTemplate[] = [
+  {
+    id: 'presentation-deck',
+    label: 'Presentation Deck (3 Slides)',
+    category: 'Display',
+    description: 'Three 16:9 display slides ready for fullscreen walkthroughs',
+    createElements: () => {
+      const s1 = makeDisplayFrame(0, 0, 960, 540, '01. Project Vision & Goals');
+      const s1Title = makeCard(
+        48,
+        82,
+        420,
+        170,
+        'paper',
+        'Project Overview',
+        'Executive Summary',
+        'Define the problem statement, target audience, and key measurable outcomes for this initiative.'
+      );
+      const s1Metrics = makeCard(
+        504,
+        82,
+        408,
+        170,
+        'metric',
+        'Success Metrics',
+        'Target KPIs',
+        '• Latency & reliability targets\n• User adoption milestones\n• Quality & accuracy benchmarks'
+      );
+      const s1Note1 = makeSticky(48, 294, 270, 186, 'Key Objective 1:\nEstablish core architecture and local-first workflows.', '#dbeafe');
+      const s1Note2 = makeSticky(345, 294, 270, 186, 'Key Objective 2:\nDeliver clean visual display and review experience.', '#ccfbf1');
+      const s1Note3 = makeSticky(642, 294, 270, 186, 'Key Objective 3:\nValidate with real project data and iteration.', '#fef3c7');
+
+      const s2 = makeDisplayFrame(1040, 0, 960, 540, '02. System Architecture');
+      const s2In = makeShape('rectangle', 1096, 214, 176, 86, 'User Input &\nWorkspace', '#dbeafe', '#2563eb');
+      const s2Core = makeShape('rectangle', 1350, 134, 224, 92, 'Core Engine\n(Processing)', '#ede9fe', '#6d28d9');
+      const s2Store = makeShape('rectangle', 1350, 294, 224, 92, 'Local Storage\n& Vault', '#ccfbf1', '#0f766e');
+      const s2Out = makeCard(1660, 198, 286, 124, 'code', 'Display & Output', 'Presentation View', 'Real-time rendered boards, exports, and interactive slides.');
+
+      const s3 = makeDisplayFrame(2080, 0, 960, 540, '03. Roadmap & Next Steps');
+      const s3M1 = makeCard(2132, 110, 266, 154, 'claim', 'Phase 1 · Foundation', 'Weeks 1–2', 'Core workspace, project creation, and local vault storage.');
+      const s3M2 = makeCard(2427, 110, 266, 154, 'query', 'Phase 2 · Visual Polish', 'Weeks 3–4', 'Display frames, slide overview, and interactive presentation HUD.');
+      const s3M3 = makeCard(2722, 110, 266, 154, 'metric', 'Phase 3 · Showcase', 'Week 5', 'Live demo, feedback review, and export artifacts.');
+      const s3Summary = makeSticky(2132, 310, 856, 160, 'Demo Checklist:\n• Press Shift+P or click Display to launch fullscreen slide walkthrough\n• Press O for full-board overview · Press K for laser pointer · Press ← / → to navigate slides', '#fef3c7');
+
+      return [
+        s1,
+        s2,
+        s3,
+        s1Title,
+        s1Metrics,
+        s1Note1,
+        s1Note2,
+        s1Note3,
+        s2In,
+        s2Core,
+        s2Store,
+        s2Out,
+        makeArrowBetween(s2In, s2Core, { elbowed: true }),
+        makeArrowBetween(s2In, s2Store, { elbowed: true }),
+        makeArrowBetween(s2Core, s2Out, { elbowed: true }),
+        makeArrowBetween(s2Store, s2Out, { elbowed: true }),
+        s3M1,
+        s3M2,
+        s3M3,
+        s3Summary,
+        makeArrowBetween(s3M1, s3M2),
+        makeArrowBetween(s3M2, s3M3),
+      ];
+    },
+  },
+  {
+    id: 'project-board',
+    label: 'Project Overview Board',
+    category: 'Project',
+    description: 'Single-screen showcase board with goals, architecture & tasks',
+    createElements: () => {
+      const fBoard = makeDisplayFrame(0, 0, 1080, 640, 'Project Showcase Board');
+      const fGoals = makeFrame(36, 62, 312, 540, '01. Objectives & Scope', '#dbeafe', '#2563eb');
+      const fDesign = makeFrame(384, 62, 312, 540, '02. System Design', '#ede9fe', '#6d28d9');
+      const fNext = makeFrame(732, 62, 312, 540, '03. Deliverables & Status', '#ccfbf1', '#0f766e');
+
+      const cGoal = makeCard(56, 112, 272, 146, 'paper', 'Core Problem', 'Brief', 'Summarize what this project solves and why it matters.');
+      const nScope = makeSticky(56, 286, 272, 134, 'In Scope:\n• Primary deliverable\n• Key interactive flow', '#fef3c7');
+      const nRisks = makeSticky(56, 444, 272, 130, 'Open Questions:\n• Dependencies & constraints', '#fee2e2');
+
+      const dTop = makeShape('rectangle', 424, 126, 232, 74, 'Interface Layer', '#dbeafe', '#2563eb');
+      const dMid = makeShape('rectangle', 424, 272, 232, 74, 'Domain Logic', '#ede9fe', '#6d28d9');
+      const dBot = makeShape('rectangle', 424, 418, 232, 74, 'Persistence & Data', '#ccfbf1', '#0f766e');
+
+      const cShip = makeCard(752, 112, 272, 146, 'metric', 'Key Milestones', 'Timeline', 'Track major checkpoints and review dates.');
+      const nReady = makeSticky(752, 286, 272, 134, 'Ready to Display:\nClick Display in the top bar for clean presentation mode.', '#ccfbf1');
+      const nAction = makeSticky(752, 444, 272, 130, 'Next Actions:\nDouble-click any card or note to customize.', '#dbeafe');
+
+      return [
+        fBoard,
+        fGoals,
+        fDesign,
+        fNext,
+        cGoal,
+        nScope,
+        nRisks,
+        dTop,
+        dMid,
+        dBot,
+        makeArrowBetween(dTop, dMid),
+        makeArrowBetween(dMid, dBot),
+        cShip,
+        nReady,
+        nAction,
+      ];
+    },
+  },
   {
     id: 'lumina-rag',
     label: 'Hybrid RAG Pipeline',

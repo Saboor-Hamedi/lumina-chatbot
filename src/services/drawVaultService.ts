@@ -10,6 +10,25 @@ export interface VaultFolderEntry {
   fileCount: number;
 }
 
+export interface VaultPreviewPrimitive {
+  type: 'rect' | 'ellipse' | 'diamond' | 'frame' | 'sticky' | 'card' | 'line' | 'text';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  stroke?: string;
+  bg?: string;
+  pts?: [number, number][];
+}
+
+export interface VaultScenePreview {
+  minX: number;
+  minY: number;
+  width: number;
+  height: number;
+  items: VaultPreviewPrimitive[];
+}
+
 export interface VaultFileEntry {
   relativePath: string;
   absPath: string;
@@ -21,6 +40,8 @@ export interface VaultFileEntry {
   sizeBytes: number;
   updatedAt: number;
   elementCount?: number;
+  frameCount?: number;
+  preview?: VaultScenePreview;
 }
 
 export interface VaultRecentEntry {
@@ -216,9 +237,121 @@ function moveFileCrossDevice(src: string, dest: string) {
   }
 }
 
+function extractScenePreview(rawElements: unknown[]): {
+  frameCount: number;
+  preview?: VaultScenePreview;
+} {
+  let frameCount = 0;
+  const items: VaultPreviewPrimitive[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const includeBounds = (x: number, y: number, w: number, h: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x + w > maxX) maxX = x + w;
+    if (y + h > maxY) maxY = y + h;
+  };
+
+  for (const raw of rawElements) {
+    if (!raw || typeof raw !== 'object') continue;
+    const el = raw as Record<string, unknown>;
+    if (el.isDeleted === true || el.isHidden === true) continue;
+    const rawType = typeof el.type === 'string' ? el.type : '';
+    if (rawType === 'frame') frameCount += 1;
+
+    const x = Number(el.x);
+    const y = Number(el.y);
+    const w = Math.abs(Number(el.width) || 0);
+    const h = Math.abs(Number(el.height) || 0);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+
+    const stroke = typeof el.strokeColor === 'string' ? el.strokeColor : undefined;
+    const bg = typeof el.backgroundColor === 'string' ? el.backgroundColor : undefined;
+
+    if (rawType === 'arrow' || rawType === 'line' || rawType === 'freedraw') {
+      const rawPts = Array.isArray(el.points) ? el.points : [];
+      const pts: [number, number][] = [];
+      const step = rawPts.length > 14 ? Math.ceil(rawPts.length / 14) : 1;
+      for (let i = 0; i < rawPts.length; i += step) {
+        const pt = rawPts[i];
+        let px: number | null = null;
+        let py: number | null = null;
+        if (Array.isArray(pt) && pt.length >= 2) {
+          px = x + Number(pt[0]);
+          py = y + Number(pt[1]);
+        } else if (pt && typeof pt === 'object') {
+          const obj = pt as { x?: unknown; y?: unknown };
+          px = x + Number(obj.x);
+          py = y + Number(obj.y);
+        }
+        if (px !== null && py !== null && Number.isFinite(px) && Number.isFinite(py)) {
+          pts.push([Math.round(px), Math.round(py)]);
+          includeBounds(px, py, 2, 2);
+        }
+      }
+      if (pts.length >= 2 && items.length < 72) {
+        items.push({
+          type: 'line',
+          x: Math.round(x),
+          y: Math.round(y),
+          w: Math.round(w),
+          h: Math.round(h),
+          stroke,
+          pts,
+        });
+      }
+      continue;
+    }
+
+    const effW = Math.max(8, w || (rawType === 'text' ? 84 : 64));
+    const effH = Math.max(8, h || (rawType === 'text' ? 20 : 40));
+    includeBounds(x, y, effW, effH);
+
+    if (items.length >= 72) continue;
+    let mappedType: VaultPreviewPrimitive['type'] = 'rect';
+    if (rawType === 'ellipse') mappedType = 'ellipse';
+    else if (rawType === 'diamond') mappedType = 'diamond';
+    else if (rawType === 'frame') mappedType = 'frame';
+    else if (rawType === 'sticky') mappedType = 'sticky';
+    else if (rawType === 'card') mappedType = 'card';
+    else if (rawType === 'text') mappedType = 'text';
+
+    items.push({
+      type: mappedType,
+      x: Math.round(x),
+      y: Math.round(y),
+      w: Math.round(effW),
+      h: Math.round(effH),
+      stroke,
+      bg,
+    });
+  }
+
+  if (items.length === 0 || !Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { frameCount };
+  }
+
+  return {
+    frameCount,
+    preview: {
+      minX: Math.round(minX),
+      minY: Math.round(minY),
+      width: Math.max(40, Math.round(maxX - minX)),
+      height: Math.max(40, Math.round(maxY - minY)),
+      items,
+    },
+  };
+}
+
 function inspectQuickMeta(filePath: string, fileName: string, sizeBytes: number): {
   format: 'lumina' | 'excalidraw';
   elementCount?: number;
+  frameCount?: number;
+  preview?: VaultScenePreview;
 } {
   const defaultFmt = detectFormat(fileName);
   if (sizeBytes > 4 * 1024 * 1024) {
@@ -230,9 +363,12 @@ function inspectQuickMeta(filePath: string, fileName: string, sizeBytes: number)
     const elements = Array.isArray(parsed?.elements)
       ? parsed.elements.filter((item) => !(item && typeof item === 'object' && (item as Record<string, unknown>).isDeleted === true))
       : null;
+    const summary = elements ? extractScenePreview(elements) : null;
     return {
       format: detectFormat(fileName, parsed),
       elementCount: elements ? elements.length : undefined,
+      frameCount: summary?.frameCount,
+      preview: summary?.preview,
     };
   } catch {
     return { format: defaultFmt };
@@ -347,6 +483,8 @@ export function getVaultTree(): VaultTreePayload {
             sizeBytes: stat.size,
             updatedAt: stat.mtimeMs,
             elementCount: meta.elementCount,
+            frameCount: meta.frameCount,
+            preview: meta.preview,
           });
           if (folderRel) {
             // Increment direct and ancestor folder counts

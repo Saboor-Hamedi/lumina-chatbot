@@ -6,6 +6,7 @@ import { useShortcuts } from '../contexts/ShortcutsContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { apiJson } from '../lib/apiClient';
 import { DrawBottomBar, DrawStudioHeader } from './components/DrawActionsBar';
+import { DrawBoardHub, type CreateProjectRequest } from './components/DrawBoardHub';
 import { DrawCommandPalette } from './components/DrawCommandPalette';
 import { DrawContextMenu, type CanvasContextMenuState } from './components/DrawContextMenu';
 import { DrawLayersPanel } from './components/DrawLayersPanel';
@@ -73,7 +74,11 @@ import {
   parseDrawClipboardText,
   useDrawKeyboard,
 } from './hooks/useDrawKeyboard';
-import { type DiagramTemplate } from './templates/starterDiagrams';
+import {
+  createDisplaySlideFrame,
+  STARTER_TEMPLATES,
+  type DiagramTemplate,
+} from './templates/starterDiagrams';
 import type {
   LoadedVaultScene,
   VaultFileEntry,
@@ -109,9 +114,16 @@ export interface LuminaDrawWorkspaceProps {
   onOpenVaultFile?: (target: { relativePath?: string; absPath?: string }) => void;
   onSaveToVault?: (content: string, fallbackName?: string) => Promise<void> | void;
   flushVaultSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
-  onCreateVaultDrawing?: () => void;
+  onCreateVaultDrawing?: (options?: {
+    name?: string;
+    folder?: string;
+    initialContent?: string;
+  }) => Promise<void> | void;
   onCreateVaultFolder?: (folderPath: string) => void;
   onRenameActiveVaultFile?: (newName: string) => void;
+  onRenameVaultFile?: (fromPath: string, newName: string) => void;
+  onDuplicateVaultFile?: (file: VaultFileEntry) => void;
+  onDeleteVaultFile?: (relativePath: string) => void;
   onRequestMoveVaultFile?: (file: VaultFileEntry) => void;
   onSwitchVaultRoot?: (vaultPath: string) => void;
   onOpenChangeVaultDir?: () => void;
@@ -153,6 +165,9 @@ export function LuminaDrawWorkspace({
   onCreateVaultDrawing,
   onCreateVaultFolder,
   onRenameActiveVaultFile,
+  onRenameVaultFile,
+  onDuplicateVaultFile,
+  onDeleteVaultFile,
   onRequestMoveVaultFile,
   onSwitchVaultRoot,
   onOpenChangeVaultDir,
@@ -164,6 +179,7 @@ export function LuminaDrawWorkspace({
   const zenShortcutLabel = getShortcutLabel('toggleZenMode');
   const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
 
+  const workspaceRootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -226,13 +242,22 @@ export function LuminaDrawWorkspace({
     typeof window !== 'undefined' ? loadSavedComponents() : []
   );
   const dropCascadeRef = useRef(0);
+  const [viewMode, setViewMode] = useState<'canvas' | 'board'>(() =>
+    activeVaultFile || pendingMermaidImport || pendingPaperCardImport ? 'canvas' : 'board'
+  );
   const [presentMode, setPresentMode] = useState(false);
   const [presentSlideIndex, setPresentSlideIndex] = useState(0);
+  const [presentOverview, setPresentOverview] = useState(false);
+  const [presentAutoPlay, setPresentAutoPlay] = useState(false);
+  const [presentShowGrid, setPresentShowGrid] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const presentEnteredZenRef = useRef(false);
+  const pendingPresentAfterLoadRef = useRef(false);
   const [minimapOpen, setMinimapOpen] = useState(false);
   const [imageTick, setImageTick] = useState(0);
   const [renameRequestTick, setRenameRequestTick] = useState(0);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
+  const showingBoardHub = viewMode === 'board' && !presentMode && !effectiveZen;
 
   // Baseline snapshot captured BEFORE the first Align / Distribute / Pack / Match / Flow operation
   // so the user can experiment freely and click Reset once to restore the exact normal state.
@@ -426,7 +451,8 @@ export function LuminaDrawWorkspace({
 
     ctx.save();
     ctx.scale(dpr, dpr);
-    renderBackgroundAndGrid(ctx, w, h, camera, isDark, gridEnabled, gridStyle);
+    const effectiveGridEnabled = presentMode ? presentShowGrid && gridEnabled : gridEnabled;
+    renderBackgroundAndGrid(ctx, w, h, camera, isDark, effectiveGridEnabled, gridStyle);
 
     ctx.save();
     ctx.translate(camera.x, camera.y);
@@ -491,7 +517,10 @@ export function LuminaDrawWorkspace({
     interaction.snapBindTarget,
     interaction.transformHud,
     isDark,
+    presentMode,
+    presentShowGrid,
     selectedIds,
+    showingBoardHub,
     viewportSize.height,
     viewportSize.width,
   ]);
@@ -876,6 +905,7 @@ export function LuminaDrawWorkspace({
     if (!pendingMermaidImport) return;
     if (handledMermaidIdRef.current === pendingMermaidImport.id) return;
     handledMermaidIdRef.current = pendingMermaidImport.id;
+    setViewMode('canvas');
 
     const parsed = parseDiagramTextToElements(pendingMermaidImport.code, 100, 90);
     if (parsed.elements.length > 0) {
@@ -898,6 +928,7 @@ export function LuminaDrawWorkspace({
     if (!pendingPaperCardImport) return;
     if (handledPaperCardIdRef.current === pendingPaperCardImport.id) return;
     handledPaperCardIdRef.current = pendingPaperCardImport.id;
+    setViewMode('canvas');
 
     const p = pendingPaperCardImport.paper;
     const cleanAbstract = (p.abstract || '').replace(/\s+/g, ' ').trim();
@@ -1091,17 +1122,85 @@ export function LuminaDrawWorkspace({
     ];
   }, [activeBoard.name, activeVaultFile?.displayName, elements]);
 
+  const handleAddDisplayFrame = useCallback(
+    (preset: '16:9' | '4:3' | 'board') => {
+      clearLayoutResetBaseline();
+      const existing = elementsRef.current;
+      const existingFrames = existing.filter((el) => el.type === 'frame' && !el.isHidden);
+      const nextNum = existingFrames.length + 1;
+
+      let x = 80;
+      let y = 60;
+      if (existingFrames.length > 0) {
+        const rightmost = existingFrames.reduce((best, f) =>
+          f.x + f.width > best.x + best.width ? f : best
+        );
+        x = Math.round(rightmost.x + rightmost.width + 80);
+        y = Math.round(rightmost.y);
+      } else if (existing.length > 0) {
+        const bounds = getSelectionBounds(existing);
+        if (bounds) {
+          x = Math.round(bounds.x + bounds.width + 80);
+          y = Math.round(bounds.y);
+        }
+      }
+
+      const frame = createDisplaySlideFrame(x, y, preset, nextNum);
+      const framesOnly = existing.filter((el) => el.type === 'frame');
+      const nonFrames = existing.filter((el) => el.type !== 'frame');
+      commitSnapshot(existing, [...framesOnly, frame, ...nonFrames]);
+      setSelectedIds([frame.id]);
+      setEditingGroupId(null);
+      setActiveTool('select');
+      setViewMode('canvas');
+      animateToBounds(
+        { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+        viewportSize.width,
+        viewportSize.height,
+        48,
+        360
+      );
+      onNotifyRef.current?.(
+        'Display frame added',
+        `"${frame.text}" (${frame.width}×${frame.height}) ready for Display Mode`,
+        'info'
+      );
+    },
+    [animateToBounds, clearLayoutResetBaseline, commitSnapshot, elementsRef, viewportSize.height, viewportSize.width]
+  );
+
+  // Sync browser/WebView fullscreen state for Display Mode
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      const target = workspaceRootRef.current ?? document.documentElement;
+      void target.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
   const handleStartPresent = useCallback(() => {
     if (presentationSlides.length === 0) {
-      onNotifyRef.current?.('Canvas is empty', 'Add shapes or Section Frames before presenting.', 'warning');
+      onNotifyRef.current?.('Canvas is empty', 'Add shapes or Display Frames before presenting.', 'warning');
       return;
     }
+    setViewMode('canvas');
     setSelectedIds([]);
     setEditingGroupId(null);
     setLibraryOpen(false);
     setLayersOpen(false);
     setCommandPaletteOpen(false);
     setPresentSlideIndex(0);
+    setPresentOverview(false);
+    setPresentAutoPlay(false);
     setPresentMode(true);
     setActiveTool('hand');
     if (!effectiveZen) {
@@ -1114,7 +1213,12 @@ export function LuminaDrawWorkspace({
 
   const handleExitPresent = useCallback(() => {
     setPresentMode(false);
+    setPresentAutoPlay(false);
+    setPresentOverview(false);
     setActiveTool('select');
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
     if (presentEnteredZenRef.current) {
       presentEnteredZenRef.current = false;
       if (effectiveZen) handleToggleZenMode();
@@ -1123,6 +1227,14 @@ export function LuminaDrawWorkspace({
 
   useEffect(() => {
     if (!presentMode) return;
+    if (presentOverview) {
+      const visible = elements.filter((el) => !el.isHidden);
+      const allBounds = getSelectionBounds(visible);
+      if (allBounds) {
+        animateToBounds(allBounds, viewportSize.width, viewportSize.height, 56, 420);
+      }
+      return;
+    }
     const clampedIdx = Math.max(0, Math.min(presentationSlides.length - 1, presentSlideIndex));
     if (clampedIdx !== presentSlideIndex) {
       setPresentSlideIndex(clampedIdx);
@@ -1133,12 +1245,23 @@ export function LuminaDrawWorkspace({
     animateToBounds(slide.bounds, viewportSize.width, viewportSize.height, 56, 420);
   }, [
     animateToBounds,
+    elements,
     presentMode,
+    presentOverview,
     presentSlideIndex,
     presentationSlides,
     viewportSize.height,
     viewportSize.width,
   ]);
+
+  useEffect(() => {
+    if (!presentMode || !presentAutoPlay || presentationSlides.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setPresentOverview(false);
+      setPresentSlideIndex((i) => (i + 1) % presentationSlides.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [presentAutoPlay, presentMode, presentationSlides.length]);
 
   useEffect(() => {
     if (!presentMode || !isActive) return;
@@ -1149,16 +1272,36 @@ export function LuminaDrawWorkspace({
         handleExitPresent();
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
+        setPresentOverview(false);
         setPresentSlideIndex((i) => Math.min(presentationSlides.length - 1, i + 1));
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
+        setPresentOverview(false);
         setPresentSlideIndex((i) => Math.max(0, i - 1));
       } else if (e.key === 'Home') {
         e.preventDefault();
+        setPresentOverview(false);
         setPresentSlideIndex(0);
       } else if (e.key === 'End') {
         e.preventDefault();
+        setPresentOverview(false);
         setPresentSlideIndex(Math.max(0, presentationSlides.length - 1));
+      } else if (/^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const targetIdx = Number(e.key) - 1;
+        if (targetIdx < presentationSlides.length) {
+          e.preventDefault();
+          setPresentOverview(false);
+          setPresentSlideIndex(targetIdx);
+        }
+      } else if (e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setPresentOverview((v) => !v);
+      } else if (e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        setPresentShowGrid((v) => !v);
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        handleToggleFullscreen();
       } else if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'));
@@ -1166,7 +1309,7 @@ export function LuminaDrawWorkspace({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [handleExitPresent, isActive, presentMode, presentationSlides.length]);
+  }, [handleExitPresent, handleToggleFullscreen, isActive, presentMode, presentationSlides.length]);
 
   const handleToggleInspector = useCallback(() => {
     if (effectiveZen) {
@@ -1319,6 +1462,7 @@ export function LuminaDrawWorkspace({
   useDrawKeyboard({
     enabled:
       isActive &&
+      !showingBoardHub &&
       !presentMode &&
       !editingText &&
       !shortcutsOpen &&
@@ -1478,7 +1622,7 @@ export function LuminaDrawWorkspace({
   );
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || showingBoardHub) return;
     let lastPasteAt = 0;
 
     const onPaste = (e: ClipboardEvent) => {
@@ -1577,6 +1721,7 @@ export function LuminaDrawWorkspace({
     presentMode,
     screenToScene,
     searchOpen,
+    showingBoardHub,
     viewportSize.height,
     viewportSize.width,
   ]);
@@ -1640,13 +1785,45 @@ export function LuminaDrawWorkspace({
       setSelectedIds([]);
       setEditingGroupId(null);
       setActiveTool('select');
+      setViewMode('canvas');
       if (parsed.elements.length > 0) {
         zoomToFit(parsed.elements, viewportSize.width, viewportSize.height);
       } else {
         resetZoom(viewportSize.width, viewportSize.height);
       }
       lastSavedDigestRef.current = `${loadedVaultScene.file.absPath}::${parsed.elements.length}::${loadedVaultScene.version}`;
+
+      if (pendingPresentAfterLoadRef.current) {
+        pendingPresentAfterLoadRef.current = false;
+        if (parsed.elements.length > 0) {
+          window.setTimeout(() => {
+            setSelectedIds([]);
+            setEditingGroupId(null);
+            setLibraryOpen(false);
+            setLayersOpen(false);
+            setCommandPaletteOpen(false);
+            setPresentSlideIndex(0);
+            setPresentOverview(false);
+            setPresentAutoPlay(false);
+            setPresentMode(true);
+            setActiveTool('hand');
+            if (!effectiveZen) {
+              presentEnteredZenRef.current = true;
+              handleToggleZenMode();
+            } else {
+              presentEnteredZenRef.current = false;
+            }
+          }, 50);
+        } else {
+          onNotifyRef.current?.(
+            'Project is blank',
+            'Add a 16:9 Display Frame or diagram elements before launching Display Mode.',
+            'info'
+          );
+        }
+      }
     } catch (err) {
+      pendingPresentAfterLoadRef.current = false;
       onNotifyRef.current?.(
         'Unable to open diagram',
         err instanceof Error ? err.message : 'Invalid drawing JSON',
@@ -1656,6 +1833,8 @@ export function LuminaDrawWorkspace({
   }, [
     clearHistory,
     clearLayoutResetBaseline,
+    effectiveZen,
+    handleToggleZenMode,
     loadedVaultScene,
     resetZoom,
     setBoardGroupNames,
@@ -1734,7 +1913,7 @@ export function LuminaDrawWorkspace({
 
   // Ctrl+S / Cmd+S saves directly into the local Drawing Vault (never triggers browser save-page)
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || showingBoardHub) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -1750,7 +1929,7 @@ export function LuminaDrawWorkspace({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeBoard.name, activeVaultFile?.displayName, handleSaveNowToVault, isActive]);
+  }, [activeBoard.name, activeVaultFile?.displayName, handleSaveNowToVault, isActive, showingBoardHub]);
 
   const importDiagramTextFile = useCallback(
     async (fileName: string, rawText: string, saveToVaultIfConnected: boolean) => {
@@ -1937,9 +2116,80 @@ export function LuminaDrawWorkspace({
   };
 
   const handleOpenImportModal = useCallback((tab: 'mermaid' | 'papers') => {
+    setViewMode('canvas');
     setImportModalTab(tab);
     setImportModalOpen(true);
   }, []);
+
+  const handleOpenProjectFromHub = useCallback(
+    (target: { relativePath?: string; absPath?: string }, launchDisplay = false) => {
+      const isAlreadyOpen =
+        Boolean(activeVaultFile) &&
+        ((target.relativePath && activeVaultFile?.relativePath === target.relativePath) ||
+          (target.absPath && activeVaultFile?.absPath === target.absPath));
+
+      if (isAlreadyOpen) {
+        setViewMode('canvas');
+        if (launchDisplay) {
+          window.setTimeout(() => {
+            handleStartPresent();
+          }, 50);
+        }
+        return;
+      }
+
+      pendingPresentAfterLoadRef.current = launchDisplay;
+      setViewMode('canvas');
+      onOpenVaultFile?.(target);
+    },
+    [activeVaultFile, handleStartPresent, onOpenVaultFile]
+  );
+
+  const handleCreateProjectFromHub = useCallback(
+    async (req: CreateProjectRequest) => {
+      const tpl =
+        req.templateId !== 'blank'
+          ? STARTER_TEMPLATES.find((t) => t.id === req.templateId) ?? null
+          : null;
+      const initialElements = tpl ? tpl.createElements() : [];
+      const initialContent = serializeScene(initialElements, true, false, 'dots');
+
+      if (onCreateVaultDrawing) {
+        pendingPresentAfterLoadRef.current = Boolean(req.launchDisplay && initialElements.length > 0);
+        setViewMode('canvas');
+        await onCreateVaultDrawing({
+          name: req.name,
+          folder: req.folder,
+          initialContent,
+        });
+        return;
+      }
+
+      // Local fallback when vault is unavailable
+      clearLayoutResetBaseline();
+      createBoard();
+      setLiveElements(initialElements);
+      setSelectedIds([]);
+      setEditingGroupId(null);
+      setViewMode('canvas');
+      if (initialElements.length > 0) {
+        zoomToFit(initialElements, viewportSize.width, viewportSize.height);
+        if (req.launchDisplay) {
+          window.setTimeout(() => handleStartPresent(), 50);
+        }
+      }
+    },
+    [
+      clearLayoutResetBaseline,
+      createBoard,
+      handleStartPresent,
+      onCreateVaultDrawing,
+      setLiveElements,
+      viewportSize.height,
+      viewportSize.width,
+      zoomToFit,
+    ]
+  );
 
   const handleSendToChatMode = useCallback(
     (mode: AskLuminaMode) => {
@@ -2008,13 +2258,14 @@ export function LuminaDrawWorkspace({
 
   return (
     <div
+      ref={workspaceRootRef}
       onDragOver={(e) => {
         if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
       }}
       onDrop={handleDropFiles}
       className="flex flex-col w-full h-full overflow-hidden select-none bg-[#f9fafc] dark:bg-[#0f1219]"
     >
-      {!effectiveZen && !presentMode && (
+      {!effectiveZen && !presentMode && !showingBoardHub && (
       <DrawStudioHeader
         boards={boards}
         activeBoard={activeBoard}
@@ -2032,7 +2283,10 @@ export function LuminaDrawWorkspace({
         zenMode={effectiveZen}
         onToggleProperties={handleToggleInspector}
         onToggleLibrary={handleToggleLibrary}
+        onOpenBoardHub={() => setViewMode('board')}
         onStartPresent={handleStartPresent}
+        onAddDisplayFrame={handleAddDisplayFrame}
+        onZoomToFit={() => zoomToFit(elements, viewportSize.width, viewportSize.height)}
         onToggleZenMode={handleToggleZenMode}
         onOpenCommandPalette={handleOpenCommandPalette}
         onSelectBoard={(id) => {
@@ -2102,7 +2356,7 @@ export function LuminaDrawWorkspace({
         vaultSaveStatus={vaultSaveStatus}
         onOpenVaultFile={onOpenVaultFile}
         onSaveToVault={onSaveToVault ? handleSaveNowToVault : undefined}
-        onCreateVaultDrawing={onCreateVaultDrawing}
+        onCreateVaultDrawing={onCreateVaultDrawing ? () => void onCreateVaultDrawing() : undefined}
         onCreateVaultFolder={onCreateVaultFolder}
         onRenameActiveVaultFile={onRenameActiveVaultFile}
         onRequestMoveVaultFile={onRequestMoveVaultFile}
@@ -2111,7 +2365,31 @@ export function LuminaDrawWorkspace({
       />
       )}
 
-      <div ref={containerRef} className="relative flex-1 min-h-0 overflow-hidden">
+      {showingBoardHub && (
+        <DrawBoardHub
+          vaultTree={vaultTree ?? null}
+          activeVaultFile={activeVaultFile ?? null}
+          activeCanvasName={activeDisplayName}
+          activeCanvasElementCount={elements.length}
+          isDark={isDark}
+          onReturnToCanvas={() => setViewMode('canvas')}
+          onOpenProject={handleOpenProjectFromHub}
+          onCreateProject={handleCreateProjectFromHub}
+          onCreateFolder={(folderPath) => onCreateVaultFolder?.(folderPath)}
+          onRenameProject={(fromPath, newName) => onRenameVaultFile?.(fromPath, newName)}
+          onDuplicateProject={(file) => onDuplicateVaultFile?.(file)}
+          onMoveProject={(file) => onRequestMoveVaultFile?.(file)}
+          onDeleteProject={(relPath) => onDeleteVaultFile?.(relPath)}
+          onImportExcalidraw={() => excalidrawInputRef.current?.click()}
+          onOpenMermaidBuilder={() => handleOpenImportModal('mermaid')}
+          onOpenChangeVaultDir={() => onOpenChangeVaultDir?.()}
+        />
+      )}
+
+      <div
+        ref={containerRef}
+        className={showingBoardHub ? 'hidden' : 'relative flex-1 min-h-0 overflow-hidden'}
+      >
         <canvas
           ref={canvasRef}
           onPointerDown={interaction.handlePointerDown}
@@ -2133,6 +2411,8 @@ export function LuminaDrawWorkspace({
             onOpenImportModal={handleOpenImportModal}
             onImportExcalidraw={() => excalidrawInputRef.current?.click()}
             onToggleZenMode={handleToggleZenMode}
+            onOpenBoardHub={() => setViewMode('board')}
+            onAddDisplayFrame={handleAddDisplayFrame}
           />
         )}
 
@@ -2232,14 +2512,29 @@ export function LuminaDrawWorkspace({
 
         {presentMode && presentationSlides.length > 0 && (
           <DrawPresentationHud
+            slides={presentationSlides.map((s) => ({ id: s.id, title: s.title }))}
             slideIndex={presentSlideIndex}
-            slideCount={presentationSlides.length}
-            slideTitle={presentationSlides[presentSlideIndex]?.title ?? activeDisplayName}
+            overviewMode={presentOverview}
+            autoPlay={presentAutoPlay}
+            showGrid={presentShowGrid}
+            isFullscreen={isFullscreen}
             laserActive={activeTool === 'laser'}
-            onPrev={() => setPresentSlideIndex((i) => Math.max(0, i - 1))}
-            onNext={() =>
-              setPresentSlideIndex((i) => Math.min(presentationSlides.length - 1, i + 1))
-            }
+            onPrev={() => {
+              setPresentOverview(false);
+              setPresentSlideIndex((i) => Math.max(0, i - 1));
+            }}
+            onNext={() => {
+              setPresentOverview(false);
+              setPresentSlideIndex((i) => Math.min(presentationSlides.length - 1, i + 1));
+            }}
+            onSelectSlide={(idx) => {
+              setPresentOverview(false);
+              setPresentSlideIndex(idx);
+            }}
+            onToggleOverview={() => setPresentOverview((v) => !v)}
+            onToggleAutoPlay={() => setPresentAutoPlay((v) => !v)}
+            onToggleGrid={() => setPresentShowGrid((v) => !v)}
+            onToggleFullscreen={handleToggleFullscreen}
             onToggleLaser={() => setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'))}
             onExit={handleExitPresent}
           />

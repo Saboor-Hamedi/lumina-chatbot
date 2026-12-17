@@ -18,6 +18,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Magnet,
   Map as MapIcon,
   Maximize2,
@@ -25,8 +26,10 @@ import {
   MessageSquareShare,
   Minimize2,
   Minus,
+  Monitor,
   Play,
   Plus,
+  Presentation,
   Redo2,
   Scan,
   SlidersHorizontal,
@@ -59,7 +62,10 @@ interface DrawStudioHeaderProps {
   zenMode?: boolean;
   onToggleProperties: () => void;
   onToggleLibrary?: () => void;
+  onOpenBoardHub?: () => void;
   onStartPresent?: () => void;
+  onAddDisplayFrame?: (preset: '16:9' | '4:3' | 'board') => void;
+  onZoomToFit?: () => void;
   onToggleZenMode?: () => void;
   onOpenCommandPalette?: () => void;
   onSelectBoard: (id: string) => void;
@@ -121,7 +127,10 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   zenMode = false,
   onToggleProperties,
   onToggleLibrary,
+  onOpenBoardHub,
   onStartPresent,
+  onAddDisplayFrame,
+  onZoomToFit,
   onToggleZenMode,
   onOpenCommandPalette,
   onSelectBoard,
@@ -169,6 +178,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
   const [menuOpen, setMenuOpen] = useState(false);
   const [boardsOpen, setBoardsOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [askMenuOpen, setAskMenuOpen] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -176,11 +186,12 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   const [renameDraft, setRenameDraft] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
   const boardsRef = useRef<HTMLDivElement>(null);
+  const displayRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const askRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!menuOpen && !boardsOpen && !exportOpen && !askMenuOpen) return;
+    if (!menuOpen && !boardsOpen && !displayOpen && !exportOpen && !askMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
@@ -188,6 +199,9 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
       if (boardsOpen && boardsRef.current && !boardsRef.current.contains(e.target as Node)) {
         setBoardsOpen(false);
         setRenamingId(null);
+      }
+      if (displayOpen && displayRef.current && !displayRef.current.contains(e.target as Node)) {
+        setDisplayOpen(false);
       }
       if (exportOpen && exportRef.current && !exportRef.current.contains(e.target as Node)) {
         setExportOpen(false);
@@ -198,7 +212,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [askMenuOpen, boardsOpen, exportOpen, menuOpen]);
+  }, [askMenuOpen, boardsOpen, displayOpen, exportOpen, menuOpen]);
 
   const isNarrow = containerWidth < 580;
   const isCompact = containerWidth < 740;
@@ -230,6 +244,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             type="button"
             onClick={() => {
               setBoardsOpen(false);
+              setDisplayOpen(false);
               setExportOpen(false);
               setAskMenuOpen(false);
               setMenuOpen((v) => !v);
@@ -373,6 +388,26 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             </div>
           )}
         </div>
+
+        {onOpenBoardHub && (
+          <button
+            type="button"
+            onClick={() => {
+              setMenuOpen(false);
+              setBoardsOpen(false);
+              setDisplayOpen(false);
+              setExportOpen(false);
+              setAskMenuOpen(false);
+              onOpenBoardHub();
+            }}
+            data-lumina-tooltip="Project Board — create projects, browse boards, and launch Display"
+            aria-label="Open Project Board"
+            className={isCompact ? iconOnlyBtnCls : headerBtnCls}
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+            {!isCompact && <span>Projects</span>}
+          </button>
+        )}
 
         {/* IntelliJ-style Vault Switcher (or Board Switcher fallback) */}
         {onOpenVaultFile &&
@@ -600,21 +635,144 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
         )}
 
-        {onStartPresent && (
-          <button
-            type="button"
-            disabled={elementCount === 0}
-            onClick={onStartPresent}
-            data-lumina-tooltip={
-              frameCount > 0
-                ? `Present ${frameCount} frame${frameCount === 1 ? '' : 's'} as slides (Shift+P)`
-                : 'Present board fullscreen (Shift+P)'
-            }
-            aria-label="Present frames"
-            className={`${iconOnlyBtnCls} disabled:opacity-35 disabled:cursor-not-allowed`}
-          >
-            <Play className="w-3.5 h-3.5" />
-          </button>
+        {(onStartPresent || onAddDisplayFrame) && (
+          <div ref={displayRef} className="relative flex items-center shrink-0">
+            <button
+              type="button"
+              disabled={elementCount === 0}
+              onClick={() => {
+                setDisplayOpen(false);
+                onStartPresent?.();
+              }}
+              data-lumina-tooltip={
+                frameCount > 0
+                  ? `Display ${frameCount} slide${frameCount === 1 ? '' : 's'} (Shift+P)`
+                  : 'Display board fullscreen (Shift+P)'
+              }
+              aria-label="Display project"
+              className="h-8 pl-2.5 pr-2 rounded-l-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+              {!isCompact && (
+                <span>{frameCount > 0 ? `Display (${frameCount})` : 'Display'}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setBoardsOpen(false);
+                setExportOpen(false);
+                setAskMenuOpen(false);
+                setDisplayOpen((v) => !v);
+              }}
+              data-lumina-tooltip="Display options & slide frames"
+              aria-label="Display options"
+              aria-expanded={displayOpen}
+              className="h-8 px-1.5 rounded-r-lg border-y border-r border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#64748B] dark:text-[#94A3B8] inline-flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <ChevronDown
+                className={`w-3 h-3 transition-transform duration-150 ${
+                  displayOpen ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
+                }`}
+              />
+            </button>
+
+            {displayOpen && (
+              <div className={`absolute right-0 top-9.5 w-60 ${popoverCls}`}>
+                {onStartPresent && (
+                  <button
+                    type="button"
+                    disabled={elementCount === 0}
+                    onClick={() => {
+                      setDisplayOpen(false);
+                      onStartPresent();
+                    }}
+                    className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <Presentation className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span className="flex-1">
+                      {frameCount > 0 ? `Present ${frameCount} slide${frameCount === 1 ? '' : 's'}` : 'Present full board'}
+                    </span>
+                    <kbd className="text-[10px] font-mono text-[#8E95A5]">Shift+P</kbd>
+                  </button>
+                )}
+
+                {onAddDisplayFrame && (
+                  <>
+                    <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                    <div className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                      Add Display Frame
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayOpen(false);
+                        onAddDisplayFrame('16:9');
+                      }}
+                      className={menuItemCls}
+                    >
+                      <Monitor className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                      <span className="flex-1">16:9 Presentation Slide</span>
+                      <span className="text-[10px] font-mono tabular-nums text-[#8E95A5]">960×540</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayOpen(false);
+                        onAddDisplayFrame('4:3');
+                      }}
+                      className={menuItemCls}
+                    >
+                      <Monitor className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span className="flex-1">4:3 Showcase Slide</span>
+                      <span className="text-[10px] font-mono tabular-nums text-[#8E95A5]">800×600</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayOpen(false);
+                        onAddDisplayFrame('board');
+                      }}
+                      className={menuItemCls}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span className="flex-1">Wide Project Board</span>
+                      <span className="text-[10px] font-mono tabular-nums text-[#8E95A5]">1200×720</span>
+                    </button>
+                  </>
+                )}
+
+                <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                {onZoomToFit && (
+                  <button
+                    type="button"
+                    disabled={elementCount === 0}
+                    onClick={() => {
+                      setDisplayOpen(false);
+                      onZoomToFit();
+                    }}
+                    className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <Scan className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span className="flex-1">Fit board to screen</span>
+                    <kbd className="text-[10px] font-mono text-[#8E95A5]">Shift+1</kbd>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onCycleGridMode}
+                  className={menuItemCls}
+                >
+                  <Grid className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">Canvas surface</span>
+                  <span className="text-[11px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                    {gridLabel}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {onOpenCommandPalette && (
@@ -635,6 +793,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             onClick={() => {
               setMenuOpen(false);
               setBoardsOpen(false);
+              setDisplayOpen(false);
               setAskMenuOpen(false);
               setExportOpen((v) => !v);
             }}
@@ -873,6 +1032,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               onClick={() => {
                 setMenuOpen(false);
                 setBoardsOpen(false);
+                setDisplayOpen(false);
                 setExportOpen(false);
                 setAskMenuOpen((v) => !v);
               }}

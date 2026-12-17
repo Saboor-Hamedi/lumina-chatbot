@@ -248,7 +248,7 @@ function drawRoughEllipse(ctx: CanvasRenderingContext2D, el: DrawElement, rng: (
   }
 }
 
-/** Lumina Section Frame: architectural stage container with crisp top title header. */
+/** Lumina Section / Display Frame: solid frames render as presentation artboard slides; dashed frames act as zone containers. */
 function drawFrame(
   ctx: CanvasRenderingContext2D,
   el: DrawElement,
@@ -259,56 +259,89 @@ function drawFrame(
 ) {
   const { x, y, width: w, height: h } = el;
   const r = 12;
+  const isDisplaySlide = el.strokeStyle === 'solid';
 
   ctx.save();
-  // Subtle translucent fill
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
   else ctx.rect(x, y, w, h);
 
-  ctx.save();
-  if (bg && bg !== 'transparent') {
-    ctx.globalAlpha *= isDark ? 0.24 : 0.32;
-    ctx.fillStyle = bg;
-  } else {
-    ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.05)' : 'rgba(15, 23, 42, 0.025)';
-  }
-  ctx.fill();
-  ctx.restore();
+  if (isDisplaySlide) {
+    // Crisp presentation artboard / display slide surface with soft elevation shadow
+    ctx.save();
+    ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.48)' : 'rgba(15, 23, 42, 0.08)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 6;
+    if (bg && bg !== 'transparent') {
+      ctx.fillStyle = bg;
+    } else {
+      ctx.fillStyle = isDark ? '#141822' : '#ffffff';
+    }
+    ctx.fill();
+    ctx.restore();
 
-  // Outer hairline / dashed architectural border
-  applyStrokeDash(ctx, el.strokeStyle === 'solid' ? 'dashed' : el.strokeStyle, Math.max(1.2, el.strokeWidth * 0.8));
-  ctx.strokeStyle = stroke;
-  ctx.globalAlpha *= isDark ? 0.58 : 0.45;
-  ctx.lineWidth = Math.max(1.25, el.strokeWidth * 0.8);
-  ctx.stroke();
-  ctx.setLineDash([]);
+    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.12)';
+    ctx.lineWidth = Math.max(1.2, el.strokeWidth * 0.75);
+    ctx.stroke();
+  } else {
+    // Subtle translucent architectural zone fill
+    ctx.save();
+    if (bg && bg !== 'transparent') {
+      ctx.globalAlpha *= isDark ? 0.24 : 0.32;
+      ctx.fillStyle = bg;
+    } else {
+      ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.05)' : 'rgba(15, 23, 42, 0.025)';
+    }
+    ctx.fill();
+    ctx.restore();
+
+    // Outer hairline / dashed architectural border
+    applyStrokeDash(ctx, el.strokeStyle, Math.max(1.2, el.strokeWidth * 0.8));
+    ctx.strokeStyle = stroke;
+    ctx.globalAlpha *= isDark ? 0.58 : 0.45;
+    ctx.lineWidth = Math.max(1.25, el.strokeWidth * 0.8);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   ctx.restore();
 
   // Top header bar separator + editorial title
-  const headerH = 30;
+  const headerH = isDisplaySlide ? 36 : 30;
   ctx.save();
-  ctx.strokeStyle = stroke;
-  ctx.globalAlpha *= isDark ? 0.18 : 0.14;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x + 12, y + headerH);
-  ctx.lineTo(x + w - 12, y + headerH);
-  ctx.stroke();
+  if (isDisplaySlide) {
+    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + headerH);
+    ctx.lineTo(x + w, y + headerH);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = stroke;
+    ctx.globalAlpha *= isDark ? 0.18 : 0.14;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 12, y + headerH);
+    ctx.lineTo(x + w - 12, y + headerH);
+    ctx.stroke();
+  }
   ctx.restore();
 
   if (!hideText) {
-    const label = el.text?.trim() || 'Section Frame';
+    const label = el.text?.trim() || (isDisplaySlide ? 'Display Slide' : 'Section Frame');
     ctx.save();
-    ctx.font = getFontCss(el.fontFamily === 'hand' ? 'sans' : el.fontFamily, Math.min(15, Math.max(12, el.fontSize - 3)), 600);
-    ctx.fillStyle = stroke;
-    ctx.globalAlpha *= el.text?.trim() ? 0.92 : 0.48;
+    ctx.font = getFontCss(
+      el.fontFamily === 'hand' ? 'sans' : el.fontFamily,
+      isDisplaySlide ? Math.min(16, Math.max(13, el.fontSize - 2)) : Math.min(15, Math.max(12, el.fontSize - 3)),
+      600
+    );
+    ctx.fillStyle = isDisplaySlide ? (isDark ? '#e2e8f0' : '#0f172a') : stroke;
+    ctx.globalAlpha *= el.text?.trim() ? 0.94 : 0.48;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.beginPath();
-    ctx.rect(x + 12, y, Math.max(20, w - 24), headerH);
+    ctx.rect(x + 14, y, Math.max(20, w - 28), headerH);
     ctx.clip();
-    ctx.fillText(label, x + 14, y + headerH / 2 + 1);
+    ctx.fillText(label, x + 16, y + headerH / 2 + 0.5);
     ctx.restore();
   }
 }
