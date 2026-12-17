@@ -197,17 +197,17 @@ export const RightSidebar = memo(function RightSidebar({
     >
       <div style={{ width: `${innerWidth}px` }} className="h-full flex flex-col">
         {/* Header */}
-        <header className="px-4 py-3 border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
+        <header className="px-4 h-[48px] border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0 flex items-center gap-2">
             <BarChart2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
-            <h2 className="font-display font-semibold text-xs text-[#181B20] dark:text-[#ECEFF4] truncate">
+            <h2 className="font-display font-semibold text-[12.5px] text-[#111318] dark:text-[#F1F3F8] truncate">
               Retrieval Analytics
             </h2>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {latencyMs > 0 && (
-              <span className="text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
+              <span className="text-[10.5px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5]">
                 {latencyMs.toFixed(1)} ms
               </span>
             )}
@@ -216,7 +216,7 @@ export const RightSidebar = memo(function RightSidebar({
                 type="button"
                 onClick={handleExportCsv}
                 title="Export thesis metrics & scores as CSV"
-                className="px-2 py-1 rounded-md border border-black/[0.08] dark:border-white/[0.1] text-[10px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
+                className="h-[26px] px-2 rounded-[7px] bg-white dark:bg-[#1A1E29] border border-black/[0.09] dark:border-white/[0.1] text-[10.5px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60 hover:text-[#111318] dark:hover:text-[#F1F3F8] inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Download className="w-3 h-3" />
                 <span>CSV</span>
@@ -227,7 +227,7 @@ export const RightSidebar = memo(function RightSidebar({
               onClick={onClose}
               data-lumina-tooltip="Close Retrieval Analytics"
               data-tooltip-shortcut={getShortcutLabel('toggleRightSidebar')}
-              className="p-1 rounded-md text-[#6B7280] hover:text-[#181B20] dark:text-[#8E95A5] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] cursor-pointer"
+              className="w-[26px] h-[26px] rounded-[7px] inline-flex items-center justify-center text-[#6B7280] hover:text-[#111318] dark:text-[#8E95A5] dark:hover:text-[#F1F3F8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
               aria-label="Close Retrieval Analytics"
             >
               <X className="w-3.5 h-3.5" />
@@ -236,9 +236,9 @@ export const RightSidebar = memo(function RightSidebar({
         </header>
 
         {/* Scrollable Analytics Body: Controls + Thesis IR Metrics + SVG Graphs + Per-Result Breakdown */}
-        <div className="flex-1 overflow-y-auto divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+        <div className="flex-1 overflow-y-auto island-scroll divide-y divide-black/[0.06] dark:divide-white/[0.06]">
           {/* Controls: 4-Algorithm Switcher + Top-K + Alpha */}
-          <div className="px-4 py-3 bg-[#F8F9FB] dark:bg-[#101218] space-y-3">
+          <div className="px-4 py-3.5 bg-[#F7F8FB] dark:bg-[#11131A] space-y-3">
             <div className="grid grid-cols-2 gap-1.5">
               {FOUR_ALGORITHMS.map((alg) => {
                 const active = algorithm === alg.id;
@@ -250,14 +250,14 @@ export const RightSidebar = memo(function RightSidebar({
                     key={alg.id}
                     type="button"
                     onClick={() => onChangeAlgorithm(alg.id)}
-                    className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                    className={`px-2.5 py-2 rounded-[10px] border text-left transition-all duration-150 cursor-pointer ${
                       active
-                        ? 'bg-white dark:bg-[#22252D] border-[#2563EB]/60 dark:border-[#60A5FA]/60 text-[#181B20] dark:text-[#ECEFF4]'
-                        : 'bg-transparent border-black/[0.07] dark:border-white/[0.07] text-[#525A69] dark:text-[#9CA3B4] hover:bg-white/60 dark:hover:bg-[#1E2128]'
+                        ? 'bg-white dark:bg-[#1D212D] border-[#2563EB]/45 dark:border-[#60A5FA]/45 text-[#111318] dark:text-[#F1F3F8] shadow-[0_1px_3px_rgba(37,99,235,0.08)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.3)]'
+                        : 'bg-white/50 dark:bg-[#161923]/60 border-black/[0.06] dark:border-white/[0.07] text-[#525A69] dark:text-[#9CA3B4] hover:bg-white dark:hover:bg-[#1B1F2A] hover:border-black/[0.11] dark:hover:border-white/[0.12]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <p className="text-xs font-medium leading-tight truncate">{alg.label}</p>
+                      <p className="text-[12px] font-medium leading-tight truncate">{alg.label}</p>
                       {accRow && accRow.accuracyScore > 0 && (
                         <span
                           className={`text-[10px] font-mono tabular-nums shrink-0 ${
@@ -270,7 +270,7 @@ export const RightSidebar = memo(function RightSidebar({
                         </span>
                       )}
                     </div>
-                    <p className="text-[10px] font-mono opacity-70 truncate">{alg.tag}</p>
+                    <p className="text-[10px] font-mono opacity-65 truncate mt-0.5">{alg.tag}</p>
                   </button>
                 );
               })}
@@ -305,7 +305,7 @@ export const RightSidebar = memo(function RightSidebar({
 
             {query && (
               <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate">
-                Query: <span className="font-mono text-[#181B20] dark:text-[#ECEFF4]">{query}</span>
+                Query: <span className="font-mono text-[#111318] dark:text-[#F1F3F8]">{query}</span>
               </p>
             )}
           </div>
@@ -314,48 +314,48 @@ export const RightSidebar = memo(function RightSidebar({
           {citations.length > 0 && !loading && (
             <div className="p-4 space-y-4">
               {/* 4-Card Live IR Metrics Strip */}
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+                  <span className="font-semibold text-[#111318] dark:text-[#F1F3F8]">
                     Evaluation Metrics (Top-{citations.length})
                   </span>
                   <span className="font-mono text-[10px] text-[#6B7280] dark:text-[#8E95A5]">
                     {metrics.relevantCount > 0
                       ? `${metrics.relevantCount} selected relevant`
-                      : 'Select results to score P@K / MRR / NDCG'}
+                      : 'Select results to score'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-4 gap-1.5">
-                  <div className="p-2 rounded-lg bg-[#F6F7FA] dark:bg-[#101218] text-center">
-                    <p className="text-[9px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
+                  <div className="p-2 rounded-[10px] border border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] text-center">
+                    <p className="text-[9.5px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
                       P@{citations.length}
                     </p>
-                    <p className="text-xs font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA] mt-0.5">
+                    <p className="text-[12.5px] font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA] mt-0.5">
                       {metrics.precisionAtK.toFixed(2)}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-[#F6F7FA] dark:bg-[#101218] text-center">
-                    <p className="text-[9px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
+                  <div className="p-2 rounded-[10px] border border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] text-center">
+                    <p className="text-[9.5px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
                       MRR
                     </p>
-                    <p className="text-xs font-mono font-semibold tabular-nums text-indigo-600 dark:text-indigo-400 mt-0.5">
+                    <p className="text-[12.5px] font-mono font-semibold tabular-nums text-indigo-600 dark:text-indigo-400 mt-0.5">
                       {metrics.mrr.toFixed(2)}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-[#F6F7FA] dark:bg-[#101218] text-center">
-                    <p className="text-[9px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
+                  <div className="p-2 rounded-[10px] border border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] text-center">
+                    <p className="text-[9.5px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
                       NDCG
                     </p>
-                    <p className="text-xs font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+                    <p className="text-[12.5px] font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
                       {metrics.ndcgAtK.toFixed(2)}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-[#F6F7FA] dark:bg-[#101218] text-center">
-                    <p className="text-[9px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
+                  <div className="p-2 rounded-[10px] border border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] text-center">
+                    <p className="text-[9.5px] uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5]">
                       Cosine
                     </p>
-                    <p className="text-xs font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400 mt-0.5">
+                    <p className="text-[12.5px] font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400 mt-0.5">
                       {metrics.meanCosine.toFixed(2)}
                     </p>
                   </div>
@@ -363,9 +363,9 @@ export const RightSidebar = memo(function RightSidebar({
               </div>
 
               {/* SVG Chart 1: Grouped Score Profile (Cosine · Lexical · RRF) across Ranks 1..K */}
-              <div className="p-3 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06] space-y-2">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+              <div className="p-3.5 rounded-[12px] bg-[#F7F8FB] dark:bg-[#11131A] border border-black/[0.06] dark:border-white/[0.07] space-y-2.5">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="font-semibold text-[#111318] dark:text-[#F1F3F8]">
                     Score Distribution (Rank 1–{citations.length})
                   </span>
                   <div className="flex items-center gap-2 font-mono text-[#6B7280] dark:text-[#8E95A5]">
@@ -478,10 +478,10 @@ export const RightSidebar = memo(function RightSidebar({
 
               {/* Live 4-Algorithm Comparison (Table + Latency + Quality-vs-Latency + 4x4 Jaccard Coherency Matrix) */}
               {(compareReport || compareLoading || (accuracySummary && accuracySummary.rankings.length > 0)) && (
-                <div className="p-3 rounded-xl bg-[#F8F9FB] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06] space-y-3">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className="font-semibold text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1">
-                      <Award className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                <div className="p-3.5 rounded-[12px] bg-[#F7F8FB] dark:bg-[#11131A] border border-black/[0.06] dark:border-white/[0.07] space-y-3">
+                  <div className="flex items-center justify-between text-[10.5px]">
+                    <span className="font-semibold text-[#111318] dark:text-[#F1F3F8] inline-flex items-center gap-1.5">
+                      <Award className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                       <span>4-Algorithm Comparison</span>
                     </span>
                     {compareLoading ? (
@@ -531,11 +531,11 @@ export const RightSidebar = memo(function RightSidebar({
                                         : 'text-[#374151] dark:text-[#C5CBD8]'
                                     }`}
                                   >
-                                    <td className="py-1 truncate max-w-[92px]">{entry.label}</td>
-                                    <td className="py-1 text-right">{entry.topScore.toFixed(3)}</td>
-                                    <td className="py-1 text-right">{entry.avgScore.toFixed(3)}</td>
-                                    <td className="py-1 text-right">{entry.latencyMs.toFixed(1)}ms</td>
-                                    <td className="py-1 text-right">{entry.resultCount}</td>
+                                    <td className="py-1.5 truncate max-w-[92px]">{entry.label}</td>
+                                    <td className="py-1.5 text-right">{entry.topScore.toFixed(3)}</td>
+                                    <td className="py-1.5 text-right">{entry.avgScore.toFixed(3)}</td>
+                                    <td className="py-1.5 text-right">{entry.latencyMs.toFixed(1)}ms</td>
+                                    <td className="py-1.5 text-right">{entry.resultCount}</td>
                                   </tr>
                                 );
                               });
@@ -627,7 +627,7 @@ export const RightSidebar = memo(function RightSidebar({
                                     return (
                                       <td
                                         key={r2.algorithm}
-                                        className="py-1 rounded-[3px] text-[#181B20] dark:text-[#ECEFF4]"
+                                        className="py-1 rounded-[4px] text-[#111318] dark:text-[#F1F3F8]"
                                         style={{ backgroundColor: `rgba(37, 99, 235, ${alphaBg.toFixed(2)})` }}
                                       >
                                         {val.toFixed(2)}
@@ -642,13 +642,13 @@ export const RightSidebar = memo(function RightSidebar({
                       )}
                     </>
                   ) : accuracySummary && accuracySummary.rankings.length > 0 ? (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       {accuracySummary.rankings.map((row) => {
                         const pct = Math.min(100, Math.round(row.accuracyScore * 100));
                         const isBest = row.algorithm === accuracySummary.bestAlgorithm && pct > 0;
                         return (
-                          <div key={row.algorithm} className="space-y-0.5">
-                            <div className="flex items-center justify-between text-[10px] font-mono">
+                          <div key={row.algorithm} className="space-y-1">
+                            <div className="flex items-center justify-between text-[10.5px] font-mono">
                               <span className="text-[#374151] dark:text-[#C5CBD8]">{row.label}</span>
                               <span
                                 className={
@@ -682,147 +682,151 @@ export const RightSidebar = memo(function RightSidebar({
 
           {/* Per-Result Score Matrix (Synced Checkboxes) */}
           {loading ? (
-            <div className="p-6 flex items-center justify-center gap-2 text-xs text-[#6B7280] dark:text-[#8E95A5]">
+            <div className="p-8 flex items-center justify-center gap-2 text-[12px] text-[#6B7280] dark:text-[#8E95A5]">
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               <span>Re-ranking local PostgreSQL corpus…</span>
             </div>
           ) : citations.length === 0 ? (
-            <div className="p-6 text-center space-y-1.5">
-              <p className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4]">
+            <div className="p-8 text-center space-y-1.5">
+              <p className="text-[12.5px] font-medium text-[#111318] dark:text-[#F1F3F8]">
                 No retrieved results yet
               </p>
-              <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] leading-relaxed">
+              <p className="text-[11.5px] text-[#6B7280] dark:text-[#8E95A5] leading-relaxed">
                 Run a search in Chat, select relevant results (e.g. [1], [2], [3]), and click{' '}
                 <strong>Analyze</strong> to inspect Precision@K, MRR, NDCG, Cosine graphs, and CSV export.
               </p>
             </div>
           ) : (
-            citations.map((c) => {
-              const rrfPct = Math.min(100, Math.round(c.rrfScore * 100));
-              const lexPct = Math.min(100, Math.round(c.lexicalWeight * 100));
-              const vecPct = Math.min(100, Math.round(c.vectorSimilarity * 100));
-              const isSelected = selectedSet.has(c.docId);
-              const isJudgeWinner = judgeVerdict?.winnerDocId === c.docId;
+            <div className="p-3.5 space-y-2.5">
+              {citations.map((c) => {
+                const rrfPct = Math.min(100, Math.round(c.rrfScore * 100));
+                const lexPct = Math.min(100, Math.round(c.lexicalWeight * 100));
+                const vecPct = Math.min(100, Math.round(c.vectorSimilarity * 100));
+                const isSelected = selectedSet.has(c.docId);
+                const isJudgeWinner = judgeVerdict?.winnerDocId === c.docId;
 
-              return (
-                <div
-                  key={`${c.docId}-${c.index}`}
-                  className={`p-3.5 space-y-2.5 transition-colors ${
-                    isSelected ? 'bg-[#2563EB]/[0.045] dark:bg-[#3B82F6]/[0.09]' : ''
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex items-start gap-2">
-                      {onToggleSelectDocId && (
-                        <button
-                          type="button"
-                          onClick={() => onToggleSelectDocId(c.docId)}
-                          aria-label={`Mark #${c.docId} relevant`}
-                          className={`mt-0.5 w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                              : 'border-black/[0.2] dark:border-white/[0.22]'
-                          }`}
-                        >
-                          {isSelected && <Check className="w-3 h-3" strokeWidth={2.5} />}
-                        </button>
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[#181B20] dark:text-[#ECEFF4] leading-snug line-clamp-2">
-                          <span className="font-mono text-[#2563EB] dark:text-[#60A5FA] mr-1">
-                            [{c.index}] #{c.docId}
-                          </span>
-                          {c.paperTitle}
-                        </p>
-                        <p className="text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5] mt-0.5">
-                          {c.pageNumber ? `p.${c.pageNumber}` : 'chunk'}
-                          {c.rankDense ? ` · sem #${c.rankDense}` : ''}
-                          {c.rankLexical ? ` · lex #${c.rankLexical}` : ''}
-                        </p>
+                return (
+                  <div
+                    key={`${c.docId}-${c.index}`}
+                    className={`p-3 rounded-[12px] border space-y-2.5 transition-colors ${
+                      isSelected
+                        ? 'bg-[#2563EB]/[0.045] dark:bg-[#3B82F6]/[0.09] border-[#2563EB]/30 dark:border-[#60A5FA]/35'
+                        : 'bg-[#FAFBFD] dark:bg-[#141720] border-black/[0.06] dark:border-white/[0.06]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex items-start gap-2">
+                        {onToggleSelectDocId && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleSelectDocId(c.docId)}
+                            aria-label={`Mark #${c.docId} relevant`}
+                            className={`mt-0.5 w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                                : 'bg-white dark:bg-[#1A1E29] border-black/[0.18] dark:border-white/[0.2] hover:border-[#2563EB]'
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3 h-3" strokeWidth={2.5} />}
+                          </button>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-[12px] font-semibold text-[#111318] dark:text-[#F1F3F8] leading-snug line-clamp-2">
+                            <span className="font-mono text-[#2563EB] dark:text-[#60A5FA] mr-1">
+                              [{c.index}] #{c.docId}
+                            </span>
+                            {c.paperTitle}
+                          </p>
+                          <p className="text-[10.5px] font-mono tabular-nums text-[#6B7280] dark:text-[#8E95A5] mt-0.5">
+                            {c.pageNumber ? `p.${c.pageNumber}` : 'chunk'}
+                            {c.rankDense ? ` · sem #${c.rankDense}` : ''}
+                            {c.rankLexical ? ` · lex #${c.rankLexical}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {judgeMode === 'human' && onHumanPickCitation && (
+                          <button
+                            type="button"
+                            onClick={() => onHumanPickCitation(c)}
+                            className={`h-[24px] px-2 rounded-[7px] text-[10.5px] font-medium border transition-colors inline-flex items-center gap-1 cursor-pointer ${
+                              isJudgeWinner
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white dark:bg-[#1B1F2A] border-black/[0.09] dark:border-white/[0.1] text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]'
+                            }`}
+                          >
+                            <Check className="w-2.5 h-2.5" />
+                            <span>{isJudgeWinner ? 'Closest' : 'Pick'}</span>
+                          </button>
+                        )}
+
+                        {c.arxivId && !c.arxivId.startsWith('local-') && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPaperPdf(c.arxivId!)}
+                            className="h-[24px] px-2 rounded-[7px] bg-white dark:bg-[#1B1F2A] border border-black/[0.09] dark:border-white/[0.1] text-[10.5px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <FileText className="w-2.5 h-2.5" />
+                            <span>PDF</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      {judgeMode === 'human' && onHumanPickCitation && (
-                        <button
-                          type="button"
-                          onClick={() => onHumanPickCitation(c)}
-                          className={`px-2 py-1 rounded-md text-[10px] font-medium border transition-colors inline-flex items-center gap-1 cursor-pointer ${
-                            isJudgeWinner
-                              ? 'bg-emerald-600 text-white border-emerald-600'
-                              : 'border-black/[0.09] dark:border-white/[0.1] text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]'
-                          }`}
-                        >
-                          <Check className="w-2.5 h-2.5" />
-                          <span>{isJudgeWinner ? 'Closest' : 'Pick'}</span>
-                        </button>
-                      )}
+                    {isJudgeWinner && judgeVerdict && (
+                      <p className="text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] flex items-center gap-1.5">
+                        {judgeVerdict.judgeType === 'ai' ? (
+                          <Bot className="w-3 h-3" />
+                        ) : (
+                          <User className="w-3 h-3" />
+                        )}
+                        <span>
+                          {judgeVerdict.judgeType === 'ai' ? 'AI Judge' : 'Human Judge'} closest match
+                        </span>
+                      </p>
+                    )}
 
-                      {c.arxivId && !c.arxivId.startsWith('local-') && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenPaperPdf(c.arxivId!)}
-                          className="px-2 py-1 rounded-md border border-black/[0.08] dark:border-white/[0.09] text-[10px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <FileText className="w-2.5 h-2.5" />
-                          <span>PDF</span>
-                        </button>
-                      )}
+                    {/* 3-Column Score Matrix */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="p-2 rounded-[9px] bg-white dark:bg-[#11131A] border border-black/[0.05] dark:border-white/[0.06]">
+                        <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5]">Cosine</p>
+                        <p className="text-[12px] font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
+                          {c.vectorSimilarity.toFixed(3)}
+                        </p>
+                        <div className="h-1 w-full bg-black/[0.07] dark:bg-white/[0.08] rounded-full mt-1.5 overflow-hidden">
+                          <div className="h-full rounded-full bg-emerald-600 dark:bg-emerald-400" style={{ width: `${vecPct}%` }} />
+                        </div>
+                      </div>
+
+                      <div className="p-2 rounded-[9px] bg-white dark:bg-[#11131A] border border-black/[0.05] dark:border-white/[0.06]">
+                        <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5]">Lexical</p>
+                        <p className="text-[12px] font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-400 mt-0.5">
+                          {c.lexicalWeight.toFixed(3)}
+                        </p>
+                        <div className="h-1 w-full bg-black/[0.07] dark:bg-white/[0.08] rounded-full mt-1.5 overflow-hidden">
+                          <div className="h-full rounded-full bg-amber-600 dark:bg-amber-400" style={{ width: `${lexPct}%` }} />
+                        </div>
+                      </div>
+
+                      <div className="p-2 rounded-[9px] bg-white dark:bg-[#11131A] border border-black/[0.05] dark:border-white/[0.06]">
+                        <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5]">RRF</p>
+                        <p className="text-[12px] font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA] mt-0.5">
+                          {c.rrfScore.toFixed(3)}
+                        </p>
+                        <div className="h-1 w-full bg-black/[0.07] dark:bg-white/[0.08] rounded-full mt-1.5 overflow-hidden">
+                          <div className="h-full rounded-full bg-[#2563EB] dark:bg-[#60A5FA]" style={{ width: `${rrfPct}%` }} />
+                        </div>
+                      </div>
                     </div>
-                  </div>
 
-                  {isJudgeWinner && judgeVerdict && (
-                    <p className="text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] flex items-center gap-1.5">
-                      {judgeVerdict.judgeType === 'ai' ? (
-                        <Bot className="w-3 h-3" />
-                      ) : (
-                        <User className="w-3 h-3" />
-                      )}
-                      <span>
-                        {judgeVerdict.judgeType === 'ai' ? 'AI Judge' : 'Human Judge'} closest match
-                      </span>
+                    <p className="text-[11.5px] text-[#525A69] dark:text-[#9CA3B4] leading-relaxed line-clamp-3 text-justify">
+                      “{c.snippet}”
                     </p>
-                  )}
-
-                  {/* 3-Column Score Matrix */}
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <div className="p-2 rounded-lg bg-[#F6F7FA] dark:bg-[#101218]">
-                      <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5]">Cosine</p>
-                      <p className="text-xs font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
-                        {c.vectorSimilarity.toFixed(3)}
-                      </p>
-                      <div className="h-1 w-full bg-black/[0.07] dark:bg-white/[0.08] rounded-full mt-1.5 overflow-hidden">
-                        <div className="h-full bg-emerald-600 dark:bg-emerald-400" style={{ width: `${vecPct}%` }} />
-                      </div>
-                    </div>
-
-                    <div className="p-2 rounded-lg bg-[#F6F7FA] dark:bg-[#101218]">
-                      <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5]">Lexical</p>
-                      <p className="text-xs font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-400 mt-0.5">
-                        {c.lexicalWeight.toFixed(3)}
-                      </p>
-                      <div className="h-1 w-full bg-black/[0.07] dark:bg-white/[0.08] rounded-full mt-1.5 overflow-hidden">
-                        <div className="h-full bg-amber-600 dark:bg-amber-400" style={{ width: `${lexPct}%` }} />
-                      </div>
-                    </div>
-
-                    <div className="p-2 rounded-lg bg-[#F6F7FA] dark:bg-[#101218]">
-                      <p className="text-[10px] text-[#6B7280] dark:text-[#8E95A5]">RRF</p>
-                      <p className="text-xs font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA] mt-0.5">
-                        {c.rrfScore.toFixed(3)}
-                      </p>
-                      <div className="h-1 w-full bg-black/[0.07] dark:bg-white/[0.08] rounded-full mt-1.5 overflow-hidden">
-                        <div className="h-full bg-[#2563EB] dark:bg-[#60A5FA]" style={{ width: `${rrfPct}%` }} />
-                      </div>
-                    </div>
                   </div>
-
-                  <p className="text-[11px] text-[#525A69] dark:text-[#9CA3B4] leading-relaxed line-clamp-3 text-justify">
-                    “{c.snippet}”
-                  </p>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
         </div>
       </div>

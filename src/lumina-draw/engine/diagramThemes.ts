@@ -258,6 +258,100 @@ export function applyDiagramThemeToElements(
   });
 }
 
+/**
+ * Resets unlocked elements in scope back to Lumina's clean default palette & typography.
+ */
+export function resetElementsToDefaultStyle(
+  elements: DrawElement[],
+  selectedIds: Set<string>,
+  scope: 'selection' | 'board'
+): DrawElement[] {
+  const now = Date.now();
+  return elements.map((el) => {
+    if (el.isLocked) return el;
+    if (scope === 'selection' && !selectedIds.has(el.id)) return el;
+    if (el.type === 'image') return el;
+
+    if (el.type === 'arrow' || el.type === 'line' || el.type === 'freedraw') {
+      return {
+        ...el,
+        strokeColor: '#181b20',
+        strokeWidth: 2,
+        roughness: 0,
+        fontFamily: 'sans',
+        updatedAt: now,
+      };
+    }
+
+    if (el.type === 'text') {
+      return {
+        ...el,
+        strokeColor: '#181b20',
+        fontFamily: 'sans',
+        updatedAt: now,
+      };
+    }
+
+    if (el.type === 'sticky') {
+      return {
+        ...el,
+        strokeColor: '#d97706',
+        backgroundColor: '#fef3c7',
+        roughness: 0,
+        fontFamily: 'sans',
+        updatedAt: now,
+      };
+    }
+
+    if (el.type === 'card') {
+      return {
+        ...el,
+        strokeColor: '#2563eb',
+        backgroundColor: 'transparent',
+        fillStyle: 'tint',
+        roughness: 0,
+        roundness: 'round',
+        fontFamily: 'sans',
+        updatedAt: now,
+      };
+    }
+
+    if (el.type === 'table') {
+      return {
+        ...el,
+        strokeColor: '#334155',
+        backgroundColor: '#ffffff',
+        fillStyle: 'solid',
+        roughness: 0,
+        fontFamily: 'sans',
+        updatedAt: now,
+      };
+    }
+
+    if (el.type === 'frame') {
+      return {
+        ...el,
+        strokeColor: '#94a3b8',
+        backgroundColor: 'transparent',
+        fontFamily: 'sans',
+        updatedAt: now,
+      };
+    }
+
+    return {
+      ...el,
+      strokeColor: '#181b20',
+      backgroundColor: 'transparent',
+      fillStyle: 'tint',
+      strokeWidth: 2,
+      roughness: 0,
+      roundness: 'round',
+      fontFamily: 'sans',
+      updatedAt: now,
+    };
+  });
+}
+
 export interface CanvasTextMatch {
   id: string;
   elementId: string;

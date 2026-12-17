@@ -435,7 +435,11 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
     <aside
       aria-label="Shape properties"
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto w-[196px] sm:w-[206px] max-w-[calc(100vw-24px)] max-h-full overflow-y-auto island-scroll rounded-xl bg-white/95 dark:bg-[#151923]/95 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_6px_20px_-6px_rgba(15,23,42,0.14)] dark:shadow-[0_8px_24px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md p-2.5 space-y-2 select-none"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      className="pointer-events-auto lumina-popover w-[196px] sm:w-[206px] max-w-[calc(100vw-24px)] max-h-full overflow-y-auto island-scroll rounded-[14px] p-2.5 space-y-2 select-none"
     >
       {/* Compact Header with Inline Rename + Dimensions Chip */}
       <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">

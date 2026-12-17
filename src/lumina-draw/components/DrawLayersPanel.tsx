@@ -396,7 +396,12 @@ export const DrawLayersPanel = memo(function DrawLayersPanel({
   return (
     <aside
       aria-label="Layers and groups"
-      className="pointer-events-auto w-[248px] max-h-full flex flex-col rounded-2xl bg-white/95 dark:bg-[#161a23]/95 border border-black/[0.08] dark:border-white/[0.09] shadow-[0_8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md overflow-hidden select-none"
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      className="pointer-events-auto lumina-popover w-[248px] max-h-full flex flex-col rounded-[14px] overflow-hidden select-none"
     >
       <div className="px-3 py-2.5 flex items-center justify-between gap-2 border-b border-black/[0.07] dark:border-white/[0.08]">
         <div className="flex items-center gap-1.5 min-w-0">

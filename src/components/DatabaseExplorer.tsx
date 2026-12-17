@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertTriangle,
@@ -730,12 +731,13 @@ export function DatabaseExplorer({
       </div>
 
       {/* Inline Chunk Edit Modal */}
-      {editingRow && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-          onClick={() => setEditingRow(null)}
-          role="presentation"
-        >
+      {editingRow &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
+            onClick={() => setEditingRow(null)}
+            role="presentation"
+          >
           <div
             role="dialog"
             aria-modal="true"
@@ -793,8 +795,9 @@ export function DatabaseExplorer({
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 }

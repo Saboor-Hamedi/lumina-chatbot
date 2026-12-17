@@ -142,10 +142,10 @@ const SHAPE_MORPH_ITEMS: Array<{ type: SwappableShapeType; label: string; icon: 
 ];
 
 const MENU_PANEL_CLS =
-  'lumina-select-menu fixed rounded-xl bg-white/97 dark:bg-[#161923]/97 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.2),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_16px_38px_-8px_rgba(0,0,0,0.7)] backdrop-blur-md p-1 space-y-0.5 select-none';
+  'lumina-select-menu lumina-popover fixed rounded-[12px] p-1 space-y-0.5 select-none';
 
 const ITEM_CLS =
-  'w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-3 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.055] dark:hover:bg-white/[0.08] cursor-pointer transition-colors disabled:opacity-35 disabled:cursor-not-allowed';
+  'w-full px-2.5 py-1.5 rounded-[8px] flex items-center justify-between gap-3 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors disabled:opacity-35 disabled:cursor-not-allowed';
 
 const DIVIDER = <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />;
 

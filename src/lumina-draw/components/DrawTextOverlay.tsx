@@ -399,7 +399,7 @@ export function DrawTextOverlay({
         color: textColor,
         textAlign: isConnector || isShape ? 'center' : isFrame || isSticky || isCard ? 'left' : element.textAlign,
       }}
-      className={`absolute z-30 outline-none resize-none overflow-hidden m-0 ${
+      className={`absolute z-10 outline-none resize-none overflow-hidden m-0 ${
         isConnector
           ? 'rounded-md px-2 py-1 bg-[#f9fafc]/96 dark:bg-[#0f1219]/96 ring-1 ring-[#2563EB]/45 dark:ring-[#60A5FA]/45 shadow-sm'
           : isTable

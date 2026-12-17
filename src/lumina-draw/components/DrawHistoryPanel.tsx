@@ -119,9 +119,13 @@ export const DrawHistoryPanel = memo(function DrawHistoryPanel({
 
   return (
     <aside
+      aria-label="Version history"
       onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className="w-[228px] max-h-full overflow-y-auto island-scroll rounded-2xl bg-white/95 dark:bg-[#171B24]/95 backdrop-blur-md border border-black/[0.08] dark:border-white/[0.1] shadow-[0_10px_30px_-8px_rgba(15,23,42,0.18)] dark:shadow-[0_14px_34px_-8px_rgba(0,0,0,0.6)] p-2.5 space-y-2.5 select-none"
+      className="pointer-events-auto lumina-popover w-[228px] max-h-full overflow-y-auto island-scroll rounded-[14px] p-2.5 space-y-2.5 select-none"
     >
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 min-w-0">

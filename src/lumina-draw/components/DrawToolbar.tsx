@@ -181,10 +181,10 @@ export const DrawToolbar = memo(function DrawToolbar({
         data-tooltip-shortcut={tool.shortcut}
         aria-label={tool.label}
         aria-pressed={isActive}
-        className={`relative w-8 h-8 shrink-0 rounded-lg flex items-center justify-center transition-[background-color,color,transform] duration-150 active:scale-[0.94] cursor-pointer ${
+        className={`relative w-8 h-8 shrink-0 rounded-[9px] flex items-center justify-center transition-[background-color,color,transform] duration-150 active:scale-[0.94] cursor-pointer ${
           isActive
-            ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-sm ring-1 ring-inset ring-white/20'
-            : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+            ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-xs ring-1 ring-inset ring-white/20'
+            : 'text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#F3F5FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
         }`}
       >
         {tool.icon}
@@ -195,7 +195,7 @@ export const DrawToolbar = memo(function DrawToolbar({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto flex items-center gap-0.5 px-1.5 py-1 rounded-2xl bg-white/95 dark:bg-[#161a23]/95 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14),0_2px_6px_-1px_rgba(15,23,42,0.05)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.58)] backdrop-blur-md select-none overflow-x-auto touch-pan-x max-w-full [scrollbar-width:none] opacity-100"
+      className="pointer-events-auto lumina-popover flex items-center gap-0.5 px-1.5 py-1 rounded-[14px] select-none overflow-x-auto touch-pan-x max-w-full [scrollbar-width:none] opacity-100"
       role="toolbar"
       aria-label="Drawing tools"
     >
@@ -311,11 +311,12 @@ export const DrawToolbar = memo(function DrawToolbar({
         createPortal(
           <div
             ref={popoverRef}
+            data-placement="bottom"
             style={{ top: menuPos.top, left: menuPos.left }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="fixed z-[9999] w-[248px] p-2 rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_14px_34px_-6px_rgba(15,23,42,0.22)] dark:shadow-[0_16px_38px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl select-none"
+            className="lumina-select-menu lumina-popover fixed z-[9999] w-[248px] p-2 rounded-[13px] select-none"
           >
-            <div className="px-1.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+            <div className="px-1.5 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-[#8A92A2] dark:text-[#667084]">
               Shapes &amp; Table
             </div>
             <div className="grid grid-cols-2 gap-1">
@@ -359,9 +360,10 @@ export const DrawToolbar = memo(function DrawToolbar({
         createPortal(
           <div
             ref={popoverRef}
+            data-placement="bottom"
             style={{ top: menuPos.top, left: menuPos.left }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="fixed z-[9999] w-[216px] p-1.5 rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_14px_34px_-6px_rgba(15,23,42,0.22)] dark:shadow-[0_16px_38px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl select-none space-y-0.5"
+            className="lumina-select-menu lumina-popover fixed z-[9999] w-[216px] p-1.5 rounded-[13px] select-none space-y-0.5"
           >
             {INSERT_EXTRA_TOOLS.map((item) => {
               const isSelected = activeTool === item.id;

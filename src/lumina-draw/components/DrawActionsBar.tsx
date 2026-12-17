@@ -131,9 +131,10 @@ function HeaderPortalPopover({
   return createPortal(
     <div
       ref={menuRef}
+      data-placement="bottom"
       style={style}
       onPointerDown={(e) => e.stopPropagation()}
-      className="lumina-select-menu rounded-xl bg-white/97 dark:bg-[#161923]/97 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_14px_36px_-8px_rgba(15,23,42,0.2),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_42px_-8px_rgba(0,0,0,0.7)] p-1 space-y-0.5 overflow-y-auto island-scroll select-none"
+      className="lumina-select-menu lumina-popover rounded-[13px] p-1 space-y-0.5 overflow-y-auto island-scroll select-none"
     >
       {children}
     </div>,
@@ -314,13 +315,13 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   const isCompactLabels = containerWidth > 0 && containerWidth < 740;
 
   const menuItemCls =
-    'w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] cursor-pointer text-left transition-colors';
+    'w-full px-2.5 py-1.5 rounded-[8px] flex items-center gap-2 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.065] cursor-pointer text-left transition-colors';
 
   const headerBtnCls =
-    'h-8 px-2.5 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer transition-[background-color,color,transform] duration-150 active:scale-[0.97] whitespace-nowrap shrink-0';
+    'h-[30px] px-2.5 rounded-[8px] border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1B1F2A] hover:border-black/[0.15] dark:hover:border-white/[0.16] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.035),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0';
 
   const iconOnlyBtnCls =
-    'h-8 w-8 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer transition-[background-color,color,transform] duration-150 active:scale-[0.95] shrink-0';
+    'h-[30px] w-[30px] rounded-[8px] border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1B1F2A] hover:border-black/[0.15] dark:hover:border-white/[0.16] text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#ECEFF4] shadow-[0_1px_2px_rgba(15,23,42,0.035),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] inline-flex items-center justify-center cursor-pointer transition-all duration-150 active:scale-[0.95] shrink-0';
 
   const gridLabel = !gridEnabled ? 'Clean' : gridStyle === 'dots' ? 'Dots' : 'Lines';
 
@@ -348,7 +349,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   };
 
   return (
-    <header className="relative z-30 shrink-0 h-11 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/88 dark:bg-[#151923]/90 backdrop-blur-md select-none">
+    <header className="relative z-30 shrink-0 h-11 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.055] dark:border-white/[0.065] bg-[#F9FAFC]/90 dark:bg-[#151821]/92 backdrop-blur-md select-none">
       {/* Left: Canvas Menu + (Board on >=560px) + Flexible Vault/Board Switcher */}
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
         <button
@@ -538,7 +539,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           <div className="relative min-w-0 flex-1 max-w-[220px]">
             {inlineHeaderRename ? (
               <form
-                className="flex items-center gap-1 h-8 px-2 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a]"
+                className="flex items-center gap-1 h-[30px] px-2 rounded-[8px] border border-[#2563EB] bg-white dark:bg-[#10131a]"
                 onSubmit={(e) => {
                   e.preventDefault();
                   onRenameBoard(activeBoard.id, renameDraft);
@@ -579,7 +580,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 data-lumina-tooltip="Click to switch boards · Double-click to rename"
                 aria-label="Switch board"
                 aria-expanded={openPopover === 'boards'}
-                className="h-8 w-full px-2.5 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-colors"
+                className="h-[30px] w-full px-2.5 rounded-[8px] border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1B1F2A] hover:border-black/[0.15] dark:hover:border-white/[0.16] shadow-[0_1px_2px_rgba(15,23,42,0.035),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-all duration-150"
               >
                 <span className="truncate flex-1 text-left">{activeBoard.name}</span>
                 <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#64748B]" />
@@ -796,7 +797,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                         : 'Display board fullscreen (Shift+P)'
                   }
                   aria-label="Display"
-                  className="h-8 pl-2.5 pr-2 rounded-l-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+                  className="h-[30px] pl-2.5 pr-2 rounded-l-[8px] border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1B1F2A] hover:border-black/[0.15] dark:hover:border-white/[0.16] shadow-[0_1px_2px_rgba(15,23,42,0.035),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-all duration-150"
                 >
                   <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                   {!isCompactLabels && <span>Display</span>}
@@ -807,7 +808,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   data-lumina-tooltip="Display options"
                   aria-label="Display options"
                   aria-expanded={openPopover === 'display'}
-                  className="h-8 px-1.5 rounded-r-lg border-y border-r border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#64748B] dark:text-[#94A3B8] inline-flex items-center justify-center cursor-pointer transition-colors"
+                  className="h-[30px] px-1.5 rounded-r-[8px] border-y border-r border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1B1F2A] hover:border-black/[0.15] dark:hover:border-white/[0.16] shadow-[0_1px_2px_rgba(15,23,42,0.035),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer transition-all duration-150"
                 >
                   <ChevronDown
                     className={`w-3 h-3 transition-transform duration-150 ${
@@ -1145,7 +1146,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   ? `Send ${selectedCount} selected element${selectedCount === 1 ? '' : 's'} to Lumina Chat`
                   : 'Send this diagram to Lumina Chat'
               }
-              className="h-8 pl-2.5 pr-2 rounded-l-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+              className="h-[30px] pl-2.5 pr-2 rounded-l-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-[0_1px_2px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.18)] inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-all duration-150 active:scale-[0.98]"
             >
               <MessageSquareShare className="w-3.5 h-3.5" />
               {!isCompactLabels && (
@@ -1158,7 +1159,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               onClick={() => togglePopover('ask')}
               aria-label="More Ask Lumina actions"
               aria-expanded={openPopover === 'ask'}
-              className="h-8 px-1.5 rounded-r-lg border-l border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+              className="h-[30px] px-1.5 rounded-r-[8px] border-l border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-[0_1px_2px_rgba(37,99,235,0.28),inset_0_1px_0_rgba(255,255,255,0.18)] inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-all duration-150"
             >
               <ChevronDown
                 className={`w-3 h-3 transition-transform duration-150 ${
@@ -1503,9 +1504,9 @@ export const DrawBottomBar = memo(function DrawBottomBar({
   const ultraNarrow = containerWidth < 460;
   const showProjectNav = Boolean(projectNav) && containerWidth >= 660;
   const dockCls =
-    'flex items-center gap-0.5 p-1 rounded-xl bg-white/94 dark:bg-[#161a23]/94 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_8px_22px_-6px_rgba(15,23,42,0.13)] dark:shadow-[0_10px_26px_-6px_rgba(0,0,0,0.52)] backdrop-blur-md';
+    'lumina-popover flex items-center gap-0.5 p-1 rounded-[12px]';
   const btnCls =
-    'w-7 h-7 rounded-lg flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-[background-color,color,transform] duration-150 active:scale-[0.94]';
+    'w-7 h-7 rounded-[8px] flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#F3F5FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed transition-[background-color,color,transform] duration-150 active:scale-[0.94]';
 
   return (
     <div className="pointer-events-none absolute bottom-3 inset-x-3 z-20 flex items-center justify-between gap-2 select-none">

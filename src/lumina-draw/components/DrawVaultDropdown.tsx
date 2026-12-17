@@ -342,7 +342,7 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
     <div ref={containerRef} className="relative min-w-0 flex-1 max-w-[340px]">
       {renaming && activeFile ? (
         <form
-          className="flex items-center gap-1.5 h-8 px-2 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a] w-full max-w-[260px]"
+          className="flex items-center gap-1.5 h-[30px] px-2 rounded-[8px] border border-[#2563EB] bg-white dark:bg-[#10131a] w-full max-w-[260px]"
           onSubmit={(e) => {
             e.preventDefault();
             const trimmed = renameDraft.trim();
@@ -390,14 +390,14 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
           data-lumina-tooltip={`${title} (${saveLabel}) · Switch drawing or project · Double-click to rename`}
           aria-label="Switch drawing or project"
           aria-expanded={open}
-          className={`h-8 w-full pl-1.5 pr-2 rounded-lg border transition-colors flex items-center gap-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 ${
+          className={`h-[30px] w-full pl-1.5 pr-2 rounded-[8px] border transition-all duration-150 flex items-center gap-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30 shadow-[0_1px_2px_rgba(15,23,42,0.035),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.04)] ${
             open
               ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 bg-white dark:bg-[#23272F]'
-              : 'border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32]'
+              : 'border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#1B1F2A] hover:border-black/[0.15] dark:hover:border-white/[0.16]'
           }`}
         >
           <span
-            className={`w-5 h-5 rounded-md text-[10px] font-semibold tracking-tight flex items-center justify-center shrink-0 ${activeMonogram.tone}`}
+            className={`w-5 h-5 rounded-[6px] text-[10px] font-semibold tracking-tight flex items-center justify-center shrink-0 ${activeMonogram.tone}`}
           >
             {activeMonogram.letters}
           </span>
@@ -416,21 +416,22 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
             </span>
           </div>
 
-          {/* Crisp minimal save status dot (plus label on spacious screens) */}
-          <span className="inline-flex items-center gap-1 shrink-0" title={saveLabel}>
-            <span className={`w-1.5 h-1.5 rounded-full ${saveDotTone}`} />
-            {!compact && (saveStatus === 'dirty' || saveStatus === 'saving') && (
-              <span
-                className={`text-[10px] font-mono tabular-nums hidden sm:inline ${
-                  saveStatus === 'dirty'
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-[#2563EB] dark:text-[#60A5FA]'
-                }`}
-              >
-                {saveLabel}
-              </span>
-            )}
-          </span>
+          {(saveStatus === 'dirty' || saveStatus === 'saving') && (
+            <span className="inline-flex items-center gap-1 shrink-0" title={saveLabel}>
+              <span className={`w-1.5 h-1.5 rounded-full ${saveDotTone}`} />
+              {!compact && (
+                <span
+                  className={`text-[10px] font-mono tabular-nums hidden sm:inline ${
+                    saveStatus === 'dirty'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-[#2563EB] dark:text-[#60A5FA]'
+                  }`}
+                >
+                  {saveLabel}
+                </span>
+              )}
+            </span>
+          )}
 
           <ChevronDown
             className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${

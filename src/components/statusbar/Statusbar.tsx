@@ -130,11 +130,11 @@ export const Statusbar = memo(function Statusbar({
 
   return (
     <footer
-      className="h-7 shrink-0 overflow-hidden flex items-center justify-between gap-2.5 px-3 select-none bg-transparent text-[11px] font-mono tabular-nums text-[#5B6474] dark:text-[#8E97AA]"
+      className="h-7 shrink-0 overflow-hidden flex items-center justify-between gap-2.5 px-3 select-none bg-transparent text-[11px] font-sans text-[#5B6474] dark:text-[#8E97AA]"
       aria-label="Status bar"
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className="font-medium text-[#1F2937] dark:text-[#DCE2EE] whitespace-nowrap shrink-0">
+        <span className="font-medium tracking-[-0.01em] text-[#1F2937] dark:text-[#DCE2EE] whitespace-nowrap shrink-0">
           {TAB_LABELS[activeTab]}
         </span>
 
@@ -248,10 +248,10 @@ export const Statusbar = memo(function Statusbar({
           onClick={onOpenLibrary}
           data-lumina-tooltip="Open arXiv & PDF Library"
           data-tooltip-shortcut={getShortcutLabel('switchTabLibrary')}
-          className="flex items-center gap-1.5 shrink-0 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer whitespace-nowrap"
+          className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-[10.5px] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer whitespace-nowrap"
         >
           <span>{corpusPapersCount} papers</span>
-          <span className="hidden sm:inline opacity-50">·</span>
+          <span className="hidden sm:inline opacity-45">·</span>
           <span className="hidden sm:inline">{corpusChunksCount} vectors</span>
         </button>
       </div>
@@ -281,25 +281,22 @@ export const Statusbar = memo(function Statusbar({
             <div className="flex-1 overflow-y-auto island-scroll p-1.5 space-y-2.5">
               {providers.map((prov) => (
                 <div key={prov.id}>
-                  <div className="px-2 py-0.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.05em] text-[#8E95A5] dark:text-[#6F7889]">
+                  <div className="px-2 py-0.5 flex items-center justify-between text-[11px] font-medium text-[#7A8291] dark:text-[#7D8596]">
                     <span>{prov.name}</span>
-                    <span className="inline-flex items-center gap-1 normal-case tracking-normal font-medium">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          prov.isOfflineCapable
-                            ? 'bg-[#2563EB] dark:bg-[#60A5FA]'
-                            : prov.configured
-                              ? 'bg-emerald-500'
-                              : 'bg-black/20 dark:bg-white/20'
-                        }`}
-                      />
-                      <span>
-                        {prov.isOfflineCapable
-                          ? 'Offline'
+                    <span
+                      className={`text-[10.5px] font-medium ${
+                        prov.isOfflineCapable
+                          ? 'text-[#2563EB] dark:text-[#60A5FA]'
                           : prov.configured
-                            ? 'Ready'
-                            : 'No key'}
-                      </span>
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-[#8E95A5] dark:text-[#647082]'
+                      }`}
+                    >
+                      {prov.isOfflineCapable
+                        ? 'Offline'
+                        : prov.configured
+                          ? 'Ready'
+                          : 'No key'}
                     </span>
                   </div>
                   <div className="space-y-0.5 mt-0.5">

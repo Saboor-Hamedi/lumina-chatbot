@@ -758,29 +758,37 @@ export function ArxivLibrary({
                         `https://scholar.google.com/scholar?q=${encodeURIComponent(query.trim() || 'retrieval augmented generation')}`
                       )
                     }
-                    className="h-9 px-3 rounded-lg text-xs text-[#525A69] dark:text-[#9CA5B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                    className="h-[34px] px-3 rounded-[9px] text-[12px] font-medium text-[#525A69] dark:text-[#9CA5B8] hover:text-[#111318] dark:hover:text-[#F1F3F8] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
                   >
-                    <GraduationCap className="w-3.5 h-3.5" />
+                    <GraduationCap className="w-3.5 h-3.5 opacity-80" />
                     <span>Google Scholar</span>
                   </button>
                 </div>
               )}
             </form>
 
-            <div className="flex-1 overflow-y-auto island-scroll divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+            <div className="flex-1 overflow-y-auto island-scroll px-5 py-4 space-y-2.5">
               {searching && arxivResults.length === 0 ? (
-                <div className="p-6 space-y-5 max-w-3xl">
+                <div className="space-y-2.5">
                   {[1, 2, 3, 4].map((i) => (
-                    <div key={i} className="space-y-2 animate-pulse">
-                      <div className="h-4 w-2/3 bg-black/[0.06] dark:bg-white/[0.07] rounded" />
-                      <div className="h-3 w-1/3 bg-black/[0.04] dark:bg-white/[0.05] rounded" />
-                      <div className="h-3 w-full bg-black/[0.04] dark:bg-white/[0.05] rounded" />
+                    <div
+                      key={i}
+                      className="p-4 rounded-[12px] border border-black/[0.05] dark:border-white/[0.06] bg-[#F7F8FB] dark:bg-[#11131A] space-y-2.5 animate-pulse"
+                    >
+                      <div className="h-4 w-2/3 bg-black/[0.06] dark:bg-white/[0.07] rounded-[6px]" />
+                      <div className="h-3 w-1/3 bg-black/[0.04] dark:bg-white/[0.05] rounded-[6px]" />
+                      <div className="h-3 w-full bg-black/[0.04] dark:bg-white/[0.05] rounded-[6px]" />
                     </div>
                   ))}
                 </div>
               ) : arxivResults.length === 0 ? (
-                <div className="p-12 text-center text-sm text-[#6B7280] dark:text-[#8E95A5]">
-                  No papers matched this search.
+                <div className="py-16 text-center space-y-1.5">
+                  <p className="text-[13.5px] font-medium text-[#181B20] dark:text-[#ECEFF4]">
+                    No papers matched this search
+                  </p>
+                  <p className="text-[12px] text-[#6B7280] dark:text-[#8E95A5]">
+                    Try a broader keyword or switch sources in Filters.
+                  </p>
                 </div>
               ) : (
                 arxivResults.map((paper, idx) => {
@@ -805,15 +813,22 @@ export function ArxivLibrary({
                     <article
                       key={paper.arxivId}
                       onClick={() => setSelectedIndex(idx)}
-                      className={`group px-6 py-4 transition-colors ${
+                      className={`group relative px-4 py-3.5 rounded-[12px] border transition-all duration-150 ${
                         isSelected
-                          ? 'bg-black/[0.02] dark:bg-white/[0.025]'
-                          : 'hover:bg-black/[0.015] dark:hover:bg-white/[0.02]'
+                          ? 'bg-white dark:bg-[#1A1E2A] border-[#2563EB]/30 dark:border-[#60A5FA]/35 shadow-[0_1px_3px_rgba(37,99,235,0.06)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.3)]'
+                          : 'bg-[#FAFBFD] dark:bg-[#141720] border-black/[0.06] dark:border-white/[0.06] hover:bg-white dark:hover:bg-[#191D27] hover:border-black/[0.1] dark:hover:border-white/[0.11]'
                       }`}
                     >
+                      {isSelected && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-3 bottom-3 w-[2.5px] rounded-r-full bg-[#2563EB] dark:bg-[#60A5FA]"
+                        />
+                      )}
+
                       <div className="flex items-start justify-between gap-4">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <h3 className="font-display font-medium text-[14px] text-[#111318] dark:text-[#ECEFF4] leading-snug">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <h3 className="font-display font-semibold text-[13.5px] text-[#111318] dark:text-[#F1F3F8] leading-snug tracking-[-0.01em]">
                             <button
                               type="button"
                               onClick={() => openPaperPreview(paper)}
@@ -823,34 +838,34 @@ export function ArxivLibrary({
                             </button>
                           </h3>
 
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[#6B7280] dark:text-[#8E95A5] tabular-nums">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-[#6B7280] dark:text-[#8E95A5] tabular-nums">
                             {authorSummary && <span className="truncate max-w-[340px]">{authorSummary}</span>}
-                            {authorSummary && <span aria-hidden="true">·</span>}
-                            <span>{sourceLabel}</span>
+                            {authorSummary && <span aria-hidden="true" className="opacity-50">·</span>}
+                            <span className="font-medium text-[#525A69] dark:text-[#A4AEBF]">{sourceLabel}</span>
                             {paper.publishedAt && (
                               <>
-                                <span aria-hidden="true">·</span>
+                                <span aria-hidden="true" className="opacity-50">·</span>
                                 <span>{paper.publishedAt.slice(0, 4)}</span>
                               </>
                             )}
                             {typeof paper.citationCount === 'number' && paper.citationCount > 0 && (
                               <>
-                                <span aria-hidden="true">·</span>
+                                <span aria-hidden="true" className="opacity-50">·</span>
                                 <span>{paper.citationCount.toLocaleString()} citations</span>
                               </>
                             )}
                             {paper.ingested && (
                               <>
-                                <span aria-hidden="true">·</span>
+                                <span aria-hidden="true" className="opacity-50">·</span>
                                 <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                                  Saved
+                                  In Library
                                 </span>
                               </>
                             )}
                           </div>
 
                           {paper.abstract && (
-                            <p className="text-[12.5px] text-[#525A69] dark:text-[#9CA5B8] leading-relaxed line-clamp-2 pt-0.5">
+                            <p className="text-[12.5px] text-[#525A69] dark:text-[#9CA5B8] leading-[1.55] line-clamp-2 pt-0.5">
                               {paper.abstract}
                             </p>
                           )}
@@ -861,7 +876,7 @@ export function ArxivLibrary({
                             <button
                               type="button"
                               onClick={() => openPaperPreview(paper)}
-                              className="h-7 px-2.5 rounded-md border border-black/[0.09] dark:border-white/[0.1] hover:border-black/[0.2] dark:hover:border-white/[0.2] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                              className="h-[30px] px-2.5 rounded-[8px] bg-white dark:bg-[#1E222E] border border-black/[0.09] dark:border-white/[0.1] hover:border-black/[0.18] dark:hover:border-white/[0.2] text-[12px] font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
                             >
                               <FileText className="w-3.5 h-3.5 opacity-70" />
                               <span>Read</span>
@@ -872,10 +887,10 @@ export function ArxivLibrary({
                             type="button"
                             disabled={isIngesting}
                             onClick={() => void handleIngestPaper(paper)}
-                            className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                            className={`h-[30px] px-2.5 rounded-[8px] text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                               paper.ingested
-                                ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10'
-                                : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                                ? 'bg-emerald-500/[0.08] dark:bg-emerald-500/[0.12] text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/[0.14]'
+                                : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-[0_1px_2px_rgba(37,99,235,0.22)]'
                             }`}
                           >
                             {isIngesting ? (
@@ -895,7 +910,7 @@ export function ArxivLibrary({
                               href={downloadHref}
                               download={`${paper.arxivId}.pdf`}
                               title="Download PDF"
-                              className="p-1.5 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                              className="w-[30px] h-[30px] rounded-[8px] inline-flex items-center justify-center text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all"
                             >
                               <Download className="w-3.5 h-3.5" />
                             </a>
@@ -906,7 +921,7 @@ export function ArxivLibrary({
                               type="button"
                               onClick={() => void openExternalUrl(paper.landingUrl!)}
                               title="Open source page"
-                              className="p-1.5 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                              className="w-[30px] h-[30px] rounded-[8px] inline-flex items-center justify-center text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
                             </button>
@@ -923,20 +938,22 @@ export function ArxivLibrary({
 
         {/* TAB 2: SAVED PDFs */}
         {subTab === 'library' && (
-          <div className="flex-1 overflow-y-auto island-scroll divide-y divide-black/[0.05] dark:divide-white/[0.05]">
+          <div className="flex-1 overflow-y-auto island-scroll px-5 py-4 space-y-2">
             {dbStatus !== 'ready' ? (
-              <div className="p-12 flex items-center justify-center">
-                <div className="max-w-md text-center space-y-3">
-                  <Database className="w-6 h-6 text-[#8E95A5] mx-auto" strokeWidth={1.6} />
+              <div className="py-12 flex items-center justify-center">
+                <div className="max-w-md w-full p-6 rounded-[14px] border border-black/[0.07] dark:border-white/[0.08] bg-[#F7F8FB] dark:bg-[#11131A] text-center space-y-3.5">
+                  <div className="w-10 h-10 rounded-[11px] bg-white dark:bg-[#1A1E29] border border-black/[0.07] dark:border-white/[0.08] flex items-center justify-center mx-auto">
+                    <Database className="w-4.5 h-4.5 text-[#525A69] dark:text-[#9CA5B8]" strokeWidth={1.7} />
+                  </div>
                   <div className="space-y-1">
-                    <h2 className="text-sm font-medium text-[#181B20] dark:text-[#ECEFF4]">
+                    <h2 className="text-[13.5px] font-semibold text-[#111318] dark:text-[#F1F3F8]">
                       {dbStatus === 'unmigrated'
                         ? 'Database needs initial setup'
                         : dbStatus === 'auth_required'
                           ? 'PostgreSQL credentials needed'
                           : 'Connect PostgreSQL for offline PDFs'}
                     </h2>
-                    <p className="text-xs text-[#6B7280] dark:text-[#8E95A5] leading-relaxed">
+                    <p className="text-[12px] text-[#6B7280] dark:text-[#8E95A5] leading-relaxed">
                       {dbReason || 'Save PDFs locally once PostgreSQL is connected.'}
                     </p>
                   </div>
@@ -946,7 +963,7 @@ export function ArxivLibrary({
                         type="button"
                         disabled={migratingNow}
                         onClick={() => void handleQuickMigrate()}
-                        className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="h-[34px] px-3.5 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                       >
                         {migratingNow ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -960,7 +977,7 @@ export function ArxivLibrary({
                       <button
                         type="button"
                         onClick={onOpenSettings}
-                        className="h-8 px-3.5 rounded-lg border border-black/[0.1] dark:border-white/[0.12] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.03] dark:hover:bg-white/[0.05] inline-flex items-center gap-1.5 cursor-pointer"
+                        className="h-[34px] px-3.5 rounded-[9px] bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] text-[12px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-black/[0.18] dark:hover:border-white/[0.2] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                       >
                         <Settings2 className="w-3.5 h-3.5" />
                         <span>Settings</span>
@@ -970,8 +987,13 @@ export function ArxivLibrary({
                 </div>
               </div>
             ) : libraryPapers.length === 0 ? (
-              <div className="p-12 text-center text-sm text-[#6B7280] dark:text-[#8E95A5]">
-                No PDFs saved yet. Search papers or drop a PDF here.
+              <div className="py-16 text-center space-y-1.5">
+                <p className="text-[13.5px] font-medium text-[#181B20] dark:text-[#ECEFF4]">
+                  No PDFs saved yet
+                </p>
+                <p className="text-[12px] text-[#6B7280] dark:text-[#8E95A5]">
+                  Search papers in the Discovery tab or drop a local PDF anywhere here.
+                </p>
               </div>
             ) : (
               libraryPapers.map((paper) => {
@@ -994,22 +1016,34 @@ export function ArxivLibrary({
                         ingested: true,
                       })
                     }
-                    className={`group px-6 py-3.5 flex items-center justify-between gap-4 cursor-pointer transition-colors ${
+                    className={`group relative px-3.5 py-3 rounded-[12px] border flex items-center justify-between gap-3.5 cursor-pointer transition-all duration-150 ${
                       isActiveItem
-                        ? 'bg-black/[0.035] dark:bg-white/[0.05]'
-                        : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.025]'
+                        ? 'bg-white dark:bg-[#1A1E2A] border-[#2563EB]/30 dark:border-[#60A5FA]/35 shadow-[0_1px_3px_rgba(37,99,235,0.06)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.3)]'
+                        : 'bg-[#FAFBFD] dark:bg-[#141720] border-black/[0.06] dark:border-white/[0.06] hover:bg-white dark:hover:bg-[#191D27] hover:border-black/[0.1] dark:hover:border-white/[0.11]'
                     }`}
                   >
-                    <div className="min-w-0 flex-1 flex items-start gap-3">
-                      <FileText
-                        className="w-4 h-4 text-[#8E95A5] mt-0.5 shrink-0"
-                        strokeWidth={1.7}
+                    {isActiveItem && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-2.5 bottom-2.5 w-[2.5px] rounded-r-full bg-[#2563EB] dark:bg-[#60A5FA]"
                       />
+                    )}
+
+                    <div className="min-w-0 flex-1 flex items-center gap-3">
+                      <div
+                        className={`w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0 transition-colors ${
+                          isActiveItem
+                            ? 'bg-[#2563EB]/10 dark:bg-[#60A5FA]/15 text-[#2563EB] dark:text-[#60A5FA]'
+                            : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#6B7280] dark:text-[#8E95A5]'
+                        }`}
+                      >
+                        <FileText className="w-4 h-4" strokeWidth={1.7} />
+                      </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="text-[13.5px] font-medium text-[#111318] dark:text-[#ECEFF4] truncate">
+                        <h3 className="text-[13px] font-medium text-[#111318] dark:text-[#F1F3F8] truncate">
                           {paper.title}
                         </h3>
-                        <p className="text-[12px] text-[#6B7280] dark:text-[#8E95A5] tabular-nums mt-0.5 truncate">
+                        <p className="text-[11.5px] text-[#6B7280] dark:text-[#8E95A5] tabular-nums mt-0.5 truncate">
                           {paper.faculty} · {paper.chunkCount} chunks
                           {paper.publishedAt ? ` · ${paper.publishedAt.slice(0, 4)}` : ''}
                         </p>
@@ -1035,7 +1069,7 @@ export function ArxivLibrary({
                             })
                           }
                           title="Send to Whiteboard"
-                          className="h-7 px-2 rounded-md text-xs text-[#525A69] dark:text-[#9CA5B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] inline-flex items-center gap-1 cursor-pointer"
+                          className="h-[28px] px-2.5 rounded-[7px] text-[11.5px] font-medium text-[#525A69] dark:text-[#9CA5B8] hover:text-[#111318] dark:hover:text-[#F1F3F8] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] inline-flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <Layers className="w-3.5 h-3.5" />
                           <span>Canvas</span>
@@ -1045,7 +1079,7 @@ export function ArxivLibrary({
                         type="button"
                         onClick={() => void handleDeletePaper(paper.id, paper.title)}
                         title="Delete"
-                        className="p-1.5 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                        className="w-[28px] h-[28px] rounded-[7px] inline-flex items-center justify-center text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1094,7 +1128,7 @@ export function ArxivLibrary({
           />
           <aside
             style={{ width: `${pdfResize.width}px` }}
-            className={`shrink-0 h-full overflow-hidden bg-white dark:bg-[#16181F] border-l border-black/[0.06] dark:border-white/[0.07] ${
+            className={`shrink-0 h-full overflow-hidden bg-white dark:bg-[#151820] border-l border-black/[0.06] dark:border-white/[0.07] ${
               pdfResize.isDragging ? '' : 'transition-[width] duration-150 ease-out'
             }`}
           >
@@ -1102,9 +1136,9 @@ export function ArxivLibrary({
               style={{ width: `${Math.max(pdfResize.width, 360)}px` }}
               className="h-full flex flex-col"
             >
-              <header className="px-4 h-13 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
+              <header className="px-4 h-[52px] border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] flex items-center justify-between gap-2.5 shrink-0">
                 <div className="min-w-0">
-                  <h2 className="font-display font-medium text-xs text-[#111318] dark:text-[#ECEFF4] truncate">
+                  <h2 className="font-display font-semibold text-[12.5px] text-[#111318] dark:text-[#F1F3F8] truncate">
                     {activePdfPaper.title}
                   </h2>
                   <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate tabular-nums">
@@ -1125,10 +1159,10 @@ export function ArxivLibrary({
                           }
                         }}
                         title="Clip quote & page to Whiteboard"
-                        className={`h-7 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`h-[30px] px-2.5 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                           clipPanelOpen
-                            ? 'bg-[#2563EB] text-white'
-                            : 'text-[#525A69] dark:text-[#9CA5B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                            ? 'bg-[#2563EB] text-white shadow-[0_1px_2px_rgba(37,99,235,0.25)]'
+                            : 'text-[#525A69] dark:text-[#9CA5B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
                         }`}
                       >
                         <Scissors className="w-3.5 h-3.5" />
@@ -1150,7 +1184,7 @@ export function ArxivLibrary({
                           })
                         }
                         title="Send paper card to Whiteboard"
-                        className="h-7 px-2 rounded-md text-xs font-medium text-[#525A69] dark:text-[#9CA5B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+                        className="h-[30px] px-2.5 rounded-[8px] text-[11.5px] font-medium text-[#525A69] dark:text-[#9CA5B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#111318] dark:hover:text-[#F1F3F8] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
                       >
                         <Layers className="w-3.5 h-3.5" />
                         <span>Canvas</span>
@@ -1167,7 +1201,7 @@ export function ArxivLibrary({
                     )}
                     download={`${activePdfPaper.arxivId}.pdf`}
                     title="Download PDF"
-                    className="p-1.5 rounded-md text-[#6B7280] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4]"
+                    className="w-[30px] h-[30px] rounded-[8px] inline-flex items-center justify-center text-[#6B7280] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />
                   </a>
@@ -1188,7 +1222,11 @@ export function ArxivLibrary({
                           pdfUrl: activePdfPaper.pdfUrl,
                         })
                       }
-                      className="h-7 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      className={`h-[30px] px-2.5 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                        activePdfPaper.ingested
+                          ? 'bg-emerald-500/[0.1] dark:bg-emerald-500/[0.14] text-emerald-700 dark:text-emerald-400'
+                          : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                      }`}
                     >
                       {ingestingId === activePdfPaper.arxivId ? (
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -1204,7 +1242,7 @@ export function ArxivLibrary({
                       setClipPanelOpen(false);
                       setActivePdfPaper(null);
                     }}
-                    className="p-1.5 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                    className="w-[30px] h-[30px] rounded-[8px] inline-flex items-center justify-center text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
                     aria-label="Close reader"
                   >
                     <X className="w-4 h-4" />
@@ -1232,7 +1270,7 @@ export function ArxivLibrary({
                     setClipQuote('');
                     setClipPanelOpen(false);
                   }}
-                  className="px-4 py-2.5 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F8FAFC] dark:bg-[#13161E] space-y-2 shrink-0"
+                  className="px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] space-y-2.5 shrink-0"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#525A69] dark:text-[#94A3B8]">
@@ -1243,19 +1281,19 @@ export function ArxivLibrary({
                         max={9999}
                         value={clipPage}
                         onChange={(e) => setClipPage(e.target.value)}
-                        className="w-14 h-6 px-1.5 rounded border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B202C] text-xs font-mono text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB]"
+                        className="w-14 h-[28px] px-2 rounded-[7px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#181C26] text-[12px] font-mono text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
                       />
                     </label>
-                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07]">
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-[8px] bg-black/[0.05] dark:bg-white/[0.06]">
                       {(['claim', 'metric', 'paper', 'code'] as ResearchCardKind[]).map((k) => (
                         <button
                           key={k}
                           type="button"
                           onClick={() => setClipKind(k)}
-                          className={`px-2 py-0.5 rounded text-[10.5px] font-medium capitalize cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium capitalize cursor-pointer transition-colors ${
                             clipKind === k
-                              ? 'bg-white dark:bg-[#262C3B] text-[#2563EB] dark:text-[#60A5FA]'
-                              : 'text-[#64748B] dark:text-[#94A3B8]'
+                              ? 'bg-white dark:bg-[#232836] text-[#111318] dark:text-[#F1F3F8] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                              : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
                           }`}
                         >
                           {k}
@@ -1268,7 +1306,7 @@ export function ArxivLibrary({
                         const pg = Math.max(1, parseInt(clipPage, 10) || 1);
                         setActivePdfPaper((prev) => (prev ? { ...prev, pageNumber: pg } : prev));
                       }}
-                      className="ml-auto text-[11px] text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
+                      className="ml-auto text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
                     >
                       Jump to p.{Math.max(1, parseInt(clipPage, 10) || 1)}
                     </button>
@@ -1279,11 +1317,11 @@ export function ArxivLibrary({
                       value={clipQuote}
                       onChange={(e) => setClipQuote(e.target.value)}
                       placeholder="Paste quote or metric to pin on Whiteboard…"
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B202C] text-xs text-[#181B20] dark:text-[#ECEFF4] placeholder-[#8E95A5] outline-none focus:border-[#2563EB] resize-none"
+                      className="flex-1 min-w-0 px-3 py-2 rounded-[9px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#181C26] text-[12px] text-[#181B20] dark:text-[#ECEFF4] placeholder-[#8E95A5] outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 resize-none"
                     />
                     <button
                       type="submit"
-                      className="h-8 px-3 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium whitespace-nowrap cursor-pointer shrink-0"
+                      className="h-[34px] px-3.5 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12px] font-medium whitespace-nowrap cursor-pointer shrink-0 transition-colors"
                     >
                       Pin
                     </button>
@@ -1291,7 +1329,7 @@ export function ArxivLibrary({
                 </form>
               )}
 
-              <div className="flex-1 bg-[#EAECEF] dark:bg-[#0E1014] relative">
+              <div className="flex-1 bg-[#EFF1F5] dark:bg-[#0D0F14] relative">
                 <iframe
                   key={`${activePdfPaper.arxivId}:${activePdfPaper.paperId ?? ''}:${activePdfPaper.pageNumber ?? ''}`}
                   src={buildPdfSrc(

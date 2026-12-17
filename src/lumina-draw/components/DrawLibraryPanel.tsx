@@ -127,7 +127,12 @@ export const DrawLibraryPanel = memo(function DrawLibraryPanel({
   return (
     <aside
       aria-label="Architecture icons and reusable components"
-      className="pointer-events-auto w-[252px] max-h-full flex flex-col rounded-2xl bg-white/95 dark:bg-[#151821]/95 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)] dark:shadow-[0_16px_38px_-10px_rgba(0,0,0,0.62)] backdrop-blur-md overflow-hidden select-none"
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      className="pointer-events-auto lumina-popover w-[252px] max-h-full flex flex-col rounded-[14px] overflow-hidden select-none"
     >
       {/* Header */}
       <div className="px-3 py-2.5 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2">

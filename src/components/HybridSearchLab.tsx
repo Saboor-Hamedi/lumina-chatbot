@@ -158,24 +158,24 @@ export function HybridSearchLab({
 
   return (
     <section className="flex-1 min-w-0 h-full flex flex-col island-panel overflow-hidden">
-      <header className="px-6 py-3.5 border-b border-black/[0.05] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-4 shrink-0">
+      <header className="px-6 py-4 border-b border-black/[0.06] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-4 shrink-0">
         <div>
-          <h1 className="font-display font-semibold text-base text-[#111318] dark:text-[#ECEFF4]">
+          <h1 className="font-display font-semibold text-[15px] tracking-[-0.01em] text-[#111318] dark:text-[#F1F3F8]">
             Hybrid Search Evaluation Lab
           </h1>
-          <p className="text-xs text-[#525A69] dark:text-[#8B94A7] mt-0.5">
+          <p className="text-[12px] text-[#6B7280] dark:text-[#8E95A5] mt-0.5">
             Benchmark Dense Vector (HNSW), PostgreSQL FTS (GIN), BM25 Okapi, Weighted Hybrid, and RRF over local PostgreSQL.
           </p>
         </div>
 
-        <div className="inline-flex items-center p-0.5 rounded-[5px] bg-[#EAECEF] dark:bg-[#11141A]">
+        <div className="inline-flex items-center p-0.5 rounded-[9px] bg-black/[0.045] dark:bg-white/[0.06]">
           <button
             type="button"
             onClick={() => setViewMode('compare')}
-            className={`px-3 py-1.5 rounded-[5px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`h-[30px] px-3 rounded-[7px] text-[12px] font-medium transition-all whitespace-nowrap cursor-pointer ${
               viewMode === 'compare'
-                ? 'bg-white dark:bg-[#161920] text-[#111318] dark:text-[#ECEFF4] border border-[#D9DEE6] dark:border-[#2E3442]'
-                : 'text-[#525A69] dark:text-[#8B94A7] hover:text-[#111318] dark:hover:text-[#ECEFF4] border border-transparent'
+                ? 'bg-white dark:bg-[#232836] text-[#111318] dark:text-[#F1F3F8] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.3)]'
+                : 'text-[#525A69] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
             }`}
           >
             Compare All Algorithms
@@ -183,10 +183,10 @@ export function HybridSearchLab({
           <button
             type="button"
             onClick={() => setViewMode('single')}
-            className={`px-3 py-1.5 rounded-[5px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`h-[30px] px-3 rounded-[7px] text-[12px] font-medium transition-all whitespace-nowrap cursor-pointer ${
               viewMode === 'single'
-                ? 'bg-white dark:bg-[#161920] text-[#111318] dark:text-[#ECEFF4] border border-[#D9DEE6] dark:border-[#2E3442]'
-                : 'text-[#525A69] dark:text-[#8B94A7] hover:text-[#111318] dark:hover:text-[#ECEFF4] border border-transparent'
+                ? 'bg-white dark:bg-[#232836] text-[#111318] dark:text-[#F1F3F8] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.3)]'
+                : 'text-[#525A69] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
             }`}
           >
             Single Algorithm
@@ -196,42 +196,42 @@ export function HybridSearchLab({
 
       <form
         onSubmit={runEvaluation}
-        className="px-6 py-3.5 border-b border-[#E6EAF0] dark:border-[#222732] bg-[#F8F9FB] dark:bg-[#11141A] space-y-3 shrink-0"
+        className="px-6 py-3.5 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F7F8FB] dark:bg-[#11131A] space-y-3 shrink-0"
       >
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-[#8B94A7] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-[#8E95A5] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Enter thesis evaluation query..."
-              className="w-full pl-9 pr-3.5 py-2 text-sm rounded-[5px] bg-white dark:bg-[#161920] border border-[#D9DEE6] dark:border-[#262B36] text-[#111318] dark:text-[#ECEFF4] placeholder:text-[#8B94A7] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30"
+              className="w-full h-[36px] pl-9 pr-3.5 text-[13px] rounded-[9px] bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] text-[#111318] dark:text-[#F1F3F8] placeholder:text-[#8E95A5] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 transition-colors"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading || !query.trim()}
-            className="px-4 py-2 rounded-[5px] bg-[#111318] dark:bg-[#1D4ED8] text-white text-xs font-medium hover:opacity-90 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="h-[36px] px-4 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12.5px] font-medium disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-[0_1px_2px_rgba(37,99,235,0.22)] transition-colors"
           >
             {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
             <span>{viewMode === 'compare' ? 'Run Benchmark' : 'Run Query'}</span>
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 text-[12px]">
           {viewMode === 'single' ? (
-            <div className="inline-flex flex-wrap items-center p-0.5 rounded-[5px] bg-[#EAECEF] dark:bg-[#1A1E28]">
+            <div className="inline-flex flex-wrap items-center p-0.5 rounded-[9px] bg-black/[0.045] dark:bg-white/[0.06]">
               {ALGORITHMS.map((alg) => (
                 <button
                   key={alg.id}
                   type="button"
                   onClick={() => setAlgorithm(alg.id)}
-                  className={`px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`h-[28px] px-2.5 rounded-[7px] text-[11.5px] font-medium transition-all whitespace-nowrap cursor-pointer ${
                     algorithm === alg.id
-                      ? 'bg-white dark:bg-[#161920] text-[#111318] dark:text-[#ECEFF4] border border-[#D9DEE6] dark:border-[#2E3442]'
-                      : 'text-[#525A69] dark:text-[#8B94A7] hover:text-[#111318] dark:hover:text-[#ECEFF4] border border-transparent'
+                      ? 'bg-white dark:bg-[#232836] text-[#111318] dark:text-[#F1F3F8] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.3)]'
+                      : 'text-[#525A69] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
                   }`}
                 >
                   {alg.label}
@@ -239,13 +239,13 @@ export function HybridSearchLab({
               ))}
             </div>
           ) : (
-            <span className="text-[#525A69] dark:text-[#8B94A7]">
+            <span className="text-[#6B7280] dark:text-[#8E95A5]">
               Runs Weighted Hybrid, RRF, Dense Vector, BM25 Okapi, and PostgreSQL FTS in parallel.
             </span>
           )}
 
           <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2 text-[#525A69] dark:text-[#8B94A7] font-mono tabular-nums">
+            <label className="flex items-center gap-2 text-[#525A69] dark:text-[#9CA5B8] font-mono tabular-nums">
               <span>α={alpha.toFixed(2)}</span>
               <input
                 type="range"
@@ -254,7 +254,7 @@ export function HybridSearchLab({
                 step={0.05}
                 value={alpha}
                 onChange={(e) => setAlpha(Number(e.target.value))}
-                className="w-24 accent-[#1D4ED8] dark:accent-[#3B82F6]"
+                className="w-24 accent-[#2563EB] dark:accent-[#60A5FA]"
               />
             </label>
 
@@ -275,22 +275,22 @@ export function HybridSearchLab({
         </div>
       </form>
 
-      <div className="flex-1 overflow-y-auto island-scroll p-6 space-y-8">
+      <div className="flex-1 overflow-y-auto island-scroll p-6 space-y-7">
         {dbStatus !== 'ready' && (
-          <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8F9FB] dark:bg-[#13161E] p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="rounded-[14px] border border-black/[0.07] dark:border-white/[0.08] bg-[#F7F8FB] dark:bg-[#11131A] p-5 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-start gap-3 min-w-0 flex-1">
-              <div className="w-8 h-8 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-[10px] bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Database className="w-4 h-4" />
               </div>
               <div className="min-w-0 space-y-0.5">
-                <h2 className="text-xs font-semibold text-[#181B20] dark:text-[#ECEFF4]">
+                <h2 className="text-[13px] font-semibold text-[#111318] dark:text-[#F1F3F8]">
                   {dbStatus === 'unmigrated'
                     ? 'PostgreSQL schema needs migration'
                     : dbStatus === 'auth_required'
                       ? 'PostgreSQL credentials required'
                       : 'Local PostgreSQL is not connected'}
                 </h2>
-                <p className="text-xs text-[#525A69] dark:text-[#9CA3B4] leading-relaxed">
+                <p className="text-[12px] text-[#525A69] dark:text-[#9CA3B4] leading-relaxed">
                   {dbReason || 'Connect and migrate local PostgreSQL to run hybrid search benchmarks.'}
                 </p>
               </div>
@@ -302,7 +302,7 @@ export function HybridSearchLab({
                   type="button"
                   disabled={migratingNow}
                   onClick={() => void handleQuickMigrate()}
-                  className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="h-[34px] px-3.5 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                 >
                   {migratingNow ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -316,7 +316,7 @@ export function HybridSearchLab({
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="h-8 px-3 rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B1F29] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-[34px] px-3.5 rounded-[9px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#181C26] text-[12px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:border-[#2563EB] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <Settings2 className="w-3.5 h-3.5" />
                   <span>Database Settings</span>
@@ -328,20 +328,20 @@ export function HybridSearchLab({
 
         {viewMode === 'compare' && comparison && (
           <>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display font-semibold text-sm text-[#111318] dark:text-[#ECEFF4] flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-[#1D4ED8] dark:text-[#3B82F6]" />
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-semibold text-[13.5px] text-[#111318] dark:text-[#F1F3F8] flex items-center gap-2">
+                  <BarChart3 className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                   <span>Algorithm Telemetry &amp; Score Summary</span>
                 </h2>
-                <span className="text-xs text-[#525A69] dark:text-[#8B94A7] font-mono tabular-nums">
+                <span className="text-[11.5px] text-[#6B7280] dark:text-[#8E95A5] font-mono tabular-nums truncate">
                   α={comparison.alpha.toFixed(2)} · “{comparison.query}”
                 </span>
               </div>
 
-              <div className="overflow-x-auto border border-[#D9DEE6] dark:border-[#262B36] rounded-[5px]">
-                <table className="w-full text-xs">
-                  <thead className="bg-[#F5F6F8] dark:bg-[#11141A] text-[#525A69] dark:text-[#8B94A7] border-b border-[#D9DEE6] dark:border-[#262B36]">
+              <div className="overflow-x-auto border border-black/[0.07] dark:border-white/[0.08] rounded-[12px] bg-white dark:bg-[#151820]">
+                <table className="w-full text-[12px]">
+                  <thead className="bg-[#F7F8FB] dark:bg-[#11131A] text-[#525A69] dark:text-[#8E95A5] border-b border-black/[0.06] dark:border-white/[0.07]">
                     <tr>
                       <th className="py-2.5 px-4 text-left font-medium">Algorithm</th>
                       <th className="py-2.5 px-4 text-right font-medium">Latency</th>
@@ -350,10 +350,10 @@ export function HybridSearchLab({
                       <th className="py-2.5 px-4 text-right font-medium">Mean Score</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E6EAF0] dark:divide-[#222732] font-mono tabular-nums">
+                  <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06] font-mono tabular-nums">
                     {comparison.entries.map((entry) => (
-                      <tr key={entry.algorithm} className="hover:bg-[#F8F9FB] dark:hover:bg-[#11141A]/50">
-                        <td className="py-2.5 px-4 font-sans font-medium text-[#111318] dark:text-[#ECEFF4]">
+                      <tr key={entry.algorithm} className="hover:bg-[#F7F8FB] dark:hover:bg-white/[0.025] transition-colors">
+                        <td className="py-2.5 px-4 font-sans font-medium text-[#111318] dark:text-[#F1F3F8]">
                           {entry.label}
                         </td>
                         <td className="py-2.5 px-4 text-right text-[#525A69] dark:text-[#9CA5B8]">
@@ -362,7 +362,7 @@ export function HybridSearchLab({
                         <td className="py-2.5 px-4 text-right text-[#525A69] dark:text-[#9CA5B8]">
                           {entry.resultCount}
                         </td>
-                        <td className="py-2.5 px-4 text-right text-[#1D4ED8] dark:text-[#60A5FA] font-semibold">
+                        <td className="py-2.5 px-4 text-right text-[#2563EB] dark:text-[#60A5FA] font-semibold">
                           {entry.topScore.toFixed(4)}
                         </td>
                         <td className="py-2.5 px-4 text-right text-[#525A69] dark:text-[#9CA5B8]">
@@ -375,26 +375,26 @@ export function HybridSearchLab({
               </div>
             </div>
 
-            <div className="space-y-3">
-              <h2 className="font-display font-semibold text-sm text-[#111318] dark:text-[#ECEFF4]">
+            <div className="space-y-2.5">
+              <h2 className="font-display font-semibold text-[13.5px] text-[#111318] dark:text-[#F1F3F8]">
                 Pairwise Retrieval Overlap (Jaccard Index)
               </h2>
-              <div className="overflow-x-auto border border-[#D9DEE6] dark:border-[#262B36] rounded-[5px]">
-                <table className="w-full text-xs font-mono tabular-nums">
-                  <thead className="bg-[#F5F6F8] dark:bg-[#11141A] text-[#525A69] dark:text-[#8B94A7] border-b border-[#D9DEE6] dark:border-[#262B36]">
+              <div className="overflow-x-auto border border-black/[0.07] dark:border-white/[0.08] rounded-[12px] bg-white dark:bg-[#151820]">
+                <table className="w-full text-[12px] font-mono tabular-nums">
+                  <thead className="bg-[#F7F8FB] dark:bg-[#11131A] text-[#525A69] dark:text-[#8E95A5] border-b border-black/[0.06] dark:border-white/[0.07]">
                     <tr>
-                      <th className="py-2 px-3 text-left font-sans font-medium">Algorithm</th>
+                      <th className="py-2.5 px-4 text-left font-sans font-medium">Algorithm</th>
                       {comparison.entries.map((e) => (
-                        <th key={e.algorithm} className="py-2 px-3 text-right font-medium">
+                        <th key={e.algorithm} className="py-2.5 px-3 text-right font-medium">
                           {e.algorithm}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E6EAF0] dark:divide-[#222732]">
+                  <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                     {comparison.entries.map((row) => (
-                      <tr key={row.algorithm}>
-                        <td className="py-2 px-3 font-medium text-[#111318] dark:text-[#ECEFF4]">
+                      <tr key={row.algorithm} className="hover:bg-[#F7F8FB] dark:hover:bg-white/[0.025] transition-colors">
+                        <td className="py-2.5 px-4 font-medium text-[#111318] dark:text-[#F1F3F8]">
                           {row.algorithm}
                         </td>
                         {comparison.entries.map((col) => {
@@ -402,12 +402,12 @@ export function HybridSearchLab({
                           return (
                             <td
                               key={col.algorithm}
-                              className={`py-2 px-3 text-right ${
+                              className={`py-2.5 px-3 text-right ${
                                 row.algorithm === col.algorithm
-                                  ? 'text-[#8B94A7]'
+                                  ? 'text-[#8E95A5]'
                                   : val >= 0.5
-                                    ? 'text-[#1D4ED8] dark:text-[#60A5FA] font-semibold'
-                                    : 'text-[#525A69] dark:text-[#8B94A7]'
+                                    ? 'text-[#2563EB] dark:text-[#60A5FA] font-semibold'
+                                    : 'text-[#525A69] dark:text-[#8E95A5]'
                               }`}
                             >
                               {val.toFixed(3)}
@@ -421,45 +421,45 @@ export function HybridSearchLab({
               </div>
             </div>
 
-            <div className="space-y-3">
-              <h2 className="font-display font-semibold text-sm text-[#111318] dark:text-[#ECEFF4]">
+            <div className="space-y-2.5">
+              <h2 className="font-display font-semibold text-[13.5px] text-[#111318] dark:text-[#F1F3F8]">
                 Decomposed Results per Algorithm (RRF · Lexical · Vector)
               </h2>
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
                 {comparison.entries.map((entry) => (
                   <div
                     key={entry.algorithm}
-                    className="border border-[#D9DEE6] dark:border-[#262B36] rounded-[5px] overflow-hidden"
+                    className="border border-black/[0.07] dark:border-white/[0.08] rounded-[12px] bg-white dark:bg-[#151820] overflow-hidden"
                   >
-                    <div className="px-4 py-2.5 bg-[#F5F6F8] dark:bg-[#11141A] border-b border-[#D9DEE6] dark:border-[#262B36] flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[#111318] dark:text-[#ECEFF4]">
+                    <div className="px-4 py-2.5 bg-[#F7F8FB] dark:bg-[#11131A] border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between text-[12px]">
+                      <span className="font-semibold text-[#111318] dark:text-[#F1F3F8]">
                         {entry.label}
                       </span>
-                      <span className="font-mono text-[#525A69] dark:text-[#8B94A7] tabular-nums">
+                      <span className="font-mono text-[#6B7280] dark:text-[#8E95A5] tabular-nums">
                         {entry.latencyMs.toFixed(1)} ms · {entry.resultCount} hits
                       </span>
                     </div>
 
-                    <div className="divide-y divide-[#E6EAF0] dark:divide-[#222732]">
+                    <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                       {entry.results.length === 0 ? (
-                        <p className="p-4 text-xs text-[#525A69] dark:text-[#8B94A7]">
+                        <p className="p-4 text-[12px] text-[#6B7280] dark:text-[#8E95A5]">
                           No passages matched this algorithm.
                         </p>
                       ) : (
                         entry.results.slice(0, 4).map((item, idx) => (
                           <div key={`${entry.algorithm}-${item.docId}`} className="p-3.5 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="font-medium text-[#111318] dark:text-[#ECEFF4] truncate">
+                            <div className="flex items-center justify-between gap-2 text-[12px]">
+                              <span className="font-medium text-[#111318] dark:text-[#F1F3F8] truncate">
                                 {idx + 1}. {item.paperTitle || `Chunk #${item.docId}`}
                               </span>
-                              <span className="font-mono text-[#1D4ED8] dark:text-[#60A5FA] font-semibold shrink-0 tabular-nums">
+                              <span className="font-mono text-[#2563EB] dark:text-[#60A5FA] font-semibold shrink-0 tabular-nums">
                                 {item.score.toFixed(4)}
                               </span>
                             </div>
-                            <p className="text-xs text-[#525A69] dark:text-[#9CA5B8] leading-relaxed line-clamp-2">
+                            <p className="text-[12px] text-[#525A69] dark:text-[#9CA5B8] leading-relaxed line-clamp-2">
                               {item.rawContent}
                             </p>
-                            <div className="flex items-center justify-between text-[11px] text-[#525A69] dark:text-[#8B94A7] font-mono tabular-nums">
+                            <div className="flex items-center justify-between text-[11px] text-[#6B7280] dark:text-[#8E95A5] font-mono tabular-nums">
                               <span>
                                 RRF {item.rrfScore.toFixed(3)} · Lex {item.lexicalWeight.toFixed(3)} · Vec{' '}
                                 {item.vectorSimilarity.toFixed(3)}
@@ -468,7 +468,7 @@ export function HybridSearchLab({
                                 <button
                                   type="button"
                                   onClick={() => onOpenPaperPdf(item.arxivId!)}
-                                  className="font-sans text-[#1D4ED8] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                  className="font-sans font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <FileText className="w-3 h-3" />
                                   <span>PDF</span>
@@ -487,8 +487,8 @@ export function HybridSearchLab({
         )}
 
         {viewMode === 'single' && singleResult && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525A69] dark:text-[#8B94A7] font-mono tabular-nums">
+          <div className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6B7280] dark:text-[#8E95A5] font-mono tabular-nums">
               <span>
                 {singleResult.stats.algorithm} · {singleResult.stats.returned} results ·{' '}
                 {singleResult.stats.latencyMs.toFixed(2)} ms
@@ -496,29 +496,29 @@ export function HybridSearchLab({
               <span>embedding: {singleResult.stats.embeddingEngine}</span>
             </div>
 
-            <div className="divide-y divide-[#E6EAF0] dark:divide-[#222732] border border-[#D9DEE6] dark:border-[#262B36] rounded-[5px] overflow-hidden">
+            <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06] border border-black/[0.07] dark:border-white/[0.08] rounded-[12px] bg-white dark:bg-[#151820] overflow-hidden">
               {singleResult.results.length === 0 ? (
-                <div className="p-8 text-center text-sm text-[#525A69] dark:text-[#8B94A7]">
+                <div className="p-8 text-center text-[13px] text-[#6B7280] dark:text-[#8E95A5]">
                   No matching chunks found.
                 </div>
               ) : (
                 singleResult.results.map((item, idx) => (
-                  <div key={item.docId} className="p-4 space-y-2 hover:bg-[#F8F9FB] dark:hover:bg-[#11141A]/50">
+                  <div key={item.docId} className="p-4 space-y-2 hover:bg-[#F7F8FB] dark:hover:bg-white/[0.025] transition-colors">
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <h3 className="text-sm font-medium text-[#111318] dark:text-[#ECEFF4] truncate">
+                        <h3 className="text-[13.5px] font-medium text-[#111318] dark:text-[#F1F3F8] truncate">
                           {idx + 1}. {item.paperTitle || `Document #${item.docId}`}
                         </h3>
-                        <p className="text-[11px] text-[#525A69] dark:text-[#8B94A7] font-mono tabular-nums mt-0.5">
+                        <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] font-mono tabular-nums mt-0.5">
                           RRF {item.rrfScore.toFixed(3)} · Lexical {item.lexicalWeight.toFixed(3)} · Vector{' '}
                           {item.vectorSimilarity.toFixed(3)}
                         </p>
                       </div>
-                      <p className="text-sm font-mono font-semibold tabular-nums text-[#1D4ED8] dark:text-[#60A5FA] shrink-0">
+                      <p className="text-[13.5px] font-mono font-semibold tabular-nums text-[#2563EB] dark:text-[#60A5FA] shrink-0">
                         {item.score.toFixed(4)}
                       </p>
                     </div>
-                    <p className="text-xs text-[#1E2430] dark:text-[#C8D0DF] leading-relaxed">
+                    <p className="text-[12.5px] text-[#374151] dark:text-[#C8D0DF] leading-relaxed">
                       {item.rawContent}
                     </p>
                   </div>
@@ -529,53 +529,54 @@ export function HybridSearchLab({
         )}
 
         {!comparison && !singleResult && (
-          <div className="py-10 text-center space-y-3">
-            <p className="text-sm text-[#525A69] dark:text-[#8B94A7]">
+          <div className="py-12 flex flex-col items-center justify-center text-center space-y-3.5">
+            <p className="text-[13px] text-[#6B7280] dark:text-[#8E95A5] max-w-md">
               Run a query to inspect per-algorithm scores, latencies, and Jaccard retrieval overlap.
             </p>
             <button
               type="button"
               onClick={() => void runEvaluation()}
-              className="px-4 py-2 rounded-[5px] bg-[#111318] dark:bg-[#1D4ED8] text-white text-xs font-medium hover:opacity-90 cursor-pointer"
+              className="h-[34px] px-4 rounded-[9px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-[0_1px_2px_rgba(37,99,235,0.22)] transition-colors"
             >
-              Run Sample Thesis Benchmark
+              <Play className="w-3.5 h-3.5" />
+              <span>Run Sample Thesis Benchmark</span>
             </button>
           </div>
         )}
 
         {logs.length > 0 && (
-          <div className="space-y-3 pt-4 border-t border-[#E6EAF0] dark:border-[#222732]">
-            <h2 className="font-display font-semibold text-sm text-[#111318] dark:text-[#ECEFF4] flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#8B94A7]" />
+          <div className="space-y-2.5 pt-5 border-t border-black/[0.06] dark:border-white/[0.07]">
+            <h2 className="font-display font-semibold text-[13.5px] text-[#111318] dark:text-[#F1F3F8] flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#8E95A5]" />
               <span>Recent Evaluation Log</span>
             </h2>
-            <div className="overflow-x-auto border border-[#D9DEE6] dark:border-[#262B36] rounded-[5px]">
-              <table className="w-full text-xs">
-                <thead className="bg-[#F5F6F8] dark:bg-[#11141A] text-[#525A69] dark:text-[#8B94A7] border-b border-[#D9DEE6] dark:border-[#262B36]">
+            <div className="overflow-x-auto border border-black/[0.07] dark:border-white/[0.08] rounded-[12px] bg-white dark:bg-[#151820]">
+              <table className="w-full text-[12px]">
+                <thead className="bg-[#F7F8FB] dark:bg-[#11131A] text-[#525A69] dark:text-[#8E95A5] border-b border-black/[0.06] dark:border-white/[0.07]">
                   <tr>
-                    <th className="py-2 px-3 text-left font-medium">Query</th>
-                    <th className="py-2 px-3 text-left font-medium">Algorithm</th>
-                    <th className="py-2 px-3 text-right font-medium">Results</th>
-                    <th className="py-2 px-3 text-right font-medium">Latency</th>
+                    <th className="py-2.5 px-4 text-left font-medium">Query</th>
+                    <th className="py-2.5 px-3 text-left font-medium">Algorithm</th>
+                    <th className="py-2.5 px-3 text-right font-medium">Results</th>
+                    <th className="py-2.5 px-4 text-right font-medium">Latency</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E6EAF0] dark:divide-[#222732]">
+                <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                   {logs.slice(0, 10).map((log) => (
                     <tr
                       key={log.id}
                       onClick={() => setQuery(log.query)}
-                      className="hover:bg-[#F8F9FB] dark:hover:bg-[#11141A]/50 cursor-pointer"
+                      className="hover:bg-[#F7F8FB] dark:hover:bg-white/[0.025] cursor-pointer transition-colors"
                     >
-                      <td className="py-2 px-3 text-[#111318] dark:text-[#ECEFF4] max-w-md truncate">
+                      <td className="py-2.5 px-4 text-[#111318] dark:text-[#F1F3F8] max-w-md truncate">
                         {log.query}
                       </td>
-                      <td className="py-2 px-3 font-mono text-[#525A69] dark:text-[#8B94A7]">
+                      <td className="py-2.5 px-3 font-mono text-[#6B7280] dark:text-[#8E95A5]">
                         {log.searchType}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono tabular-nums text-[#525A69] dark:text-[#9CA5B8]">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#525A69] dark:text-[#9CA5B8]">
                         {log.resultsCount}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono tabular-nums text-[#525A69] dark:text-[#9CA5B8]">
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#525A69] dark:text-[#9CA5B8]">
                         {log.latencyMs.toFixed(1)} ms
                       </td>
                     </tr>

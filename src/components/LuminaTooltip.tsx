@@ -74,6 +74,17 @@ function findTooltipHost(start: EventTarget | null): HTMLElement | null {
   return null;
 }
 
+function getTopmostModal(): HTMLElement | null {
+  const modals = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+  return modals.length > 0 ? modals[modals.length - 1] : null;
+}
+
+function isBlockedByModal(host: HTMLElement): boolean {
+  const topModal = getTopmostModal();
+  if (!topModal) return false;
+  return !topModal.contains(host);
+}
+
 /**
  * App-wide theme-aware custom tooltip portal (Light, Dark, and System themes).
  * Automatically upgrades any native `title` or `data-lumina-tooltip` element
@@ -100,6 +111,10 @@ export function GlobalTooltipProvider() {
     };
 
     const showForHost = (host: HTMLElement, delayMs: number) => {
+      if (isBlockedByModal(host)) {
+        hide();
+        return;
+      }
       const text = (host.getAttribute('data-lumina-tooltip') || '').trim();
       if (!text) {
         hide();
@@ -112,7 +127,10 @@ export function GlobalTooltipProvider() {
       hostRef.current = host;
 
       const reveal = () => {
-        if (hostRef.current !== host || !document.contains(host)) return;
+        if (hostRef.current !== host || !document.contains(host) || isBlockedByModal(host)) {
+          hide();
+          return;
+        }
         const rect = host.getBoundingClientRect();
         if (rect.width === 0 && rect.height === 0) return;
 
@@ -132,7 +150,7 @@ export function GlobalTooltipProvider() {
 
     const onPointerOver = (e: MouseEvent) => {
       const host = findTooltipHost(e.target);
-      if (!host) {
+      if (!host || isBlockedByModal(host)) {
         if (hostRef.current) hide();
         return;
       }
@@ -146,25 +164,48 @@ export function GlobalTooltipProvider() {
         return;
       }
       const nextHost = findTooltipHost(related);
-      if (!nextHost) {
+      if (!nextHost || isBlockedByModal(nextHost)) {
         hide();
       }
     };
 
     const onFocusIn = (e: FocusEvent) => {
       const host = findTooltipHost(e.target);
-      if (host) showForHost(host, 280);
+      if (!host || isBlockedByModal(host)) {
+        hide();
+        return;
+      }
+      // Only trigger focus tooltips for keyboard navigation, never pointer clicks
+      let keyboardFocus = false;
+      try {
+        keyboardFocus = host.matches(':focus-visible');
+      } catch {
+        keyboardFocus = false;
+      }
+      if (keyboardFocus) showForHost(host, 280);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') hide();
     };
 
+    // Hide any background tooltip the instant a modal mounts into document.body
+    const modalObserver =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            if (hostRef.current && isBlockedByModal(hostRef.current)) {
+              hide();
+            }
+          })
+        : null;
+    modalObserver?.observe(document.body, { childList: true });
+
     document.addEventListener('mouseover', onPointerOver, true);
     document.addEventListener('mouseout', onPointerOut, true);
     document.addEventListener('focusin', onFocusIn, true);
     document.addEventListener('focusout', hide, true);
     document.addEventListener('pointerdown', hide, true);
+    document.addEventListener('click', hide, true);
     window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
     window.addEventListener('blur', hide);
@@ -172,11 +213,13 @@ export function GlobalTooltipProvider() {
 
     return () => {
       clearTimer();
+      modalObserver?.disconnect();
       document.removeEventListener('mouseover', onPointerOver, true);
       document.removeEventListener('mouseout', onPointerOut, true);
       document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('focusout', hide, true);
       document.removeEventListener('pointerdown', hide, true);
+      document.removeEventListener('click', hide, true);
       window.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
       window.removeEventListener('blur', hide);

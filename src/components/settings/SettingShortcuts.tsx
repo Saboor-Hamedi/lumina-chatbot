@@ -175,10 +175,10 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">
+          <h2 className="font-display font-semibold text-[14px] text-[#111318] dark:text-[#F1F3F8]">
             Keyboard Shortcuts
           </h2>
-          <p className="text-xs text-[#6B7280] dark:text-[#8E95A5] mt-0.5">
+          <p className="text-[12px] text-[#6B7280] dark:text-[#8E95A5] mt-0.5">
             Click any row to rebind. Changes apply immediately to every command and hover tooltip.
           </p>
         </div>
@@ -199,7 +199,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
             type="button"
             onClick={() => fileInputRef.current?.click()}
             data-lumina-tooltip="Import keybindings JSON"
-            className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 border border-black/[0.08] dark:border-white/[0.1] text-[#374151] dark:text-[#C5CBD8] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] cursor-pointer transition-colors"
+            className="h-[32px] px-3 rounded-[9px] text-[12px] font-medium inline-flex items-center gap-1.5 bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] text-[#374151] dark:text-[#C5CBD8] hover:border-black/[0.18] dark:hover:border-white/[0.18] hover:text-[#111318] dark:hover:text-[#F1F3F8] cursor-pointer transition-colors"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>Import</span>
@@ -209,7 +209,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
             type="button"
             onClick={handleExportJson}
             data-lumina-tooltip="Export keybindings JSON"
-            className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 border border-black/[0.08] dark:border-white/[0.1] text-[#374151] dark:text-[#C5CBD8] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] cursor-pointer transition-colors"
+            className="h-[32px] px-3 rounded-[9px] text-[12px] font-medium inline-flex items-center gap-1.5 bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] text-[#374151] dark:text-[#C5CBD8] hover:border-black/[0.18] dark:hover:border-white/[0.18] hover:text-[#111318] dark:hover:text-[#F1F3F8] cursor-pointer transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>
@@ -217,8 +217,8 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
 
           {customizedCount > 0 && (
             confirmResetAll ? (
-              <div className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg bg-rose-500/10 border border-rose-500/30">
-                <span className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
+              <div className="inline-flex items-center gap-1.5 pl-2.5 pr-1 h-[32px] rounded-[9px] bg-rose-500/10 border border-rose-500/25">
+                <span className="text-[11.5px] font-medium text-rose-700 dark:text-rose-300">
                   Reset {customizedCount}?
                 </span>
                 <button
@@ -228,14 +228,14 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                     setConfirmResetAll(false);
                     onNotify?.('Shortcuts reset', 'All keybindings restored to defaults.', 'info');
                   }}
-                  className="px-2 py-0.5 rounded text-[11px] font-medium bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                  className="h-[24px] px-2 rounded-[6px] text-[11px] font-medium bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
                 >
                   Confirm
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmResetAll(false)}
-                  className="px-1.5 py-0.5 rounded text-[11px] text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.06] cursor-pointer"
+                  className="h-[24px] px-1.5 rounded-[6px] text-[11px] text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.06] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -244,7 +244,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
               <button
                 type="button"
                 onClick={() => setConfirmResetAll(true)}
-                className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 border border-black/[0.08] dark:border-white/[0.1] text-[#525A69] dark:text-[#9CA3B4] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/[0.06] cursor-pointer transition-colors"
+                className="h-[32px] px-3 rounded-[9px] text-[12px] font-medium inline-flex items-center gap-1.5 bg-white dark:bg-[#181C26] border border-black/[0.09] dark:border-white/[0.1] text-[#525A69] dark:text-[#9CA3B4] hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/30 hover:bg-rose-500/[0.05] cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset All</span>
@@ -272,14 +272,14 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                 : 'Search commands, categories, or keybindings (e.g. "settings", "Ctrl + ,")…'
             }
             aria-label="Search keyboard shortcuts"
-            className={`w-full pl-9 pr-24 py-2 text-xs rounded-xl bg-[#F4F6FA] dark:bg-[#101218] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] border transition-colors focus:outline-none ${
+            className={`w-full h-[36px] pl-9 pr-24 text-[12.5px] rounded-[9px] bg-white dark:bg-[#181C26] text-[#111318] dark:text-[#F1F3F8] placeholder:text-[#8E95A5] border transition-colors focus:outline-none ${
               recordFilterMode
                 ? 'border-[#2563EB] dark:border-[#60A5FA] ring-2 ring-[#2563EB]/20'
-                : 'border-black/[0.07] dark:border-white/[0.08] focus:border-[#2563EB]/60 dark:focus:border-[#60A5FA]/60'
+                : 'border-black/[0.09] dark:border-white/[0.1] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20'
             }`}
           />
 
-          <div className="absolute right-2 flex items-center gap-1">
+          <div className="absolute right-1.5 flex items-center gap-1">
             {(query || recordedFilterBinding) && (
               <button
                 type="button"
@@ -290,7 +290,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                 }}
                 data-lumina-tooltip="Clear filter"
                 aria-label="Clear search filter"
-                className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                className="w-[24px] h-[24px] rounded-[6px] inline-flex items-center justify-center text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -308,7 +308,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
               data-lumina-tooltip={
                 recordFilterMode ? 'Stop recording key filter' : 'Record keys to filter'
               }
-              className={`px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              className={`h-[26px] px-2 rounded-[7px] text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
                 recordFilterMode
                   ? 'bg-[#2563EB] text-white'
                   : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
@@ -330,10 +330,10 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                   key={cat}
                   type="button"
                   onClick={() => setCategory(cat)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`h-[28px] px-2.5 rounded-[8px] text-[11.5px] font-medium transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] text-[#1D4ED8] dark:text-[#93C5FD]'
-                      : 'text-[#6B7280] dark:text-[#8E95A5] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                      : 'text-[#6B7280] dark:text-[#8E95A5] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
                   }`}
                 >
                   {cat}
@@ -342,14 +342,14 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
             })}
           </div>
 
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F3F7] dark:bg-[#101218] border border-black/[0.05] dark:border-white/[0.06]">
+          <div className="inline-flex items-center p-0.5 rounded-[9px] bg-black/[0.045] dark:bg-white/[0.06]">
             <button
               type="button"
               onClick={() => setScope('all')}
-              className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] font-medium transition-all cursor-pointer ${
                 scope === 'all'
-                  ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
-                  : 'text-[#6B7280] dark:text-[#8E95A5]'
+                  ? 'bg-white dark:bg-[#232836] text-[#111318] dark:text-[#F1F3F8] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
               }`}
             >
               All ({SHORTCUT_DEFINITIONS.length})
@@ -357,10 +357,10 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
             <button
               type="button"
               onClick={() => setScope('customized')}
-              className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] font-medium transition-all cursor-pointer ${
                 scope === 'customized'
-                  ? 'bg-white dark:bg-[#23262F] text-[#181B20] dark:text-[#ECEFF4] shadow-2xs'
-                  : 'text-[#6B7280] dark:text-[#8E95A5]'
+                  ? 'bg-white dark:bg-[#232836] text-[#111318] dark:text-[#F1F3F8] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : 'text-[#6B7280] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8]'
               }`}
             >
               User ({customizedCount})
@@ -369,7 +369,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
               <button
                 type="button"
                 onClick={() => setScope('conflicts')}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`h-[26px] px-2.5 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer ${
                   scope === 'conflicts'
                     ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200'
                     : 'text-amber-700 dark:text-amber-400'
@@ -383,16 +383,16 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
         </div>
       </div>
 
-      {/* VS Code-style Keybindings Table */}
-      <div className="rounded-xl border border-black/[0.07] dark:border-white/[0.08] overflow-hidden bg-white dark:bg-[#14171F]">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3.5 py-2 text-[10.5px] font-mono uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5] bg-[#F8F9FB] dark:bg-[#101218] border-b border-black/[0.06] dark:border-white/[0.07]">
+      {/* Keybindings Table */}
+      <div className="rounded-[12px] border border-black/[0.07] dark:border-white/[0.08] overflow-hidden bg-white dark:bg-[#151820]">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-2 text-[10.5px] font-mono uppercase tracking-wider text-[#6B7280] dark:text-[#8E95A5] bg-[#F7F8FB] dark:bg-[#11131A] border-b border-black/[0.06] dark:border-white/[0.07]">
           <span>Command</span>
           <span className="text-right pr-2">Keybinding</span>
-          <span className="w-[82px] text-right">Actions</span>
+          <span className="w-[72px] text-right">Actions</span>
         </div>
 
         {filteredDefinitions.length === 0 ? (
-          <div className="px-4 py-10 text-center text-xs text-[#6B7280] dark:text-[#8E95A5]">
+          <div className="px-4 py-12 text-center text-[12.5px] text-[#6B7280] dark:text-[#8E95A5]">
             No commands match your filter.
           </div>
         ) : (
@@ -415,34 +415,38 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                       setEditingCommandId(def.id);
                     }
                   }}
-                  className="group grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3.5 py-2.5 text-left hover:bg-[#F5F7FB] dark:hover:bg-[#1B1F2A] transition-colors cursor-pointer"
+                  className="group grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-2.5 text-left hover:bg-[#F7F8FB] dark:hover:bg-white/[0.025] transition-colors cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4]">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="text-[12.5px] font-medium text-[#111318] dark:text-[#F1F3F8]">
                         {def.label}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-black/[0.04] dark:bg-white/[0.06] text-[#64748B] dark:text-[#94A3B8]">
+                      <span aria-hidden="true" className="text-[#8E95A5] opacity-50">·</span>
+                      <span className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
                         {def.category}
                       </span>
                       {customized && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#2563EB]/10 dark:bg-[#3B82F6]/20 text-[#1D4ED8] dark:text-[#93C5FD]">
-                          User
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[#8E95A5] opacity-50">·</span>
+                          <span className="text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA]">
+                            Custom
+                          </span>
+                        </>
                       )}
                       {hasConflict && (
                         <span
                           data-lumina-tooltip={`Conflicts with: ${conflictIds
                             .map((id) => SHORTCUT_DEFINITION_MAP[id]?.label ?? id)
                             .join(', ')}`}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10px] font-mono bg-amber-500/15 text-amber-700 dark:text-amber-300"
                         >
                           <AlertTriangle className="w-2.5 h-2.5" />
                           <span>Conflict</span>
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate mt-0.5">
+                    <p className="text-[11.5px] text-[#6B7280] dark:text-[#8E95A5] truncate mt-0.5">
                       {def.description}
                     </p>
                   </div>
@@ -452,7 +456,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                   </div>
 
                   <div
-                    className="w-[82px] flex items-center justify-end gap-0.5 shrink-0"
+                    className="w-[72px] flex items-center justify-end gap-0.5 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
@@ -460,7 +464,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                       onClick={() => setEditingCommandId(def.id)}
                       data-lumina-tooltip="Edit shortcut"
                       aria-label={`Edit shortcut for ${def.label}`}
-                      className="p-1.5 rounded-md text-[#64748B] dark:text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer transition-colors"
+                      className="w-[28px] h-[28px] rounded-[7px] inline-flex items-center justify-center text-[#64748B] dark:text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer transition-colors"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -471,7 +475,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                         onClick={() => resetShortcut(def.id)}
                         data-lumina-tooltip={`Reset to ${formatShortcutForDisplay(def.defaultBinding) ?? 'default'}`}
                         aria-label={`Reset shortcut for ${def.label}`}
-                        className="p-1.5 rounded-md text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer transition-colors"
+                        className="w-[28px] h-[28px] rounded-[7px] inline-flex items-center justify-center text-[#64748B] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                       </button>
@@ -482,7 +486,7 @@ export function SettingShortcuts({ onNotify, onRecordingChange }: SettingShortcu
                         onClick={() => setShortcut(def.id, '')}
                         data-lumina-tooltip="Unbind shortcut"
                         aria-label={`Unbind shortcut for ${def.label}`}
-                        className="p-1.5 rounded-md text-[#64748B] dark:text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/[0.08] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        className="w-[28px] h-[28px] rounded-[7px] inline-flex items-center justify-center text-[#64748B] dark:text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/[0.08] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition-colors"
                       >
                         <Eraser className="w-3.5 h-3.5" />
                       </button>

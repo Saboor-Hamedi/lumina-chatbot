@@ -116,18 +116,12 @@ export const Activitybar = memo(function Activitybar({
             data-tooltip-side="right"
             aria-label={item.label}
             aria-current={isActive ? 'page' : undefined}
-            className={`relative w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer transition-all duration-150 ${
+            className={`relative w-9 h-9 rounded-[10px] flex items-center justify-center cursor-pointer transition-all duration-150 active:scale-[0.94] ${
               isActive
-                ? 'text-[#1D4ED8] dark:text-[#60A5FA] bg-white/95 dark:bg-[#1E2230] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_4px_rgba(15,23,42,0.07)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.35)]'
+                ? 'text-[#2563EB] dark:text-[#60A5FA] bg-white dark:bg-[#1E2230] border border-black/[0.08] dark:border-white/[0.1] shadow-[0_1px_4px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)]'
                 : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] border border-transparent'
             }`}
           >
-            {isActive && (
-              <span
-                aria-hidden="true"
-                className="absolute -left-[5px] top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
-              />
-            )}
             {item.icon}
           </button>
         );
@@ -208,8 +202,8 @@ export const Activitybar = memo(function Activitybar({
             }}
             className="lumina-select-menu lumina-popover z-[80] w-40 p-1 rounded-[12px] text-[#181B20] dark:text-[#ECEFF4]"
           >
-            <div className="px-2.5 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-[#8E95A5] dark:text-[#6F7889]">
-              Theme
+            <div className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-[#7A8291] dark:text-[#7D8596]">
+              Appearance
             </div>
             <div className="space-y-0.5">
               {THEME_CHOICES.map((opt) => {

@@ -107,48 +107,49 @@
 }
 
 /*
- * Main Workspace Island — crisp, high-contrast working canvas.
+ * Main Workspace Island — crisp, high-contrast working canvas with specular top edge.
  */
 .lumina-island,
 .island-panel {
   border-radius: 14px;
   background-color: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.075);
+  border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 12px 32px -18px rgba(15, 23, 42, 0.14);
+    0 1px 2px rgba(15, 23, 42, 0.045),
+    0 14px 36px -18px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .dark .lumina-island,
 .dark .island-panel {
-  background-color: #151820;
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  background-color: #141720;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    0 16px 36px -16px rgba(0, 0, 0, 0.68),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 18px 40px -16px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
 /*
- * Sidebar Island — whisper-soft tonal contrast vs. the pure workspace canvas
- * so navigation and content feel cleanly layered and structured.
+ * Sidebar Island — subtle tonal layer separation from the working canvas.
  */
 .lumina-sidebar-island {
   border-radius: 14px;
-  background-color: #f7f8fb;
+  background-color: #f6f8fb;
   border: 1px solid rgba(15, 23, 42, 0.075);
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.035),
-    0 10px 26px -18px rgba(15, 23, 42, 0.12);
+    0 12px 28px -18px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 
 .dark .lumina-sidebar-island {
-  background-color: #11131a;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background-color: #10131b;
+  border: 1px solid rgba(255, 255, 255, 0.075);
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    0 14px 32px -16px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.025);
+    0 1px 2px rgba(0, 0, 0, 0.42),
+    0 16px 34px -16px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.035);
 }
 
 /* Smooth resize handle sitting inside the 8px gap between islands */
@@ -254,23 +255,23 @@
 
 /* Unified custom dropdown & popover surface (LuminaSelect, Vault, Theme, Model switcher) */
 .lumina-popover {
-  background-color: rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background-color: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
   border: 1px solid rgba(15, 23, 42, 0.09);
   box-shadow:
-    0 12px 32px -8px rgba(15, 23, 42, 0.16),
-    0 4px 12px -2px rgba(15, 23, 42, 0.06),
-    0 0 0 0.5px rgba(15, 23, 42, 0.04);
+    0 16px 40px -10px rgba(15, 23, 42, 0.18),
+    0 4px 12px -2px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .dark .lumina-popover {
-  background-color: rgba(22, 25, 34, 0.98);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(20, 24, 33, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
-    0 18px 42px -8px rgba(0, 0, 0, 0.68),
-    0 4px 14px -2px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    0 20px 48px -10px rgba(0, 0, 0, 0.72),
+    0 6px 16px -2px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 /* Select dropdown: subtle directional pop-in */
@@ -433,17 +434,19 @@
 }
 
 .lumina-prose blockquote {
-  margin: 0.75rem 0;
-  padding: 0.45rem 0 0.45rem 0.95rem;
-  border-left: 2.5px solid #2563eb;
+  margin: 0.85rem 0;
+  padding: 0.65rem 0.95rem;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 10px;
   color: #475569;
   font-size: 0.91rem;
-  background: transparent;
+  background: rgba(15, 23, 42, 0.025);
 }
 
 .dark .lumina-prose blockquote {
-  border-left-color: #60a5fa;
+  border-color: rgba(255, 255, 255, 0.085);
   color: #94a3b8;
+  background: rgba(255, 255, 255, 0.03);
 }
 
 /* Inline `code` — clean colored text highlight only (zero background box) */
@@ -467,10 +470,10 @@
   width: 100%;
   border-collapse: collapse;
   margin: 0.85rem 0;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
   border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
 }
 
@@ -481,7 +484,7 @@
 .lumina-prose th,
 .lumina-prose td {
   text-align: left;
-  padding: 0.5rem 0.75rem;
+  padding: 0.55rem 0.8rem;
   border-bottom: 1px solid rgba(15, 23, 42, 0.06);
 }
 
@@ -490,15 +493,28 @@
   border-bottom-color: rgba(255, 255, 255, 0.06);
 }
 
+.lumina-prose tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.lumina-prose tbody tr:hover td {
+  background: rgba(15, 23, 42, 0.02);
+}
+
+.dark .lumina-prose tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.025);
+}
+
 .lumina-prose th {
+  font-size: 0.78rem;
   font-weight: 600;
-  color: #0f172a;
-  background: #f8fafc;
+  color: #334155;
+  background: #f5f7fb;
 }
 
 .dark .lumina-prose th {
-  color: #f8fafc;
-  background: #161923;
+  color: #cbd5e1;
+  background: #161a24;
 }
 
 .lumina-prose hr {

@@ -98,7 +98,7 @@ export const Sidebar = memo(function Sidebar({
   onImportExcalidrawFile,
 }: SidebarProps) {
   const { getShortcutLabel, getShortcutTokens } = useShortcuts();
-  const newChatBadge = getShortcutTokens('newThread').join('+');
+  const newChatTokens = getShortcutTokens('newThread');
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -349,16 +349,10 @@ export const Sidebar = memo(function Sidebar({
           draggingVaultPath === file.relativePath ? 'opacity-40' : ''
         } ${
           isActive
-            ? 'bg-white dark:bg-[#1D212D] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+            ? 'bg-white dark:bg-[#1E2230] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]'
             : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
         }`}
       >
-        {isActive && !isRenaming && (
-          <span
-            aria-hidden="true"
-            className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
-          />
-        )}
 
         {isRenaming ? (
           <input
@@ -601,7 +595,7 @@ export const Sidebar = memo(function Sidebar({
             data-lumina-tooltip="Start a new chat"
             data-tooltip-shortcut={getShortcutLabel('newThread')}
             data-tooltip-side="right"
-            className="group w-full h-9 px-2 rounded-[10px] bg-white dark:bg-[#1A1D27] hover:bg-white dark:hover:bg-[#202432] border border-black/[0.08] dark:border-white/[0.09] hover:border-black/[0.14] dark:hover:border-white/[0.15] shadow-[0_1px_2px_rgba(15,23,42,0.05)] text-[12.5px] font-medium text-[#111318] dark:text-[#F4F6FA] transition-all duration-150 flex items-center justify-between gap-2 whitespace-nowrap cursor-pointer active:scale-[0.99]"
+            className="group w-full h-9 px-2 rounded-[10px] bg-white dark:bg-[#1B1F2B] hover:bg-white dark:hover:bg-[#222736] border border-black/[0.08] dark:border-white/[0.09] hover:border-black/[0.15] dark:hover:border-white/[0.16] shadow-[0_1px_2px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)] text-[12.5px] font-medium text-[#111318] dark:text-[#F4F6FA] transition-all duration-150 flex items-center justify-between gap-2 whitespace-nowrap cursor-pointer active:scale-[0.985]"
           >
             <span className="inline-flex items-center gap-2 min-w-0">
               <span className="w-[22px] h-[22px] rounded-[6px] bg-[#181B20] dark:bg-[#ECEFF4] text-white dark:text-[#111318] group-hover:bg-[#2563EB] dark:group-hover:bg-[#60A5FA] dark:group-hover:text-[#0B0E14] flex items-center justify-center shrink-0 transition-colors">
@@ -609,23 +603,30 @@ export const Sidebar = memo(function Sidebar({
               </span>
               <span className="tracking-[-0.01em]">New chat</span>
             </span>
-            {newChatBadge && (
-              <kbd className="px-1.5 py-0.5 rounded-[5px] bg-black/[0.04] dark:bg-white/[0.07] font-mono text-[9.5px] leading-none text-[#7A8291] dark:text-[#7D8596] shrink-0">
-                {newChatBadge}
-              </kbd>
+            {newChatTokens.length > 0 && (
+              <span className="inline-flex items-center gap-0.5 shrink-0">
+                {newChatTokens.map((tok, idx) => (
+                  <kbd
+                    key={`${tok}-${idx}`}
+                    className="px-1.5 py-[2px] rounded-[5px] bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.08] font-mono text-[9.5px] leading-none text-[#7A8291] dark:text-[#868FA2]"
+                  >
+                    {tok}
+                  </kbd>
+                ))}
+              </span>
             )}
           </button>
         </div>
 
         {/* Clean 3-section vertical flow */}
         <div className="flex-1 min-h-0 overflow-y-auto island-scroll px-2.5 pb-4 space-y-4">
-          {/* 1. CHATS (Agent Sessions — no redundant + button) */}
+          {/* 1. Chats */}
           <section aria-label="Chats">
             <div className="group/hdr flex items-center justify-between px-2 py-1">
               <button
                 type="button"
                 onClick={() => toggleSection('chats')}
-                className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#838B9C] dark:text-[#6B7486] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                className="flex items-center gap-1 text-[11.5px] font-medium tracking-[-0.005em] text-[#7A8291] dark:text-[#7A8396] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
               >
                 <span>Chats</span>
                 <ChevronRight
@@ -635,7 +636,7 @@ export const Sidebar = memo(function Sidebar({
                 />
               </button>
               {collapsed.chats && orderedSessions.length > 0 && (
-                <span className="text-[10px] font-mono tabular-nums text-[#949CAE] dark:text-[#626B7C]">
+                <span className="text-[10.5px] font-mono tabular-nums text-[#949CAE] dark:text-[#626B7C]">
                   {orderedSessions.length}
                 </span>
               )}
@@ -674,16 +675,10 @@ export const Sidebar = memo(function Sidebar({
                           }}
                           className={`group relative h-[32px] px-2.5 rounded-[9px] flex items-center gap-1.5 cursor-pointer transition-all duration-150 ${
                             isSelected
-                              ? 'bg-white dark:bg-[#1D212D] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+                              ? 'bg-white dark:bg-[#1E2230] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]'
                               : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
                           }`}
                         >
-                          {isSelected && !isEditing && (
-                            <span
-                              aria-hidden="true"
-                              className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
-                            />
-                          )}
 
                           {isEditing ? (
                             <input
@@ -810,7 +805,7 @@ export const Sidebar = memo(function Sidebar({
               <button
                 type="button"
                 onClick={() => toggleSection('canvas')}
-                className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#838B9C] dark:text-[#6B7486] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                className="flex items-center gap-1 text-[11.5px] font-medium tracking-[-0.005em] text-[#7A8291] dark:text-[#7A8396] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
               >
                 <span>Canvas</span>
                 <ChevronRight
@@ -938,7 +933,7 @@ export const Sidebar = memo(function Sidebar({
               <button
                 type="button"
                 onClick={() => toggleSection('pdfs')}
-                className="flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#838B9C] dark:text-[#6B7486] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                className="flex items-center gap-1 text-[11.5px] font-medium tracking-[-0.005em] text-[#7A8291] dark:text-[#7A8396] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
               >
                 <span>PDFs</span>
                 <ChevronRight
@@ -982,16 +977,10 @@ export const Sidebar = memo(function Sidebar({
                           title={paper.title}
                           className={`group relative w-full h-[32px] px-2.5 rounded-[9px] flex items-center gap-2 text-left transition-all duration-150 cursor-pointer ${
                             isActive
-                              ? 'bg-white dark:bg-[#1D212D] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.06] dark:border-white/[0.08] shadow-[0_1px_3px_rgba(15,23,42,0.06)]'
+                              ? 'bg-white dark:bg-[#1E2230] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]'
                               : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
                           }`}
                         >
-                          {isActive && (
-                            <span
-                              aria-hidden="true"
-                              className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
-                            />
-                          )}
                           <FileText
                             className={`w-3.5 h-3.5 shrink-0 transition-colors ${
                               isActive

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUp,
   Check,
@@ -116,14 +117,20 @@ export function VaultMoveDialog({
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[100] bg-black/40 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[110] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      role="presentation"
     >
-      <div className="w-full max-w-[520px] rounded-xl bg-white dark:bg-[#161922] border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isMoveMode ? `Move ${dialog.file.displayName}` : 'Change Vault Directory'}
+        className="w-full max-w-[520px] rounded-xl bg-white dark:bg-[#161922] border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+      >
         {/* Header */}
         <div className="px-4 py-3 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -372,6 +379,7 @@ export function VaultMoveDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Bot, Cpu, Database, Keyboard, MonitorDown, Palette, Search, X } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { Titlebar } from '../titlebar/Titlebar';
@@ -122,9 +123,9 @@ export function SettingContainer(props: SettingContainerProps) {
 
   const activeLabel = SECTIONS.find((s) => s.id === section)?.label ?? 'Settings';
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-3 sm:p-4"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-3 sm:p-4"
       onClick={onClose}
       role="presentation"
     >
@@ -264,6 +265,7 @@ export function SettingContainer(props: SettingContainerProps) {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

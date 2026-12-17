@@ -39,6 +39,7 @@ import {
   getDiagramTheme,
   replaceAllMatchesInElements,
   replaceSingleMatchInElements,
+  resetElementsToDefaultStyle,
   type CanvasTextMatch,
   type DiagramThemeId,
   type DrawStylePreset,
@@ -283,6 +284,9 @@ export function LuminaDrawWorkspace({
   const [layersOpen, setLayersOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [themesOpen, setThemesOpen] = useState(false);
+  const [activeThemeId, setActiveThemeId] = useState<DiagramThemeId | null>(null);
+  const [canRevertTheme, setCanRevertTheme] = useState(false);
+  const themeResetBaselineRef = useRef<{ elements: DrawElement[]; styleConfig: StyleConfig } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [stylePresets, setStylePresets] = useState<DrawStylePreset[]>([]);
   const [snapshots, setSnapshots] = useState<VaultSnapshotMeta[]>([]);
@@ -400,6 +404,12 @@ export function LuminaDrawWorkspace({
     duplicateBoard,
     deleteBoard,
   } = useDrawHistory();
+
+  useEffect(() => {
+    themeResetBaselineRef.current = null;
+    setCanRevertTheme(false);
+    setActiveThemeId(null);
+  }, [activeBoard.id, activeVaultFile?.absPath]);
 
   // Hydrate saved canvas grid mode (Dots / Lines / Clean) from OS app-data settings.json
   useEffect(() => {
@@ -1420,7 +1430,17 @@ export function LuminaDrawWorkspace({
       const effectiveScope: 'selection' | 'board' =
         scope === 'selection' && targetIds.size > 0 ? 'selection' : 'board';
       const theme = getDiagramTheme(themeId);
-      applyChange((prev) => applyDiagramThemeToElements(prev, targetIds, themeId, effectiveScope));
+      const hasElements = elementsRef.current.length > 0;
+      if (!themeResetBaselineRef.current) {
+        themeResetBaselineRef.current = {
+          elements: elementsRef.current.map((el) => ({ ...el })),
+          styleConfig: { ...styleConfigRef.current },
+        };
+        setCanRevertTheme(true);
+      }
+      if (hasElements) {
+        applyChange((prev) => applyDiagramThemeToElements(prev, targetIds, themeId, effectiveScope));
+      }
       setStyleConfig((prev) => ({
         ...prev,
         strokeColor: theme.shapeStroke,
@@ -1431,11 +1451,53 @@ export function LuminaDrawWorkspace({
         roundness: theme.roundness,
         fontFamily: theme.fontFamily,
       }));
+      setActiveThemeId(themeId);
       onNotifyRef.current?.(
         `Applied ${theme.name}`,
-        effectiveScope === 'selection'
-          ? `Restyled ${targetIds.size} selected element(s)`
-          : 'Restyled entire board (Ctrl+Z to undo)',
+        !hasElements
+          ? 'Active palette ready for new shapes'
+          : effectiveScope === 'selection'
+            ? `Restyled ${targetIds.size} selected element(s)`
+            : 'Restyled entire board (Reset or Ctrl+Z to revert)',
+        'info'
+      );
+    },
+    [applyChange, selectedIds]
+  );
+
+  const handleRevertTheme = useCallback(() => {
+    const baseline = themeResetBaselineRef.current;
+    if (!baseline) return;
+    if (baseline.elements.length > 0 || elementsRef.current.length > 0) {
+      applyChange(() => baseline.elements.map((el) => ({ ...el })));
+    }
+    setStyleConfig({ ...baseline.styleConfig });
+    themeResetBaselineRef.current = null;
+    setCanRevertTheme(false);
+    setActiveThemeId(null);
+    onNotifyRef.current?.('Theme reverted', 'Restored original styles before theming', 'info');
+  }, [applyChange]);
+
+  const handleResetToDefaultStyle = useCallback(
+    (scope: 'selection' | 'board') => {
+      const targetIds = new Set(selectedIds);
+      const effectiveScope: 'selection' | 'board' =
+        scope === 'selection' && targetIds.size > 0 ? 'selection' : 'board';
+      const hasElements = elementsRef.current.length > 0;
+      if (hasElements) {
+        applyChange((prev) => resetElementsToDefaultStyle(prev, targetIds, effectiveScope));
+      }
+      setStyleConfig({ ...DEFAULT_STYLE });
+      themeResetBaselineRef.current = null;
+      setCanRevertTheme(false);
+      setActiveThemeId(null);
+      onNotifyRef.current?.(
+        'Reset to default',
+        !hasElements
+          ? 'Drawing style restored to Lumina default'
+          : effectiveScope === 'selection'
+            ? `Reset ${targetIds.size} selected element(s) to default`
+            : 'Restored entire board to Lumina default',
         'info'
       );
     },
@@ -3942,7 +4004,7 @@ export function LuminaDrawWorkspace({
             return null;
           })()}
 
-        {editingElement && (
+        {editingElement && !commandPaletteOpen && !importModalOpen && !shortcutsOpen && !confirmClearOpen && (
           <DrawTextOverlay
             element={editingElement}
             sceneToScreen={sceneToScreen}
@@ -4140,9 +4202,13 @@ export function LuminaDrawWorkspace({
               open={themesOpen}
               selectedCount={selectedElements.length}
               elementCount={elements.length}
+              activeThemeId={activeThemeId}
+              canRevertTheme={canRevertTheme}
               presets={stylePresets}
               onClose={closeThemes}
               onApplyTheme={handleApplyDiagramTheme}
+              onRevertTheme={handleRevertTheme}
+              onResetToDefault={handleResetToDefaultStyle}
               onSavePreset={handleSaveStylePreset}
               onApplyPreset={handleApplyStylePreset}
               onDeletePreset={handleDeleteStylePreset}

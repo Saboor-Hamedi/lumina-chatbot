@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Eraser, Keyboard, RotateCcw, X } from 'lucide-react';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import {
@@ -105,9 +106,9 @@ export function ShortcutRecorderModal({ commandId, onClose }: ShortcutRecorderMo
 
   if (!commandId || !def) return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
       onClick={onClose}
       role="presentation"
     >
@@ -250,6 +251,7 @@ export function ShortcutRecorderModal({ commandId, onClose }: ShortcutRecorderMo
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

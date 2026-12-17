@@ -667,13 +667,13 @@ function ResilientMediaTile({
 
   if (item.kind === 'video') {
     return (
-      <div className="rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] bg-[#F5F6F8] dark:bg-[#11141A] overflow-hidden flex flex-col">
+      <div className="rounded-[12px] border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FB] dark:bg-[#141720] overflow-hidden flex flex-col">
         <div className="aspect-video bg-black flex items-center justify-center">
           <video controls preload="metadata" className="w-full h-full object-contain">
             <source src={item.url} />
           </video>
         </div>
-        <div className="px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
+        <div className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 font-medium text-[#111318] dark:text-[#ECEFF4] truncate">
             <Film className="w-3.5 h-3.5 text-[#525A69] shrink-0" />
             <span className="truncate">{item.title}</span>
@@ -687,7 +687,7 @@ function ResilientMediaTile({
   }
 
   return (
-    <div className="group rounded-[5px] border border-[#D9DEE6] dark:border-[#262B36] bg-[#F5F6F8] dark:bg-[#11141A] overflow-hidden flex flex-col">
+    <div className="group rounded-[12px] border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FB] dark:bg-[#141720] overflow-hidden flex flex-col">
       <div className="aspect-video relative bg-[#EAECEF] dark:bg-[#0E1014] overflow-hidden">
         {imgFailed ? (
           <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[#525A69] dark:text-[#8B94A7]">
@@ -708,14 +708,14 @@ function ResilientMediaTile({
           <button
             type="button"
             onClick={() => onExpandImage(item)}
-            className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 p-1.5 rounded-[5px] bg-[#111318]/80 text-white transition-opacity cursor-pointer"
+            className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 p-1.5 rounded-[8px] bg-[#111318]/80 text-white backdrop-blur-xs transition-opacity cursor-pointer"
             aria-label="Preview image"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
         )}
       </div>
-      <div className="px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
+      <div className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-[#111318] dark:text-[#ECEFF4] truncate">{item.title}</span>
         <span className="font-mono text-[10px] text-[#525A69] dark:text-[#8B94A7] shrink-0">
           {item.host}
@@ -737,9 +737,9 @@ function RichLinkPreviewCard({ lnk }: { lnk: ExtractedLinkItem }) {
     <button
       type="button"
       onClick={handleOpen}
-      className="group text-left p-2.5 rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#141720] hover:border-[#2563EB]/60 dark:hover:border-[#60A5FA]/60 transition-all flex items-start gap-2.5 min-w-0 cursor-pointer"
+      className="group text-left p-2.5 rounded-[12px] border border-black/[0.08] dark:border-white/[0.08] bg-[#F7F8FB] dark:bg-[#161923] hover:bg-white dark:hover:bg-[#1C202D] hover:border-black/[0.15] dark:hover:border-white/[0.16] hover:shadow-[0_4px_14px_-6px_rgba(15,23,42,0.12)] transition-all flex items-start gap-2.5 min-w-0 cursor-pointer"
     >
-      <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#1E2330] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5 text-[#525A69] dark:text-[#94A3B8] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] transition-colors">
+      <div className="w-7 h-7 rounded-[8px] bg-white dark:bg-[#222736] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5 text-[#525A69] dark:text-[#94A3B8] group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] transition-colors">
         <Globe className="w-3.5 h-3.5" />
       </div>
       <div className="min-w-0 flex-1">
@@ -804,6 +804,13 @@ export const RichMarkdown = memo(function RichMarkdown({
       pre({ children }: { children?: React.ReactNode }) {
         return <>{children}</>;
       },
+      table({ children }: { children?: React.ReactNode }) {
+        return (
+          <div className="my-4 overflow-x-auto island-scroll rounded-[12px] border border-black/[0.08] dark:border-white/[0.085]">
+            <table className="!my-0 !border-0 !rounded-none">{children}</table>
+          </div>
+        );
+      },
       // Suppress raw inline <img> duplicates when already showcased in the 3-column visual grid
       img({ src, alt }: { src?: string; alt?: string }) {
         const parsed = src ? safeParseHttpUrl(src) : null;
@@ -867,36 +874,42 @@ export const RichMarkdown = memo(function RichMarkdown({
       </div>
 
       {/* Lightbox Modal for Images */}
-      {lightboxItem && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6"
-          onClick={() => setLightboxItem(null)}
-        >
+      {lightboxItem &&
+        createPortal(
           <div
-            className="max-w-4xl w-full rounded-[5px] bg-[#161920] border border-[#262B36] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-[3px] flex items-center justify-center p-6"
+            onClick={() => setLightboxItem(null)}
+            role="presentation"
           >
-            <div className="px-4 py-2.5 border-b border-[#262B36] flex items-center justify-between text-xs text-[#ECEFF4]">
-              <span className="truncate font-medium">{lightboxItem.title}</span>
-              <button
-                type="button"
-                onClick={() => setLightboxItem(null)}
-                className="p-1 rounded-[5px] text-[#8B94A7] hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={lightboxItem.title}
+              className="lumina-select-menu max-w-4xl w-full rounded-[15px] bg-[#161922] border border-white/[0.1] shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between text-xs text-[#ECEFF4]">
+                <span className="truncate font-medium">{lightboxItem.title}</span>
+                <button
+                  type="button"
+                  onClick={() => setLightboxItem(null)}
+                  className="p-1 rounded-[7px] text-[#8B94A7] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 flex items-center justify-center bg-[#0E1016]">
+                <img
+                  src={lightboxItem.url}
+                  alt={lightboxItem.title}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[75vh] max-w-full object-contain rounded-[9px]"
+                />
+              </div>
             </div>
-            <div className="p-4 flex items-center justify-center bg-[#0E1014]">
-              <img
-                src={lightboxItem.url}
-                alt={lightboxItem.title}
-                referrerPolicy="no-referrer"
-                className="max-h-[75vh] max-w-full object-contain rounded-[5px]"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 });
