@@ -1145,7 +1145,7 @@ function LuminaWorkspace() {
                   .then((res) => {
                     if (res) {
                       notify(
-                        'Drawing moved',
+                        res.isDirectory ? 'Folder moved' : 'Drawing moved',
                         targetFolder ? `Moved into ${targetFolder}` : 'Moved to vault root',
                         'info'
                       );
@@ -1157,6 +1157,32 @@ function LuminaWorkspace() {
                 void vault.deleteEntry(relativePath).then((ok) => {
                   if (ok) notify('Removed from vault', relativePath, 'info');
                 });
+              }}
+              onBulkDeleteVaultEntries={async (paths) => {
+                const count = await vault.bulkDeleteEntries(paths);
+                if (count > 0) {
+                  notify(
+                    'Removed from vault',
+                    `Deleted ${count} ${count === 1 ? 'item' : 'items'}`,
+                    'info'
+                  );
+                }
+                return count;
+              }}
+              onBulkMoveVaultEntries={async (paths, targetFolder) => {
+                const count = await vault.bulkMoveEntries({
+                  paths,
+                  targetFolder,
+                  mode: 'move',
+                });
+                if (count > 0) {
+                  notify(
+                    'Drawings moved',
+                    `Moved ${count} ${count === 1 ? 'item' : 'items'} to ${targetFolder || 'vault root'}`,
+                    'info'
+                  );
+                }
+                return count;
               }}
               onRefreshVault={() => void vault.refreshTree(true)}
               onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
@@ -1351,10 +1377,55 @@ function LuminaWorkspace() {
                       }
                     });
                 }}
+                onMoveVaultFolder={(fromFolderPath, targetFolder) => {
+                  void vault
+                    .moveEntry({
+                      fromPath: fromFolderPath,
+                      targetFolder,
+                      mode: 'move',
+                    })
+                    .then((res) => {
+                      if (res) {
+                        notify(
+                          'Project moved',
+                          targetFolder ? `Nested inside ${targetFolder}` : 'Moved to top level',
+                          'info'
+                        );
+                      }
+                    });
+                }}
                 onDeleteVaultFile={(relativePath) => {
                   void vault.deleteEntry(relativePath).then((ok) => {
                     if (ok) notify('Removed', relativePath, 'info');
                   });
+                }}
+                onBulkDeleteVaultEntries={async (paths) => {
+                  const count = await vault.bulkDeleteEntries(paths);
+                  if (count > 0) {
+                    notify(
+                      'Drawings deleted',
+                      `Removed ${count} ${count === 1 ? 'drawing' : 'drawings'}`,
+                      'info'
+                    );
+                  }
+                  return count;
+                }}
+                onBulkMoveVaultEntries={async (paths, targetFolder, mode = 'move') => {
+                  const count = await vault.bulkMoveEntries({
+                    paths,
+                    targetFolder,
+                    mode,
+                  });
+                  if (count > 0) {
+                    notify(
+                      mode === 'copy' ? 'Drawings duplicated' : 'Drawings moved',
+                      mode === 'copy'
+                        ? `Created ${count} ${count === 1 ? 'copy' : 'copies'}`
+                        : `Moved ${count} ${count === 1 ? 'drawing' : 'drawings'} to ${targetFolder || 'General'}`,
+                      'info'
+                    );
+                  }
+                  return count;
                 }}
                 onRequestMoveVaultFile={(file) => setVaultDialog({ open: true, mode: 'move', file })}
                 onSwitchVaultRoot={(dir) => {

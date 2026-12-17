@@ -120,7 +120,14 @@ export interface LuminaDrawWorkspaceProps {
   onRenameVaultFile?: (fromPath: string, newName: string) => void;
   onDuplicateVaultFile?: (file: VaultFileEntry) => void;
   onMoveVaultFileToFolder?: (file: VaultFileEntry, targetFolder: string) => void;
+  onMoveVaultFolder?: (fromFolderPath: string, targetFolder: string) => void;
   onDeleteVaultFile?: (relativePath: string) => void;
+  onBulkDeleteVaultEntries?: (paths: string[]) => Promise<number> | void;
+  onBulkMoveVaultEntries?: (
+    paths: string[],
+    targetFolder: string,
+    mode?: 'move' | 'copy'
+  ) => Promise<number> | void;
   onRequestMoveVaultFile?: (file: VaultFileEntry) => void;
   onSwitchVaultRoot?: (vaultPath: string) => void;
   onOpenChangeVaultDir?: () => void;
@@ -178,7 +185,10 @@ export function LuminaDrawWorkspace({
   onRenameVaultFile,
   onDuplicateVaultFile,
   onMoveVaultFileToFolder,
+  onMoveVaultFolder,
   onDeleteVaultFile,
+  onBulkDeleteVaultEntries,
+  onBulkMoveVaultEntries,
   onRequestMoveVaultFile,
   onSwitchVaultRoot,
   onOpenChangeVaultDir,
@@ -258,6 +268,9 @@ export function LuminaDrawWorkspace({
   const [presentSlideIndex, setPresentSlideIndex] = useState(0);
   const [presentOverview, setPresentOverview] = useState(false);
   const [presentAutoPlay, setPresentAutoPlay] = useState(false);
+  const [presentAutoPlayIntervalSec, setPresentAutoPlayIntervalSec] = useState(5);
+  const [presentLoop, setPresentLoop] = useState(true);
+  const [presentFilmstripOpen, setPresentFilmstripOpen] = useState(false);
   const [presentShowGrid, setPresentShowGrid] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [projectDisplaySession, setProjectDisplaySession] = useState<ProjectDisplaySession | null>(null);
@@ -1493,26 +1506,53 @@ export function LuminaDrawWorkspace({
     if (!presentMode || !presentAutoPlay || activeDisplaySlideCount <= 1) return;
     const timer = window.setInterval(() => {
       setPresentOverview(false);
-      setPresentSlideIndex((i) => (i + 1) % activeDisplaySlideCount);
-    }, 5000);
+      setPresentSlideIndex((i) => {
+        if (i + 1 < activeDisplaySlideCount) return i + 1;
+        if (presentLoop) return 0;
+        setPresentAutoPlay(false);
+        return i;
+      });
+    }, Math.max(1000, presentAutoPlayIntervalSec * 1000));
     return () => window.clearInterval(timer);
-  }, [activeDisplaySlideCount, presentAutoPlay, presentMode]);
+  }, [activeDisplaySlideCount, presentAutoPlay, presentAutoPlayIntervalSec, presentLoop, presentMode]);
+
+  useEffect(() => {
+    if (!presentMode) {
+      setPresentFilmstripOpen(false);
+    }
+  }, [presentMode]);
 
   useEffect(() => {
     if (!presentMode || !isActive) return;
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setPresentFilmstripOpen(false);
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        handleExitPresent();
+        if (presentFilmstripOpen) {
+          setPresentFilmstripOpen(false);
+        } else {
+          handleExitPresent();
+        }
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
         setPresentOverview(false);
-        setPresentSlideIndex((i) => Math.min(activeDisplaySlideCount - 1, i + 1));
+        setPresentSlideIndex((i) =>
+          i + 1 < activeDisplaySlideCount ? i + 1 : presentLoop ? 0 : i
+        );
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         setPresentOverview(false);
-        setPresentSlideIndex((i) => Math.max(0, i - 1));
+        setPresentSlideIndex((i) =>
+          i > 0 ? i - 1 : presentLoop ? Math.max(0, activeDisplaySlideCount - 1) : 0
+        );
       } else if (e.key === 'Home') {
         e.preventDefault();
         setPresentOverview(false);
@@ -1528,6 +1568,15 @@ export function LuminaDrawWorkspace({
           setPresentOverview(false);
           setPresentSlideIndex(targetIdx);
         }
+      } else if (e.key.toLowerCase() === 'p' && activeDisplaySlideCount > 1) {
+        e.preventDefault();
+        setPresentAutoPlay((v) => !v);
+      } else if (e.key.toLowerCase() === 'l' && activeDisplaySlideCount > 1) {
+        e.preventDefault();
+        setPresentLoop((v) => !v);
+      } else if (e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setPresentFilmstripOpen((v) => !v);
       } else if (e.key.toLowerCase() === 'o' && !projectDisplaySession) {
         e.preventDefault();
         setPresentOverview((v) => !v);
@@ -1549,6 +1598,8 @@ export function LuminaDrawWorkspace({
     handleExitPresent,
     handleToggleFullscreen,
     isActive,
+    presentFilmstripOpen,
+    presentLoop,
     presentMode,
     projectDisplaySession,
   ]);
@@ -2729,7 +2780,10 @@ export function LuminaDrawWorkspace({
           onRenameEntry={(fromPath, newName) => onRenameVaultFile?.(fromPath, newName)}
           onDuplicateDrawing={onDuplicateVaultFile}
           onMoveDrawing={onMoveVaultFileToFolder}
+          onMoveFolder={onMoveVaultFolder}
           onDeleteEntry={(relPath) => onDeleteVaultFile?.(relPath)}
+          onBulkDelete={onBulkDeleteVaultEntries}
+          onBulkMove={onBulkMoveVaultEntries}
         />
       )}
 
@@ -2891,22 +2945,36 @@ export function LuminaDrawWorkspace({
             projectTitle={projectDisplaySession?.projectTitle}
             slides={
               projectDisplaySession
-                ? projectDisplaySession.slides.map((s) => ({ id: s.id, title: s.title }))
+                ? projectDisplaySession.slides.map((s) => ({
+                    id: s.id,
+                    title: s.title,
+                    preview: s.file.preview,
+                    elementCount: s.file.elementCount,
+                  }))
                 : presentationSlides.map((s) => ({ id: s.id, title: s.title }))
             }
             slideIndex={presentSlideIndex}
+            containerWidth={viewportSize.width}
             overviewMode={projectDisplaySession ? false : presentOverview}
             autoPlay={presentAutoPlay}
+            autoPlayIntervalSec={presentAutoPlayIntervalSec}
+            loop={presentLoop}
             showGrid={presentShowGrid}
             isFullscreen={isFullscreen}
             laserActive={activeTool === 'laser'}
+            filmstripOpen={presentFilmstripOpen}
+            onToggleFilmstrip={() => setPresentFilmstripOpen((v) => !v)}
             onPrev={() => {
               setPresentOverview(false);
-              setPresentSlideIndex((i) => Math.max(0, i - 1));
+              setPresentSlideIndex((i) =>
+                i > 0 ? i - 1 : presentLoop ? Math.max(0, activeDisplaySlideCount - 1) : 0
+              );
             }}
             onNext={() => {
               setPresentOverview(false);
-              setPresentSlideIndex((i) => Math.min(activeDisplaySlideCount - 1, i + 1));
+              setPresentSlideIndex((i) =>
+                i + 1 < activeDisplaySlideCount ? i + 1 : presentLoop ? 0 : i
+              );
             }}
             onSelectSlide={(idx) => {
               setPresentOverview(false);
@@ -2916,6 +2984,8 @@ export function LuminaDrawWorkspace({
               projectDisplaySession ? undefined : () => setPresentOverview((v) => !v)
             }
             onToggleAutoPlay={() => setPresentAutoPlay((v) => !v)}
+            onChangeAutoPlayInterval={(sec) => setPresentAutoPlayIntervalSec(sec)}
+            onToggleLoop={() => setPresentLoop((v) => !v)}
             onToggleGrid={() => setPresentShowGrid((v) => !v)}
             onToggleFullscreen={handleToggleFullscreen}
             onToggleLaser={() => setActiveTool((t) => (t === 'laser' ? 'hand' : 'laser'))}

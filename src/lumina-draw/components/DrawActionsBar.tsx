@@ -1,4 +1,14 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   Boxes,
@@ -29,6 +39,7 @@ import {
   Minimize2,
   Minus,
   Monitor,
+  MoreHorizontal,
   Play,
   Plus,
   Presentation,
@@ -46,6 +57,87 @@ import { STARTER_TEMPLATES, type DiagramTemplate } from '../templates/starterDia
 import type { AskLuminaMode, DrawBoard, GridStyleMode } from '../types/draw';
 import type { VaultFileEntry, VaultSaveStatus, VaultTreePayload } from '../../types/vault';
 import { DrawVaultDropdown } from './DrawVaultDropdown';
+
+interface HeaderPortalPopoverProps {
+  open: boolean;
+  anchorRef: RefObject<HTMLElement | null>;
+  align?: 'left' | 'right';
+  width?: number;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+function HeaderPortalPopover({
+  open,
+  anchorRef,
+  align = 'left',
+  width = 256,
+  onClose,
+  children,
+}: HeaderPortalPopoverProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<React.CSSProperties>({});
+
+  const syncPosition = useCallback(() => {
+    const rect = anchorRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const clampedW = Math.min(width, Math.max(210, window.innerWidth - 16));
+    const preferredLeft = align === 'right' ? rect.right - clampedW : rect.left;
+    const left = Math.max(8, Math.min(Math.round(preferredLeft), window.innerWidth - clampedW - 8));
+    const maxHeight = Math.max(200, window.innerHeight - rect.bottom - 16);
+    setStyle({
+      position: 'fixed',
+      top: Math.round(rect.bottom + 6),
+      left,
+      width: clampedW,
+      maxHeight,
+      zIndex: 9999,
+    });
+  }, [align, anchorRef, width]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    syncPosition();
+    window.addEventListener('resize', syncPosition);
+    window.addEventListener('scroll', syncPosition, true);
+    return () => {
+      window.removeEventListener('resize', syncPosition);
+      window.removeEventListener('scroll', syncPosition, true);
+    };
+  }, [open, syncPosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (anchorRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, anchorRef, onClose]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      style={style}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="lumina-select-menu rounded-xl bg-white/97 dark:bg-[#161923]/97 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_14px_36px_-8px_rgba(15,23,42,0.2),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_18px_42px_-8px_rgba(0,0,0,0.7)] p-1 space-y-0.5 overflow-y-auto island-scroll select-none"
+    >
+      {children}
+    </div>,
+    document.body
+  );
+}
 
 interface DrawStudioHeaderProps {
   boards: DrawBoard[];
@@ -100,7 +192,7 @@ interface DrawStudioHeaderProps {
   onSendToChat?: (mode: AskLuminaMode) => void;
   onInsertTemplate: (tpl: DiagramTemplate) => void;
   onRequestClear: () => void;
-  // Local Drawing Vault integration (IntelliJ-style top switcher)
+  // Local Drawing Vault integration
   vaultTree?: VaultTreePayload | null;
   activeVaultFile?: VaultFileEntry | null;
   vaultSaveStatus?: VaultSaveStatus;
@@ -113,6 +205,8 @@ interface DrawStudioHeaderProps {
   onSwitchVaultRoot?: (vaultPath: string) => void;
   onOpenChangeVaultDir?: () => void;
 }
+
+type OpenPopover = null | 'menu' | 'boards' | 'display' | 'export' | 'ask' | 'more';
 
 export const DrawStudioHeader = memo(function DrawStudioHeader({
   boards,
@@ -182,46 +276,32 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   const { getShortcutLabel, getShortcutTokens } = useShortcuts();
   const zenShortcutLabel = getShortcutLabel('toggleZenMode');
   const zenShortcutBadge = getShortcutTokens('toggleZenMode').join('+');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [boardsOpen, setBoardsOpen] = useState(false);
-  const [displayOpen, setDisplayOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [askMenuOpen, setAskMenuOpen] = useState(false);
+
+  const [openPopover, setOpenPopover] = useState<OpenPopover>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [inlineHeaderRename, setInlineHeaderRename] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
-  const menuRef = useRef<HTMLDivElement>(null);
-  const boardsRef = useRef<HTMLDivElement>(null);
-  const displayRef = useRef<HTMLDivElement>(null);
-  const exportRef = useRef<HTMLDivElement>(null);
-  const askRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!menuOpen && !boardsOpen && !displayOpen && !exportOpen && !askMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-      if (boardsOpen && boardsRef.current && !boardsRef.current.contains(e.target as Node)) {
-        setBoardsOpen(false);
-        setRenamingId(null);
-      }
-      if (displayOpen && displayRef.current && !displayRef.current.contains(e.target as Node)) {
-        setDisplayOpen(false);
-      }
-      if (exportOpen && exportRef.current && !exportRef.current.contains(e.target as Node)) {
-        setExportOpen(false);
-      }
-      if (askMenuOpen && askRef.current && !askRef.current.contains(e.target as Node)) {
-        setAskMenuOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [askMenuOpen, boardsOpen, displayOpen, exportOpen, menuOpen]);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const boardsBtnRef = useRef<HTMLButtonElement>(null);
+  const displayAnchorRef = useRef<HTMLDivElement>(null);
+  const exportBtnRef = useRef<HTMLButtonElement>(null);
+  const askAnchorRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
 
-  const isNarrow = containerWidth < 580;
-  const isCompact = containerWidth < 740;
+  const closeAll = useCallback(() => {
+    setOpenPopover(null);
+    setRenamingId(null);
+  }, []);
+
+  const togglePopover = useCallback((next: Exclude<OpenPopover, null>) => {
+    setOpenPopover((prev) => (prev === next ? null : next));
+  }, []);
+
+  // Responsive layout breakpoints based on actual workspace container width
+  const isSmall = containerWidth > 0 && containerWidth < 560;
+  const isMedium = containerWidth >= 560 && containerWidth < 860;
+  const isCompactLabels = containerWidth > 0 && containerWidth < 740;
 
   const menuItemCls =
     'w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06] cursor-pointer text-left transition-colors';
@@ -232,219 +312,223 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   const iconOnlyBtnCls =
     'h-8 w-8 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#475569] dark:text-[#CBD5E1] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer transition-[background-color,color,transform] duration-150 active:scale-[0.95] shrink-0';
 
-  const popoverCls =
-    'lumina-select-menu rounded-xl bg-white/96 dark:bg-[#161923]/96 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18),0_2px_6px_-1px_rgba(15,23,42,0.06)] dark:shadow-[0_16px_38px_-8px_rgba(0,0,0,0.65)] p-1 space-y-0.5 z-50';
+  const gridLabel = !gridEnabled ? 'Clean' : gridStyle === 'dots' ? 'Dots' : 'Lines';
 
-  const gridLabel = !gridEnabled
-    ? 'Clean'
-    : gridStyle === 'dots'
-      ? 'Dots'
-      : 'Lines';
+  const hasVaultDropdown = Boolean(
+    onOpenVaultFile &&
+      onSaveToVault &&
+      onCreateVaultDrawing &&
+      onCreateVaultFolder &&
+      onRenameActiveVaultFile &&
+      onRequestMoveVaultFile &&
+      onSwitchVaultRoot &&
+      onOpenChangeVaultDir
+  );
+
+  const canDisplay = Boolean(onStartPresent || onDisplayActiveProject);
+  const displayDisabled = elementCount === 0 && activeProjectCount === 0;
+
+  const triggerPrimaryDisplay = () => {
+    closeAll();
+    if (activeProjectName && activeProjectCount > 1 && onDisplayActiveProject) {
+      onDisplayActiveProject();
+    } else {
+      onStartPresent?.();
+    }
+  };
 
   return (
-    <header className="relative z-30 shrink-0 h-11 px-3 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/86 dark:bg-[#151923]/88 backdrop-blur-md select-none">
-      {/* Left: Compact Canvas Menu + Vault/Board Switcher */}
-      <div className="flex items-center gap-1.5 min-w-0">
-        <div ref={menuRef} className="relative shrink-0">
+    <header className="relative z-30 shrink-0 h-11 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/88 dark:bg-[#151923]/90 backdrop-blur-md select-none">
+      {/* Left: Canvas Menu + (Board on >=560px) + Flexible Vault/Board Switcher */}
+      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        <button
+          ref={menuBtnRef}
+          type="button"
+          onClick={() => togglePopover('menu')}
+          data-lumina-tooltip="Canvas menu (import, Mermaid, surface, templates)"
+          aria-label="Canvas menu"
+          aria-expanded={openPopover === 'menu'}
+          className={`${iconOnlyBtnCls} ${
+            openPopover === 'menu'
+              ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 text-[#2563EB] dark:text-[#60A5FA]'
+              : ''
+          }`}
+        >
+          <Menu className="w-3.5 h-3.5" />
+        </button>
+
+        <HeaderPortalPopover
+          open={openPopover === 'menu'}
+          anchorRef={menuBtnRef}
+          align="left"
+          width={260}
+          onClose={closeAll}
+        >
           <button
             type="button"
             onClick={() => {
-              setBoardsOpen(false);
-              setDisplayOpen(false);
-              setExportOpen(false);
-              setAskMenuOpen(false);
-              setMenuOpen((v) => !v);
+              closeAll();
+              onOpenFile();
             }}
-            data-lumina-tooltip="Canvas menu (import, Mermaid, surface, templates)"
-            aria-label="Canvas menu"
-            aria-expanded={menuOpen}
-            className={`${iconOnlyBtnCls} ${
-              menuOpen ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 text-[#2563EB] dark:text-[#60A5FA]' : ''
-            }`}
+            className={menuItemCls}
           >
-            <Menu className="w-3.5 h-3.5" />
+            <FolderOpen className="w-3.5 h-3.5 text-[#64748B]" />
+            <span>Open (.json / .excalidraw)</span>
           </button>
-
-          {menuOpen && (
-            <div className={`absolute left-0 top-9.5 w-64 ${popoverCls}`}>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenFile();
-                }}
-                className={menuItemCls}
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-[#64748B]" />
-                <span>Open (.json / .excalidraw)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onImportExcalidraw();
-                }}
-                className={menuItemCls}
-              >
-                <FileUp className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
-                <span>Import from Excalidraw</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenImportModal('mermaid');
-                }}
-                className={menuItemCls}
-              >
-                <GitBranch className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                <span>Build from Mermaid / arXiv</span>
-              </button>
-              <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-              <button type="button" onClick={onCycleGridMode} className={menuItemCls}>
-                <Grid className="w-3.5 h-3.5 text-[#64748B]" />
-                <span className="flex-1">Canvas surface</span>
-                <span className="text-[11px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
-                  {gridLabel}
-                </span>
-              </button>
-              <button type="button" onClick={onToggleSnap} className={menuItemCls}>
-                <Magnet className="w-3.5 h-3.5 text-[#64748B]" />
-                <span className="flex-1">Snap to grid</span>
-                <span className="text-[11px] font-mono tabular-nums text-[#64748B]">
-                  {snapToGrid ? 'On' : 'Off'}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={elementCount < 2}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onAutoLayoutBoard('LR');
-                }}
-                className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
-              >
-                <Workflow className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                <span>Auto-tidy board layout</span>
-              </button>
-              {canResetLayout && onResetLayout && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onResetLayout();
-                  }}
-                  className={`${menuItemCls} text-amber-700 dark:text-amber-300 font-medium`}
-                >
-                  <Undo2 className="w-3.5 h-3.5" />
-                  <span>Reset align &amp; tidy</span>
-                </button>
-              )}
-              {onToggleZenMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onToggleZenMode();
-                  }}
-                  className={menuItemCls}
-                >
-                  {zenMode ? (
-                    <Minimize2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  ) : (
-                    <Maximize2 className="w-3.5 h-3.5 text-[#64748B]" />
-                  )}
-                  <span className="flex-1">{zenMode ? 'Exit Zen Mode' : 'Zen Mode'}</span>
-                  {zenShortcutBadge && (
-                    <kbd className="text-[10px] font-mono text-[#8E95A5]">{zenShortcutBadge}</kbd>
-                  )}
-                </button>
-              )}
-              <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-              <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                Templates
-              </div>
-              {STARTER_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onInsertTemplate(tpl);
-                  }}
-                  className={menuItemCls}
-                >
-                  <Layers className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span className="truncate">{tpl.label}</span>
-                </button>
-              ))}
-              <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-              <button
-                type="button"
-                disabled={elementCount === 0}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onRequestClear();
-                }}
-                className={`${menuItemCls} text-rose-600 dark:text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed`}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear canvas</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {onOpenBoardHub && (
           <button
             type="button"
             onClick={() => {
-              setMenuOpen(false);
-              setBoardsOpen(false);
-              setDisplayOpen(false);
-              setExportOpen(false);
-              setAskMenuOpen(false);
+              closeAll();
+              onImportExcalidraw();
+            }}
+            className={menuItemCls}
+          >
+            <FileUp className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+            <span>Import from Excalidraw</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              closeAll();
+              onOpenImportModal('mermaid');
+            }}
+            className={menuItemCls}
+          >
+            <GitBranch className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+            <span>Build from Mermaid / arXiv</span>
+          </button>
+          <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+          <button type="button" onClick={onCycleGridMode} className={menuItemCls}>
+            <Grid className="w-3.5 h-3.5 text-[#64748B]" />
+            <span className="flex-1">Canvas surface</span>
+            <span className="text-[11px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+              {gridLabel}
+            </span>
+          </button>
+          <button type="button" onClick={onToggleSnap} className={menuItemCls}>
+            <Magnet className="w-3.5 h-3.5 text-[#64748B]" />
+            <span className="flex-1">Snap to grid</span>
+            <span className="text-[11px] font-mono tabular-nums text-[#64748B]">
+              {snapToGrid ? 'On' : 'Off'}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={elementCount < 2}
+            onClick={() => {
+              closeAll();
+              onAutoLayoutBoard('LR');
+            }}
+            className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            <Workflow className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+            <span>Auto-tidy board layout</span>
+          </button>
+          {canResetLayout && onResetLayout && (
+            <button
+              type="button"
+              onClick={() => {
+                closeAll();
+                onResetLayout();
+              }}
+              className={`${menuItemCls} text-amber-700 dark:text-amber-300 font-medium`}
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Reset align &amp; tidy</span>
+            </button>
+          )}
+          {onToggleZenMode && (
+            <button
+              type="button"
+              onClick={() => {
+                closeAll();
+                onToggleZenMode();
+              }}
+              className={menuItemCls}
+            >
+              {zenMode ? (
+                <Minimize2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 text-[#64748B]" />
+              )}
+              <span className="flex-1">{zenMode ? 'Exit Zen Mode' : 'Zen Mode'}</span>
+              {zenShortcutBadge && (
+                <kbd className="text-[10px] font-mono text-[#8E95A5]">{zenShortcutBadge}</kbd>
+              )}
+            </button>
+          )}
+          <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+          <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            Templates
+          </div>
+          {STARTER_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => {
+                closeAll();
+                onInsertTemplate(tpl);
+              }}
+              className={menuItemCls}
+            >
+              <Layers className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+              <span className="truncate">{tpl.label}</span>
+            </button>
+          ))}
+          <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+          <button
+            type="button"
+            disabled={elementCount === 0}
+            onClick={() => {
+              closeAll();
+              onRequestClear();
+            }}
+            className={`${menuItemCls} text-rose-600 dark:text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear canvas</span>
+          </button>
+        </HeaderPortalPopover>
+
+        {!isSmall && onOpenBoardHub && (
+          <button
+            type="button"
+            onClick={() => {
+              closeAll();
               onOpenBoardHub();
             }}
             data-lumina-tooltip="Project Board — group drawings under projects & display them"
             aria-label="Open Project Board"
-            className={isCompact ? iconOnlyBtnCls : headerBtnCls}
+            className={isCompactLabels ? iconOnlyBtnCls : headerBtnCls}
           >
             <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-            {!isCompact && <span>Board</span>}
+            {!isCompactLabels && <span>Board</span>}
           </button>
         )}
 
-        {/* IntelliJ-style Vault Switcher (or Board Switcher fallback) */}
-        {onOpenVaultFile &&
-        onSaveToVault &&
-        onCreateVaultDrawing &&
-        onCreateVaultFolder &&
-        onRenameActiveVaultFile &&
-        onRequestMoveVaultFile &&
-        onSwitchVaultRoot &&
-        onOpenChangeVaultDir ? (
+        {/* Vault / Project Switcher */}
+        {hasVaultDropdown ? (
           <DrawVaultDropdown
             vaultTree={vaultTree ?? null}
             activeFile={activeVaultFile ?? null}
             fallbackTitle={activeBoard.name}
             saveStatus={vaultSaveStatus}
-            compact={isNarrow}
-            onOpenFile={onOpenVaultFile}
-            onSaveNow={onSaveToVault}
-            onCreateNewDrawing={onCreateVaultDrawing}
-            onCreateFolder={onCreateVaultFolder}
-            onRenameActiveFile={onRenameActiveVaultFile}
-            onRequestMoveFile={onRequestMoveVaultFile}
-            onSwitchVaultRoot={onSwitchVaultRoot}
-            onOpenChangeVaultDir={onOpenChangeVaultDir}
+            compact={isSmall || isMedium}
+            onOpenFile={onOpenVaultFile!}
+            onSaveNow={onSaveToVault!}
+            onCreateNewDrawing={onCreateVaultDrawing!}
+            onCreateFolder={onCreateVaultFolder!}
+            onRenameActiveFile={onRenameActiveVaultFile!}
+            onRequestMoveFile={onRequestMoveVaultFile!}
+            onSwitchVaultRoot={onSwitchVaultRoot!}
+            onOpenChangeVaultDir={onOpenChangeVaultDir!}
             onImportExcalidraw={onImportExcalidraw}
           />
         ) : (
-          <div ref={boardsRef} className="relative min-w-0">
+          <div className="relative min-w-0 flex-1 max-w-[220px]">
             {inlineHeaderRename ? (
               <form
-                className="flex items-center gap-1 h-7 px-1.5 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a]"
+                className="flex items-center gap-1 h-8 px-2 rounded-lg border border-[#2563EB] bg-white dark:bg-[#10131a]"
                 onSubmit={(e) => {
                   e.preventDefault();
                   onRenameBoard(activeBoard.id, renameDraft);
@@ -465,7 +549,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                       setInlineHeaderRename(false);
                     }
                   }}
-                  className="w-[140px] sm:w-[180px] bg-transparent text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none"
                 />
                 <button type="submit" aria-label="Save board name" className="p-0.5 text-emerald-600 cursor-pointer">
                   <Check className="w-3.5 h-3.5" />
@@ -473,148 +557,148 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               </form>
             ) : (
               <button
+                ref={boardsBtnRef}
                 type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setExportOpen(false);
-                  setAskMenuOpen(false);
-                  setBoardsOpen((v) => !v);
-                }}
+                onClick={() => togglePopover('boards')}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
-                  setBoardsOpen(false);
+                  closeAll();
                   setRenameDraft(activeBoard.name);
                   setInlineHeaderRename(true);
                 }}
                 data-lumina-tooltip="Click to switch boards · Double-click to rename"
                 aria-label="Switch board"
-                aria-expanded={boardsOpen}
-                className="h-7 px-2.5 max-w-[140px] sm:max-w-[210px] rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-colors"
+                aria-expanded={openPopover === 'boards'}
+                className="h-8 w-full px-2.5 rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] flex items-center gap-1.5 text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] cursor-pointer transition-colors"
               >
-                <span className="truncate">{activeBoard.name}</span>
+                <span className="truncate flex-1 text-left">{activeBoard.name}</span>
                 <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#64748B]" />
               </button>
             )}
 
-            {boardsOpen && (
-              <div className={`absolute left-0 top-9.5 w-64 ${popoverCls} space-y-1`}>
-                <div className="px-2 py-1 flex items-center justify-between">
-                  <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                    Boards ({boards.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onCreateBoard();
-                      setBoardsOpen(false);
-                    }}
-                    className="px-2 py-0.5 rounded-md bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] text-[11px] font-medium hover:bg-[#2563EB]/20 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>New</span>
-                  </button>
-                </div>
-                <div className="max-h-56 overflow-y-auto space-y-0.5">
-                  {boards.map((b) => {
-                    const isCurrent = b.id === activeBoard.id;
-                    return (
-                      <div
-                        key={b.id}
-                        className={`group rounded-lg px-2 py-1.5 flex items-center gap-1.5 text-xs ${
-                          isCurrent
-                            ? 'bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
-                            : 'text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        {renamingId === b.id ? (
-                          <form
-                            className="flex-1 flex items-center gap-1"
-                            onSubmit={(e) => {
-                              e.preventDefault();
+            <HeaderPortalPopover
+              open={openPopover === 'boards'}
+              anchorRef={boardsBtnRef}
+              align="left"
+              width={260}
+              onClose={closeAll}
+            >
+              <div className="px-2 py-1 flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  Boards ({boards.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCreateBoard();
+                    closeAll();
+                  }}
+                  className="px-2 py-0.5 rounded-md bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] text-[11px] font-medium hover:bg-[#2563EB]/20 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>New</span>
+                </button>
+              </div>
+              <div className="max-h-56 overflow-y-auto space-y-0.5">
+                {boards.map((b) => {
+                  const isCurrent = b.id === activeBoard.id;
+                  return (
+                    <div
+                      key={b.id}
+                      className={`group rounded-lg px-2 py-1.5 flex items-center gap-1.5 text-xs ${
+                        isCurrent
+                          ? 'bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                          : 'text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {renamingId === b.id ? (
+                        <form
+                          className="flex-1 flex items-center gap-1"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            onRenameBoard(b.id, renameDraft);
+                            setRenamingId(null);
+                          }}
+                        >
+                          <input
+                            autoFocus
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => {
                               onRenameBoard(b.id, renameDraft);
                               setRenamingId(null);
                             }}
+                            className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#2563EB]/50 bg-white dark:bg-[#10131a] text-xs outline-none"
+                          />
+                          <button type="submit" className="p-0.5 text-emerald-600 cursor-pointer">
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectBoard(b.id);
+                              closeAll();
+                            }}
+                            className="flex-1 min-w-0 text-left truncate cursor-pointer font-medium"
                           >
-                            <input
-                              autoFocus
-                              value={renameDraft}
-                              onChange={(e) => setRenameDraft(e.target.value)}
-                              onBlur={() => {
-                                onRenameBoard(b.id, renameDraft);
-                                setRenamingId(null);
-                              }}
-                              className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#2563EB]/50 bg-white dark:bg-[#10131a] text-xs outline-none"
-                            />
-                            <button type="submit" className="p-0.5 text-emerald-600 cursor-pointer">
-                              <Check className="w-3.5 h-3.5" />
-                            </button>
-                          </form>
-                        ) : (
-                          <>
+                            {b.name}
+                          </button>
+                          <span className="text-[10px] font-mono tabular-nums text-[#64748B] shrink-0">
+                            {b.elements.length}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingId(b.id);
+                              setRenameDraft(b.name);
+                            }}
+                            title="Rename board"
+                            className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDuplicateBoard(b.id)}
+                            title="Duplicate board"
+                            className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
+                          >
+                            <CopyPlus className="w-3 h-3" />
+                          </button>
+                          {boards.length > 1 && (
                             <button
                               type="button"
-                              onClick={() => {
-                                onSelectBoard(b.id);
-                                setBoardsOpen(false);
-                              }}
-                              className="flex-1 min-w-0 text-left truncate cursor-pointer font-medium"
+                              onClick={() => onDeleteBoard(b.id)}
+                              title="Delete board"
+                              className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 text-rose-500 cursor-pointer"
                             >
-                              {b.name}
+                              <Trash2 className="w-3 h-3" />
                             </button>
-                            <span className="text-[10px] font-mono tabular-nums text-[#64748B] shrink-0">
-                              {b.elements.length}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingId(b.id);
-                                setRenameDraft(b.name);
-                              }}
-                              title="Rename board"
-                              className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDuplicateBoard(b.id)}
-                              title="Duplicate board"
-                              className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] text-[#64748B] cursor-pointer"
-                            >
-                              <CopyPlus className="w-3 h-3" />
-                            </button>
-                            {boards.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => onDeleteBoard(b.id)}
-                                title="Delete board"
-                                className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 text-rose-500 cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            )}
+            </HeaderPortalPopover>
           </div>
         )}
       </div>
 
-      {/* Right: Streamlined Pro Actions — Style Toggle, Command Palette, Export, Zen, Ask Lumina */}
+      {/* Right: Responsive Action Group */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {showStyleToggle && (
+        {!isSmall && showStyleToggle && (
           <button
             type="button"
             onClick={onToggleProperties}
             data-lumina-tooltip={propertiesOpen ? 'Hide style inspector (I)' : 'Show style inspector (I)'}
             aria-label="Toggle style inspector"
             aria-expanded={propertiesOpen}
-            className={`${headerBtnCls} ${
+            className={`${headerBtnCls} px-2 ${
               propertiesOpen ? 'border-[#2563EB]/45 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]' : ''
             }`}
           >
@@ -626,7 +710,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
         )}
 
-        {onToggleLibrary && (
+        {!isSmall && !isMedium && onToggleLibrary && (
           <button
             type="button"
             onClick={onToggleLibrary}
@@ -641,130 +725,140 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
         )}
 
-        {(onStartPresent || onDisplayActiveProject) && (
-          <div ref={displayRef} className="relative flex items-center shrink-0">
-            <button
-              type="button"
-              disabled={elementCount === 0 && activeProjectCount === 0}
-              onClick={() => {
-                setDisplayOpen(false);
-                if (activeProjectName && activeProjectCount > 1 && onDisplayActiveProject) {
-                  onDisplayActiveProject();
-                } else {
-                  onStartPresent?.();
-                }
-              }}
-              data-lumina-tooltip={
-                activeProjectName && activeProjectCount > 1
-                  ? `Display "${activeProjectName}" (${activeProjectCount} drawings)`
-                  : frameCount > 0
-                    ? `Display ${frameCount} slide${frameCount === 1 ? '' : 's'} (Shift+P)`
-                    : 'Display board fullscreen (Shift+P)'
-              }
-              aria-label="Display"
-              className="h-8 pl-2.5 pr-2 rounded-l-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
-            >
-              <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-              {!isCompact && <span>Display</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setBoardsOpen(false);
-                setExportOpen(false);
-                setAskMenuOpen(false);
-                setDisplayOpen((v) => !v);
-              }}
-              data-lumina-tooltip="Display options"
-              aria-label="Display options"
-              aria-expanded={displayOpen}
-              className="h-8 px-1.5 rounded-r-lg border-y border-r border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#64748B] dark:text-[#94A3B8] inline-flex items-center justify-center cursor-pointer transition-colors"
-            >
-              <ChevronDown
-                className={`w-3 h-3 transition-transform duration-150 ${
-                  displayOpen ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
+        {/* Display Split Button (collapses to compact icon on small screens) */}
+        {canDisplay && (
+          <div ref={displayAnchorRef} className="relative flex items-center shrink-0">
+            {isSmall ? (
+              <button
+                type="button"
+                disabled={displayDisabled}
+                onClick={() => togglePopover('display')}
+                data-lumina-tooltip="Display / Slideshow options"
+                aria-label="Display options"
+                aria-expanded={openPopover === 'display'}
+                className={`${iconOnlyBtnCls} disabled:opacity-40 disabled:cursor-not-allowed ${
+                  openPopover === 'display' ? 'border-[#2563EB]/60 text-[#2563EB] dark:text-[#60A5FA]' : ''
                 }`}
-              />
-            </button>
+              >
+                <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={displayDisabled}
+                  onClick={triggerPrimaryDisplay}
+                  data-lumina-tooltip={
+                    activeProjectName && activeProjectCount > 1
+                      ? `Display "${activeProjectName}" (${activeProjectCount} drawings)`
+                      : frameCount > 0
+                        ? `Display ${frameCount} slide${frameCount === 1 ? '' : 's'} (Shift+P)`
+                        : 'Display board fullscreen (Shift+P)'
+                  }
+                  aria-label="Display"
+                  className="h-8 pl-2.5 pr-2 rounded-l-lg border border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  {!isCompactLabels && <span>Display</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => togglePopover('display')}
+                  data-lumina-tooltip="Display options"
+                  aria-label="Display options"
+                  aria-expanded={openPopover === 'display'}
+                  className="h-8 px-1.5 rounded-r-lg border-y border-r border-black/[0.08] dark:border-white/[0.09] bg-[#F7F8FA] dark:bg-[#202329] hover:bg-[#EFF1F5] dark:hover:bg-[#262A32] text-[#64748B] dark:text-[#94A3B8] inline-flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <ChevronDown
+                    className={`w-3 h-3 transition-transform duration-150 ${
+                      openPopover === 'display' ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
+                    }`}
+                  />
+                </button>
+              </>
+            )}
 
-            {displayOpen && (
-              <div className={`absolute right-0 top-9.5 w-64 ${popoverCls}`}>
-                {activeProjectName && activeProjectCount > 0 && onDisplayActiveProject && (
+            <HeaderPortalPopover
+              open={openPopover === 'display'}
+              anchorRef={displayAnchorRef}
+              align="right"
+              width={256}
+              onClose={closeAll}
+            >
+              {activeProjectName && activeProjectCount > 0 && onDisplayActiveProject && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAll();
+                    onDisplayActiveProject();
+                  }}
+                  className={menuItemCls}
+                >
+                  <Presentation className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  <span className="flex-1 truncate">
+                    Display &ldquo;{activeProjectName}&rdquo; ({activeProjectCount})
+                  </span>
+                </button>
+              )}
+
+              {onStartPresent && (
+                <button
+                  type="button"
+                  disabled={elementCount === 0}
+                  onClick={() => {
+                    closeAll();
+                    onStartPresent();
+                  }}
+                  className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+                >
+                  <Play className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">
+                    {frameCount > 0
+                      ? `Present ${frameCount} frame${frameCount === 1 ? '' : 's'}`
+                      : 'Display this drawing'}
+                  </span>
+                  <kbd className="text-[10px] font-mono text-[#8E95A5]">Shift+P</kbd>
+                </button>
+              )}
+
+              {onAddDisplayFrame && (
+                <>
+                  <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
                   <button
                     type="button"
                     onClick={() => {
-                      setDisplayOpen(false);
-                      onDisplayActiveProject();
+                      closeAll();
+                      onAddDisplayFrame('16:9');
                     }}
                     className={menuItemCls}
                   >
-                    <Presentation className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                    <span className="flex-1 truncate">
-                      Display "{activeProjectName}" ({activeProjectCount})
-                    </span>
+                    <Monitor className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span className="flex-1">Add 16:9 Slide Frame</span>
                   </button>
-                )}
+                </>
+              )}
 
-                {onStartPresent && (
+              {onOpenBoardHub && (
+                <>
+                  <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
                   <button
                     type="button"
-                    disabled={elementCount === 0}
                     onClick={() => {
-                      setDisplayOpen(false);
-                      onStartPresent();
+                      closeAll();
+                      onOpenBoardHub();
                     }}
-                    className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+                    className={menuItemCls}
                   >
-                    <Play className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span className="flex-1">
-                      {frameCount > 0
-                        ? `Present ${frameCount} frame${frameCount === 1 ? '' : 's'}`
-                        : 'Display this drawing'}
-                    </span>
-                    <kbd className="text-[10px] font-mono text-[#8E95A5]">Shift+P</kbd>
+                    <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span>Open Project Board</span>
                   </button>
-                )}
-
-                {onAddDisplayFrame && (
-                  <>
-                    <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDisplayOpen(false);
-                        onAddDisplayFrame('16:9');
-                      }}
-                      className={menuItemCls}
-                    >
-                      <Monitor className="w-3.5 h-3.5 text-[#64748B]" />
-                      <span className="flex-1">Add 16:9 Slide Frame</span>
-                    </button>
-                  </>
-                )}
-
-                {onOpenBoardHub && (
-                  <>
-                    <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDisplayOpen(false);
-                        onOpenBoardHub();
-                      }}
-                      className={menuItemCls}
-                    >
-                      <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                      <span>Open Project Board</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
+                </>
+              )}
+            </HeaderPortalPopover>
           </div>
         )}
 
-        {onOpenCommandPalette && (
+        {!isSmall && !isMedium && onOpenCommandPalette && (
           <button
             type="button"
             onClick={onOpenCommandPalette}
@@ -776,34 +870,35 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
         )}
 
-        <div ref={exportRef} className="relative">
-          <button
-            type="button"
-            onClick={() => {
-              setMenuOpen(false);
-              setBoardsOpen(false);
-              setDisplayOpen(false);
-              setAskMenuOpen(false);
-              setExportOpen((v) => !v);
-            }}
-            data-lumina-tooltip="Export PNG, SVG, or scene file"
-            aria-label="Export options"
-            aria-expanded={exportOpen}
-            className={isCompact ? iconOnlyBtnCls : headerBtnCls}
-          >
-            <Download className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" />
-            {!isCompact && <span>Export</span>}
-            {!isCompact && (
-              <ChevronDown
-                className={`w-3 h-3 text-[#64748B] transition-transform duration-150 ${
-                  exportOpen ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
-                }`}
-              />
-            )}
-          </button>
+        {!isSmall && (
+          <>
+            <button
+              ref={exportBtnRef}
+              type="button"
+              onClick={() => togglePopover('export')}
+              data-lumina-tooltip="Export PNG, SVG, or scene file"
+              aria-label="Export options"
+              aria-expanded={openPopover === 'export'}
+              className={isCompactLabels ? iconOnlyBtnCls : headerBtnCls}
+            >
+              <Download className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8]" />
+              {!isCompactLabels && <span>Export</span>}
+              {!isCompactLabels && (
+                <ChevronDown
+                  className={`w-3 h-3 text-[#64748B] transition-transform duration-150 ${
+                    openPopover === 'export' ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]' : ''
+                  }`}
+                />
+              )}
+            </button>
 
-          {exportOpen && (
-            <div className={`absolute right-0 top-9.5 w-60 ${popoverCls}`}>
+            <HeaderPortalPopover
+              open={openPopover === 'export'}
+              anchorRef={exportBtnRef}
+              align="right"
+              width={244}
+              onClose={closeAll}
+            >
               {onToggleExportBackground && (
                 <>
                   <button
@@ -853,7 +948,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                     <button
                       type="button"
                       onClick={() => {
-                        setExportOpen(false);
+                        closeAll();
                         onExportSelectionPng();
                       }}
                       className={menuItemCls}
@@ -866,7 +961,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                     <button
                       type="button"
                       onClick={() => {
-                        setExportOpen(false);
+                        closeAll();
                         onCopySelectionPng();
                       }}
                       className={menuItemCls}
@@ -879,7 +974,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                     <button
                       type="button"
                       onClick={() => {
-                        setExportOpen(false);
+                        closeAll();
                         onExportSelectionSvg();
                       }}
                       className={menuItemCls}
@@ -892,7 +987,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                     <button
                       type="button"
                       onClick={() => {
-                        setExportOpen(false);
+                        closeAll();
                         onCopySelectionMermaid();
                       }}
                       className={menuItemCls}
@@ -911,7 +1006,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 type="button"
                 disabled={elementCount === 0}
                 onClick={() => {
-                  setExportOpen(false);
+                  closeAll();
                   onExportPng();
                 }}
                 className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
@@ -923,7 +1018,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 type="button"
                 disabled={elementCount === 0}
                 onClick={() => {
-                  setExportOpen(false);
+                  closeAll();
                   onCopyPng();
                 }}
                 className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
@@ -935,7 +1030,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 type="button"
                 disabled={elementCount === 0}
                 onClick={() => {
-                  setExportOpen(false);
+                  closeAll();
                   onExportSvg();
                 }}
                 className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
@@ -948,7 +1043,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                   type="button"
                   disabled={elementCount === 0}
                   onClick={() => {
-                    setExportOpen(false);
+                    closeAll();
                     onCopyMermaid();
                   }}
                   className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
@@ -961,7 +1056,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               <button
                 type="button"
                 onClick={() => {
-                  setExportOpen(false);
+                  closeAll();
                   onSaveJson();
                 }}
                 className={menuItemCls}
@@ -973,7 +1068,7 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 type="button"
                 disabled={elementCount === 0}
                 onClick={() => {
-                  setExportOpen(false);
+                  closeAll();
                   onExportExcalidraw();
                 }}
                 className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
@@ -981,11 +1076,11 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
                 <FileJson className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
                 <span>Export .excalidraw</span>
               </button>
-            </div>
-          )}
-        </div>
+            </HeaderPortalPopover>
+          </>
+        )}
 
-        {onToggleZenMode && (
+        {!isSmall && !isMedium && onToggleZenMode && (
           <button
             type="button"
             onClick={onToggleZenMode}
@@ -999,8 +1094,8 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
           </button>
         )}
 
-        {onSendToChat && (
-          <div ref={askRef} className="relative flex items-center shrink-0">
+        {!isSmall && onSendToChat && (
+          <div ref={askAnchorRef} className="relative flex items-center shrink-0">
             <button
               type="button"
               disabled={elementCount === 0}
@@ -1013,81 +1108,256 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
               className="h-8 pl-2.5 pr-2 rounded-l-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             >
               <MessageSquareShare className="w-3.5 h-3.5" />
-              {!isNarrow && <span>{selectedCount > 0 ? `Ask (${selectedCount})` : 'Ask'}</span>}
+              {!isCompactLabels && (
+                <span>{selectedCount > 0 ? `Ask (${selectedCount})` : 'Ask'}</span>
+              )}
             </button>
             <button
               type="button"
               disabled={elementCount === 0}
-              onClick={() => {
-                setMenuOpen(false);
-                setBoardsOpen(false);
-                setDisplayOpen(false);
-                setExportOpen(false);
-                setAskMenuOpen((v) => !v);
-              }}
+              onClick={() => togglePopover('ask')}
               aria-label="More Ask Lumina actions"
-              aria-expanded={askMenuOpen}
+              aria-expanded={openPopover === 'ask'}
               className="h-8 px-1.5 rounded-r-lg border-l border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
             >
-              <ChevronDown className="w-3 h-3" />
+              <ChevronDown
+                className={`w-3 h-3 transition-transform duration-150 ${
+                  openPopover === 'ask' ? 'rotate-180' : ''
+                }`}
+              />
             </button>
 
-            {askMenuOpen && (
-              <div className={`absolute right-0 top-9.5 w-64 ${popoverCls}`}>
-                {selectedCount > 0 && (
-                  <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] border-b border-black/[0.06] dark:border-white/[0.07]">
-                    Scoped to {selectedCount} selected node{selectedCount === 1 ? '' : 's'}
-                  </div>
-                )}
+            <HeaderPortalPopover
+              open={openPopover === 'ask'}
+              anchorRef={askAnchorRef}
+              align="right"
+              width={256}
+              onClose={closeAll}
+            >
+              {selectedCount > 0 && (
+                <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] border-b border-black/[0.06] dark:border-white/[0.07]">
+                  Scoped to {selectedCount} selected node{selectedCount === 1 ? '' : 's'}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  closeAll();
+                  onSendToChat('analyze');
+                }}
+                className={menuItemCls}
+              >
+                <MessageSquareShare className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>{selectedCount > 0 ? 'Critique selected branch' : 'Explain & critique board'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  closeAll();
+                  onSendToChat('expand');
+                }}
+                className={menuItemCls}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                <span>
+                  {selectedCount > 0 ? 'Expand selection → Mermaid' : 'Expand board → Mermaid'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  closeAll();
+                  onSendToChat('implement');
+                }}
+                className={menuItemCls}
+              >
+                <Code2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>{selectedCount > 0 ? 'Generate code for selection' : 'Generate implementation code'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  closeAll();
+                  onSendToChat('papers');
+                }}
+                className={menuItemCls}
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                <span>Find related research papers</span>
+              </button>
+            </HeaderPortalPopover>
+          </div>
+        )}
+
+        {/* Responsive Overflow Menu (Medium & Small viewports) */}
+        {(isSmall || isMedium) && (
+          <>
+            <button
+              ref={moreBtnRef}
+              type="button"
+              onClick={() => togglePopover('more')}
+              data-lumina-tooltip="More canvas actions"
+              aria-label="More canvas actions"
+              aria-expanded={openPopover === 'more'}
+              className={`${iconOnlyBtnCls} ${
+                openPopover === 'more'
+                  ? 'border-[#2563EB]/60 dark:border-[#60A5FA]/60 text-[#2563EB] dark:text-[#60A5FA]'
+                  : ''
+              }`}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+
+            <HeaderPortalPopover
+              open={openPopover === 'more'}
+              anchorRef={moreBtnRef}
+              align="right"
+              width={252}
+              onClose={closeAll}
+            >
+              {isSmall && onOpenBoardHub && (
                 <button
                   type="button"
                   onClick={() => {
-                    setAskMenuOpen(false);
-                    onSendToChat('analyze');
+                    closeAll();
+                    onOpenBoardHub();
                   }}
                   className={menuItemCls}
                 >
-                  <MessageSquareShare className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>{selectedCount > 0 ? 'Critique selected branch' : 'Explain & critique board'}</span>
+                  <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  <span>Project Board</span>
                 </button>
+              )}
+
+              {isSmall && showStyleToggle && (
                 <button
                   type="button"
                   onClick={() => {
-                    setAskMenuOpen(false);
-                    onSendToChat('expand');
+                    closeAll();
+                    onToggleProperties();
                   }}
                   className={menuItemCls}
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
-                  <span>
-                    {selectedCount > 0 ? 'Expand selection → Mermaid' : 'Expand board → Mermaid'}
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">Style inspector</span>
+                  <span className="text-[10.5px] font-mono text-[#64748B]">
+                    {propertiesOpen ? 'On' : 'Off'}
                   </span>
                 </button>
+              )}
+
+              {onToggleLibrary && (
                 <button
                   type="button"
                   onClick={() => {
-                    setAskMenuOpen(false);
-                    onSendToChat('implement');
+                    closeAll();
+                    onToggleLibrary();
                   }}
                   className={menuItemCls}
                 >
-                  <Code2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>{selectedCount > 0 ? 'Generate code for selection' : 'Generate implementation code'}</span>
+                  <Boxes className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">Icons &amp; stamps library</span>
+                  <span className="text-[10.5px] font-mono text-[#64748B]">
+                    {libraryOpen ? 'On' : 'Off'}
+                  </span>
                 </button>
+              )}
+
+              {onOpenCommandPalette && (
                 <button
                   type="button"
                   onClick={() => {
-                    setAskMenuOpen(false);
-                    onSendToChat('papers');
+                    closeAll();
+                    onOpenCommandPalette();
                   }}
                   className={menuItemCls}
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>Find related research papers</span>
+                  <Terminal className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">Command palette</span>
+                  <kbd className="text-[10px] font-mono text-[#8E95A5]">/</kbd>
                 </button>
-              </div>
-            )}
-          </div>
+              )}
+
+              {onToggleZenMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAll();
+                    onToggleZenMode();
+                  }}
+                  className={menuItemCls}
+                >
+                  <Maximize2 className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">{zenMode ? 'Exit Zen Mode' : 'Zen Mode'}</span>
+                  {zenShortcutBadge && (
+                    <kbd className="text-[10px] font-mono text-[#8E95A5]">{zenShortcutBadge}</kbd>
+                  )}
+                </button>
+              )}
+
+              {isSmall && (
+                <>
+                  <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                  <div className="px-2.5 py-0.5 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    Export
+                  </div>
+                  <button
+                    type="button"
+                    disabled={elementCount === 0}
+                    onClick={() => {
+                      closeAll();
+                      onExportPng();
+                    }}
+                    className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span>Export PNG (2x)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={elementCount === 0}
+                    onClick={() => {
+                      closeAll();
+                      onExportSvg();
+                    }}
+                    className={`${menuItemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                    <span>Export SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeAll();
+                      onSaveJson();
+                    }}
+                    className={menuItemCls}
+                  >
+                    <FileJson className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span>Download .lumina.json</span>
+                  </button>
+                </>
+              )}
+
+              {isSmall && onSendToChat && (
+                <>
+                  <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                  <button
+                    type="button"
+                    disabled={elementCount === 0}
+                    onClick={() => {
+                      closeAll();
+                      onSendToChat('analyze');
+                    }}
+                    className={`${menuItemCls} text-[#2563EB] dark:text-[#60A5FA] font-medium disabled:opacity-40 disabled:cursor-not-allowed`}
+                  >
+                    <MessageSquareShare className="w-3.5 h-3.5" />
+                    <span>Ask Lumina about board</span>
+                  </button>
+                </>
+              )}
+            </HeaderPortalPopover>
+          </>
         )}
       </div>
     </header>
@@ -1183,7 +1453,7 @@ export const DrawBottomBar = memo(function DrawBottomBar({
           <Redo2 className="w-3.5 h-3.5" />
         </button>
         <div className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
-        <button type="button" onClick={onZoomOut} data-lumina-tooltip="Zoom out" data-tooltip-shortcut="-" aria-label="Zoom out" className={btnCls}>
+        <button type="button" onClick={onZoomOut} data-lumina-tooltip="Zoom out (-10%)" data-tooltip-shortcut="-" aria-label="Zoom out" className={btnCls}>
           <Minus className="w-3.5 h-3.5" />
         </button>
         <button
@@ -1199,7 +1469,7 @@ export const DrawBottomBar = memo(function DrawBottomBar({
         >
           {Math.round(zoom * 100)}%
         </button>
-        <button type="button" onClick={onZoomIn} data-lumina-tooltip="Zoom in" data-tooltip-shortcut="+" aria-label="Zoom in" className={btnCls}>
+        <button type="button" onClick={onZoomIn} data-lumina-tooltip="Zoom in (+10%)" data-tooltip-shortcut="+" aria-label="Zoom in" className={btnCls}>
           <Plus className="w-3.5 h-3.5" />
         </button>
         {!ultraNarrow && (

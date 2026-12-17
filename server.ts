@@ -25,6 +25,8 @@ import {
 } from './src/services/appSettingsStore.ts';
 import {
   browseDirectories,
+  bulkDeleteVaultEntries,
+  bulkMoveVaultEntries,
   createVaultFolder,
   deleteVaultEntry,
   getVaultTree,
@@ -343,6 +345,35 @@ async function startServer() {
       res.json(deleteVaultEntry(relativePath));
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to delete item.' });
+    }
+  });
+
+  app.post('/api/vault/bulk-delete', (req, res) => {
+    try {
+      const paths = Array.isArray(req.body?.paths)
+        ? req.body.paths.filter((p: unknown): p is string => typeof p === 'string')
+        : [];
+      res.json(bulkDeleteVaultEntries(paths));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to delete selected items.' });
+    }
+  });
+
+  app.post('/api/vault/bulk-move', (req, res) => {
+    try {
+      const paths = Array.isArray(req.body?.paths)
+        ? req.body.paths.filter((p: unknown): p is string => typeof p === 'string')
+        : [];
+      res.json(
+        bulkMoveVaultEntries({
+          paths,
+          targetFolder: typeof req.body?.targetFolder === 'string' ? req.body.targetFolder : undefined,
+          destinationDir: typeof req.body?.destinationDir === 'string' ? req.body.destinationDir : undefined,
+          mode: req.body?.mode === 'copy' ? 'copy' : 'move',
+        })
+      );
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to move selected items.' });
     }
   });
 

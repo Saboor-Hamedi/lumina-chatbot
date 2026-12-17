@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Edit3,
@@ -18,6 +19,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { apiJson } from '../../lib/apiClient';
 import type { WorkspaceTab } from '../activitybar/Activitybar';
@@ -55,6 +57,8 @@ interface SidebarProps {
   onMoveVaultEntryDirect: (fromPath: string, targetFolder: string) => void;
   onRequestMoveVaultFile: (file: VaultFileEntry) => void;
   onDeleteVaultEntry: (relativePath: string) => void;
+  onBulkDeleteVaultEntries?: (paths: string[]) => Promise<number> | void;
+  onBulkMoveVaultEntries?: (paths: string[], targetFolder: string) => Promise<number> | void;
   onRefreshVault: () => void;
   onOpenChangeVaultDir?: () => void;
   onImportExcalidrawFile: (fileName: string, rawContent: string, folder?: string) => void;
@@ -108,6 +112,8 @@ export const Sidebar = memo(function Sidebar({
   onMoveVaultEntryDirect,
   onRequestMoveVaultFile,
   onDeleteVaultEntry,
+  onBulkDeleteVaultEntries,
+  onBulkMoveVaultEntries,
   onRefreshVault,
   onImportExcalidrawFile,
 }: SidebarProps) {
@@ -125,7 +131,16 @@ export const Sidebar = memo(function Sidebar({
   const [newFolderName, setNewFolderName] = useState('');
   const [renamingVaultPath, setRenamingVaultPath] = useState<string | null>(null);
   const [vaultRenameDraft, setVaultRenameDraft] = useState('');
+  const cancelVaultRenameRef = useRef(false);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [draggingVaultPath, setDraggingVaultPath] = useState<string | null>(null);
+  const [vaultSelectMode, setVaultSelectMode] = useState(false);
+  const [selectedVaultPaths, setSelectedVaultPaths] = useState<Set<string>>(() => new Set());
+  const [confirmSidebarBulkDelete, setConfirmSidebarBulkDelete] = useState(false);
+  const [sidebarBulkMoveOpen, setSidebarBulkMoveOpen] = useState(false);
+  const sidebarBulkMoveBtnRef = useRef<HTMLButtonElement>(null);
+  const sidebarBulkMoveMenuRef = useRef<HTMLDivElement>(null);
+  const [sidebarBulkMovePos, setSidebarBulkMovePos] = useState<{ top: number; left: number } | null>(null);
   const excalidrawInputRef = useRef<HTMLInputElement>(null);
 
   const vaultListParentRef = useRef<HTMLDivElement>(null);
@@ -471,11 +486,17 @@ export const Sidebar = memo(function Sidebar({
   };
 
   const beginVaultRename = (relativePath: string, currentDisplayName: string) => {
+    cancelVaultRenameRef.current = false;
     setRenamingVaultPath(relativePath);
     setVaultRenameDraft(currentDisplayName);
   };
 
   const commitVaultRename = (fromPath: string, originalDisplayName: string) => {
+    if (cancelVaultRenameRef.current) {
+      cancelVaultRenameRef.current = false;
+      setRenamingVaultPath(null);
+      return;
+    }
     const trimmed = vaultRenameDraft.trim();
     setRenamingVaultPath(null);
     if (trimmed && trimmed !== originalDisplayName) {
@@ -500,9 +521,66 @@ export const Sidebar = memo(function Sidebar({
     }
   };
 
+  const toggleSelectVaultPath = (relPath: string) => {
+    setSelectedVaultPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(relPath)) next.delete(relPath);
+      else next.add(relPath);
+      return next;
+    });
+    setConfirmSidebarBulkDelete(false);
+  };
+
+  useEffect(() => {
+    if (!sidebarBulkMoveOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (
+        sidebarBulkMoveBtnRef.current?.contains(t) ||
+        sidebarBulkMoveMenuRef.current?.contains(t)
+      ) {
+        return;
+      }
+      setSidebarBulkMoveOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [sidebarBulkMoveOpen]);
+
   const handleDropOnFolder = (e: React.DragEvent, targetFolder: string) => {
     e.preventDefault();
+    e.stopPropagation();
     setDragOverFolder(null);
+    setDraggingVaultPath(null);
+    const bulkRaw = e.dataTransfer.getData('application/x-lumina-vault-bulk');
+    if (bulkRaw && onBulkMoveVaultEntries) {
+      try {
+        const paths = JSON.parse(bulkRaw) as string[];
+        if (Array.isArray(paths) && paths.length > 0) {
+          void onBulkMoveVaultEntries(paths, targetFolder);
+          setSelectedVaultPaths(new Set());
+          setVaultSelectMode(false);
+          return;
+        }
+      } catch {
+        // fall through
+      }
+    }
+    const fromFolder = e.dataTransfer.getData('application/x-lumina-vault-folder');
+    if (fromFolder) {
+      if (
+        fromFolder === targetFolder ||
+        (targetFolder && targetFolder.startsWith(`${fromFolder}/`))
+      ) {
+        return;
+      }
+      const parentOfFrom = fromFolder.includes('/')
+        ? fromFolder.slice(0, fromFolder.lastIndexOf('/'))
+        : '';
+      if (parentOfFrom === targetFolder) return;
+      onMoveVaultEntryDirect(fromFolder, targetFolder);
+      return;
+    }
     const fromPath = e.dataTransfer.getData('application/x-lumina-vault-file');
     if (fromPath) {
       onMoveVaultEntryDirect(fromPath, targetFolder);
@@ -528,40 +606,70 @@ export const Sidebar = memo(function Sidebar({
       activeVaultFile &&
       (activeVaultFile.absPath === file.absPath || activeVaultFile.relativePath === file.relativePath);
     const isRenaming = renamingVaultPath === file.relativePath;
+    const isChecked = selectedVaultPaths.has(file.relativePath);
+    const showCheckbox = vaultSelectMode || selectedVaultPaths.size > 0;
     const relTime = file.updatedAt > 0 ? formatRelativeTime(file.updatedAt) : '';
 
     return (
       <div
         draggable={!isRenaming}
         onDragStart={(e) => {
-          e.dataTransfer.setData('application/x-lumina-vault-file', file.relativePath);
+          setDraggingVaultPath(file.relativePath);
+          if (isChecked && selectedVaultPaths.size > 1) {
+            e.dataTransfer.setData(
+              'application/x-lumina-vault-bulk',
+              JSON.stringify(Array.from(selectedVaultPaths))
+            );
+          } else {
+            e.dataTransfer.setData('application/x-lumina-vault-file', file.relativePath);
+          }
           e.dataTransfer.effectAllowed = 'move';
         }}
-        onClick={() => {
+        onDragEnd={() => {
+          setDraggingVaultPath(null);
+          setDragOverFolder(null);
+        }}
+        onClick={(e) => {
           if (isRenaming) return;
+          if (showCheckbox || e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            toggleSelectVaultPath(file.relativePath);
+            return;
+          }
           onSelectTab('draw');
           onOpenVaultFile({ relativePath: file.relativePath, absPath: file.absPath });
         }}
-        onDoubleClick={() => beginVaultRename(file.relativePath, file.displayName)}
+        onDoubleClick={() => {
+          if (!showCheckbox) beginVaultRename(file.relativePath, file.displayName);
+        }}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
           if (isRenaming) return;
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (e.key === 'F2') {
             e.preventDefault();
-            onSelectTab('draw');
-            onOpenVaultFile({ relativePath: file.relativePath, absPath: file.absPath });
+            beginVaultRename(file.relativePath, file.displayName);
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (showCheckbox) {
+              toggleSelectVaultPath(file.relativePath);
+            } else {
+              onSelectTab('draw');
+              onOpenVaultFile({ relativePath: file.relativePath, absPath: file.absPath });
+            }
           }
         }}
         className={`group relative h-[42px] rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
           indented ? 'pl-5 pr-2' : 'px-2.5'
-        } ${
-          isActive
-            ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] text-[#181B20] dark:text-[#ECEFF4]'
-            : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045] text-[#374151] dark:text-[#C5CBD8]'
+        } ${draggingVaultPath === file.relativePath ? 'opacity-45' : ''} ${
+          isChecked
+            ? 'bg-[#2563EB]/[0.14] dark:bg-[#3B82F6]/[0.22] text-[#181B20] dark:text-[#ECEFF4]'
+            : isActive
+              ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.18] text-[#181B20] dark:text-[#ECEFF4]'
+              : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045] text-[#374151] dark:text-[#C5CBD8]'
         }`}
       >
-        {isActive && (
+        {isActive && !isChecked && (
           <span
             aria-hidden="true"
             className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]"
@@ -584,6 +692,7 @@ export const Sidebar = memo(function Sidebar({
                   commitVaultRename(file.relativePath, file.displayName);
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
+                  cancelVaultRenameRef.current = true;
                   setRenamingVaultPath(null);
                 }
               }}
@@ -604,6 +713,18 @@ export const Sidebar = memo(function Sidebar({
           </div>
         ) : (
           <>
+            {showCheckbox && (
+              <span
+                aria-hidden="true"
+                className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
+                  isChecked
+                    ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                    : 'border-[#94A3B8]/60 dark:border-white/25 bg-white/80 dark:bg-[#101218]'
+                }`}
+              >
+                {isChecked && <Check className="w-3 h-3" strokeWidth={2.6} />}
+              </span>
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <PenTool
@@ -626,41 +747,43 @@ export const Sidebar = memo(function Sidebar({
               </p>
             </div>
 
-            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRequestMoveVaultFile(file);
-                }}
-                title="Move or copy to another folder / disk path"
-                className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
-              >
-                <FolderInput className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  beginVaultRename(file.relativePath, file.displayName);
-                }}
-                title="Rename drawing"
-                className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
-              >
-                <Edit3 className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDeleteVaultEntry(file.relativePath);
-                }}
-                title="Delete drawing"
-                className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-              >
-                <Trash2 className="w-3 h-3" />
-              </button>
-            </div>
+            {!showCheckbox && (
+              <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRequestMoveVaultFile(file);
+                  }}
+                  title="Move or copy to another folder / disk path"
+                  className="p-1 rounded-md text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
+                >
+                  <FolderInput className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    beginVaultRename(file.relativePath, file.displayName);
+                  }}
+                  title="Rename drawing"
+                  className="p-1 rounded-md text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                >
+                  <Edit3 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteVaultEntry(file.relativePath);
+                  }}
+                  title="Delete drawing"
+                  className="p-1 rounded-md text-[#8E95A5] hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -675,11 +798,31 @@ export const Sidebar = memo(function Sidebar({
   ) => {
     const isRenaming = renamingVaultPath === folder.relativePath;
     const isDropTarget = dragOverFolder === folder.relativePath;
+    const isDraggingThis = draggingVaultPath === folder.relativePath;
+    const depth = Math.max(0, folder.relativePath.split('/').length - 1);
 
     return (
       <div
+        draggable={!isRenaming}
+        onDragStart={(e) => {
+          setDraggingVaultPath(folder.relativePath);
+          e.dataTransfer.setData('application/x-lumina-vault-folder', folder.relativePath);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          setDraggingVaultPath(null);
+          setDragOverFolder(null);
+        }}
         onDragOver={(e) => {
+          if (
+            draggingVaultPath &&
+            (draggingVaultPath === folder.relativePath ||
+              folder.relativePath.startsWith(`${draggingVaultPath}/`))
+          ) {
+            return;
+          }
           e.preventDefault();
+          e.stopPropagation();
           e.dataTransfer.dropEffect = 'move';
           if (dragOverFolder !== folder.relativePath) setDragOverFolder(folder.relativePath);
         }}
@@ -690,7 +833,15 @@ export const Sidebar = memo(function Sidebar({
         onClick={() => {
           if (!isRenaming) toggleFolder(folder.relativePath, loadedCount, totalCount);
         }}
-        className={`group h-[30px] px-2 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          beginVaultRename(folder.relativePath, folder.name);
+        }}
+        title={`${folder.relativePath} · Drag onto another folder to nest · Double-click to rename`}
+        style={{ paddingLeft: `${8 + Math.min(3, depth) * 10}px` }}
+        className={`group h-[30px] pr-2 rounded-lg flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+          isDraggingThis ? 'opacity-45' : ''
+        } ${
           isDropTarget
             ? 'bg-[#2563EB]/15 dark:bg-[#3B82F6]/25 ring-1 ring-[#2563EB]/50'
             : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045]'
@@ -712,6 +863,7 @@ export const Sidebar = memo(function Sidebar({
                   commitVaultRename(folder.relativePath, folder.name);
                 } else if (e.key === 'Escape') {
                   e.preventDefault();
+                  cancelVaultRenameRef.current = true;
                   setRenamingVaultPath(null);
                 }
               }}
@@ -728,7 +880,7 @@ export const Sidebar = memo(function Sidebar({
                 <ChevronDown className="w-3.5 h-3.5 text-[#8E95A5] shrink-0" />
               )}
               <Folder className="w-3.5 h-3.5 text-[#64748B] dark:text-[#94A3B8] shrink-0" />
-              <span className="text-[12px] font-medium truncate">{folder.relativePath}</span>
+              <span className="text-[12px] font-medium truncate">{folder.name}</span>
             </div>
 
             <span className="text-[10px] font-mono tabular-nums text-[#8E95A5] group-hover:hidden">
@@ -1064,17 +1216,17 @@ export const Sidebar = memo(function Sidebar({
               className="hidden"
             />
 
-            <div className="px-3 pt-1 pb-2 flex items-center gap-1.5">
+            <div className="px-3 pt-1 pb-2 flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
                   onSelectTab('draw');
                   onCreateVaultDrawing('');
                 }}
-                className="flex-1 py-2 px-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                className="flex-1 py-2 px-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                <span>New drawing</span>
+                <span>New</span>
               </button>
               <button
                 type="button"
@@ -1083,6 +1235,28 @@ export const Sidebar = memo(function Sidebar({
                 className="p-2 rounded-lg bg-[#F1F5F9] dark:bg-[#101218] hover:bg-[#E2E8F0] dark:hover:bg-[#1E2330] text-[#475569] dark:text-[#94A3B8] transition-colors cursor-pointer"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVaultSelectMode((v) => {
+                    if (v) {
+                      setSelectedVaultPaths(new Set());
+                      setConfirmSidebarBulkDelete(false);
+                      setSidebarBulkMoveOpen(false);
+                    }
+                    return !v;
+                  });
+                }}
+                title={vaultSelectMode ? 'Exit multi-select' : 'Select multiple drawings for bulk move / delete'}
+                aria-pressed={vaultSelectMode}
+                className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                  vaultSelectMode || selectedVaultPaths.size > 0
+                    ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-[#60A5FA]'
+                    : 'bg-[#F1F5F9] dark:bg-[#101218] hover:bg-[#E2E8F0] dark:hover:bg-[#1E2330] text-[#475569] dark:text-[#94A3B8]'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
@@ -1103,6 +1277,145 @@ export const Sidebar = memo(function Sidebar({
             </div>
 
             <div className="flex-1 min-h-0 flex flex-col px-3 pt-0.5 pb-2">
+              {selectedVaultPaths.size > 0 && (
+                <div className="mb-2 px-2 py-1.5 rounded-lg bg-[#2563EB]/[0.09] dark:bg-[#3B82F6]/[0.16] border border-[#2563EB]/25 flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-mono tabular-nums font-semibold text-[#1D4ED8] dark:text-[#93C5FD] truncate">
+                    {selectedVaultPaths.size} selected
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {confirmSidebarBulkDelete ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const paths = Array.from(selectedVaultPaths);
+                            setConfirmSidebarBulkDelete(false);
+                            setSelectedVaultPaths(new Set());
+                            setVaultSelectMode(false);
+                            if (onBulkDeleteVaultEntries) {
+                              void onBulkDeleteVaultEntries(paths);
+                            } else {
+                              for (const p of paths) onDeleteVaultEntry(p);
+                            }
+                          }}
+                          className="h-6 px-2 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-medium cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSidebarBulkDelete(false)}
+                          className="h-6 px-1.5 rounded-md text-[10.5px] text-[#64748B] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          ref={sidebarBulkMoveBtnRef}
+                          type="button"
+                          onClick={() => {
+                            const rect = sidebarBulkMoveBtnRef.current?.getBoundingClientRect();
+                            if (rect) {
+                              setSidebarBulkMovePos({
+                                top: Math.round(rect.bottom + 5),
+                                left: Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - 216)),
+                              });
+                            }
+                            setSidebarBulkMoveOpen((v) => !v);
+                          }}
+                          title="Move selected drawings"
+                          className="h-6 px-1.5 rounded-md bg-white dark:bg-[#161a24] border border-black/[0.08] dark:border-white/[0.1] text-[10.5px] font-medium text-[#181B20] dark:text-[#ECEFF4] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <FolderInput className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
+                          <span>Move</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSidebarBulkDelete(true)}
+                          title="Delete selected drawings"
+                          className="h-6 px-1.5 rounded-md bg-rose-600/12 hover:bg-rose-600/20 text-rose-600 dark:text-rose-400 text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedVaultPaths(new Set());
+                            setVaultSelectMode(false);
+                          }}
+                          title="Clear selection"
+                          className="p-1 rounded-md text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {sidebarBulkMoveOpen &&
+                    sidebarBulkMovePos &&
+                    createPortal(
+                      <div
+                        ref={sidebarBulkMoveMenuRef}
+                        style={{
+                          position: 'fixed',
+                          top: sidebarBulkMovePos.top,
+                          left: sidebarBulkMovePos.left,
+                          width: 208,
+                          zIndex: 9999,
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="lumina-select-menu rounded-xl bg-white/97 dark:bg-[#161923]/97 backdrop-blur-md border border-black/[0.09] dark:border-white/[0.11] shadow-[0_14px_34px_-8px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_40px_-8px_rgba(0,0,0,0.72)] p-1 space-y-0.5 max-h-60 overflow-y-auto island-scroll"
+                      >
+                        <div className="px-2 py-1 text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                          Move to folder
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const paths = Array.from(selectedVaultPaths);
+                            setSidebarBulkMoveOpen(false);
+                            setSelectedVaultPaths(new Set());
+                            setVaultSelectMode(false);
+                            if (onBulkMoveVaultEntries) {
+                              void onBulkMoveVaultEntries(paths, '');
+                            } else {
+                              for (const p of paths) onMoveVaultEntryDirect(p, '');
+                            }
+                          }}
+                          className="w-full px-2 py-1.5 rounded-lg flex items-center gap-2 text-left text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+                        >
+                          <Folder className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+                          <span className="truncate">Vault root (General)</span>
+                        </button>
+                        {(vaultTree?.folders ?? []).map((folder) => (
+                          <button
+                            key={folder.relativePath}
+                            type="button"
+                            onClick={() => {
+                              const paths = Array.from(selectedVaultPaths);
+                              setSidebarBulkMoveOpen(false);
+                              setSelectedVaultPaths(new Set());
+                              setVaultSelectMode(false);
+                              if (onBulkMoveVaultEntries) {
+                                void onBulkMoveVaultEntries(paths, folder.relativePath);
+                              } else {
+                                for (const p of paths)
+                                  onMoveVaultEntryDirect(p, folder.relativePath);
+                              }
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg flex items-center gap-2 text-left text-xs text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+                          >
+                            <Folder className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                            <span className="truncate flex-1">{folder.relativePath}</span>
+                          </button>
+                        ))}
+                      </div>,
+                      document.body
+                    )}
+                </div>
+              )}
 
               {creatingFolder && (
                 <div className="mb-2 flex items-center gap-1">
@@ -1174,7 +1487,11 @@ export const Sidebar = memo(function Sidebar({
                   dragOverFolder === '' ? 'bg-[#2563EB]/[0.07] ring-1 ring-[#2563EB]/40' : ''
                 }`}
                 onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes('application/x-lumina-vault-file')) {
+                  const hasVaultDrag =
+                    e.dataTransfer.types.includes('application/x-lumina-vault-file') ||
+                    e.dataTransfer.types.includes('application/x-lumina-vault-folder') ||
+                    e.dataTransfer.types.includes('application/x-lumina-vault-bulk');
+                  if (hasVaultDrag) {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
                     if (dragOverFolder === null) setDragOverFolder('');

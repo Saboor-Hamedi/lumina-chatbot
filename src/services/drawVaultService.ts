@@ -1293,6 +1293,30 @@ export function renameVaultEntry(fromPath: string, rawNewName: string): {
   };
 }
 
+function buildUniqueDirPath(dir: string, folderName: string): string {
+  let candidate = path.join(dir, folderName);
+  if (!fs.existsSync(candidate)) return candidate;
+  for (let i = 2; i < 500; i += 1) {
+    candidate = path.join(dir, `${folderName} (${i})`);
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+  return path.join(dir, `${folderName}-${Date.now()}`);
+}
+
+function moveDirCrossDevice(src: string, dest: string) {
+  try {
+    fs.renameSync(src, dest);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EXDEV') {
+      fs.cpSync(src, dest, { recursive: true });
+      fs.rmSync(src, { recursive: true, force: true });
+    } else {
+      throw err;
+    }
+  }
+}
+
 export function moveVaultEntry(params: {
   fromPath?: string;
   fromAbsPath?: string;
@@ -1303,6 +1327,7 @@ export function moveVaultEntry(params: {
   newRelativePath: string | null;
   newAbsPath: string;
   inActiveVault: boolean;
+  isDirectory?: boolean;
   tree: VaultTreePayload;
 } {
   const vaultRoot = getActiveVaultRoot();
@@ -1317,29 +1342,86 @@ export function moveVaultEntry(params: {
       throw new Error('Source path is not allowed.');
     }
   } else {
-    throw new Error('Source drawing path is required.');
+    throw new Error('Source path is required.');
   }
 
-  if (!fs.existsSync(sourceAbs) || !fs.statSync(sourceAbs).isFile()) {
+  if (!fs.existsSync(sourceAbs)) {
+    throw new Error('Item not found.');
+  }
+  const sourceStat = fs.statSync(sourceAbs);
+
+  let destDir: string;
+  if (params.destinationDir && params.destinationDir.trim()) {
+    destDir = path.resolve(expandUserPath(params.destinationDir));
+    if (isBlockedSystemPath(destDir)) {
+      throw new Error('Cannot move items into a restricted system directory.');
+    }
+    ensureDir(destDir);
+  } else {
+    destDir = params.targetFolder ? resolveInsideVault(vaultRoot, params.targetFolder) : vaultRoot;
+    ensureDir(destDir);
+  }
+
+  const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
+
+  // Support moving or copying folders (including nesting & re-parenting)
+  if (sourceStat.isDirectory()) {
+    if (path.resolve(sourceAbs) === path.resolve(vaultRoot)) {
+      throw new Error('Cannot move the vault root directory.');
+    }
+    const normSrc = path.resolve(sourceAbs);
+    const normDestDir = path.resolve(destDir);
+    if (normDestDir === normSrc || normDestDir.startsWith(normSrc + path.sep)) {
+      throw new Error('Cannot move a folder into itself or one of its subfolders.');
+    }
+
+    const folderName = path.basename(normSrc);
+    let destAbs = path.join(normDestDir, folderName);
+    if (path.resolve(destAbs) === normSrc) {
+      if (mode === 'copy') {
+        destAbs = buildUniqueDirPath(normDestDir, `${folderName} Copy`);
+      } else {
+        const inVault = destAbs.startsWith(rootWithSep);
+        return {
+          newRelativePath: inVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null,
+          newAbsPath: destAbs,
+          inActiveVault: inVault,
+          isDirectory: true,
+          tree: getVaultTree(false),
+        };
+      }
+    } else if (fs.existsSync(destAbs)) {
+      destAbs = buildUniqueDirPath(normDestDir, folderName);
+    }
+
+    if (mode === 'copy') {
+      fs.cpSync(normSrc, destAbs, { recursive: true });
+    } else {
+      moveDirCrossDevice(normSrc, destAbs);
+      replaceRecentDrawingPath(normSrc, destAbs);
+    }
+
+    invalidateVaultIndex();
+    const inActiveVault = destAbs.startsWith(rootWithSep);
+    const newRelativePath = inActiveVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null;
+
+    return {
+      newRelativePath,
+      newAbsPath: destAbs,
+      inActiveVault,
+      isDirectory: true,
+      tree: getVaultTree(false),
+    };
+  }
+
+  if (!sourceStat.isFile()) {
     throw new Error('Drawing file not found.');
   }
 
   const fileName = path.basename(sourceAbs);
   const ext = getDrawingExtension(fileName);
   if (!ext) {
-    throw new Error('Only drawing files can be moved.');
-  }
-
-  let destDir: string;
-  if (params.destinationDir && params.destinationDir.trim()) {
-    destDir = path.resolve(expandUserPath(params.destinationDir));
-    if (isBlockedSystemPath(destDir)) {
-      throw new Error('Cannot move drawings into a restricted system directory.');
-    }
-    ensureDir(destDir);
-  } else {
-    destDir = params.targetFolder ? resolveInsideVault(vaultRoot, params.targetFolder) : vaultRoot;
-    ensureDir(destDir);
+    throw new Error('Only drawing files and folders can be moved.');
   }
 
   const baseName = stripDrawingExtension(fileName);
@@ -1348,12 +1430,12 @@ export function moveVaultEntry(params: {
     if (mode === 'copy') {
       destAbs = buildUniqueFilePath(destDir, `${baseName} Copy`, ext);
     } else {
-      const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
       const inVault = destAbs.startsWith(rootWithSep);
       return {
         newRelativePath: inVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null,
         newAbsPath: destAbs,
         inActiveVault: inVault,
+        isDirectory: false,
         tree: getVaultTree(false),
       };
     }
@@ -1369,7 +1451,6 @@ export function moveVaultEntry(params: {
     replaceRecentDrawingPath(sourceAbs, destAbs);
   }
 
-  const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
   const inActiveVault = destAbs.startsWith(rootWithSep);
   const newRelativePath = inActiveVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null;
 
@@ -1404,6 +1485,7 @@ export function moveVaultEntry(params: {
     newRelativePath,
     newAbsPath: destAbs,
     inActiveVault,
+    isDirectory: false,
     tree: getVaultTree(false),
   };
 }
@@ -1429,6 +1511,236 @@ export function deleteVaultEntry(relativePath: string): { deleted: boolean; tree
   }
   replaceRecentDrawingPath(targetAbs, null);
   return { deleted: true, tree: getVaultTree(false) };
+}
+
+function pruneNestedRelativePaths(paths: string[]): string[] {
+  const cleaned = Array.from(
+    new Set(
+      paths
+        .map((p) => (typeof p === 'string' ? p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim() : ''))
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.length - b.length);
+
+  const kept: string[] = [];
+  for (const candidate of cleaned) {
+    if (kept.some((parent) => candidate === parent || candidate.startsWith(`${parent}/`))) {
+      continue;
+    }
+    kept.push(candidate);
+  }
+  return kept;
+}
+
+export function bulkDeleteVaultEntries(relativePaths: string[]): {
+  deletedCount: number;
+  deletedPaths: string[];
+  errors: string[];
+  tree: VaultTreePayload;
+} {
+  const vaultRoot = getActiveVaultRoot();
+  const pruned = pruneNestedRelativePaths(relativePaths);
+  if (pruned.length === 0) {
+    return { deletedCount: 0, deletedPaths: [], errors: [], tree: getVaultTree(false) };
+  }
+
+  const deletedAbs: string[] = [];
+  const deletedPaths: string[] = [];
+  const errors: string[] = [];
+  let touchedDirectory = false;
+
+  for (const rel of pruned) {
+    try {
+      const targetAbs = resolveInsideVault(vaultRoot, rel);
+      if (targetAbs === vaultRoot) {
+        errors.push('Cannot delete the vault root directory.');
+        continue;
+      }
+      if (!fs.existsSync(targetAbs)) continue;
+      const stat = fs.statSync(targetAbs);
+      if (stat.isDirectory()) {
+        fs.rmSync(targetAbs, { recursive: true, force: true });
+        touchedDirectory = true;
+      } else {
+        fs.unlinkSync(targetAbs);
+        if (activeIndex && activeIndex.vaultRoot === vaultRoot) {
+          removeFileFromIndex(activeIndex, toPosixRelative(path.relative(vaultRoot, targetAbs)));
+        }
+      }
+      deletedAbs.push(path.resolve(targetAbs));
+      deletedPaths.push(rel);
+    } catch (err) {
+      errors.push(`${rel}: ${err instanceof Error ? err.message : 'Unable to delete'}`);
+    }
+  }
+
+  if (touchedDirectory) {
+    invalidateVaultIndex();
+  }
+
+  // Update recentDrawings in a single write
+  if (deletedAbs.length > 0) {
+    const settings = getAppSettings();
+    const list = settings.recentDrawings ?? [];
+    const next = list.filter((item) => {
+      const itemAbs = path.resolve(item.absPath);
+      return !deletedAbs.some(
+        (removed) => itemAbs === removed || itemAbs.startsWith(removed + path.sep)
+      );
+    });
+    if (next.length !== list.length) {
+      updateAppSettings({ recentDrawings: next.slice(0, 18) });
+    }
+  }
+
+  return {
+    deletedCount: deletedPaths.length,
+    deletedPaths,
+    errors,
+    tree: getVaultTree(false),
+  };
+}
+
+export function bulkMoveVaultEntries(params: {
+  paths: string[];
+  targetFolder?: string;
+  destinationDir?: string;
+  mode?: 'move' | 'copy';
+}): {
+  movedCount: number;
+  movedItems: Array<{ fromPath: string; newRelativePath: string | null; newAbsPath: string }>;
+  errors: string[];
+  tree: VaultTreePayload;
+} {
+  const vaultRoot = getActiveVaultRoot();
+  const mode = params.mode === 'copy' ? 'copy' : 'move';
+  const pruned = pruneNestedRelativePaths(params.paths);
+  if (pruned.length === 0) {
+    return { movedCount: 0, movedItems: [], errors: [], tree: getVaultTree(false) };
+  }
+
+  let destDir: string;
+  if (params.destinationDir && params.destinationDir.trim()) {
+    destDir = path.resolve(expandUserPath(params.destinationDir));
+    if (isBlockedSystemPath(destDir)) {
+      throw new Error('Cannot move items into a restricted system directory.');
+    }
+    ensureDir(destDir);
+  } else {
+    destDir = params.targetFolder ? resolveInsideVault(vaultRoot, params.targetFolder) : vaultRoot;
+    ensureDir(destDir);
+  }
+
+  const rootWithSep = vaultRoot.endsWith(path.sep) ? vaultRoot : vaultRoot + path.sep;
+  const index = getOrBuildIndex(vaultRoot, false);
+  const movedItems: Array<{ fromPath: string; newRelativePath: string | null; newAbsPath: string }> = [];
+  const errors: string[] = [];
+  let touchedDirectory = false;
+
+  for (const rel of pruned) {
+    try {
+      const sourceAbs = resolveInsideVault(vaultRoot, rel);
+      if (sourceAbs === vaultRoot || !fs.existsSync(sourceAbs)) continue;
+      const stat = fs.statSync(sourceAbs);
+
+      if (stat.isDirectory()) {
+        const normSrc = path.resolve(sourceAbs);
+        const normDestDir = path.resolve(destDir);
+        if (normDestDir === normSrc || normDestDir.startsWith(normSrc + path.sep)) {
+          errors.push(`Cannot move "${rel}" into itself.`);
+          continue;
+        }
+        const folderName = path.basename(normSrc);
+        let destAbs = path.join(normDestDir, folderName);
+        if (path.resolve(destAbs) === normSrc) {
+          if (mode === 'copy') {
+            destAbs = buildUniqueDirPath(normDestDir, `${folderName} Copy`);
+          } else {
+            continue;
+          }
+        } else if (fs.existsSync(destAbs)) {
+          destAbs = buildUniqueDirPath(normDestDir, folderName);
+        }
+
+        if (mode === 'copy') {
+          fs.cpSync(normSrc, destAbs, { recursive: true });
+        } else {
+          moveDirCrossDevice(normSrc, destAbs);
+          replaceRecentDrawingPath(normSrc, destAbs);
+        }
+        touchedDirectory = true;
+        const inActiveVault = destAbs.startsWith(rootWithSep);
+        movedItems.push({
+          fromPath: rel,
+          newRelativePath: inActiveVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null,
+          newAbsPath: destAbs,
+        });
+      } else if (stat.isFile()) {
+        const fileName = path.basename(sourceAbs);
+        const ext = getDrawingExtension(fileName);
+        if (!ext) continue;
+        const baseName = stripDrawingExtension(fileName);
+        let destAbs = path.join(destDir, fileName);
+        if (path.resolve(destAbs) === path.resolve(sourceAbs)) {
+          if (mode === 'copy') {
+            destAbs = buildUniqueFilePath(destDir, `${baseName} Copy`, ext);
+          } else {
+            continue;
+          }
+        } else if (fs.existsSync(destAbs)) {
+          destAbs = buildUniqueFilePath(destDir, baseName, ext);
+        }
+
+        if (mode === 'copy') {
+          fs.copyFileSync(sourceAbs, destAbs);
+        } else {
+          moveFileCrossDevice(sourceAbs, destAbs);
+          replaceRecentDrawingPath(sourceAbs, destAbs);
+        }
+
+        const inActiveVault = destAbs.startsWith(rootWithSep);
+        const newRelativePath = inActiveVault ? toPosixRelative(path.relative(vaultRoot, destAbs)) : null;
+
+        if (!touchedDirectory) {
+          const oldEntry = index.fileByRelPath.get(rel);
+          if (mode === 'move') removeFileFromIndex(index, rel);
+          if (inActiveVault && newRelativePath) {
+            const destStat = fs.statSync(destAbs);
+            const destName = path.basename(destAbs);
+            upsertFileInIndex(index, {
+              relativePath: newRelativePath,
+              absPath: destAbs,
+              name: destName,
+              displayName: stripDrawingExtension(destName),
+              folder: toPosixRelative(path.relative(vaultRoot, path.dirname(destAbs))),
+              extension: getDrawingExtension(destName) ?? ext,
+              format: oldEntry?.format ?? detectFormat(destName),
+              sizeBytes: destStat.size,
+              updatedAt: destStat.mtimeMs,
+              elementCount: oldEntry?.elementCount,
+              frameCount: oldEntry?.frameCount,
+              preview: oldEntry?.preview,
+            });
+          }
+        }
+
+        movedItems.push({ fromPath: rel, newRelativePath, newAbsPath: destAbs });
+      }
+    } catch (err) {
+      errors.push(`${rel}: ${err instanceof Error ? err.message : 'Unable to move'}`);
+    }
+  }
+
+  if (touchedDirectory) {
+    invalidateVaultIndex();
+  }
+
+  return {
+    movedCount: movedItems.length,
+    movedItems,
+    errors,
+    tree: getVaultTree(false),
+  };
 }
 
 export function browseDirectories(rawDir?: string): BrowseDirPayload {

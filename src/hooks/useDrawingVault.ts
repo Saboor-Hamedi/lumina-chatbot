@@ -350,12 +350,14 @@ export function useDrawingVault(onError?: (msg: string) => void) {
       newRelativePath: string | null;
       newAbsPath: string;
       inActiveVault: boolean;
+      isDirectory?: boolean;
     } | null> => {
       try {
         const res = await apiJson<{
           newRelativePath: string | null;
           newAbsPath: string;
           inActiveVault: boolean;
+          isDirectory?: boolean;
           tree: VaultTreePayload;
         }>('/api/vault/move', {
           method: 'POST',
@@ -365,6 +367,14 @@ export function useDrawingVault(onError?: (msg: string) => void) {
         if (params.mode !== 'copy') {
           setActiveFile((prev) => {
             if (!prev) return prev;
+            if (params.fromPath && prev.relativePath.startsWith(`${params.fromPath}/`)) {
+              if (res.inActiveVault && res.newRelativePath) {
+                const updatedRel = `${res.newRelativePath}${prev.relativePath.slice(params.fromPath.length)}`;
+                const matched = res.tree.files.find((f) => f.relativePath === updatedRel);
+                return matched ?? { ...prev, relativePath: updatedRel, folder: updatedRel.includes('/') ? updatedRel.slice(0, updatedRel.lastIndexOf('/')) : '' };
+              }
+              return prev;
+            }
             const isSame =
               (params.fromPath && prev.relativePath === params.fromPath) ||
               (params.fromAbsPath && prev.absPath === params.fromAbsPath);
@@ -385,9 +395,10 @@ export function useDrawingVault(onError?: (msg: string) => void) {
           newRelativePath: res.newRelativePath,
           newAbsPath: res.newAbsPath,
           inActiveVault: res.inActiveVault,
+          isDirectory: res.isDirectory,
         };
       } catch (err) {
-        reportErr(err, 'Unable to move drawing.');
+        reportErr(err, 'Unable to move item.');
         return null;
       }
     },
@@ -419,6 +430,87 @@ export function useDrawingVault(onError?: (msg: string) => void) {
       }
     },
     [reportErr]
+  );
+
+  const bulkDeleteEntries = useCallback(
+    async (paths: string[]): Promise<number> => {
+      if (paths.length === 0) return 0;
+      try {
+        const res = await apiJson<{
+          deletedCount: number;
+          deletedPaths: string[];
+          errors: string[];
+          tree: VaultTreePayload;
+        }>('/api/vault/bulk-delete', {
+          method: 'POST',
+          body: JSON.stringify({ paths }),
+        });
+        setVaultTree(res.tree);
+        setActiveFile((prev) => {
+          if (!prev) return prev;
+          const wasDeleted = res.deletedPaths.some(
+            (rel) => prev.relativePath === rel || prev.relativePath.startsWith(`${rel}/`)
+          );
+          return wasDeleted ? null : prev;
+        });
+        if (res.errors.length > 0) {
+          onError?.(res.errors[0]);
+        }
+        return res.deletedCount;
+      } catch (err) {
+        reportErr(err, 'Unable to delete selected items.');
+        return 0;
+      }
+    },
+    [onError, reportErr]
+  );
+
+  const bulkMoveEntries = useCallback(
+    async (params: {
+      paths: string[];
+      targetFolder?: string;
+      destinationDir?: string;
+      mode?: 'move' | 'copy';
+    }): Promise<number> => {
+      if (params.paths.length === 0) return 0;
+      try {
+        const res = await apiJson<{
+          movedCount: number;
+          movedItems: Array<{ fromPath: string; newRelativePath: string | null; newAbsPath: string }>;
+          errors: string[];
+          tree: VaultTreePayload;
+        }>('/api/vault/bulk-move', {
+          method: 'POST',
+          body: JSON.stringify(params),
+        });
+        setVaultTree(res.tree);
+        if (params.mode !== 'copy') {
+          setActiveFile((prev) => {
+            if (!prev) return prev;
+            for (const item of res.movedItems) {
+              if (prev.relativePath === item.fromPath && item.newRelativePath) {
+                const matched = res.tree.files.find((f) => f.relativePath === item.newRelativePath);
+                return matched ?? { ...prev, relativePath: item.newRelativePath, absPath: item.newAbsPath };
+              }
+              if (prev.relativePath.startsWith(`${item.fromPath}/`) && item.newRelativePath) {
+                const updatedRel = `${item.newRelativePath}${prev.relativePath.slice(item.fromPath.length)}`;
+                const matched = res.tree.files.find((f) => f.relativePath === updatedRel);
+                return matched ?? { ...prev, relativePath: updatedRel };
+              }
+            }
+            return prev;
+          });
+        }
+        if (res.errors.length > 0) {
+          onError?.(res.errors[0]);
+        }
+        return res.movedCount;
+      } catch (err) {
+        reportErr(err, 'Unable to move selected items.');
+        return 0;
+      }
+    },
+    [onError, reportErr]
   );
 
   const switchVaultRoot = useCallback(
@@ -478,6 +570,8 @@ export function useDrawingVault(onError?: (msg: string) => void) {
     renameEntry,
     moveEntry,
     deleteEntry,
+    bulkDeleteEntries,
+    bulkMoveEntries,
     switchVaultRoot,
     browseDirectories,
   };
