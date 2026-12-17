@@ -20,7 +20,8 @@ import {
   Type,
 } from 'lucide-react';
 import { TOOL_LIST } from '../constants/defaults';
-import type { ToolId } from '../types/draw';
+import type { FillStyle, StyleConfig, ToolId } from '../types/draw';
+import { DrawColorPicker } from './DrawColorPicker';
 
 const TOOL_ICONS: Record<ToolId, ReactNode> = {
   hand: <Hand className="w-4 h-4" strokeWidth={1.8} />,
@@ -44,6 +45,11 @@ interface DrawToolbarProps {
   toolLocked: boolean;
   penOnlyDraw: boolean;
   zenMode?: boolean;
+  isDark?: boolean;
+  strokeColor?: string;
+  backgroundColor?: string;
+  fillStyle?: FillStyle;
+  onChangeStyle?: (patch: Partial<StyleConfig>) => void;
   onSelectTool: (tool: ToolId) => void;
   onToggleLock: () => void;
   onTogglePenOnly: () => void;
@@ -54,6 +60,11 @@ export const DrawToolbar = memo(function DrawToolbar({
   activeTool,
   toolLocked,
   penOnlyDraw,
+  isDark = false,
+  strokeColor = '#181b20',
+  backgroundColor = 'transparent',
+  fillStyle = 'tint',
+  onChangeStyle,
   onSelectTool,
   onToggleLock,
   onTogglePenOnly,
@@ -150,6 +161,41 @@ export const DrawToolbar = memo(function DrawToolbar({
       >
         <PenTool className="w-3.5 h-3.5" strokeWidth={1.8} />
       </button>
+
+      {onChangeStyle && (
+        <>
+          <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+          <DrawColorPicker
+            mode="stroke"
+            variant="icon"
+            value={strokeColor}
+            isDark={isDark}
+            onChange={(hex) => onChangeStyle({ strokeColor: hex })}
+            className="w-8 h-8"
+          />
+          <DrawColorPicker
+            mode="fill"
+            variant="icon"
+            value={backgroundColor}
+            isDark={isDark}
+            fillStyle={fillStyle}
+            showFillStyles
+            onChangeFillStyle={(fill) => onChangeStyle({ fillStyle: fill })}
+            onChange={(color, meta) => {
+              const patch: Partial<StyleConfig> = { backgroundColor: color };
+              if (
+                (meta?.kind === 'solid' || meta?.kind === 'custom') &&
+                backgroundColor === 'transparent' &&
+                fillStyle === 'tint'
+              ) {
+                patch.fillStyle = 'solid';
+              }
+              onChangeStyle(patch);
+            }}
+            className="h-8"
+          />
+        </>
+      )}
     </div>
   );
 });

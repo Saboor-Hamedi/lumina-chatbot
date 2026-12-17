@@ -6,6 +6,7 @@ import {
   applyEndpointTransform,
   applyMoveTransform,
   applyResizeTransform,
+  applyRotateTransform,
   applyWaypointTransform,
   createElementFromStyle,
   removeWaypointAt,
@@ -117,6 +118,7 @@ export function useDrawInteraction({
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
   const [hoveredQuickPort, setHoveredQuickPort] = useState<HoveredQuickPort | null>(null);
   const [isInteracting, setIsInteracting] = useState<boolean>(false);
+  const [rotationPivot, setRotationPivot] = useState<Point | null>(null);
   const [transformHud, setTransformHud] = useState<{ text: string; x: number; y: number } | null>(null);
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([]);
   const [eraseHoverIds, setEraseHoverIds] = useState<Set<string>>(() => new Set());
@@ -147,6 +149,7 @@ export function useDrawInteraction({
     setSnapBindTarget(null);
     setSnapBindPoint(null);
     setTransformHud(null);
+    setRotationPivot(null);
     setAlignmentGuides((prev) => (prev.length === 0 ? prev : []));
     setIsInteracting(false);
   }, []);
@@ -293,6 +296,10 @@ export function useDrawInteraction({
           res.drag.mode === 'create'
         ) {
           setIsInteracting(true);
+          if (res.drag.mode === 'rotate') {
+            setRotationPivot(res.drag.center);
+            setCursorStyle('grabbing');
+          }
         }
         return;
       }
@@ -493,20 +500,41 @@ export function useDrawInteraction({
       }
 
       if (drag.mode === 'rotate') {
-        let ang =
-          Math.atan2(scenePt.y - drag.center.y, scenePt.x - drag.center.x) + drag.startAngleOffset;
-        if (sample.shiftKey) ang = Math.round(ang / (Math.PI / 12)) * (Math.PI / 12);
-        const changedSet = new Set([drag.elementId]);
-        const nextEls = syncBoundConnectors(
-          elementsRef.current.map((el) => (el.id === drag.elementId ? { ...el, angle: ang } : el)),
-          changedSet
+        const pointerAngle = Math.atan2(scenePt.y - drag.center.y, scenePt.x - drag.center.x);
+        let deltaAngle = pointerAngle - drag.startPointerAngle;
+        if (sample.shiftKey) {
+          const step = Math.PI / 12;
+          if (drag.singleOrigAngle !== null) {
+            const snappedAbs = Math.round((drag.singleOrigAngle + deltaAngle) / step) * step;
+            deltaAngle = snappedAbs - drag.singleOrigAngle;
+          } else {
+            deltaAngle = Math.round(deltaAngle / step) * step;
+          }
+        }
+        const nextEls = applyRotateTransform(
+          elementsRef.current,
+          drag.origMap,
+          drag.targetIds,
+          drag.center,
+          deltaAngle
         );
         setLiveElements(nextEls);
-        const deg = Math.round((((ang * 180) / Math.PI) % 360 + 360) % 360);
-        const target = nextEls.find((el) => el.id === drag.elementId);
-        if (target) {
-          const b = getElementBounds(target);
-          setTransformHud({ text: `${deg}°`, x: b.x + b.width / 2, y: b.y + b.height });
+        const targetEls = nextEls.filter((el) => drag.origMap.has(el.id));
+        const b =
+          targetEls.length === 1
+            ? getElementBounds(targetEls[0])
+            : getSelectionBounds(targetEls);
+        if (b) {
+          const text =
+            drag.singleOrigAngle !== null
+              ? `${Math.round(((((drag.singleOrigAngle + deltaAngle) * 180) / Math.PI) % 360 + 360) % 360)}°`
+              : (() => {
+                  let relDeg = Math.round(((deltaAngle * 180) / Math.PI) % 360);
+                  if (relDeg > 180) relDeg -= 360;
+                  if (relDeg < -180) relDeg += 360;
+                  return `${relDeg > 0 ? '+' : ''}${relDeg}°`;
+                })();
+          setTransformHud({ text, x: b.x + b.width / 2, y: b.y + b.height });
         }
         return;
       }
@@ -784,6 +812,9 @@ export function useDrawInteraction({
         drag.mode === 'curve' ||
         drag.mode === 'waypoint'
       ) {
+        if (drag.mode === 'rotate') {
+          setCursorStyle('default');
+        }
         const curr = elementsRef.current;
         if (curr !== drag.snapshot) {
           commitSnapshot(drag.snapshot, curr);
@@ -864,13 +895,23 @@ export function useDrawInteraction({
       const tol = 8 / cameraRef.current.zoom;
       const list = elementsRef.current;
 
-      // Double-clicking a connector waypoint diamond removes that waypoint cleanly
+      // Double-clicking a connector waypoint diamond removes that waypoint; double-clicking rotate knob resets angle to 0°
       const selectedObjs = list.filter((el) => selectedIds.includes(el.id) && !el.isHidden);
       if (selectedObjs.length === 1 && !selectedObjs[0].isLocked) {
         const hitHandle = hitTestSelectionHandle(selectedObjs, scenePt, cameraRef.current.zoom, 1);
         if (hitHandle && hitHandle.id.startsWith('wp:') && hitHandle.single) {
           const wpIdx = Number(hitHandle.id.slice(3));
           const next = removeWaypointAt(list, hitHandle.single.id, wpIdx);
+          commitSnapshot(list, next);
+          onManualEdit?.();
+          return;
+        }
+        if (hitHandle && hitHandle.id === 'rotate' && hitHandle.single && hitHandle.single.angle !== 0) {
+          const resetId = hitHandle.single.id;
+          const next = syncBoundConnectors(
+            list.map((el) => (el.id === resetId ? { ...el, angle: 0, updatedAt: Date.now() } : el)),
+            new Set([resetId])
+          );
           commitSnapshot(list, next);
           onManualEdit?.();
           return;
@@ -956,6 +997,7 @@ export function useDrawInteraction({
       hoveredElementId,
       hoveredQuickPort,
       isInteracting,
+      rotationPivot,
       transformHud,
       alignmentGuides,
       eraseHoverIds,
@@ -980,6 +1022,7 @@ export function useDrawInteraction({
       isInteracting,
       laserPoints,
       marqueeBox,
+      rotationPivot,
       snapBindPoint,
       snapBindTarget,
       transformHud,

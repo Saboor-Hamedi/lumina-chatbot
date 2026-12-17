@@ -31,6 +31,7 @@ import {
   Pipette,
   Play,
   RotateCcw,
+  RotateCw,
   Scan,
   Search,
   Sparkles,
@@ -71,6 +72,7 @@ interface DrawContextMenuProps {
   onCopyStyle?: () => void;
   onPasteStyle?: () => void;
   onFlipSelection?: (axis: 'h' | 'v') => void;
+  onRotateSelection?: (deltaDeg: number) => void;
   onSelectSameType?: () => void;
   onGroup: () => void;
   onUngroup: () => void;
@@ -110,6 +112,7 @@ export function DrawContextMenu({
   onCopyStyle,
   onPasteStyle,
   onFlipSelection,
+  onRotateSelection,
   onSelectSameType,
   onGroup,
   onUngroup,
@@ -274,6 +277,23 @@ export function DrawContextMenu({
                 <span className="inline-flex items-center gap-1.5">
                   <FlipVertical2 className="w-3.5 h-3.5 text-[#64748B]" />
                   <span>Flip V</span>
+                </span>
+              </button>
+            </div>
+          )}
+
+          {onRotateSelection && !menu.anyLocked && (
+            <div className="grid grid-cols-2 gap-0.5">
+              <button type="button" onClick={() => run(() => onRotateSelection(-90))} className={itemCls}>
+                <span className="inline-flex items-center gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Rotate -90°</span>
+                </span>
+              </button>
+              <button type="button" onClick={() => run(() => onRotateSelection(90))} className={itemCls}>
+                <span className="inline-flex items-center gap-1.5">
+                  <RotateCw className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Rotate +90°</span>
                 </span>
               </button>
             </div>

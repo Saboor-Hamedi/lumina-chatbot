@@ -54,9 +54,11 @@ export type DragSession =
   | {
       mode: 'rotate';
       snapshot: DrawElement[];
-      elementId: string;
+      targetIds: string[];
+      origMap: Map<string, DrawElement>;
       center: Point;
-      startAngleOffset: number;
+      startPointerAngle: number;
+      singleOrigAngle: number | null;
     }
   | { mode: 'endpoint'; snapshot: DrawElement[]; elementId: string; endKey: 'start' | 'end' }
   | { mode: 'curve'; snapshot: DrawElement[]; elementId: string }
@@ -357,16 +359,24 @@ export function resolveSelectPointerDown(params: {
           },
         };
       }
-      if (hitHandle.id === 'rotate' && hitHandle.single) {
-        const center = getElementCenter(hitHandle.single);
+      if (hitHandle.id === 'rotate') {
+        const center = hitHandle.single
+          ? getElementCenter(hitHandle.single)
+          : {
+              x: hitHandle.selBounds.x + hitHandle.selBounds.width / 2,
+              y: hitHandle.selBounds.y + hitHandle.selBounds.height / 2,
+            };
+        const targetIds = selectedEls.map((item) => item.id);
+        const origMap = new Map(selectedEls.map((item) => [item.id, item]));
         return {
           drag: {
             mode: 'rotate',
             snapshot: currentEls,
-            elementId: hitHandle.single.id,
+            targetIds,
+            origMap,
             center,
-            startAngleOffset:
-              hitHandle.single.angle - Math.atan2(scenePt.y - center.y, scenePt.x - center.x),
+            startPointerAngle: Math.atan2(scenePt.y - center.y, scenePt.x - center.x),
+            singleOrigAngle: hitHandle.single ? hitHandle.single.angle : null,
           },
         };
       }

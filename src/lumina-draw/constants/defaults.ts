@@ -38,6 +38,7 @@ export const STROKE_SWATCHES: { value: string; label: string }[] = [
   { value: '#d97706', label: 'Warm Amber' },
   { value: '#dc2626', label: 'Crimson' },
   { value: '#6d28d9', label: 'Indigo Violet' },
+  { value: '#64748b', label: 'Cool Slate' },
 ];
 
 export const FILL_SWATCHES: { value: string; label: string; kind?: 'clear' | 'tint' | 'solid' }[] = [
@@ -49,6 +50,7 @@ export const FILL_SWATCHES: { value: string; label: string; kind?: 'clear' | 'ti
   { value: '#ffe4e6', label: 'Soft Rose', kind: 'tint' },
   { value: '#ede9fe', label: 'Iris Wash', kind: 'tint' },
   { value: '#2563eb', label: 'Cobalt Blue', kind: 'solid' },
+  { value: '#0ea5e9', label: 'Sky Blue', kind: 'solid' },
   { value: '#059669', label: 'Emerald', kind: 'solid' },
   { value: '#d97706', label: 'Amber', kind: 'solid' },
   { value: '#e11d48', label: 'Rose Red', kind: 'solid' },

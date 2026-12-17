@@ -1,5 +1,13 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { PaintBucket } from 'lucide-react';
+import {
+  FILL_SWATCHES,
+  resolveBgForTheme,
+  resolveStrokeForTheme,
+  STROKE_SWATCHES,
+} from '../constants/defaults';
+import type { FillStyle } from '../types/draw';
 
 interface HsvColor {
   h: number; // 0..360
@@ -78,10 +86,24 @@ export function hsvToHex(h: number, s: number, v: number): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
-const RAINBOW_CONIC =
-  'conic-gradient(from 0deg, #ef4444, #f59e0b, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444)';
 const HUE_LINEAR =
   'linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)';
+
+const CHECKER_BG =
+  'repeating-conic-gradient(#cbd5e1 0% 25%, transparent 0% 50%) 50% / 7px 7px';
+
+const FILL_STYLE_OPTIONS: Array<{ value: FillStyle; label: string }> = [
+  { value: 'solid', label: 'Solid' },
+  { value: 'tint', label: 'Glass' },
+  { value: 'hachure', label: 'Hatch' },
+  { value: 'cross-hatch', label: 'Cross' },
+];
+
+export interface DrawColorSwatch {
+  value: string;
+  label: string;
+  kind?: 'clear' | 'tint' | 'solid';
+}
 
 interface DrawColorPadProps {
   value: string;
@@ -111,7 +133,6 @@ export const DrawColorPad = memo(function DrawColorPad({ value, onChange }: Draw
     if (!value || !value.startsWith('#')) return;
     const parsed = hexToHsv(value);
     setHsv((prev) => {
-      // Preserve hue when incoming color is grayscale (white/black/gray) so hue slider doesn't snap to red
       if (parsed.s < 0.01) {
         return { h: prev.h, s: parsed.s, v: parsed.v };
       }
@@ -208,7 +229,7 @@ export const DrawColorPad = memo(function DrawColorPad({ value, onChange }: Draw
           backgroundImage:
             'linear-gradient(to top, #000000, transparent), linear-gradient(to right, #ffffff, transparent)',
         }}
-        className="relative w-full h-[104px] rounded-lg overflow-hidden cursor-crosshair ring-1 ring-inset ring-black/12 dark:ring-white/15 touch-none"
+        className="relative w-full h-[98px] rounded-lg overflow-hidden cursor-crosshair ring-1 ring-inset ring-black/12 dark:ring-white/15 touch-none"
       >
         <span
           style={{
@@ -265,33 +286,64 @@ export const DrawColorPad = memo(function DrawColorPad({ value, onChange }: Draw
   );
 });
 
-interface DrawColorPopoverButtonProps {
+export interface DrawColorPickerProps {
+  mode: 'stroke' | 'fill';
   value: string;
-  onChange: (hex: string) => void;
-  title?: string;
-  ariaLabel?: string;
-  isCustomActive?: boolean;
-  size?: 'xs' | 'sm';
-  shape?: 'rounded' | 'circle';
+  onChange: (color: string, meta?: { kind?: 'clear' | 'tint' | 'solid' | 'custom' }) => void;
+  isDark?: boolean;
+  label?: string;
+  tooltip?: string;
+  variant?: 'field' | 'icon' | 'dot';
+  swatches?: DrawColorSwatch[];
+  fillStyle?: FillStyle;
+  showFillStyles?: boolean;
+  onChangeFillStyle?: (style: FillStyle) => void;
+  closeTriggerKey?: string;
+  disabled?: boolean;
+  className?: string;
 }
 
 /**
- * Lightweight rainbow swatch trigger that opens a tiny viewport-clamped
- * portal popover containing ONLY the visual 2D color pad + hue strip (zero number inputs).
+ * Standalone, lightweight, pure-visual color picker shared across every canvas panel
+ * (Toolbar, Floating Selection Bar, Properties Inspector, and Layers).
+ * Opens a viewport-clamped portal popover with quick swatches + 2D color pad + hue strip
+ * (plus optional Fill Style controls) with zero number inputs and zero OS dialogs.
  */
-export const DrawColorPopoverButton = memo(function DrawColorPopoverButton({
+export const DrawColorPicker = memo(function DrawColorPicker({
+  mode,
   value,
   onChange,
-  title = 'Custom color',
-  ariaLabel = 'Custom color',
-  isCustomActive = false,
-  size = 'xs',
-  shape = 'rounded',
-}: DrawColorPopoverButtonProps) {
+  isDark = false,
+  label,
+  tooltip,
+  variant = 'icon',
+  swatches,
+  fillStyle = 'solid',
+  showFillStyles = false,
+  onChangeFillStyle,
+  closeTriggerKey,
+  disabled = false,
+  className = '',
+}: DrawColorPickerProps) {
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; flipUp: boolean } | null>(null);
+
+  const palette: DrawColorSwatch[] = swatches ?? (mode === 'fill' ? FILL_SWATCHES : STROKE_SWATCHES);
+  const isTransparent = !value || value === 'transparent';
+  const displayColor = isTransparent
+    ? 'transparent'
+    : mode === 'fill'
+      ? resolveBgForTheme(value, isDark)
+      : resolveStrokeForTheme(value, isDark);
+
+  const effectiveLabel = label ?? (mode === 'fill' ? 'Fill' : 'Stroke');
+  const effectiveTooltip = tooltip ?? `${effectiveLabel} color`;
+
+  useEffect(() => {
+    setOpen(false);
+  }, [closeTriggerKey]);
 
   useLayoutEffect(() => {
     if (!open || !btnRef.current) {
@@ -302,8 +354,10 @@ export const DrawColorPopoverButton = memo(function DrawColorPopoverButton({
       const btn = btnRef.current;
       if (!btn) return;
       const rect = btn.getBoundingClientRect();
-      const popW = 186;
-      const popH = 148;
+      const popW = 208;
+      const hasFillBar = mode === 'fill' && showFillStyles && !isTransparent && Boolean(onChangeFillStyle);
+      const swatchRows = Math.ceil(palette.length / 7);
+      const popH = 148 + swatchRows * 28 + (hasFillBar ? 34 : 0);
       const margin = 10;
       const left = Math.max(
         margin,
@@ -321,7 +375,7 @@ export const DrawColorPopoverButton = memo(function DrawColorPopoverButton({
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', update, true);
     };
-  }, [open]);
+  }, [open, mode, palette.length, showFillStyles, isTransparent, onChangeFillStyle]);
 
   useEffect(() => {
     if (!open) return;
@@ -341,32 +395,99 @@ export const DrawColorPopoverButton = memo(function DrawColorPopoverButton({
     };
   }, [open]);
 
-  const dimCls = size === 'sm' ? 'w-4 h-4' : 'w-[18px] h-[18px]';
-  const radiusCls = shape === 'circle' ? 'rounded-full' : 'rounded-[5px]';
+  const handleToggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (disabled) return;
+    setOpen((v) => !v);
+  };
+
+  const swatchPreviewStyle: React.CSSProperties =
+    displayColor === 'transparent' ? { background: CHECKER_BG } : { backgroundColor: displayColor };
 
   return (
     <>
-      <button
-        ref={btnRef}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        title={title}
-        aria-label={ariaLabel}
-        aria-expanded={open}
-        style={{ background: RAINBOW_CONIC }}
-        className={`${dimCls} ${radiusCls} relative inline-flex items-center justify-center border cursor-pointer transition-transform shrink-0 ${
-          open || isCustomActive
-            ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#151923] scale-105 border-white/60'
-            : 'border-black/15 dark:border-white/20 hover:scale-105'
-        }`}
-      >
-        {isCustomActive && value.startsWith('#') && (
-          <span
-            style={{ backgroundColor: value }}
-            className={`w-2 h-2 ${shape === 'circle' ? 'rounded-full' : 'rounded-[2px]'} ring-1 ring-white`}
-          />
-        )}
-      </button>
+      {variant === 'field' ? (
+        <button
+          ref={btnRef}
+          type="button"
+          disabled={disabled}
+          onClick={handleToggle}
+          onPointerDown={(e) => e.stopPropagation()}
+          title={effectiveTooltip}
+          aria-label={effectiveTooltip}
+          aria-expanded={open}
+          className={`flex-1 min-w-0 h-7 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-40 ${
+            open
+              ? 'border-[#2563EB] dark:border-[#60A5FA] bg-[#2563EB]/8 dark:bg-[#3B82F6]/16 text-[#181B20] dark:text-[#ECEFF4]'
+              : 'border-black/[0.08] dark:border-white/[0.1] bg-black/[0.025] dark:bg-white/[0.04] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-[#334155] dark:text-[#CBD5E1]'
+          } ${className}`}
+        >
+          {mode === 'stroke' ? (
+            <span
+              className="w-3.5 h-3.5 rounded-full shrink-0 border-[2.5px] bg-transparent shadow-2xs"
+              style={{ borderColor: displayColor === 'transparent' ? '#64748B' : displayColor }}
+            />
+          ) : (
+            <span
+              className="w-3.5 h-3.5 rounded-[4px] shrink-0 border border-black/20 dark:border-white/25"
+              style={swatchPreviewStyle}
+            />
+          )}
+          <span className="truncate">{effectiveLabel}</span>
+        </button>
+      ) : variant === 'dot' ? (
+        <button
+          ref={btnRef}
+          type="button"
+          disabled={disabled}
+          onClick={handleToggle}
+          onPointerDown={(e) => e.stopPropagation()}
+          title={effectiveTooltip}
+          aria-label={effectiveTooltip}
+          aria-expanded={open}
+          className={`w-3.5 h-3.5 rounded-full shrink-0 border transition-transform cursor-pointer disabled:opacity-40 ${
+            open
+              ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#151923] scale-110 border-white/60'
+              : 'border-black/20 dark:border-white/25 hover:scale-115'
+          } ${className}`}
+          style={swatchPreviewStyle}
+        />
+      ) : (
+        <button
+          ref={btnRef}
+          type="button"
+          disabled={disabled}
+          onClick={handleToggle}
+          onPointerDown={(e) => e.stopPropagation()}
+          data-lumina-tooltip={effectiveTooltip}
+          aria-label={effectiveTooltip}
+          aria-expanded={open}
+          className={`h-7 px-1.5 rounded-lg shrink-0 flex items-center justify-center gap-1 transition-all duration-100 active:scale-[0.94] cursor-pointer disabled:opacity-40 ${
+            open
+              ? 'bg-[#2563EB]/14 dark:bg-[#3B82F6]/22 text-[#2563EB] dark:text-[#60A5FA]'
+              : 'text-[#4B5563] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+          } ${className}`}
+        >
+          {mode === 'fill' ? (
+            <>
+              <PaintBucket className="w-3.5 h-3.5 shrink-0" />
+              <span
+                className="w-3.5 h-3.5 rounded-[4px] border border-black/20 dark:border-white/25 shrink-0"
+                style={swatchPreviewStyle}
+              />
+            </>
+          ) : (
+            <span
+              className="w-4 h-4 rounded-full border-[2.5px] shrink-0 shadow-2xs ring-1 ring-black/10 dark:ring-white/15"
+              style={{
+                borderColor: displayColor === 'transparent' ? '#64748B' : displayColor,
+                backgroundColor:
+                  displayColor === 'transparent' ? 'transparent' : `${displayColor}22`,
+              }}
+            />
+          )}
+        </button>
+      )}
 
       {open &&
         pos &&
@@ -375,16 +496,75 @@ export const DrawColorPopoverButton = memo(function DrawColorPopoverButton({
           <div
             ref={popRef}
             onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
               left: `${Math.round(pos.left)}px`,
               top: `${Math.round(pos.top)}px`,
               transform: pos.flipUp ? 'translateY(-100%)' : undefined,
-              width: 186,
+              width: 208,
             }}
-            className="z-[10000] rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_28px_-6px_rgba(15,23,42,0.22)] dark:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl p-2.5 select-none"
+            className="z-[10000] rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_30px_-6px_rgba(15,23,42,0.2)] dark:shadow-[0_14px_34px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl p-2.5 space-y-2.5 select-none"
           >
-            <DrawColorPad value={value} onChange={onChange} />
+            {/* Quick Curated Swatches */}
+            <div className="grid grid-cols-7 gap-1.5">
+              {palette.map((swatch) => {
+                const isSelected = value.toLowerCase() === swatch.value.toLowerCase();
+                const swDisplay =
+                  swatch.value === 'transparent'
+                    ? 'transparent'
+                    : mode === 'stroke'
+                      ? resolveStrokeForTheme(swatch.value, isDark)
+                      : swatch.value;
+                return (
+                  <button
+                    key={swatch.value}
+                    type="button"
+                    onClick={() => onChange(swatch.value, { kind: swatch.kind })}
+                    title={swatch.label}
+                    aria-label={`${effectiveLabel}: ${swatch.label}`}
+                    className={`w-[22px] h-[22px] rounded-md border cursor-pointer transition-transform ${
+                      isSelected
+                        ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#171b25] scale-105'
+                        : 'border-black/15 dark:border-white/15 hover:scale-105'
+                    }`}
+                    style={
+                      swDisplay === 'transparent'
+                        ? { background: CHECKER_BG }
+                        : { backgroundColor: swDisplay }
+                    }
+                  />
+                );
+              })}
+            </div>
+
+            {/* Always-ready Lightweight Visual 2D Color Pad + Hue Strip (zero number inputs) */}
+            <DrawColorPad
+              value={value.startsWith('#') ? value : mode === 'fill' ? '#2563eb' : '#181b20'}
+              onChange={(hex) => onChange(hex, { kind: 'custom' })}
+            />
+
+            {/* Optional Fill Style Toggle Bar (Solid / Glass / Hatch / Cross) */}
+            {mode === 'fill' && showFillStyles && !isTransparent && onChangeFillStyle && (
+              <div className="pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
+                <div className="p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.06] grid grid-cols-4 gap-0.5">
+                  {FILL_STYLE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onChangeFillStyle(opt.value)}
+                      className={`h-[22px] rounded-[5px] text-[10px] font-medium transition-colors cursor-pointer ${
+                        fillStyle === opt.value
+                          ? 'bg-[#2563EB] text-white dark:bg-[#3B82F6] shadow-2xs'
+                          : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>,
           document.body
         )}

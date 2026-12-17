@@ -23,11 +23,19 @@ import {
 } from '../geometry/arrows.ts';
 import { computeAlignmentSnap } from '../geometry/guides.ts';
 import { elementIntersectsRect, pickElementAtPoint } from '../geometry/hitTest.ts';
-import { getElementBounds, hitTestElement, resizeBoundsByHandle } from '../geometry/math.ts';
+import {
+  getElementBounds,
+  getElementCenter,
+  getSelectionBounds,
+  getSelectionHandles,
+  hitTestElement,
+  resizeBoundsByHandle,
+} from '../geometry/math.ts';
 import { measureTextBlock, resolveCommittedTextElements } from '../geometry/textMetrics.ts';
 import { autoLayoutElements } from '../geometry/autoLayout.ts';
 import {
   applyCreateDragTransform,
+  applyRotateTransform,
   applyWaypointTransform,
   removeWaypointAt,
 } from '../engine/dragTransforms.ts';
@@ -985,4 +993,126 @@ test('Lightweight HSV/Hex color conversion and filled-shape text contrast resolu
   // High-contrast dark ink on pastel mist stays unchanged
   assert.equal(resolveLabelColorForFill('#181b20', '#dbeafe', 'tint'), '#181b20');
 });
+
+test('Group and multi-selection rotation orbits shapes rigidly, rotates connectors/ink, and activates via rotate handle', () => {
+  const a = makeRect('g1', 50, 70, 100, 60); // center (100, 100)
+  const b = makeRect('g2', 250, 70, 100, 60); // center (300, 100)
+  const ink: DrawElement = {
+    ...makeRect('ink1', 150, 100, 40, 20),
+    type: 'freedraw',
+    points: [
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 40, y: 20 },
+    ],
+  };
+  const internalArrow: DrawElement = {
+    ...makeRect('arr_in', 156, 100, 88, 1),
+    type: 'arrow',
+    points: [
+      { x: 0, y: 0 },
+      { x: 88, y: 0 },
+    ],
+    startBinding: { elementId: 'g1', focus: 0, gap: 6 },
+    endBinding: { elementId: 'g2', focus: Math.PI, gap: 6 },
+  };
+  const externalNode = makeRect('ext', 500, 70, 100, 60);
+  const externalArrow: DrawElement = {
+    ...makeRect('arr_ext', 356, 100, 138, 1),
+    type: 'arrow',
+    points: [
+      { x: 0, y: 0 },
+      { x: 138, y: 0 },
+    ],
+    startBinding: { elementId: 'g2', focus: 0, gap: 6 },
+    endBinding: { elementId: 'ext', focus: Math.PI, gap: 6 },
+  };
+
+  const groupedRes = groupElements(
+    [a, b, ink, internalArrow, externalNode, externalArrow],
+    ['g1', 'g2', 'ink1', 'arr_in']
+  );
+  assert.ok(groupedRes.groupId);
+  const scene = groupedRes.nextElements;
+  const groupIds = ['g1', 'g2', 'ink1', 'arr_in'];
+  const groupEls = scene.filter((el) => groupIds.includes(el.id));
+  const selBounds = getSelectionBounds(groupEls)!;
+  const handles = getSelectionHandles(selBounds, 1, 0, null);
+  const rotateHandle = handles.find((h) => h.id === 'rotate')!;
+  assert.ok(rotateHandle);
+
+  // Clicking the rotate handle on a multi-selected group initiates group rotation mode
+  const down = resolveSelectPointerDown({
+    currentEls: scene,
+    selectedIds: groupIds,
+    scenePt: { x: rotateHandle.x, y: rotateHandle.y },
+    clientX: rotateHandle.x,
+    clientY: rotateHandle.y,
+    shiftKey: false,
+    altKey: false,
+    zoom: 1,
+    touchScale: 1,
+  });
+  assert.equal(down.drag.mode, 'rotate');
+  if (down.drag.mode === 'rotate') {
+    assert.deepEqual(new Set(down.drag.targetIds), new Set(groupIds));
+    assert.equal(down.drag.singleOrigAngle, null);
+
+    // Rotate the entire group +90° clockwise around its shared center
+    const rotated90 = applyRotateTransform(
+      scene,
+      down.drag.origMap,
+      down.drag.targetIds,
+      down.drag.center,
+      Math.PI / 2
+    );
+    const aRot = rotated90.find((el) => el.id === 'g1')!;
+    const bRot = rotated90.find((el) => el.id === 'g2')!;
+    const inkRot = rotated90.find((el) => el.id === 'ink1')!;
+    const arrInRot = rotated90.find((el) => el.id === 'arr_in')!;
+    const extRot = rotated90.find((el) => el.id === 'ext')!;
+    const arrExtRot = rotated90.find((el) => el.id === 'arr_ext')!;
+
+    // Both grouped shapes rotated +90° and kept exact 200px center-to-center distance
+    assert.ok(Math.abs(aRot.angle - Math.PI / 2) < 1e-6);
+    assert.ok(Math.abs(bRot.angle - Math.PI / 2) < 1e-6);
+    const ca = getElementCenter(aRot);
+    const cb = getElementCenter(bRot);
+    assert.ok(Math.abs(Math.hypot(cb.x - ca.x, cb.y - ca.y) - 200) < 1e-4);
+    assert.ok(Math.abs(ca.x - cb.x) < 1e-4); // Horizontal pair became vertical
+    assert.ok(cb.y > ca.y);
+
+    // Freedraw ink rotated rigidly into points with angle === 0
+    assert.equal(inkRot.angle, 0);
+    assert.equal(inkRot.points?.length, 3);
+    const inkDelta01 = inkRot.points![1];
+    assert.ok(Math.abs(inkDelta01.x) < 1e-4 && Math.abs(inkDelta01.y - 40) < 1e-4);
+
+    // Internal arrow rotated rigidly to point vertically downward
+    const arrStart = { x: arrInRot.x + arrInRot.points![0].x, y: arrInRot.y + arrInRot.points![0].y };
+    const arrEnd = { x: arrInRot.x + arrInRot.points![1].x, y: arrInRot.y + arrInRot.points![1].y };
+    assert.ok(Math.abs(arrEnd.x - arrStart.x) < 1e-4);
+    assert.ok(Math.abs(arrEnd.y - arrStart.y - 88) < 1e-4);
+
+    // External stationary shape stayed untouched while external arrow stayed synced to rotated g2
+    assert.equal(extRot.x, externalNode.x);
+    assert.equal(extRot.y, externalNode.y);
+    const extArrStart = { x: arrExtRot.x + arrExtRot.points![0].x, y: arrExtRot.y + arrExtRot.points![0].y };
+    assert.ok(Math.hypot(extArrStart.x - cb.x, extArrStart.y - cb.y) < 70);
+
+    // Full 360° rotation returns every grouped element to its exact original position
+    const rotated360 = applyRotateTransform(
+      scene,
+      down.drag.origMap,
+      down.drag.targetIds,
+      down.drag.center,
+      Math.PI * 2
+    );
+    const a360 = rotated360.find((el) => el.id === 'g1')!;
+    const b360 = rotated360.find((el) => el.id === 'g2')!;
+    assert.ok(Math.abs(a360.x - a.x) < 1e-4 && Math.abs(a360.y - a.y) < 1e-4);
+    assert.ok(Math.abs(b360.x - b.x) < 1e-4 && Math.abs(b360.y - b.y) < 1e-4);
+  }
+});
+
 

@@ -20,15 +20,16 @@ import {
   LockOpen,
   Pencil,
   RotateCcw,
+  RotateCw,
   Trash2,
   Ungroup,
   Workflow,
   X,
 } from 'lucide-react';
 import { LuminaSelect, type LuminaSelectOption } from '../../components/LuminaSelect';
-import { FILL_SWATCHES, RESEARCH_CARD_META, STROKE_SWATCHES } from '../constants/defaults';
+import { RESEARCH_CARD_META } from '../constants/defaults';
 import { getElementDisplayName, getOutermostGroupId } from '../geometry/align';
-import { DrawColorPopoverButton } from './DrawColorPicker';
+import { DrawColorPicker } from './DrawColorPicker';
 import type {
   AlignMode,
   ArrowheadType,
@@ -51,6 +52,7 @@ interface DrawPropertiesPanelProps {
   editingGroupId: string | null;
   groupNames: Record<string, string>;
   canResetLayout: boolean;
+  isDark?: boolean;
   renameRequestTick?: number;
   onClose?: () => void;
   onChangeStyle: (patch: Partial<StyleConfig> & { curved?: boolean; cardSource?: string }) => void;
@@ -60,6 +62,7 @@ interface DrawPropertiesPanelProps {
     elementId: string,
     patch: Partial<{ x: number; y: number; width: number; height: number; angleDeg: number }>
   ) => void;
+  onRotateSelection?: (deltaDeg: number) => void;
   onAlign: (mode: AlignMode) => void;
   onAutoLayout?: (direction: 'LR' | 'TB') => void;
   onResetLayout?: () => void;
@@ -192,12 +195,14 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
   editingGroupId,
   groupNames,
   canResetLayout,
+  isDark = false,
   renameRequestTick = 0,
   onClose,
   onChangeStyle,
   onRenameElement,
   onRenameGroup,
   onUpdateGeometry,
+  onRotateSelection,
   onAlign,
   onAutoLayout,
   onResetLayout,
@@ -520,6 +525,20 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
               className={geomInputCls}
             />
           </label>
+          <label className="relative block col-span-2">
+            <span className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#8E95A5]">
+              ∠°
+            </span>
+            <input
+              type="number"
+              value={Math.round(((((single.angle * 180) / Math.PI) % 360) + 360) % 360)}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) onUpdateGeometry(single.id, { angleDeg: v });
+              }}
+              className={`${geomInputCls} pl-5`}
+            />
+          </label>
         </div>
       )}
 
@@ -576,118 +595,73 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         </div>
       )}
 
-      {/* Stroke Color */}
-      {!isStickyTool && !(hasSelection && selectedElements.every((e) => e.type === 'sticky')) && (
-        <div className="space-y-1">
-          <div className="text-[10px] font-medium text-[#64748B] dark:text-[#8E95A5]">Stroke</div>
-          <div className="flex items-center gap-1 flex-wrap">
-            {STROKE_SWATCHES.map((s) => (
-              <button
-                key={s.value}
-                type="button"
-                onClick={() => onChangeStyle({ strokeColor: s.value })}
-                title={s.label}
-                aria-label={`Stroke ${s.label}`}
-                className={`w-[18px] h-[18px] rounded-[5px] border cursor-pointer transition-transform ${
-                  current.strokeColor.toLowerCase() === s.value.toLowerCase()
-                    ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#151923] scale-105'
-                    : 'border-black/15 dark:border-white/15 hover:scale-105'
-                }`}
-                style={{ backgroundColor: s.value }}
-              />
-            ))}
-            <DrawColorPopoverButton
-              value={current.strokeColor.startsWith('#') ? current.strokeColor : '#181b20'}
-              onChange={(hex) => onChangeStyle({ strokeColor: hex })}
-              title="Custom stroke color"
-              ariaLabel="Custom stroke color"
-              isCustomActive={
-                !STROKE_SWATCHES.some(
-                  (s) => s.value.toLowerCase() === current.strokeColor.toLowerCase()
-                )
-              }
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Fill Color & Pattern */}
-      {hasFillBg && (
-        <div className="space-y-1">
-          <div className="text-[10px] font-medium text-[#64748B] dark:text-[#8E95A5]">
-            {isStickyTool || (hasSelection && selectedElements.every((e) => e.type === 'sticky'))
-              ? 'Paper'
-              : 'Fill'}
-          </div>
-          <div className="flex items-center gap-1 flex-wrap">
-            {FILL_SWATCHES.map((s) => (
-              <button
-                key={s.value}
-                type="button"
-                onClick={() => {
-                  const patch: Partial<StyleConfig> = { backgroundColor: s.value };
-                  if (s.kind === 'solid' && current.backgroundColor === 'transparent' && current.fillStyle === 'tint') {
-                    patch.fillStyle = 'solid';
-                  }
-                  onChangeStyle(patch);
-                }}
-                title={s.label}
-                aria-label={`Fill ${s.label}`}
-                className={`w-[18px] h-[18px] rounded-[5px] border cursor-pointer transition-transform ${
-                  current.backgroundColor.toLowerCase() === s.value.toLowerCase()
-                    ? 'ring-2 ring-[#2563EB] dark:ring-[#60A5FA] ring-offset-1 dark:ring-offset-[#151923] scale-105'
-                    : 'border-black/15 dark:border-white/15 hover:scale-105'
-                }`}
-                style={{
-                  background:
-                    s.value === 'transparent'
-                      ? 'repeating-conic-gradient(#cbd5e1 0% 25%, transparent 0% 50%) 50% / 7px 7px'
-                      : s.value,
-                }}
-              />
-            ))}
-            <DrawColorPopoverButton
-              value={current.backgroundColor.startsWith('#') ? current.backgroundColor : '#2563eb'}
-              onChange={(hex) => {
-                const patch: Partial<StyleConfig> = { backgroundColor: hex };
-                if (current.backgroundColor === 'transparent' && current.fillStyle === 'tint') {
-                  patch.fillStyle = 'solid';
-                }
-                onChangeStyle(patch);
-              }}
-              title="Custom fill color"
-              ariaLabel="Custom fill color"
-              isCustomActive={
-                current.backgroundColor !== 'transparent' &&
-                !FILL_SWATCHES.some(
-                  (s) => s.value.toLowerCase() === current.backgroundColor.toLowerCase()
-                )
-              }
-            />
-          </div>
-
-          {hasShapes && current.backgroundColor !== 'transparent' && (
-            <div className={`${trackCls} grid-cols-4`}>
-              {(['solid', 'tint', 'hachure', 'cross-hatch'] as FillStyle[]).map((fill) => (
-                <MiniSeg
-                  key={fill}
-                  active={current.fillStyle === fill}
-                  onClick={() => onChangeStyle({ fillStyle: fill })}
-                  title={fill}
-                >
-                  {fill === 'tint'
-                    ? 'Glass'
-                    : fill === 'cross-hatch'
-                      ? 'Cross'
-                      : fill === 'hachure'
-                        ? 'Hatch'
-                        : 'Solid'}
-                </MiniSeg>
-              ))}
+      {/* Unified Standalone Stroke & Fill Color Pickers */}
+      {(() => {
+        const isOnlySticky =
+          isStickyTool || (hasSelection && selectedElements.every((e) => e.type === 'sticky'));
+        const showStroke = !isOnlySticky;
+        if (!showStroke && !hasFillBg) return null;
+        return (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              {showStroke && (
+                <DrawColorPicker
+                  mode="stroke"
+                  variant="field"
+                  label="Stroke"
+                  value={current.strokeColor}
+                  isDark={isDark}
+                  onChange={(hex) => onChangeStyle({ strokeColor: hex })}
+                />
+              )}
+              {hasFillBg && (
+                <DrawColorPicker
+                  mode="fill"
+                  variant="field"
+                  label={isOnlySticky ? 'Paper' : 'Fill'}
+                  value={current.backgroundColor}
+                  isDark={isDark}
+                  fillStyle={current.fillStyle}
+                  showFillStyles={hasShapes}
+                  onChangeFillStyle={(fill) => onChangeStyle({ fillStyle: fill })}
+                  onChange={(color, meta) => {
+                    const patch: Partial<StyleConfig> = { backgroundColor: color };
+                    if (
+                      (meta?.kind === 'solid' || meta?.kind === 'custom') &&
+                      current.backgroundColor === 'transparent' &&
+                      current.fillStyle === 'tint'
+                    ) {
+                      patch.fillStyle = 'solid';
+                    }
+                    onChangeStyle(patch);
+                  }}
+                />
+              )}
             </div>
-          )}
-        </div>
-      )}
+
+            {hasFillBg && hasShapes && current.backgroundColor !== 'transparent' && (
+              <div className={`${trackCls} grid-cols-4`}>
+                {(['solid', 'tint', 'hachure', 'cross-hatch'] as FillStyle[]).map((fill) => (
+                  <MiniSeg
+                    key={fill}
+                    active={current.fillStyle === fill}
+                    onClick={() => onChangeStyle({ fillStyle: fill })}
+                    title={fill}
+                  >
+                    {fill === 'tint'
+                      ? 'Glass'
+                      : fill === 'cross-hatch'
+                        ? 'Cross'
+                        : fill === 'hachure'
+                          ? 'Hatch'
+                          : 'Solid'}
+                  </MiniSeg>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Compact Visual Stroke Width + Dash Row */}
       {hasStrokeControls && !hasCards && (
@@ -1010,6 +984,29 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
               <Trash2 className="w-3 h-3" />
             </button>
           </div>
+
+          {!anyLocked && onRotateSelection && (
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => onRotateSelection(-90)}
+                title="Rotate 90° counter-clockwise"
+                className="h-6 px-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-[10px] font-medium text-[#334155] dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>-90°</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onRotateSelection(90)}
+                title="Rotate 90° clockwise"
+                className="h-6 px-1.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-[10px] font-medium text-[#334155] dark:text-[#CBD5E1] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>+90°</span>
+              </button>
+            </div>
+          )}
 
           {(selectedElements.length >= 2 || anyGrouped || editingGroupId) && (
             <div className="flex items-center gap-1 flex-wrap">

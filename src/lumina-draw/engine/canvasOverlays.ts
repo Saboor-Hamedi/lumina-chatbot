@@ -1,5 +1,5 @@
 import { GRID_SIZE } from '../constants/defaults';
-import { getEffectiveGroupId, getGroupMembers } from '../geometry/align';
+import { getEffectiveGroupId, getGroupMembers, getOutermostGroupId } from '../geometry/align';
 import { getShapeQuickPorts, isBindableForQuickLink } from '../geometry/arrows';
 import { getElementBounds, getSelectionBounds, getSelectionHandles } from '../geometry/math';
 import type { AlignmentGuide, Bounds, Camera, DrawElement, GridStyleMode, LaserPoint, Point } from '../types/draw';
@@ -383,7 +383,8 @@ export function renderSelectionAndGuides(
   editingGroupId: string | null = null,
   groupNames?: Record<string, string>,
   isInteracting = false,
-  hoveredQuickPort?: { elementId: string; portId: 'n' | 'e' | 's' | 'w' } | null
+  hoveredQuickPort?: { elementId: string; portId: 'n' | 'e' | 's' | 'w' } | null,
+  rotationPivot?: Point | null
 ) {
   renderAlignmentGuides(ctx, alignmentGuides, zoom);
 
@@ -580,18 +581,73 @@ export function renderSelectionAndGuides(
       const angle = single ? single.angle : 0;
       const handles = getSelectionHandles(bounds, zoom, angle, isSingleConnector ? single : null);
 
+      const isUnifiedGroup = (() => {
+        if (single || selectedElements.length < 2) return false;
+        const gids = new Set(selectedElements.map((el) => getOutermostGroupId(el)));
+        return gids.size === 1 && Array.from(gids)[0] !== null;
+      })();
+      const handleAccent = isUnifiedGroup ? (isDark ? '#a78bfa' : '#7c3aed') : accent;
+
+      // Subtle dashed group/multi-select bounding frame so rotating & resizing a group feels unified
+      if (!single && selectedElements.length > 1) {
+        const pad = 6 / zoom;
+        ctx.save();
+        ctx.strokeStyle = isUnifiedGroup
+          ? isDark
+            ? 'rgba(167, 139, 250, 0.5)'
+            : 'rgba(124, 58, 237, 0.42)'
+          : isDark
+            ? 'rgba(96, 165, 250, 0.42)'
+            : 'rgba(37, 99, 235, 0.36)';
+        ctx.lineWidth = 1.1 / zoom;
+        ctx.setLineDash([4 / zoom, 3.5 / zoom]);
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(
+            bounds.x - pad,
+            bounds.y - pad,
+            bounds.width + pad * 2,
+            bounds.height + pad * 2,
+            5 / zoom
+          );
+        } else {
+          ctx.rect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Subtle connecting stem between top-center and rotate knob
+      const topHandle = handles.find((item) => item.id === 'n');
+      const rotateHandle = handles.find((item) => item.id === 'rotate');
+      if (topHandle && rotateHandle && !isSingleConnector) {
+        ctx.save();
+        ctx.strokeStyle = isUnifiedGroup
+          ? isDark
+            ? 'rgba(167, 139, 250, 0.58)'
+            : 'rgba(124, 58, 237, 0.48)'
+          : isDark
+            ? 'rgba(96, 165, 250, 0.52)'
+            : 'rgba(37, 99, 235, 0.44)';
+        ctx.lineWidth = 1.15 / zoom;
+        ctx.beginPath();
+        ctx.moveTo(topHandle.x, topHandle.y);
+        ctx.lineTo(rotateHandle.x, rotateHandle.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.save();
       ctx.shadowColor = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(15, 23, 42, 0.18)';
       ctx.shadowBlur = 4 / zoom;
       ctx.shadowOffsetY = 1 / zoom;
       const dotR = 4.4 / zoom;
       for (const h of handles) {
-        // Only show sleek corner handles (nw, ne, se, sw), rotate knob on single shape, and connector handles.
-        // Edge handles (n, e, s, w) remain active for cursor hover/drag without adding visual clutter!
+        // Show sleek corner handles (nw, ne, se, sw), rotate knob on BOTH single shapes & groups/multi-selections,
+        // and connector handles. Edge handles (n, e, s, w) remain active for cursor hover/drag without clutter.
         if (!isSingleConnector && (h.id === 'n' || h.id === 'e' || h.id === 's' || h.id === 'w')) {
           continue;
         }
-        if (h.id === 'rotate' && !single) continue;
 
         if (h.id === 'start' || h.id === 'end' || h.id === 'curve') {
           const isBoundEnd =
@@ -644,26 +700,44 @@ export function renderSelectionAndGuides(
           ctx.lineTo(h.x, h.y + p);
           ctx.stroke();
         } else if (h.id === 'rotate') {
-          // Floating clean circular rotation knob (no stiff connecting stem)
+          // Unmistakable circular rotation knob with curved arc glyph (works on single shapes & groups)
+          const knobR = 6.2 / zoom;
           ctx.beginPath();
-          ctx.arc(h.x, h.y, 4.4 / zoom, 0, Math.PI * 2);
+          ctx.arc(h.x, h.y, knobR, 0, Math.PI * 2);
           ctx.fillStyle = fillBg;
           ctx.fill();
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = 1.4 / zoom;
+          ctx.strokeStyle = handleAccent;
+          ctx.lineWidth = 1.5 / zoom;
           ctx.stroke();
-          // Tiny inner dot
+
+          // Tiny curved arrow arc inside the rotation knob
+          ctx.save();
+          ctx.shadowColor = 'transparent';
+          ctx.strokeStyle = handleAccent;
+          ctx.lineWidth = 1.25 / zoom;
+          ctx.lineCap = 'round';
+          const arcR = 2.8 / zoom;
           ctx.beginPath();
-          ctx.arc(h.x, h.y, 1.3 / zoom, 0, Math.PI * 2);
-          ctx.fillStyle = accent;
-          ctx.fill();
+          ctx.arc(h.x, h.y, arcR, -Math.PI * 0.75, Math.PI * 0.65);
+          ctx.stroke();
+          // Tiny arrowhead tip at arc end
+          const tipAngle = Math.PI * 0.65;
+          const tx = h.x + Math.cos(tipAngle) * arcR;
+          const ty = h.y + Math.sin(tipAngle) * arcR;
+          const head = 1.65 / zoom;
+          ctx.beginPath();
+          ctx.moveTo(tx - head * 0.9, ty - head * 0.55);
+          ctx.lineTo(tx, ty);
+          ctx.lineTo(tx + head * 0.55, ty - head * 0.9);
+          ctx.stroke();
+          ctx.restore();
         } else {
           // Sleek soft circular corner resize handles (replaces boxy square handles)
           ctx.beginPath();
           ctx.arc(h.x, h.y, dotR, 0, Math.PI * 2);
           ctx.fillStyle = fillBg;
           ctx.fill();
-          ctx.strokeStyle = accent;
+          ctx.strokeStyle = handleAccent;
           ctx.lineWidth = 1.5 / zoom;
           ctx.stroke();
         }
@@ -705,6 +779,26 @@ export function renderSelectionAndGuides(
 
       ctx.restore();
     }
+  }
+
+  if (rotationPivot) {
+    const r = 5 / zoom;
+    const arm = 8.5 / zoom;
+    ctx.save();
+    ctx.strokeStyle = isDark ? 'rgba(167, 139, 250, 0.9)' : 'rgba(124, 58, 237, 0.85)';
+    ctx.fillStyle = fillBg;
+    ctx.lineWidth = 1.3 / zoom;
+    ctx.beginPath();
+    ctx.moveTo(rotationPivot.x - arm, rotationPivot.y);
+    ctx.lineTo(rotationPivot.x + arm, rotationPivot.y);
+    ctx.moveTo(rotationPivot.x, rotationPivot.y - arm);
+    ctx.lineTo(rotationPivot.x, rotationPivot.y + arm);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(rotationPivot.x, rotationPivot.y, r * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   if (transformHud) {

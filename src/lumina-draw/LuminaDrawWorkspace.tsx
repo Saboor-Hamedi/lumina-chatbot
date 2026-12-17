@@ -32,6 +32,7 @@ import {
   renderLaserTrail,
   renderSelectionAndGuides,
 } from './engine/canvasOverlays';
+import { applyRotateTransform } from './engine/dragTransforms';
 import {
   buildDiagramChatSummary,
   collectScopedDiagramElements,
@@ -528,7 +529,8 @@ export function LuminaDrawWorkspace({
         editingGroupId,
         groupNames,
         interaction.isInteracting,
-        interaction.hoveredQuickPort
+        interaction.hoveredQuickPort,
+        interaction.rotationPivot
       );
     }
 
@@ -554,6 +556,7 @@ export function LuminaDrawWorkspace({
     interaction.isInteracting,
     interaction.laserPoints,
     interaction.marqueeBox,
+    interaction.rotationPivot,
     interaction.snapBindPoint,
     interaction.snapBindTarget,
     interaction.transformHud,
@@ -635,6 +638,18 @@ export function LuminaDrawWorkspace({
       applyChange((prev) => applyStylePatchToElements(prev, selectedIds, patch), coalesceKey);
     },
     [applyChange, selectedIds]
+  );
+
+  const handleChangeElementStyle = useCallback(
+    (elementId: string, patch: Partial<StyleConfig>) => {
+      const keys = Object.keys(patch);
+      const coalesceKey =
+        keys.length === 1 && (keys[0] === 'strokeColor' || keys[0] === 'backgroundColor')
+          ? `layerStyle:${elementId}:${keys[0]}`
+          : undefined;
+      applyChange((prev) => applyStylePatchToElements(prev, [elementId], patch), coalesceKey);
+    },
+    [applyChange]
   );
 
   const handleSwapShapeType = useCallback(
@@ -1696,6 +1711,31 @@ export function LuminaDrawWorkspace({
       });
     },
     [applyChange, elementsRef, selectedIds]
+  );
+
+  const handleRotateSelection = useCallback(
+    (deltaDeg: number) => {
+      const unlocked = elementsRef.current.filter(
+        (el) => selectedIds.includes(el.id) && !el.isLocked && !el.isHidden
+      );
+      if (unlocked.length === 0) return;
+      const center =
+        unlocked.length === 1
+          ? getElementCenter(unlocked[0])
+          : (() => {
+              const bounds = getSelectionBounds(unlocked);
+              return bounds
+                ? { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+                : null;
+            })();
+      if (!center) return;
+      const targetIds = unlocked.map((el) => el.id);
+      const origMap = new Map(unlocked.map((el) => [el.id, el]));
+      const deltaRad = (deltaDeg * Math.PI) / 180;
+      clearLayoutResetBaseline();
+      applyChange((prev) => applyRotateTransform(prev, origMap, targetIds, center, deltaRad));
+    },
+    [applyChange, clearLayoutResetBaseline, elementsRef, selectedIds]
   );
 
   const handleSelectSameType = useCallback(() => {
@@ -2870,6 +2910,7 @@ export function LuminaDrawWorkspace({
               onChangeStyle={handleStyleChange}
               onSwapShapeType={handleSwapShapeType}
               onReverseConnectors={handleReverseConnectors}
+              onRotateSelection={handleRotateSelection}
               onDuplicate={() => duplicateSelection()}
               onBringToFront={() => reorderSelection('front')}
               onToggleLock={handleToggleLockElements}
@@ -2885,6 +2926,11 @@ export function LuminaDrawWorkspace({
               toolLocked={toolLocked}
               penOnlyDraw={penOnlyDraw}
               zenMode={effectiveZen}
+              isDark={isDark}
+              strokeColor={selectedElements[0]?.strokeColor ?? styleConfig.strokeColor}
+              backgroundColor={selectedElements[0]?.backgroundColor ?? styleConfig.backgroundColor}
+              fillStyle={selectedElements[0]?.fillStyle ?? styleConfig.fillStyle}
+              onChangeStyle={handleStyleChange}
               onSelectTool={handleSelectTool}
               onToggleLock={() => setToolLocked((v) => !v)}
               onTogglePenOnly={() => {
@@ -2966,12 +3012,14 @@ export function LuminaDrawWorkspace({
               editingGroupId={editingGroupId}
               groupNames={groupNames}
               canResetLayout={canResetLayout}
+              isDark={isDark}
               renameRequestTick={renameRequestTick}
               onClose={handleToggleInspector}
               onChangeStyle={handleStyleChange}
               onRenameElement={handleRenameElement}
               onRenameGroup={setGroupName}
               onUpdateGeometry={handleUpdateGeometry}
+              onRotateSelection={handleRotateSelection}
               onAlign={handleAlign}
               onAutoLayout={handleAutoLayout}
               onResetLayout={handleResetLayout}
@@ -2992,6 +3040,7 @@ export function LuminaDrawWorkspace({
           <div className="pointer-events-none absolute top-[62px] right-3 bottom-14 z-20 flex items-start">
             <DrawLayersPanel
               open={layersOpen}
+              isDark={isDark}
               elements={elements}
               selectedIds={selectedIds}
               editingGroupId={editingGroupId}
@@ -3001,6 +3050,7 @@ export function LuminaDrawWorkspace({
               onFocusElement={handleFocusElement}
               onRenameElement={handleRenameElement}
               onRenameGroup={setGroupName}
+              onChangeElementStyle={handleChangeElementStyle}
               onToggleLockIds={handleToggleLockIds}
               onToggleHideIds={handleToggleHideIds}
               onReorder={reorderSelection}
@@ -3157,6 +3207,7 @@ export function LuminaDrawWorkspace({
         onCopyStyle={handleCopyStyle}
         onPasteStyle={handlePasteStyle}
         onFlipSelection={handleFlipSelection}
+        onRotateSelection={handleRotateSelection}
         onSelectSameType={handleSelectSameType}
         onGroup={handleGroup}
         onUngroup={handleUngroup}

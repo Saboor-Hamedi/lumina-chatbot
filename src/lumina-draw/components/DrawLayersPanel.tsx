@@ -30,10 +30,12 @@ import {
   X,
 } from 'lucide-react';
 import { getElementDisplayName, getOutermostGroupId } from '../geometry/align';
-import type { DrawElement } from '../types/draw';
+import type { DrawElement, StyleConfig } from '../types/draw';
+import { DrawColorPicker } from './DrawColorPicker';
 
 interface DrawLayersPanelProps {
   open: boolean;
+  isDark?: boolean;
   elements: DrawElement[];
   selectedIds: string[];
   editingGroupId: string | null;
@@ -43,6 +45,7 @@ interface DrawLayersPanelProps {
   onFocusElement: (el: DrawElement) => void;
   onRenameElement: (elementId: string, name: string) => void;
   onRenameGroup: (groupId: string, name: string) => void;
+  onChangeElementStyle?: (elementId: string, patch: Partial<StyleConfig>) => void;
   onToggleLockIds: (ids: string[]) => void;
   onToggleHideIds: (ids: string[]) => void;
   onReorder: (dir: 'front' | 'forward' | 'backward' | 'back') => void;
@@ -87,6 +90,7 @@ function ElementTypeIcon({ type }: { type: DrawElement['type'] }) {
 
 export const DrawLayersPanel = memo(function DrawLayersPanel({
   open,
+  isDark = false,
   elements,
   selectedIds,
   editingGroupId,
@@ -96,6 +100,7 @@ export const DrawLayersPanel = memo(function DrawLayersPanel({
   onFocusElement,
   onRenameElement,
   onRenameGroup,
+  onChangeElementStyle,
   onToggleLockIds,
   onToggleHideIds,
   onReorder,
@@ -250,6 +255,43 @@ export const DrawLayersPanel = memo(function DrawLayersPanel({
         } ${el.isHidden ? 'opacity-50' : ''}`}
       >
         <ElementTypeIcon type={el.type} />
+        {onChangeElementStyle && el.type !== 'image' && el.type !== 'card' && !el.isLocked && (() => {
+          const isFillable =
+            el.type === 'rectangle' ||
+            el.type === 'diamond' ||
+            el.type === 'ellipse' ||
+            el.type === 'sticky' ||
+            el.type === 'frame';
+          const isGeom = el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse';
+          const useFill = el.type === 'sticky' || (isFillable && el.backgroundColor !== 'transparent');
+          return (
+            <DrawColorPicker
+              mode={useFill ? 'fill' : 'stroke'}
+              variant="dot"
+              label={useFill ? 'Fill' : 'Stroke'}
+              value={useFill ? el.backgroundColor : el.strokeColor}
+              isDark={isDark}
+              fillStyle={el.fillStyle}
+              showFillStyles={isGeom && useFill}
+              onChangeFillStyle={(fill) => onChangeElementStyle(el.id, { fillStyle: fill })}
+              onChange={(color, meta) => {
+                if (useFill) {
+                  const patch: Partial<StyleConfig> = { backgroundColor: color };
+                  if (
+                    (meta?.kind === 'solid' || meta?.kind === 'custom') &&
+                    el.backgroundColor === 'transparent' &&
+                    el.fillStyle === 'tint'
+                  ) {
+                    patch.fillStyle = 'solid';
+                  }
+                  onChangeElementStyle(el.id, patch);
+                } else {
+                  onChangeElementStyle(el.id, { strokeColor: color });
+                }
+              }}
+            />
+          );
+        })()}
         {isRenaming ? (
           <input
             autoFocus

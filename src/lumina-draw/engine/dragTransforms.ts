@@ -9,6 +9,7 @@ import {
   syncBoundConnectors,
 } from '../geometry/arrows';
 import {
+  getElementBounds,
   getElementCenter,
   normalizeRect,
   randomSeed,
@@ -188,6 +189,123 @@ export function applyResizeTransform(
   });
 
   return syncBoundConnectors(resized, changedSet);
+}
+
+/**
+ * Rigidly rotate one or more elements (including groups and mixed selections of shapes,
+ * text, frames, freedraw strokes, and connectors) around a shared scene-space `center`
+ * by `deltaAngle` radians relative to the immutable `origMap` snapshot.
+ */
+export function applyRotateTransform(
+  elements: DrawElement[],
+  origMap: Map<string, DrawElement>,
+  targetIds: string[],
+  center: Point,
+  deltaAngle: number
+): DrawElement[] {
+  if (targetIds.length === 0 || origMap.size === 0) return elements;
+  const now = Date.now();
+  const rotatedIds = new Set(targetIds);
+  const lockedRotatedConnectorIds = new Set<string>();
+
+  const rotated = elements.map((el) => {
+    const origEl = origMap.get(el.id);
+    if (!origEl) return el;
+
+    // Point-based elements (arrows, lines, freedraw): rotate geometry points rigidly around pivot
+    if (
+      (origEl.type === 'arrow' || origEl.type === 'line' || origEl.type === 'freedraw') &&
+      origEl.points &&
+      origEl.points.length > 0
+    ) {
+      if (origEl.type === 'arrow' || origEl.type === 'line') {
+        const startCoRotated = !origEl.startBinding || rotatedIds.has(origEl.startBinding.elementId);
+        const endCoRotated = !origEl.endBinding || rotatedIds.has(origEl.endBinding.elementId);
+        const hasManualWaypoints = Boolean(origEl.waypoints && origEl.waypoints.length > 0);
+        if (startCoRotated && endCoRotated && (!origEl.elbowed || hasManualWaypoints)) {
+          lockedRotatedConnectorIds.add(origEl.id);
+        }
+      }
+
+      const origBounds = getElementBounds(origEl);
+      const origCenter = {
+        x: origBounds.x + origBounds.width / 2,
+        y: origBounds.y + origBounds.height / 2,
+      };
+      const toWorld = (rel: Point): Point => {
+        const abs = { x: origEl.x + rel.x, y: origEl.y + rel.y };
+        return origEl.angle ? rotatePoint(abs, origCenter, origEl.angle) : abs;
+      };
+
+      const rotAbsPts = origEl.points.map((p) => rotatePoint(toWorld(p), center, deltaAngle));
+      const newOrigin = rotAbsPts[0];
+      const newRelPts = rotAbsPts.map((p) => ({
+        x: p.x - newOrigin.x,
+        y: p.y - newOrigin.y,
+      }));
+
+      const newCurvePoint = origEl.curvePoint
+        ? (() => {
+            const rp = rotatePoint(toWorld(origEl.curvePoint), center, deltaAngle);
+            return { x: rp.x - newOrigin.x, y: rp.y - newOrigin.y };
+          })()
+        : origEl.curvePoint;
+
+      const newWaypoints =
+        origEl.waypoints && origEl.waypoints.length > 0
+          ? origEl.waypoints.map((wp) => {
+              const rp = rotatePoint(toWorld(wp), center, deltaAngle);
+              return { x: rp.x - newOrigin.x, y: rp.y - newOrigin.y };
+            })
+          : origEl.waypoints;
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of newRelPts) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+
+      return {
+        ...origEl,
+        x: newOrigin.x,
+        y: newOrigin.y,
+        width: Math.max(1, maxX - minX),
+        height: Math.max(1, maxY - minY),
+        angle: 0,
+        points: newRelPts,
+        curvePoint: newCurvePoint,
+        waypoints: newWaypoints,
+        updatedAt: now,
+      };
+    }
+
+    // Box-based elements: orbit center around shared pivot and increment own angle
+    const origCenter = {
+      x: origEl.x + origEl.width / 2,
+      y: origEl.y + origEl.height / 2,
+    };
+    const nextCenter = rotatePoint(origCenter, center, deltaAngle);
+
+    return {
+      ...origEl,
+      x: nextCenter.x - origEl.width / 2,
+      y: nextCenter.y - origEl.height / 2,
+      angle: origEl.angle + deltaAngle,
+      updatedAt: now,
+    };
+  });
+
+  if (lockedRotatedConnectorIds.size === 0) {
+    return syncBoundConnectors(rotated, rotatedIds);
+  }
+
+  const synced = syncBoundConnectors(rotated, rotatedIds);
+  return synced.map((el, idx) => (lockedRotatedConnectorIds.has(el.id) ? rotated[idx] : el));
 }
 
 export function applyEndpointTransform(
