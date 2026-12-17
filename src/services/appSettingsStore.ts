@@ -41,7 +41,6 @@ export interface AppSettingsPayload {
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
   drawStylePresets?: StoredDrawStylePreset[];
-  scratchpadNote?: string;
   apiKeys: Record<CloudProviderKeyId, string>;
 }
 
@@ -71,7 +70,6 @@ interface StoredSettingsFile {
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
   drawStylePresets?: StoredDrawStylePreset[];
-  scratchpadNote?: string;
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
 }
 
@@ -267,7 +265,6 @@ export function getAppSettings(): AppSettingsPayload {
           )
           .slice(0, 24)
       : [],
-    scratchpadNote: typeof raw.scratchpadNote === 'string' ? raw.scratchpadNote.slice(0, 40000) : '',
     apiKeys,
   };
 }
@@ -397,9 +394,6 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
         style: p.style,
         createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
       }));
-  }
-  if (typeof patch.scratchpadNote === 'string') {
-    raw.scratchpadNote = patch.scratchpadNote.slice(0, 40000);
   }
   if (patch.apiKeys) {
     for (const provider of Object.keys(ENV_KEY_MAP) as CloudProviderKeyId[]) {

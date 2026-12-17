@@ -39,7 +39,7 @@ interface ActivitybarProps {
 const NAV_ITEMS: { id: WorkspaceTab; label: string; shortcutId: ShortcutCommandId; icon: ReactNode }[] = [
   { id: 'chat', label: 'Chat', shortcutId: 'switchTabChat', icon: <MessageSquare className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
   { id: 'search', label: 'Search Lab', shortcutId: 'switchTabSearch', icon: <FlaskConical className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
-  { id: 'library', label: 'arXiv & PDFs', shortcutId: 'switchTabLibrary', icon: <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
+  { id: 'library', label: 'Library', shortcutId: 'switchTabLibrary', icon: <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
   { id: 'database', label: 'Database Explorer', shortcutId: 'switchTabDatabase', icon: <Database className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
   { id: 'draw', label: 'Whiteboard', shortcutId: 'switchTabDraw', icon: <PenTool className="w-[18px] h-[18px]" strokeWidth={1.7} /> },
 ];

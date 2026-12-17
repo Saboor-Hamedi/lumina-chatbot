@@ -33,9 +33,9 @@ Press **`?`** on the Whiteboard anytime to view the full interactive cheat sheet
 - **`Ctrl + Alt + C` / `Ctrl + Alt + V`**: Copy style / Paste style; **`F2`** renames a shape or group; **`Ctrl + Z` / `Ctrl + Y`** Undo / Redo.
 
 ## Island Desktop Layout & Navigation
-- **Unified Island Shell**: Left Sidebar, Main Workspace, and Right Sidebars float as clean rounded islands with smooth 8px resize gaps. Drag any gap to resize without squishing inner content; double-click a divider to reset its default width.
+- **Unified Island Shell**: Left Sidebar and Main Workspace float as clean rounded islands with smooth 8px resize gaps. Drag any gap to resize without squishing inner content; double-click a divider to reset its default width.
+- **Clean 3-Section Left Sidebar**: Starts with a minimal **New chat** button followed by three collapsible sections—**Chats** (agent conversations), **Canvas** (local vault folders & drawings), and **PDFs** (saved papers & local PDFs)—with zero search boxes (use **`Ctrl + K`** to search across everything).
 - **Single Right Panel on Whiteboard**: Style Inspector, Layers, Icons & Stamps, Diagram Themes & Presets, and Version History share one clean right-side slot so panels never clutter or overlap your canvas.
-- **Quick Scratchpad**: Click the notepad icon in the Right Activity Bar to open persistent local notes alongside any workspace and send them into Chat in 1 click.
 - **Lightweight Statusbar Error Indicator**: Any app warnings or errors collect quietly into a single Statusbar badge with copyable `ERR-xxxx` codes and 1-click contextual actions (such as **Open Settings**).
 
 ## Settings Sections Overview

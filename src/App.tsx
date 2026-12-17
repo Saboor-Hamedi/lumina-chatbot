@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { ShortcutsProvider } from './contexts/ShortcutsContext';
 import { UpdaterProvider } from './contexts/UpdaterContext';
-import { ArxivLibrary, type PaperCanvasCardPayload } from './components/ArxivLibrary';
+import { ArxivLibrary, type LibrarySubTab, type PaperCanvasCardPayload } from './components/ArxivLibrary';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { DatabaseExplorer } from './components/DatabaseExplorer';
 import { GlobalCommandPalette, type PaletteVaultFileItem } from './components/GlobalCommandPalette';
@@ -10,8 +10,6 @@ import { HybridSearchLab } from './components/HybridSearchLab';
 import { LuminaDrawWorkspace } from './lumina-draw';
 import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
-import { QuickScratchpadIsland } from './components/rightactivitybar/QuickScratchpadIsland';
-import { RightActivitybar } from './components/rightactivitybar/RightActivitybar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Statusbar } from './components/statusbar/Statusbar';
 import { Titlebar } from './components/titlebar/Titlebar';
@@ -33,6 +31,7 @@ import type {
   LocalDownloadJob,
   LocalEngineConfig,
   LocalModelSpec,
+  PaperRecord,
   ProviderStatusInfo,
   ScrapedPageMeta,
   SearchAlgorithm,
@@ -244,8 +243,11 @@ function LuminaWorkspace() {
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const [libraryPapers, setLibraryPapers] = useState<PaperRecord[]>([]);
+  const [activeLibraryPaperId, setActiveLibraryPaperId] = useState<string | null>(null);
   const [pendingPdfArxivId, setPendingPdfArxivId] = useState<string | null>(null);
   const [pendingPdfPageNumber, setPendingPdfPageNumber] = useState<number | null>(null);
+  const [pendingLibrarySubTab, setPendingLibrarySubTab] = useState<LibrarySubTab | null>(null);
   const [pendingMermaidImport, setPendingMermaidImport] = useState<{ code: string; id: number } | null>(null);
   const [pendingPaperCardImport, setPendingPaperCardImport] = useState<{
     paper: PaperCanvasCardPayload;
@@ -275,20 +277,8 @@ function LuminaWorkspace() {
     collapseThreshold: 130,
     onCollapse: () => setShowLeftSidebar(false),
   });
-  // Right sidebar (Retrieval Analytics) and Quick Scratchpad island.
+  // Right sidebar (Retrieval Analytics in Develop Mode, toggled via Ctrl+B).
   const [showRightSidebar, setShowRightSidebar] = useState(false);
-  const [showScratchpad, setShowScratchpad] = useState(false);
-  const [scratchpadNote, setScratchpadNote] = useState('');
-  const scratchpadSaveTimerRef = useRef<number | null>(null);
-  const scratchpadResize = useIslandResize({
-    storageKey: 'lumina:scratchpad-island-width',
-    defaultWidth: 296,
-    minWidth: 240,
-    maxWidth: 440,
-    side: 'right',
-    collapseThreshold: 170,
-    onCollapse: () => setShowScratchpad(false),
-  });
   // Settings modal (titlebar = main titlebar), opened from the activity bar / chat header.
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionId>('ai');
@@ -303,6 +293,7 @@ function LuminaWorkspace() {
     setPendingPdfArxivId(null);
     setPendingPdfPageNumber(null);
   }, []);
+  const clearPendingLibrarySubTab = useCallback(() => setPendingLibrarySubTab(null), []);
   const clearPendingMermaid = useCallback(() => setPendingMermaidImport(null), []);
   const clearPendingPaperCard = useCallback(() => setPendingPaperCardImport(null), []);
   const clearPendingElementsImport = useCallback(() => setPendingElementsImport(null), []);
@@ -325,8 +316,6 @@ function LuminaWorkspace() {
   }, []);
   const [zenMode, setZenMode] = useState(false);
   const toggleLeftSidebar = useCallback(() => setShowLeftSidebar((v) => !v), []);
-  const toggleRightSidebar = useCallback(() => setShowRightSidebar((v) => !v), []);
-  const toggleScratchpad = useCallback(() => setShowScratchpad((v) => !v), []);
   const toggleZenMode = useCallback(() => setZenMode((v) => !v), []);
   const openLibraryTab = useCallback(() => selectTab('library'), [selectTab]);
 
@@ -567,18 +556,7 @@ function LuminaWorkspace() {
     [persistSettingsPatch]
   );
 
-  const handleChangeScratchpadNote = useCallback(
-    (next: string) => {
-      setScratchpadNote(next);
-      if (scratchpadSaveTimerRef.current) window.clearTimeout(scratchpadSaveTimerRef.current);
-      scratchpadSaveTimerRef.current = window.setTimeout(() => {
-        persistSettingsPatch({ scratchpadNote: next });
-      }, 450);
-    },
-    [persistSettingsPatch]
-  );
-
-  // Hydrate saved provider, model, retrieval, judge, and scratchpad settings from app-data settings.json
+  // Hydrate saved provider, model, retrieval, and judge settings from app-data settings.json
   useEffect(() => {
     void (async () => {
       try {
@@ -592,7 +570,6 @@ function LuminaWorkspace() {
             developMode?: boolean;
             resultCount?: number;
             judgeMode?: JudgeMode;
-            scratchpadNote?: string;
           };
           providers?: ProviderStatusInfo[];
         }>('/api/settings');
@@ -609,15 +586,11 @@ function LuminaWorkspace() {
         }
         if (typeof s?.resultCount === 'number') setResultCount(s.resultCount);
         if (s?.judgeMode) setJudgeMode(s.judgeMode);
-        if (typeof s?.scratchpadNote === 'string') setScratchpadNote(s.scratchpadNote);
         if (res.providers?.length) setProviders(res.providers);
       } catch {
         // Fallback defaults remain active
       }
     })();
-    return () => {
-      if (scratchpadSaveTimerRef.current) window.clearTimeout(scratchpadSaveTimerRef.current);
-    };
   }, []);
 
   const refreshProviders = useCallback(async (): Promise<ProviderStatusInfo[] | null> => {
@@ -683,6 +656,21 @@ function LuminaWorkspace() {
       return false;
     }
   }, [notify, openDatabaseSettings, refreshProviders]);
+
+  const loadLibraryPapers = useCallback(async () => {
+    try {
+      const data = await apiJson<{ papers: PaperRecord[] }>('/api/papers');
+      if (Array.isArray(data.papers)) {
+        setLibraryPapers(data.papers);
+      }
+    } catch {
+      // Optional when PostgreSQL is not connected
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLibraryPapers();
+  }, [loadLibraryPapers, dbGeneration, activeDatabaseName]);
 
   useEffect(() => {
     let cancelled = false;
@@ -802,34 +790,6 @@ function LuminaWorkspace() {
     } catch {
       notify('Unable to delete thread', 'Try again in a moment.', 'error');
     }
-  };
-
-  const handleBulkDeleteSessions = async (sessionIds: number[]): Promise<number> => {
-    if (sessionIds.length === 0) return 0;
-    const deleted = new Set<number>();
-    await Promise.all(
-      sessionIds.map(async (id) => {
-        try {
-          await apiJson(`/api/sessions/${id}`, { method: 'DELETE' });
-          deleted.add(id);
-        } catch {
-          // continue deleting remaining selected threads
-        }
-      })
-    );
-    if (deleted.size > 0) {
-      setSessions((prev) => prev.filter((s) => !deleted.has(s.id)));
-      if (activeSessionId !== null && deleted.has(activeSessionId)) {
-        setActiveSessionId(null);
-        setMessages([]);
-      }
-      notify(
-        'Threads deleted',
-        `Removed ${deleted.size} ${deleted.size === 1 ? 'thread' : 'threads'}`,
-        'info'
-      );
-    }
-    return deleted.size;
   };
 
   const handleSendPrompt = async (
@@ -1170,10 +1130,16 @@ function LuminaWorkspace() {
   });
 
   const handleOpenPaperPdf = (arxivId: string, pageNumber?: number) => {
+    setActiveLibraryPaperId(arxivId);
     setPendingPdfArxivId(arxivId);
     setPendingPdfPageNumber(pageNumber && pageNumber > 0 ? Math.round(pageNumber) : null);
     selectTab('library');
   };
+
+  const handleOpenLibraryBrowse = useCallback(() => {
+    setPendingLibrarySubTab('arxiv');
+    selectTab('library');
+  }, [selectTab]);
 
   const handleSendPaperToCanvas = useCallback(
     (paper: PaperCanvasCardPayload) => {
@@ -1204,9 +1170,9 @@ function LuminaWorkspace() {
   const tabTitles: Record<WorkspaceTab, string> = {
     chat: activeSession?.title ?? 'Chat',
     search: 'Search Lab',
-    library: 'arXiv & PDFs',
+    library: 'Library',
     database: 'Database Explorer',
-    draw: 'Lumina Canvas',
+    draw: 'Whiteboard',
   };
 
   // Island window shell: unified atmospheric gradient canvas behind
@@ -1235,7 +1201,7 @@ function LuminaWorkspace() {
         />
       )}
 
-      <div className={`flex-1 min-h-0 flex ${zenMode ? 'px-0 pb-0' : 'px-1 pb-0.5'}`}>
+      <div className={`flex-1 min-h-0 flex ${zenMode ? 'px-0 pb-0' : 'pl-1 pr-2 pb-0.5'}`}>
         {!zenMode && (
           <Activitybar
             activeTab={activeTab}
@@ -1255,7 +1221,6 @@ function LuminaWorkspace() {
               onSelectTab={selectTab}
               sessions={sessions}
               activeSessionId={activeSessionId}
-              developMode={developMode}
               width={leftResize.width}
               isDragging={leftResize.isDragging}
               onSelectSession={handleSelectSession}
@@ -1263,9 +1228,11 @@ function LuminaWorkspace() {
               onRenameSession={handleRenameSession}
               onTogglePinSession={handleTogglePin}
               onDeleteSession={handleDeleteSession}
-              onBulkDeleteSessions={handleBulkDeleteSessions}
+              libraryPapers={libraryPapers}
+              activeLibraryPaperId={activeLibraryPaperId}
+              onOpenLibraryPdf={handleOpenPaperPdf}
+              onOpenLibraryBrowse={handleOpenLibraryBrowse}
               vaultTree={vault.vaultTree}
-              vaultLoading={vault.loading}
               activeVaultFile={vault.activeFile}
               onOpenVaultFile={handleOpenVaultFileFromUi}
               onCreateVaultDrawing={handleCreateVaultDrawingFromUi}
@@ -1283,7 +1250,7 @@ function LuminaWorkspace() {
                   .then((res) => {
                     if (res) {
                       notify(
-                        res.isDirectory ? 'Folder moved' : 'Drawing moved',
+                        res.isDirectory ? 'Folder moved' : 'Canvas moved',
                         targetFolder ? `Moved into ${targetFolder}` : 'Moved to vault root',
                         'info'
                       );
@@ -1296,34 +1263,6 @@ function LuminaWorkspace() {
                   if (ok) notify('Removed from vault', relativePath, 'info');
                 });
               }}
-              onBulkDeleteVaultEntries={async (paths) => {
-                const count = await vault.bulkDeleteEntries(paths);
-                if (count > 0) {
-                  notify(
-                    'Removed from vault',
-                    `Deleted ${count} ${count === 1 ? 'item' : 'items'}`,
-                    'info'
-                  );
-                }
-                return count;
-              }}
-              onBulkMoveVaultEntries={async (paths, targetFolder) => {
-                const count = await vault.bulkMoveEntries({
-                  paths,
-                  targetFolder,
-                  mode: 'move',
-                });
-                if (count > 0) {
-                  notify(
-                    'Drawings moved',
-                    `Moved ${count} ${count === 1 ? 'item' : 'items'} to ${targetFolder || 'vault root'}`,
-                    'info'
-                  );
-                }
-                return count;
-              }}
-              onRefreshVault={() => void vault.refreshTree(true)}
-              onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
               onImportExcalidrawFile={(fileName, rawContent, folder) => {
                 void handleImportExcalidrawFromUi(fileName, rawContent, folder).then(() => {
                   notify('Excalidraw imported', `${fileName} saved to vault`, 'info');
@@ -1414,8 +1353,13 @@ function LuminaWorkspace() {
                 refreshToken={dbGeneration}
                 initialPdfArxivId={pendingPdfArxivId}
                 initialPdfPageNumber={pendingPdfPageNumber}
+                initialSubTab={pendingLibrarySubTab}
                 onClearInitialPdf={clearPendingPdf}
-                onCorpusChanged={() => void loadBootstrap()}
+                onClearInitialSubTab={clearPendingLibrarySubTab}
+                onCorpusChanged={() => {
+                  void loadBootstrap();
+                  void loadLibraryPapers();
+                }}
                 onOpenSettings={openDatabaseSettings}
                 onSendPaperToCanvas={handleSendPaperToCanvas}
                 onSendElementsToCanvas={handleSendElementsToCanvas}
@@ -1599,52 +1543,6 @@ function LuminaWorkspace() {
             </div>
           )}
         </main>
-
-        {!zenMode && showScratchpad && (
-          <>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize scratchpad"
-              title="Drag to resize · Double-click to reset"
-              className="island-resizer"
-              {...scratchpadResize.handleProps}
-            />
-            <QuickScratchpadIsland
-              note={scratchpadNote}
-              width={scratchpadResize.width}
-              isDragging={scratchpadResize.isDragging}
-              onChangeNote={handleChangeScratchpadNote}
-              onSendToChat={(text) => {
-                setShowSettings(false);
-                selectTab('chat');
-                window.setTimeout(() => {
-                  window.dispatchEvent(
-                    new CustomEvent('lumina:attach-diagram', {
-                      detail: {
-                        label: 'Scratchpad Note',
-                        content: text,
-                        promptHint: 'Using these scratchpad notes:',
-                      },
-                    })
-                  );
-                }, 30);
-              }}
-              onClose={() => setShowScratchpad(false)}
-            />
-          </>
-        )}
-
-        {!zenMode && (
-          <RightActivitybar
-            active={showRightSidebar && activeTab === 'chat'}
-            disabled={activeTab !== 'chat'}
-            developMode={developMode}
-            onToggle={toggleRightSidebar}
-            scratchpadOpen={showScratchpad}
-            onToggleScratchpad={toggleScratchpad}
-          />
-        )}
       </div>
 
       {!zenMode && (
