@@ -27,6 +27,7 @@ import { DrawShortcutsPopover } from './components/DrawShortcutsPopover';
 import { DrawEmptyState, DrawTextOverlay } from './components/DrawTextOverlay';
 import { DrawThemesPanel } from './components/DrawThemesPanel';
 import { DrawToolbar } from './components/DrawToolbar';
+import { Studio3DModal } from './studio3d/Studio3DModal';
 import { createArchIconElement, type ArchIconPreset } from './constants/archIcons';
 import { DEFAULT_STYLE } from './constants/defaults';
 import {
@@ -279,6 +280,7 @@ export function LuminaDrawWorkspace({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importModalTab, setImportModalTab] = useState<'mermaid' | 'papers'>('mermaid');
+  const [studio3DOpen, setStudio3DOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
@@ -2682,6 +2684,7 @@ export function LuminaDrawWorkspace({
       !shortcutsOpen &&
       !confirmClearOpen &&
       !importModalOpen &&
+      !studio3DOpen &&
       !searchOpen &&
       !commandPaletteOpen &&
       !contextMenu,
@@ -2874,7 +2877,7 @@ export function LuminaDrawWorkspace({
     let lastPasteAt = 0;
 
     const onPaste = (e: ClipboardEvent) => {
-      if (editingText || importModalOpen || searchOpen || commandPaletteOpen) return;
+      if (editingText || importModalOpen || studio3DOpen || searchOpen || commandPaletteOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -2932,7 +2935,7 @@ export function LuminaDrawWorkspace({
     // Fallback for environments where Ctrl+V on non-editable canvas doesn't dispatch a native paste event
     const onPasteShortcutFallback = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'v') return;
-      if (editingText || importModalOpen || searchOpen || commandPaletteOpen || presentMode) return;
+      if (editingText || importModalOpen || studio3DOpen || searchOpen || commandPaletteOpen || presentMode) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -2964,6 +2967,7 @@ export function LuminaDrawWorkspace({
     editingText,
     elementsRef,
     importModalOpen,
+    studio3DOpen,
     insertImageFileAt,
     isActive,
     presentMode,
@@ -3708,6 +3712,7 @@ export function LuminaDrawWorkspace({
         exportWithBackground={exportWithBackground}
         onToggleExportBackground={() => setExportWithBackground((v) => !v)}
         onOpenImportModal={handleOpenImportModal}
+        onOpen3DStudio={() => setStudio3DOpen(true)}
         onAutoLayoutBoard={handleAutoLayout}
         canResetLayout={canResetLayout}
         onResetLayout={handleResetLayout}
@@ -4004,7 +4009,7 @@ export function LuminaDrawWorkspace({
             return null;
           })()}
 
-        {editingElement && !commandPaletteOpen && !importModalOpen && !shortcutsOpen && !confirmClearOpen && (
+        {editingElement && !commandPaletteOpen && !importModalOpen && !studio3DOpen && !shortcutsOpen && !confirmClearOpen && (
           <DrawTextOverlay
             element={editingElement}
             sceneToScreen={sceneToScreen}
@@ -4045,6 +4050,7 @@ export function LuminaDrawWorkspace({
                 );
               }}
               onInsertImage={() => imageInputRef.current?.click()}
+              onOpen3DStudio={() => setStudio3DOpen(true)}
             />
           </div>
         )}
@@ -4508,6 +4514,23 @@ export function LuminaDrawWorkspace({
       />
 
       <DrawShortcutsPopover open={shortcutsOpen} onClose={closeShortcuts} />
+
+      <Studio3DModal
+        open={studio3DOpen}
+        isDark={isDark}
+        canvasElements={selectedElements.length > 0 ? selectedElements : elements}
+        selectedElementCount={selectedElements.length}
+        onClose={() => setStudio3DOpen(false)}
+        onNotify={(title, desc, variant) => onNotifyRef.current?.(title, desc, variant)}
+        onPlaceOnCanvas={async (blob, label) => {
+          await insertImageFileAt(blob, viewportSize.width / 2, viewportSize.height / 2);
+          onNotifyRef.current?.(
+            '3D Logo placed on canvas',
+            `Inserted "${label}" with transparent background.`,
+            'info'
+          );
+        }}
+      />
     </div>
   );
 }
