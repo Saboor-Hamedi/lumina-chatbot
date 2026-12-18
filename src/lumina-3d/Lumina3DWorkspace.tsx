@@ -1,15 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlignCenterHorizontal,
+  ArrowDownToLine,
   Box,
   Check,
   ChevronDown,
   Circle,
+  ClipboardCopy,
+  ClipboardPaste,
   Copy,
   Cylinder,
   Download,
+  Edit3,
   Eye,
   EyeOff,
+  Focus,
   FolderOpen,
   Grid,
   Hand,
@@ -19,6 +25,7 @@ import {
   LayoutGrid,
   Lock,
   LockOpen,
+  Magnet,
   Menu,
   MousePointer,
   Move,
@@ -34,6 +41,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Sun,
   Trash2,
   Triangle,
@@ -68,7 +76,7 @@ import type {
   TransformToolMode,
 } from './sceneTypes';
 
-const MAX_HISTORY = 40;
+const MAX_HISTORY = 45;
 
 const SHAPE_FLYOUT_ITEMS: { id: Shape3DPrimitive; label: string; group: '3D Solids' | 'Logo Badges' }[] = [
   { id: 'box', label: 'Rounded Cube', group: '3D Solids' },
@@ -80,10 +88,15 @@ const SHAPE_FLYOUT_ITEMS: { id: Shape3DPrimitive; label: string; group: '3D Soli
   { id: 'octahedron', label: 'Crystal', group: '3D Solids' },
   { id: 'prism', label: 'Hex Prism', group: '3D Solids' },
   { id: 'capsule', label: 'Capsule', group: '3D Solids' },
+  { id: 'star3d', label: '3D Star', group: '3D Solids' },
+  { id: 'arch', label: 'Studio Arch', group: '3D Solids' },
+  { id: 'pedestal', label: 'Pedestal', group: '3D Solids' },
   { id: 'plate-square', label: 'Square Badge', group: 'Logo Badges' },
-  { id: 'plate-circle', label: 'Coin Badge', group: 'Logo Badges' },
+  { id: 'plate-circle', label: 'Coin Medallion', group: 'Logo Badges' },
   { id: 'plate-hex', label: 'Hex Badge', group: 'Logo Badges' },
   { id: 'plate-shield', label: 'Shield Crest', group: 'Logo Badges' },
+  { id: 'plate-octagon', label: 'Octagon Crest', group: 'Logo Badges' },
+  { id: 'plate-pill', label: 'Capsule Bar', group: 'Logo Badges' },
 ];
 
 const CAMERA_BUTTONS: { id: CameraViewId; label: string }[] = [
@@ -94,7 +107,38 @@ const CAMERA_BUTTONS: { id: CameraViewId; label: string }[] = [
   { id: 'iso', label: 'Iso' },
 ];
 
-const TEMPLATE_CATEGORIES: TemplateCategory[] = ['All', 'Logos', 'Tech', 'Badges', 'Abstract'];
+const TEMPLATE_CATEGORIES: TemplateCategory[] = [
+  'All',
+  'Logos',
+  'Tech',
+  'Gaming',
+  'Badges',
+  'Abstract',
+];
+
+interface CopiedMaterialStyle {
+  color: string;
+  sideColor?: string;
+  finish: MaterialFinishId;
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  iridescence?: number;
+  emissiveIntensity: number;
+  brushed?: boolean;
+}
+
+interface InlineTextEditState {
+  objectId: string;
+  x: number;
+  y: number;
+}
+
+interface ContextMenuState {
+  objectId: string | null;
+  clientX: number;
+  clientY: number;
+}
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -124,16 +168,21 @@ function shapeIcon(shape: Shape3DPrimitive): React.ReactNode {
       return <Circle className="w-3.5 h-3.5" strokeWidth={1.8} />;
     case 'cylinder':
     case 'capsule':
+    case 'pedestal':
       return <Cylinder className="w-3.5 h-3.5" strokeWidth={1.8} />;
     case 'cone':
     case 'octahedron':
       return <Triangle className="w-3.5 h-3.5" strokeWidth={1.8} />;
     case 'prism':
     case 'plate-hex':
+    case 'plate-octagon':
       return <Hexagon className="w-3.5 h-3.5" strokeWidth={1.8} />;
     case 'plate-shield':
       return <Shield className="w-3.5 h-3.5" strokeWidth={1.8} />;
+    case 'star3d':
+      return <Star className="w-3.5 h-3.5" strokeWidth={1.8} />;
     case 'plate-square':
+    case 'plate-pill':
       return <Square className="w-3.5 h-3.5" strokeWidth={1.8} />;
     default:
       return <Box className="w-3.5 h-3.5" strokeWidth={1.8} />;
@@ -157,11 +206,15 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
   const [doc, setDoc] = useState<Scene3DDocument>(() => createDefaultScene());
   const [history, setHistory] = useState<Scene3DDocument[]>([]);
   const [future, setFuture] = useState<Scene3DDocument[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Auto-select primary 3D Text on initial mount so text editing works immediately!
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    const initial = createDefaultScene();
+    return initial.objects[0] ? [initial.objects[0].id] : [];
+  });
   const [toolMode, setToolMode] = useState<TransformToolMode>('select');
   const [cameraView, setCameraView] = useState<CameraViewId>('hero');
 
-  // Floating canvas panels (identical ergonomics to Lumina Draw)
+  // Floating Lumina canvas overlays
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [leftDrawer, setLeftDrawer] = useState<'none' | 'templates' | 'layers'>('none');
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>('All');
@@ -171,13 +224,19 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [renamingScene, setRenamingScene] = useState<boolean>(false);
   const [sceneNameDraft, setSceneNameDraft] = useState<string>('');
+  const [inlineTextEdit, setInlineTextEdit] = useState<InlineTextEditState | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [copiedStyle, setCopiedStyle] = useState<CopiedMaterialStyle | null>(null);
   const [contextLost, setContextLost] = useState<boolean>(false);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Lumina3DCanvasEngine | null>(null);
   const docRef = useRef<Scene3DDocument>(doc);
   docRef.current = doc;
+  const selectedIdsRef = useRef<string[]>(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const lastHistoryAtRef = useRef<number>(0);
 
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -186,43 +245,76 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
   const emblemsBtnRef = useRef<HTMLButtonElement | null>(null);
   const colorBtnRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const inlineTextAreaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const svgInputRef = useRef<HTMLInputElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Sync initial selectedId cleanly with actual first object id of mounted doc
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const valid = prev.filter((id) => doc.objects.some((o) => o.id === id));
+      if (valid.length > 0) return valid;
+      const firstText = doc.objects.find((o) => o.kind === 'text') ?? doc.objects[0];
+      return firstText ? [firstText.id] : [];
+    });
+    // Only on first mount to align initial state with created doc IDs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const primarySelectedId = selectedIds[0] ?? null;
   const selectedObj = useMemo(
-    () => doc.objects.find((o) => o.id === selectedId) ?? null,
-    [doc.objects, selectedId]
+    () => (primarySelectedId ? doc.objects.find((o) => o.id === primarySelectedId) ?? null : null),
+    [doc.objects, primarySelectedId]
+  );
+  const selectedObjects = useMemo(
+    () => doc.objects.filter((o) => selectedIds.includes(o.id)),
+    [doc.objects, selectedIds]
+  );
+  const inlineEditingObj = useMemo(
+    () => (inlineTextEdit ? doc.objects.find((o) => o.id === inlineTextEdit.objectId) ?? null : null),
+    [doc.objects, inlineTextEdit]
   );
 
+  // Clean, StrictMode-safe history commit (never calls setHistory inside setDoc updater!)
   const commitDoc = useCallback(
     (updater: (prev: Scene3DDocument) => Scene3DDocument, coalesce = false) => {
-      setDoc((prev) => {
-        const next = updater(prev);
-        const now = Date.now();
-        if (!coalesce || now - lastHistoryAtRef.current > 450) {
-          setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), prev]);
-          setFuture([]);
-          lastHistoryAtRef.current = now;
-        }
-        return next;
-      });
+      const prev = docRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      const now = Date.now();
+      if (!coalesce || now - lastHistoryAtRef.current > 450) {
+        setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), prev]);
+        setFuture([]);
+        lastHistoryAtRef.current = now;
+      }
+      docRef.current = next;
+      setDoc(next);
     },
     []
   );
 
-  const updateSelected = useCallback(
-    (patch: Partial<SceneObject3D>, coalesce = true) => {
-      if (!selectedId) return;
+  const updateObjectsByIds = useCallback(
+    (ids: string[], patch: Partial<SceneObject3D>, coalesce = true) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
       commitDoc(
         (prev) => ({
           ...prev,
-          objects: prev.objects.map((o) => (o.id === selectedId ? { ...o, ...patch } : o)),
+          objects: prev.objects.map((o) => (idSet.has(o.id) ? { ...o, ...patch } : o)),
         }),
         coalesce
       );
     },
-    [commitDoc, selectedId]
+    [commitDoc]
+  );
+
+  const updateSelected = useCallback(
+    (patch: Partial<SceneObject3D>, coalesce = true) => {
+      updateObjectsByIds(selectedIdsRef.current, patch, coalesce);
+    },
+    [updateObjectsByIds]
   );
 
   const updateEnv = useCallback(
@@ -237,6 +329,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
       if (h.length === 0) return h;
       const prevDoc = h[h.length - 1];
       setFuture((f) => [docRef.current, ...f.slice(0, MAX_HISTORY - 1)]);
+      docRef.current = prevDoc;
       setDoc(prevDoc);
       return h.slice(0, -1);
     });
@@ -247,79 +340,198 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
       if (f.length === 0) return f;
       const nextDoc = f[0];
       setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), docRef.current]);
+      docRef.current = nextDoc;
       setDoc(nextDoc);
       return f.slice(1);
     });
   }, []);
 
+  const openInlineTextEditorFor = useCallback((objectId: string, screenPt?: { x: number; y: number }) => {
+    const stageW = stageRef.current?.clientWidth ?? 800;
+    const stageH = stageRef.current?.clientHeight ?? 520;
+    const projected = screenPt ?? engineRef.current?.getObjectScreenPos(objectId) ?? {
+      x: stageW * 0.5,
+      y: stageH * 0.45,
+    };
+    setSelectedIds([objectId]);
+    setInlineTextEdit({
+      objectId,
+      x: Math.max(150, Math.min(stageW - 150, projected.x)),
+      y: Math.max(92, Math.min(stageH - 110, projected.y)),
+    });
+    window.setTimeout(() => {
+      const ta = inlineTextAreaRef.current;
+      if (ta) {
+        ta.focus();
+        ta.select();
+      }
+    }, 20);
+  }, []);
+
   const handleAddObject = useCallback(
-    (obj: SceneObject3D) => {
+    (obj: SceneObject3D, autoEditText = false) => {
       commitDoc((prev) => ({ ...prev, objects: [...prev.objects, obj] }), false);
-      setSelectedId(obj.id);
+      setSelectedIds([obj.id]);
       setToolMode('select');
       setInspectorOpen(true);
+      if (autoEditText && obj.kind === 'text') {
+        window.setTimeout(() => openInlineTextEditorFor(obj.id), 40);
+      }
+    },
+    [commitDoc, openInlineTextEditorFor]
+  );
+
+  const handleDuplicateSelected = useCallback(() => {
+    const targets = docRef.current.objects.filter((o) => selectedIdsRef.current.includes(o.id));
+    if (targets.length === 0) return;
+    const copies: SceneObject3D[] = targets.map((t) => ({
+      ...t,
+      id: next3DId(t.kind),
+      name: `${t.name} Copy`,
+      position: [
+        Number((t.position[0] + 0.55).toFixed(2)),
+        t.position[1],
+        Number((t.position[2] + 0.25).toFixed(2)),
+      ],
+      rotation: [...t.rotation],
+      scale: [...t.scale],
+    }));
+    commitDoc((prev) => ({ ...prev, objects: [...prev.objects, ...copies] }), false);
+    setSelectedIds(copies.map((c) => c.id));
+  }, [commitDoc]);
+
+  const handleDeleteSelected = useCallback(() => {
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        objects: prev.objects.filter((o) => !idSet.has(o.id)),
+      }),
+      false
+    );
+    setSelectedIds([]);
+    setInlineTextEdit(null);
+  }, [commitDoc]);
+
+  const handleSitOnFloor = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) => {
+            if (!ids.includes(o.id)) return o;
+            const newY = engineRef.current?.computeSitOnFloorY(o.id);
+            if (newY === null || newY === undefined) return o;
+            return { ...o, position: [o.position[0], newY, o.position[2]] };
+          }),
+        }),
+        false
+      );
     },
     [commitDoc]
   );
 
-  const handleDuplicateSelected = useCallback(() => {
+  const handleCopyStyle = useCallback(() => {
     if (!selectedObj) return;
-    const copy: SceneObject3D = {
-      ...selectedObj,
-      id: next3DId(selectedObj.kind),
-      name: `${selectedObj.name} Copy`,
-      position: [
-        Number((selectedObj.position[0] + 0.5).toFixed(2)),
-        selectedObj.position[1],
-        Number((selectedObj.position[2] + 0.25).toFixed(2)),
-      ],
-      rotation: [...selectedObj.rotation],
-      scale: [...selectedObj.scale],
-    };
-    handleAddObject(copy);
-  }, [handleAddObject, selectedObj]);
+    setCopiedStyle({
+      color: selectedObj.color,
+      sideColor: selectedObj.sideColor,
+      finish: selectedObj.finish,
+      metalness: selectedObj.metalness,
+      roughness: selectedObj.roughness,
+      clearcoat: selectedObj.clearcoat,
+      iridescence: selectedObj.iridescence,
+      emissiveIntensity: selectedObj.emissiveIntensity,
+      brushed: selectedObj.brushed,
+    });
+    onNotify?.('Material copied', `Copied ${selectedObj.finish} style from "${selectedObj.name}".`, 'info');
+  }, [onNotify, selectedObj]);
 
-  const handleDeleteSelected = useCallback(() => {
-    if (!selectedId) return;
-    commitDoc(
-      (prev) => ({
-        ...prev,
-        objects: prev.objects.filter((o) => o.id !== selectedId),
-      }),
-      false
-    );
-    setSelectedId(null);
-  }, [commitDoc, selectedId]);
+  const handlePasteStyle = useCallback(() => {
+    if (!copiedStyle || selectedIdsRef.current.length === 0) return;
+    updateSelected(copiedStyle, false);
+  }, [copiedStyle, updateSelected]);
 
-  // Mount Three.js engine ONLY while tab is active (lightweight memory footprint!)
+  const handleAlignSelection = useCallback(
+    (axis: 'x' | 'y' | 'z') => {
+      const targets = docRef.current.objects.filter((o) => selectedIdsRef.current.includes(o.id));
+      if (targets.length === 0) return;
+      const idx = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
+      const targetVal =
+        targets.length === 1
+          ? axis === 'y'
+            ? 1.0
+            : 0
+          : Number(
+              (targets.reduce((acc, o) => acc + o.position[idx], 0) / targets.length).toFixed(2)
+            );
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) => {
+            if (!selectedIdsRef.current.includes(o.id)) return o;
+            const pos: [number, number, number] = [...o.position];
+            pos[idx] = targetVal;
+            return { ...o, position: pos };
+          }),
+        }),
+        false
+      );
+    },
+    [commitDoc]
+  );
+
+  // Mount Three.js engine ONLY while tab is active (0 WebGL/GPU cost on other tabs)
   useEffect(() => {
     if (!isActive) return;
     const mount = canvasMountRef.current;
     if (!mount) return;
 
     const engine = new Lumina3DCanvasEngine(mount, {
-      onSelectObject: (id) => {
-        setSelectedId(id);
-        if (id) setInspectorOpen(true);
+      onSelectObject: (id, additive) => {
+        setContextMenu(null);
+        setInlineTextEdit(null);
+        if (!id) {
+          if (!additive) setSelectedIds([]);
+          return;
+        }
+        setSelectedIds((prev) => {
+          if (!additive) return [id];
+          return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+        });
+        setInspectorOpen(true);
+      },
+      onDoubleClickObject: (id, screenPos) => {
+        const obj = docRef.current.objects.find((o) => o.id === id);
+        if (obj?.kind === 'text') {
+          openInlineTextEditorFor(id, screenPos);
+        } else {
+          engine.focusObject(id);
+        }
+      },
+      onContextMenuObject: (id, clientX, clientY) => {
+        setOpenMenu(null);
+        setInlineTextEdit(null);
+        if (id && !selectedIdsRef.current.includes(id)) {
+          setSelectedIds([id]);
+        }
+        setContextMenu({ objectId: id, clientX, clientY });
       },
       onTransformCommit: (id, tr) => {
-        setDoc((prev) => {
-          setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), prev]);
-          setFuture([]);
-          return {
+        commitDoc(
+          (prev) => ({
             ...prev,
             objects: prev.objects.map((o) =>
               o.id === id
-                ? {
-                    ...o,
-                    position: tr.position,
-                    rotation: tr.rotation,
-                    scale: tr.scale,
-                  }
+                ? { ...o, position: tr.position, rotation: tr.rotation, scale: tr.scale }
                 : o
             ),
-          };
-        });
+          }),
+          false
+        );
       },
       onContextLost: () => setContextLost(true),
       onContextRestored: () => {
@@ -332,7 +544,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
     engine.setTheme(isDark);
     engine.syncScene(docRef.current.objects, docRef.current.env);
     engine.setToolMode(toolMode);
-    engine.setSelectedObject(selectedId);
+    engine.setSelectedObjects(selectedIdsRef.current);
 
     return () => {
       engine.dispose();
@@ -341,18 +553,15 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActive]);
 
-  // Sync Lumina Light/Dark theme directly into the 3D Canvas
   useEffect(() => {
     engineRef.current?.setTheme(isDark);
   }, [isDark, isActive]);
 
-  // Sync scene objects & env incrementally
   useEffect(() => {
     if (!isActive) return;
     engineRef.current?.syncScene(doc.objects, doc.env);
   }, [doc.objects, doc.env, isActive]);
 
-  // Sync active tool & selection
   useEffect(() => {
     if (!isActive) return;
     engineRef.current?.setToolMode(toolMode);
@@ -360,49 +569,53 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
 
   useEffect(() => {
     if (!isActive) return;
-    engineRef.current?.setSelectedObject(selectedId);
-  }, [selectedId, isActive]);
+    engineRef.current?.setSelectedObjects(selectedIds);
+  }, [selectedIds, isActive]);
 
-  // Close popovers on outside pointerdown or Escape
+  // Close popovers & context menu on outside pointerdown or Escape
   useEffect(() => {
-    if (!openMenu) return;
-    const anchor =
-      openMenu === 'canvas'
-        ? menuBtnRef.current
-        : openMenu === 'export'
-          ? exportBtnRef.current
-          : openMenu === 'shapes'
-            ? shapesBtnRef.current
-            : openMenu === 'emblems'
-              ? emblemsBtnRef.current
-              : colorBtnRef.current;
+    if (!openMenu && !contextMenu) return;
 
-    if (anchor) {
-      const rect = anchor.getBoundingClientRect();
-      const popW =
-        openMenu === 'emblems'
-          ? 276
-          : openMenu === 'shapes'
-            ? 248
-            : openMenu === 'color'
-              ? 204
-              : 224;
-      const desiredLeft =
-        openMenu === 'export'
-          ? rect.right - popW
-          : openMenu === 'canvas'
-            ? rect.left
-            : rect.left + rect.width / 2 - popW / 2;
-      setMenuPos({
-        top: rect.bottom + 8,
-        left: Math.max(8, Math.min(window.innerWidth - popW - 8, desiredLeft)),
-      });
+    if (openMenu) {
+      const anchor =
+        openMenu === 'canvas'
+          ? menuBtnRef.current
+          : openMenu === 'export'
+            ? exportBtnRef.current
+            : openMenu === 'shapes'
+              ? shapesBtnRef.current
+              : openMenu === 'emblems'
+                ? emblemsBtnRef.current
+                : colorBtnRef.current;
+
+      if (anchor) {
+        const rect = anchor.getBoundingClientRect();
+        const popW =
+          openMenu === 'emblems'
+            ? 284
+            : openMenu === 'shapes'
+              ? 262
+              : openMenu === 'color'
+                ? 210
+                : 228;
+        const desiredLeft =
+          openMenu === 'export'
+            ? rect.right - popW
+            : openMenu === 'canvas'
+              ? rect.left
+              : rect.left + rect.width / 2 - popW / 2;
+        setMenuPos({
+          top: rect.bottom + 8,
+          left: Math.max(8, Math.min(window.innerWidth - popW - 8, desiredLeft)),
+        });
+      }
     }
 
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (
         popoverRef.current?.contains(t) ||
+        contextMenuRef.current?.contains(t) ||
         menuBtnRef.current?.contains(t) ||
         exportBtnRef.current?.contains(t) ||
         shapesBtnRef.current?.contains(t) ||
@@ -412,9 +625,13 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
         return;
       }
       setOpenMenu(null);
+      setContextMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null);
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+        setContextMenu(null);
+      }
     };
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('keydown', onKey);
@@ -422,9 +639,9 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
       window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('keydown', onKey);
     };
-  }, [openMenu]);
+  }, [openMenu, contextMenu]);
 
-  // Scoped Lumina Draw-style canvas shortcuts
+  // Scoped Lumina Draw-style keyboard shortcuts + arrow-key nudging
   useEffect(() => {
     if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -444,17 +661,64 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
         handleRedo();
         return;
       }
-      if (mod && k === 'd' && selectedId) {
+      if (mod && k === 'd' && selectedIdsRef.current.length > 0) {
         e.preventDefault();
         handleDuplicateSelected();
         return;
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+      if (e.altKey && k === 'c') {
+        e.preventDefault();
+        handleCopyStyle();
+        return;
+      }
+      if (e.altKey && k === 'v') {
+        e.preventDefault();
+        handlePasteStyle();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIdsRef.current.length > 0) {
         e.preventDefault();
         handleDeleteSelected();
         return;
       }
       if (mod || e.altKey) return;
+
+      // Arrow-key nudging (Shift+Up/Down nudges Y height!)
+      if (
+        selectedIdsRef.current.length > 0 &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
+      ) {
+        e.preventDefault();
+        const step = docRef.current.env.snapToGrid ? 0.25 : 0.1;
+        const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
+        const dy = e.shiftKey ? (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0) : 0;
+        const dz = !e.shiftKey ? (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0) : 0;
+        commitDoc((prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) =>
+            selectedIdsRef.current.includes(o.id) && !o.locked
+              ? {
+                  ...o,
+                  position: [
+                    Number((o.position[0] + dx).toFixed(2)),
+                    Number((o.position[1] + dy).toFixed(2)),
+                    Number((o.position[2] + dz).toFixed(2)),
+                  ],
+                }
+              : o
+          ),
+        }), true);
+        return;
+      }
+
+      if (e.key === 'Enter' && selectedIdsRef.current.length === 1) {
+        const obj = docRef.current.objects.find((o) => o.id === selectedIdsRef.current[0]);
+        if (obj?.kind === 'text') {
+          e.preventDefault();
+          openInlineTextEditorFor(obj.id);
+          return;
+        }
+      }
 
       if (k === 'v') {
         e.preventDefault();
@@ -474,9 +738,18 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
       } else if (k === 'i') {
         e.preventDefault();
         setInspectorOpen((v) => !v);
+      } else if (k === 'f') {
+        e.preventDefault();
+        engineRef.current?.focusObject(selectedIdsRef.current[0] ?? null);
+      } else if (k === 'm') {
+        e.preventDefault();
+        updateEnv({ snapToGrid: !docRef.current.env.snapToGrid });
+      } else if (k === 'w') {
+        e.preventDefault();
+        updateEnv({ showWireframe: !docRef.current.env.showWireframe });
       } else if (k === 't') {
         e.preventDefault();
-        handleAddObject(createTextObject('TEXT', 0.9));
+        handleAddObject(createTextObject('YOUR TEXT', 0.9), true);
       } else if (k === 'b') {
         e.preventDefault();
         handleAddObject(createShapeObject('box', docRef.current.objects.length));
@@ -484,20 +757,26 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
         e.preventDefault();
         handleAddObject(createShapeObject('sphere', docRef.current.objects.length));
       } else if (e.key === 'Escape') {
-        setSelectedId(null);
+        setSelectedIds([]);
         setOpenMenu(null);
+        setContextMenu(null);
+        setInlineTextEdit(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     isActive,
-    selectedId,
+    commitDoc,
     handleUndo,
     handleRedo,
     handleDuplicateSelected,
     handleDeleteSelected,
+    handleCopyStyle,
+    handlePasteStyle,
     handleAddObject,
+    openInlineTextEditorFor,
+    updateEnv,
   ]);
 
   const handleUploadSvg = useCallback(
@@ -552,7 +831,8 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
             }),
             false
           );
-          setSelectedId(null);
+          const first = scene.objects.find((o) => o.kind === 'text') ?? scene.objects[0];
+          setSelectedIds(first ? [first.id] : []);
           onNotify?.('3D Scene loaded', file.name, 'info');
         } catch {
           onNotify?.('Failed to open file', 'Not a valid .lumina3d.json 3D canvas file.', 'error');
@@ -565,13 +845,13 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
   );
 
   const handleExportPng = useCallback(
-    async (transparent: boolean) => {
+    async (transparent: boolean, hiRes = true) => {
       const engine = engineRef.current;
       if (!engine || exportBusy) return;
       setOpenMenu(null);
       setExportBusy(transparent ? 'png-alpha' : 'png-full');
       try {
-        const blob = await engine.capturePngBlob({ transparent });
+        const blob = await engine.capturePngBlob({ transparent, scale: hiRes ? 2 : 1 });
         downloadBlob(
           blob,
           `${slugify(doc.name)}-${transparent ? 'transparent' : 'canvas'}.png`
@@ -605,7 +885,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
     if (!engine || !onSendToDraw || exportBusy) return;
     setExportBusy('draw');
     try {
-      const blob = await engine.capturePngBlob({ transparent: true });
+      const blob = await engine.capturePngBlob({ transparent: true, scale: 2 });
       onSendToDraw(blob, doc.name || '3D Scene');
     } catch (err) {
       onNotify?.('Send failed', err instanceof Error ? err.message : 'Unable to capture 3D PNG', 'error');
@@ -647,7 +927,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
         : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
     }`;
   const numInputCls =
-    'w-full h-[22px] pl-4 pr-1 rounded-[5px] border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.025] dark:bg-white/[0.04] text-[10px] font-mono tabular-nums text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB] dark:focus:border-[#60A5FA]';
+    'w-full h-[22px] pl-4 pr-1 rounded-[5px] border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.025] dark:bg-white/[0.04] text-[10px] font-mono tabular-nums text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB] dark:focus:border-[#60A5FA] select-text';
 
   const effectiveBackdrop =
     doc.env.backdrop === 'auto' ? (isDark ? 'dark' : 'light') : doc.env.backdrop;
@@ -669,15 +949,14 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
         className="hidden"
       />
 
-      {/* 1. Lumina-Native Top Studio Header (1:1 visual match with DrawStudioHeader) */}
+      {/* 1. Lumina-Native Top Studio Header */}
       <header className="relative z-30 shrink-0 h-11 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.055] dark:border-white/[0.065] bg-[#F9FAFC] dark:bg-[#151821]">
-        {/* Left: Menu + Editable Scene Title */}
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <button
             ref={menuBtnRef}
             type="button"
             onClick={() => setOpenMenu((m) => (m === 'canvas' ? null : 'canvas'))}
-            data-lumina-tooltip="3D Canvas menu (open, save, grid, clear)"
+            data-lumina-tooltip="3D Canvas menu (open, save, grid, wireframe, clear)"
             aria-label="3D Canvas menu"
             className={`${iconOnlyBtnCls} ${
               openMenu === 'canvas'
@@ -707,7 +986,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   if (clean) commitDoc((p) => ({ ...p, name: clean }), false);
                   setRenamingScene(false);
                 }}
-                className="h-[28px] px-2 rounded-[7px] border border-[#2563EB] bg-white dark:bg-[#10131A] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none w-full"
+                className="h-[28px] px-2 rounded-[7px] border border-[#2563EB] bg-white dark:bg-[#10131A] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none w-full select-text"
               />
               <button type="submit" className="p-1 text-emerald-600 cursor-pointer">
                 <Check className="w-3.5 h-3.5" />
@@ -731,7 +1010,6 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
           )}
         </div>
 
-        {/* Right: Inspector, Templates, Layers, Export, Send to Whiteboard */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -790,7 +1068,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               type="button"
               onClick={handleSendToWhiteboard}
               disabled={exportBusy !== null || doc.objects.length === 0}
-              data-lumina-tooltip="Render transparent 3D PNG and place onto Whiteboard"
+              data-lumina-tooltip="Render hi-res transparent 3D PNG and place onto Whiteboard"
               className="h-[30px] px-2.5 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.97] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <PenTool className="w-3.5 h-3.5" />
@@ -800,8 +1078,9 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
         </div>
       </header>
 
-      {/* 2. Main Interactive 3D Canvas Stage */}
+      {/* 2. Main Interactive 3D Canvas Stage (100% clean even when empty!) */}
       <div
+        ref={stageRef}
         className="relative flex-1 min-h-0 w-full overflow-hidden"
         style={{
           background:
@@ -832,37 +1111,75 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Empty canvas prompt (just like DrawEmptyState) */}
-        {doc.objects.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-            <div className={`pointer-events-auto rounded-[14px] px-4 py-3 text-center ${floatingCardCls}`}>
-              <p className="text-xs font-semibold">Empty 3D Canvas</p>
-              <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
-                Pick a shape or 3D Text from the top toolbar, or start from a template.
-              </p>
-              <div className="mt-2.5 flex items-center justify-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleAddObject(createTextObject('LUMINA', 0.9))}
-                  className={headerBtnCls}
-                >
-                  <Type className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>Add 3D Text</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLeftDrawer('templates')}
-                  className={headerBtnCls}
-                >
-                  <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>Templates</span>
-                </button>
-              </div>
+        {/* Live Floating Inline 3D Text Editor (Double-click 3D text OR press T!) */}
+        {inlineTextEdit && inlineEditingObj && inlineEditingObj.kind === 'text' && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              left: inlineTextEdit.x,
+              top: inlineTextEdit.y,
+              transform: 'translate(-50%, -50%)',
+            }}
+            className={`absolute z-30 w-[264px] rounded-[12px] p-2.5 space-y-1.5 ${floatingCardCls} ring-2 ring-[#2563EB]/45`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-semibold text-[#2563EB] dark:text-[#60A5FA] inline-flex items-center gap-1">
+                <Type className="w-3 h-3" />
+                <span>Edit 3D Text</span>
+              </span>
+              <span className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                Enter = new line · Esc = done
+              </span>
+            </div>
+            <textarea
+              ref={inlineTextAreaRef}
+              rows={2}
+              value={inlineEditingObj.text ?? ''}
+              maxLength={60}
+              onChange={(e) => {
+                const val = e.target.value;
+                const firstLine = val.split('\n')[0]?.trim() || '3D';
+                updateObjectsByIds(
+                  [inlineEditingObj.id],
+                  { text: val, name: `Text "${firstLine.slice(0, 18)}"` },
+                  true
+                );
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                  e.preventDefault();
+                  setInlineTextEdit(null);
+                }
+              }}
+              placeholder="Type your 3D text…"
+              className="w-full px-2.5 py-1.5 rounded-[8px] border border-[#2563EB]/50 bg-black/[0.02] dark:bg-white/[0.04] text-sm font-semibold text-[#181B20] dark:text-[#ECEFF4] outline-none resize-none select-text"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  updateObjectsByIds(
+                    [inlineEditingObj.id],
+                    { uppercase: !inlineEditingObj.uppercase },
+                    false
+                  )
+                }
+                className={miniSegCls(Boolean(inlineEditingObj.uppercase))}
+              >
+                ALL CAPS
+              </button>
+              <button
+                type="button"
+                onClick={() => setInlineTextEdit(null)}
+                className="h-6 px-2.5 rounded-[6px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium cursor-pointer"
+              >
+                Done
+              </button>
             </div>
           </div>
         )}
 
-        {/* 3. Floating Top-Center Toolbar (1:1 Lumina Draw Toolbar ergonomics) */}
+        {/* 3. Floating Top-Center Toolbar */}
         <div className="pointer-events-none absolute top-3 inset-x-3 z-20 flex justify-center">
           <div
             onPointerDown={(e) => e.stopPropagation()}
@@ -870,11 +1187,10 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
             role="toolbar"
             aria-label="3D Canvas tools"
           >
-            {/* Select & Orbit */}
             <button
               type="button"
               onClick={() => setToolMode('select')}
-              data-lumina-tooltip="Select & Click Object"
+              data-lumina-tooltip="Select (Shift+Click multi-select, Double-click text)"
               data-tooltip-shortcut="V"
               aria-label="Select"
               className={toolBtnCls(toolMode === 'select')}
@@ -894,7 +1210,6 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
 
             <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
 
-            {/* 3D Transform Gizmos: Move, Rotate, Scale */}
             <button
               type="button"
               onClick={() => setToolMode('translate')}
@@ -928,7 +1243,6 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
 
             <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
 
-            {/* Direct 3D Shape Creation */}
             <button
               type="button"
               onClick={() => handleAddObject(createShapeObject('box', doc.objects.length))}
@@ -954,7 +1268,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               ref={shapesBtnRef}
               type="button"
               onClick={() => setOpenMenu((m) => (m === 'shapes' ? null : 'shapes'))}
-              data-lumina-tooltip="More 3D Shapes & Logo Badges"
+              data-lumina-tooltip="More 3D Shapes & Dual-Rim Badges"
               aria-label="More 3D shapes"
               className={`h-8 px-1.5 shrink-0 rounded-lg flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                 openMenu === 'shapes'
@@ -968,11 +1282,10 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
 
             <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
 
-            {/* 3D Text & Vector Emblems / SVG */}
             <button
               type="button"
-              onClick={() => handleAddObject(createTextObject('LUMINA', 0.9))}
-              data-lumina-tooltip="Add 3D Text"
+              onClick={() => handleAddObject(createTextObject('YOUR TEXT', 0.9), true)}
+              data-lumina-tooltip="Add 3D Text (opens instant text editor)"
               data-tooltip-shortcut="T"
               aria-label="Add 3D Text"
               className={toolBtnCls(false)}
@@ -998,7 +1311,17 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
 
             <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
 
-            {/* Quick Color Swatch */}
+            <button
+              type="button"
+              onClick={() => updateEnv({ snapToGrid: !doc.env.snapToGrid })}
+              data-lumina-tooltip={doc.env.snapToGrid ? 'Snap to Grid ON (0.25 / 15°)' : 'Snap to Grid OFF'}
+              data-tooltip-shortcut="M"
+              aria-label="Snap to Grid"
+              className={toolBtnCls(doc.env.snapToGrid)}
+            >
+              <Magnet className="w-4 h-4" strokeWidth={1.8} />
+            </button>
+
             <button
               ref={colorBtnRef}
               type="button"
@@ -1016,12 +1339,12 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* 4. Floating Left Drawer (Templates OR Layers — closed by default so canvas breathes!) */}
+        {/* 4. Floating Left Drawer (Templates OR Layers) */}
         {leftDrawer !== 'none' && (
           <aside
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className={`absolute left-3 top-[58px] bottom-[56px] z-20 w-[236px] max-w-[calc(100vw-24px)] rounded-[14px] flex flex-col overflow-hidden ${floatingCardCls}`}
+            className={`absolute left-3 top-[58px] bottom-[56px] z-20 w-[240px] max-w-[calc(100vw-24px)] rounded-[14px] flex flex-col overflow-hidden ${floatingCardCls}`}
           >
             <div className="px-3 py-2 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -1067,7 +1390,10 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         onClick={() => {
                           const nextScene = tpl.build();
                           commitDoc(() => nextScene, false);
-                          setSelectedId(nextScene.objects[0]?.id ?? null);
+                          const firstText =
+                            nextScene.objects.find((o) => o.kind === 'text') ?? nextScene.objects[0];
+                          setSelectedIds(firstText ? [firstText.id] : []);
+                          setInlineTextEdit(null);
                           if (tpl.camera) {
                             setCameraView(tpl.camera);
                             engineRef.current?.setCameraView(tpl.camera);
@@ -1105,10 +1431,10 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
             {leftDrawer === 'layers' && (
               <div className="flex-1 overflow-y-auto island-scroll p-2 space-y-1">
                 {doc.objects.length === 0 ? (
-                  <p className="text-[11px] text-[#64748B] text-center py-6">No objects on canvas yet</p>
+                  <p className="text-[11px] text-[#64748B] text-center py-6">No objects on canvas</p>
                 ) : (
                   doc.objects.map((obj) => {
-                    const isSel = obj.id === selectedId;
+                    const isSel = selectedIds.includes(obj.id);
                     return (
                       <div
                         key={obj.id}
@@ -1124,9 +1450,19 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         />
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelectedId(obj.id);
+                          onClick={(e) => {
+                            setSelectedIds((prev) =>
+                              e.shiftKey
+                                ? prev.includes(obj.id)
+                                  ? prev.filter((x) => x !== obj.id)
+                                  : [...prev, obj.id]
+                                : [obj.id]
+                            );
                             setInspectorOpen(true);
+                          }}
+                          onDoubleClick={() => {
+                            if (obj.kind === 'text') openInlineTextEditorFor(obj.id);
+                            else engineRef.current?.focusObject(obj.id);
                           }}
                           className="flex-1 min-w-0 text-left truncate font-medium text-[11.5px] cursor-pointer"
                         >
@@ -1134,17 +1470,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            commitDoc(
-                              (p) => ({
-                                ...p,
-                                objects: p.objects.map((o) =>
-                                  o.id === obj.id ? { ...o, visible: !o.visible } : o
-                                ),
-                              }),
-                              false
-                            )
-                          }
+                          onClick={() => updateObjectsByIds([obj.id], { visible: !obj.visible }, false)}
                           className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer"
                           title={obj.visible ? 'Hide' : 'Show'}
                         >
@@ -1152,17 +1478,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            commitDoc(
-                              (p) => ({
-                                ...p,
-                                objects: p.objects.map((o) =>
-                                  o.id === obj.id ? { ...o, locked: !o.locked } : o
-                                ),
-                              }),
-                              false
-                            )
-                          }
+                          onClick={() => updateObjectsByIds([obj.id], { locked: !obj.locked }, false)}
                           className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer"
                           title={obj.locked ? 'Unlock' : 'Lock'}
                         >
@@ -1175,7 +1491,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                               (p) => ({ ...p, objects: p.objects.filter((o) => o.id !== obj.id) }),
                               false
                             );
-                            if (selectedId === obj.id) setSelectedId(null);
+                            setSelectedIds((prev) => prev.filter((x) => x !== obj.id));
                           }}
                           className="p-0.5 text-rose-500 opacity-0 group-hover:opacity-100 cursor-pointer"
                           title="Delete"
@@ -1191,24 +1507,38 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
           </aside>
         )}
 
-        {/* 5. Compact Floating Right Inspector (1:1 visual match with DrawPropertiesPanel) */}
+        {/* 5. Compact Floating Right Inspector */}
         {inspectorOpen && (
           <aside
             aria-label="3D Properties"
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className={`absolute right-3 top-[58px] max-h-[calc(100%-74px)] z-20 w-[216px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-2.5 space-y-2.5 ${floatingCardCls}`}
+            className={`absolute right-3 top-[58px] max-h-[calc(100%-74px)] z-20 w-[224px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-2.5 space-y-2.5 ${floatingCardCls}`}
           >
             {selectedObj ? (
               <>
-                {/* Object Header */}
+                {/* Header: Name + Actions */}
                 <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
-                  <input
-                    value={selectedObj.name}
-                    onChange={(e) => updateSelected({ name: e.target.value })}
-                    className="flex-1 min-w-0 bg-transparent text-[11.5px] font-semibold tracking-[-0.01em] outline-none truncate"
-                  />
+                  {selectedObjects.length > 1 ? (
+                    <span className="flex-1 min-w-0 text-[11.5px] font-semibold text-[#2563EB] dark:text-[#60A5FA] truncate">
+                      {selectedObjects.length} selected
+                    </span>
+                  ) : (
+                    <input
+                      value={selectedObj.name}
+                      onChange={(e) => updateSelected({ name: e.target.value })}
+                      className="flex-1 min-w-0 bg-transparent text-[11.5px] font-semibold tracking-[-0.01em] outline-none truncate select-text"
+                    />
+                  )}
                   <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.focusObject(primarySelectedId)}
+                      title="Focus camera (F)"
+                      className="h-6 w-6 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <Focus className="w-3 h-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={handleDuplicateSelected}
@@ -1236,23 +1566,34 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   </div>
                 </div>
 
-                {/* Text-Specific Controls */}
-                {selectedObj.kind === 'text' && (
+                {/* Single-object 3D Text Editor (Multi-line + 8 Fonts + Sculpt!) */}
+                {selectedObjects.length === 1 && selectedObj.kind === 'text' && (
                   <div className="space-y-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                      3D Text
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                        3D Text
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateSelected({ uppercase: !selectedObj.uppercase }, false)}
+                        className={miniSegCls(Boolean(selectedObj.uppercase))}
+                      >
+                        AA
+                      </button>
                     </div>
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={selectedObj.text ?? ''}
-                      maxLength={24}
-                      onChange={(e) =>
-                        updateSelected({ text: e.target.value, name: `Text "${e.target.value || '3D'}"` })
-                      }
-                      placeholder="Type 3D text…"
-                      className="w-full h-7 px-2 rounded-[7px] border border-black/[0.09] dark:border-white/[0.11] bg-black/[0.02] dark:bg-white/[0.04] text-xs outline-none focus:border-[#2563EB]"
+                      maxLength={60}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const first = val.split('\n')[0]?.trim() || '3D';
+                        updateSelected({ text: val, name: `Text "${first.slice(0, 18)}"` }, true);
+                      }}
+                      placeholder="Type 3D text… (Enter for line 2)"
+                      className="w-full px-2 py-1.5 rounded-[7px] border border-black/[0.1] dark:border-white/[0.12] bg-black/[0.02] dark:bg-white/[0.04] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB] resize-none select-text"
                     />
-                    <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                    <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
                       {STUDIO3D_FONTS.map((f) => (
                         <button
                           key={f.id}
@@ -1264,85 +1605,172 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         </button>
                       ))}
                     </div>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-                        <span>Depth</span>
-                        <span className="font-mono tabular-nums">{(selectedObj.depth ?? 0.36).toFixed(2)}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.08}
-                        max={1.1}
-                        step={0.02}
-                        value={selectedObj.depth ?? 0.36}
-                        onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-                        <span>Curve Arc</span>
-                        <span className="font-mono tabular-nums">{(selectedObj.curveArc ?? 0).toFixed(2)}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-0.5}
-                        max={0.5}
-                        step={0.02}
-                        value={selectedObj.curveArc ?? 0}
-                        onChange={(e) => updateSelected({ curveArc: parseFloat(e.target.value) })}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Depth</span>
+                          <span className="font-mono tabular-nums">{(selectedObj.depth ?? 0.36).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.08}
+                          max={1.1}
+                          step={0.02}
+                          value={selectedObj.depth ?? 0.36}
+                          onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Spacing</span>
+                          <span className="font-mono tabular-nums">{(selectedObj.letterSpacing ?? 0.04).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-0.02}
+                          max={0.22}
+                          step={0.01}
+                          value={selectedObj.letterSpacing ?? 0.04}
+                          onChange={(e) => updateSelected({ letterSpacing: parseFloat(e.target.value) })}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Bevel</span>
+                          <span className="font-mono tabular-nums">{(selectedObj.bevelThickness ?? 0.045).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={0.12}
+                          step={0.005}
+                          value={selectedObj.bevelThickness ?? 0.045}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            updateSelected({ bevelThickness: v, bevelSize: v * 0.65 });
+                          }}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Smooth</span>
+                          <span className="font-mono tabular-nums">{selectedObj.bevelSegments ?? 4}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={6}
+                          step={1}
+                          value={selectedObj.bevelSegments ?? 4}
+                          onChange={(e) => updateSelected({ bevelSegments: Math.round(parseFloat(e.target.value)) })}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Curve</span>
+                          <span className="font-mono tabular-nums">{(selectedObj.curveArc ?? 0).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-0.55}
+                          max={0.55}
+                          step={0.02}
+                          value={selectedObj.curveArc ?? 0}
+                          onChange={(e) => updateSelected({ curveArc: parseFloat(e.target.value) })}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Arch</span>
+                          <span className="font-mono tabular-nums">{(selectedObj.verticalArch ?? 0).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-0.35}
+                          max={0.35}
+                          step={0.02}
+                          value={selectedObj.verticalArch ?? 0}
+                          onChange={(e) => updateSelected({ verticalArch: parseFloat(e.target.value) })}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                    </div>
                   </div>
                 )}
 
-                {/* Emblem / SVG Controls */}
-                {(selectedObj.kind === 'emblem' || selectedObj.kind === 'svg') && (
+                {/* Emblem / SVG Inspector + Quick Emblem Swapper */}
+                {selectedObjects.length === 1 && (selectedObj.kind === 'emblem' || selectedObj.kind === 'svg') && (
                   <div className="space-y-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                      Extrusion
+                      {selectedObj.kind === 'emblem' ? 'Emblem & Depth' : 'SVG Extrusion'}
                     </div>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-                        <span>Depth</span>
-                        <span className="font-mono tabular-nums">{(selectedObj.depth ?? 0.32).toFixed(2)}</span>
+                    {selectedObj.kind === 'emblem' && (
+                      <div className="grid grid-cols-5 gap-1">
+                        {STUDIO3D_EMBLEMS.slice(0, 10).map((em) => (
+                          <button
+                            key={em.id}
+                            type="button"
+                            onClick={() => updateSelected({ emblemId: em.id, name: em.label }, false)}
+                            title={em.label}
+                            className={`h-7 rounded-[6px] border flex items-center justify-center cursor-pointer transition-colors ${
+                              selectedObj.emblemId === em.id
+                                ? 'border-[#2563EB] bg-[#2563EB]/12 text-[#2563EB]'
+                                : 'border-black/[0.07] dark:border-white/[0.08] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <span
+                              className="w-3.5 h-3.5 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
+                              dangerouslySetInnerHTML={{ __html: em.svg }}
+                            />
+                          </button>
+                        ))}
                       </div>
-                      <input
-                        type="range"
-                        min={0.08}
-                        max={1.0}
-                        step={0.02}
-                        value={selectedObj.depth ?? 0.32}
-                        onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-                        <span>Bevel</span>
-                        <span className="font-mono tabular-nums">
-                          {(selectedObj.bevelThickness ?? 0.045).toFixed(3)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={0.12}
-                        step={0.005}
-                        value={selectedObj.bevelThickness ?? 0.045}
-                        onChange={(e) => {
-                          const v = parseFloat(e.target.value);
-                          updateSelected({ bevelThickness: v, bevelSize: v * 0.65 });
-                        }}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
+                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Depth</span>
+                          <span className="font-mono">{(selectedObj.depth ?? 0.32).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.08}
+                          max={1.0}
+                          step={0.02}
+                          value={selectedObj.depth ?? 0.32}
+                          onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Bevel</span>
+                          <span className="font-mono">{(selectedObj.bevelThickness ?? 0.045).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={0.12}
+                          step={0.005}
+                          value={selectedObj.bevelThickness ?? 0.045}
+                          onChange={(e) => {
+                            const v = parseFloat(e.target.value);
+                            updateSelected({ bevelThickness: v, bevelSize: v * 0.65 });
+                          }}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                    </div>
                   </div>
                 )}
 
                 {/* Shape Quick-Swap */}
-                {selectedObj.kind === 'shape' && (
+                {selectedObjects.length === 1 && selectedObj.kind === 'shape' && (
                   <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                       Shape
@@ -1354,7 +1782,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                           { id: 'sphere', label: 'Sphere' },
                           { id: 'cylinder', label: 'Cyl' },
                           { id: 'torus', label: 'Ring' },
-                          { id: 'octahedron', label: 'Crystal' },
+                          { id: 'star3d', label: 'Star' },
                           { id: 'plate-hex', label: 'Badge' },
                         ] as { id: Shape3DPrimitive; label: string }[]
                       ).map((sh) => (
@@ -1368,17 +1796,54 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         </button>
                       ))}
                     </div>
+                    {(selectedObj.shape?.startsWith('plate-') ||
+                      selectedObj.shape === 'star3d' ||
+                      selectedObj.shape === 'arch') && (
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[10px] text-[#64748B]">
+                          <span>Thickness</span>
+                          <span className="font-mono">{(selectedObj.depth ?? 0.24).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.12}
+                          max={0.9}
+                          step={0.02}
+                          value={selectedObj.depth ?? 0.24}
+                          onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
+                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                        />
+                      </label>
+                    )}
                   </div>
                 )}
 
-                {/* Color & Material */}
+                {/* Color & PBR Material */}
                 <div className="space-y-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                       Material
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <label className="inline-flex items-center gap-1 text-[10px] text-[#64748B] cursor-pointer">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={handleCopyStyle}
+                        title="Copy Material (Alt+C)"
+                        className="h-5 w-5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#64748B] inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <ClipboardCopy className="w-3 h-3" />
+                      </button>
+                      {copiedStyle && (
+                        <button
+                          type="button"
+                          onClick={handlePasteStyle}
+                          title="Paste Material (Alt+V)"
+                          className="h-5 w-5 rounded hover:bg-[#2563EB]/15 text-[#2563EB] inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <ClipboardPaste className="w-3 h-3" />
+                        </button>
+                      )}
+                      <label className="inline-flex items-center gap-0.5 text-[10px] text-[#64748B] cursor-pointer ml-1">
                         <span>Face</span>
                         <input
                           type="color"
@@ -1387,9 +1852,11 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                           className="w-4 h-4 rounded border border-black/20 bg-transparent cursor-pointer"
                         />
                       </label>
-                      {(selectedObj.kind === 'text' || selectedObj.kind === 'emblem') && (
-                        <label className="inline-flex items-center gap-1 text-[10px] text-[#64748B] cursor-pointer">
-                          <span>Side</span>
+                      {(selectedObj.kind === 'text' ||
+                        selectedObj.kind === 'emblem' ||
+                        selectedObj.shape?.startsWith('plate-')) && (
+                        <label className="inline-flex items-center gap-0.5 text-[10px] text-[#64748B] cursor-pointer">
+                          <span>Rim</span>
                           <input
                             type="color"
                             value={selectedObj.sideColor ?? selectedObj.color}
@@ -1417,7 +1884,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                  <div className="grid grid-cols-5 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
                     {(Object.keys(FINISH_PRESETS) as MaterialFinishId[]).map((fid) => {
                       const fp = FINISH_PRESETS[fid];
                       return (
@@ -1431,7 +1898,9 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                                 metalness: fp.metalness,
                                 roughness: fp.roughness,
                                 clearcoat: fp.clearcoat,
+                                iridescence: fp.iridescence,
                                 emissiveIntensity: fp.emissiveIntensity,
+                                brushed: Boolean(fp.brushed),
                                 ...(fp.defaultColor ? { color: fp.defaultColor } : {}),
                               },
                               false
@@ -1476,14 +1945,56 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
                       />
                     </label>
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#64748B]">
+                        <span>Coat</span>
+                        <span className="font-mono">{Math.round(selectedObj.clearcoat * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={selectedObj.clearcoat}
+                        onChange={(e) => updateSelected({ clearcoat: parseFloat(e.target.value) })}
+                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                      />
+                    </label>
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#64748B]">
+                        <span>Glow</span>
+                        <span className="font-mono">{selectedObj.emissiveIntensity.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        value={selectedObj.emissiveIntensity}
+                        onChange={(e) => updateSelected({ emissiveIntensity: parseFloat(e.target.value) })}
+                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                      />
+                    </label>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => updateSelected({ brushed: !selectedObj.brushed }, false)}
+                    className={`w-full h-6 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      selectedObj.brushed
+                        ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                        : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    Brushed Metal Grain: {selectedObj.brushed ? 'ON' : 'OFF'}
+                  </button>
                 </div>
 
-                {/* Transform X / Y / Z */}
+                {/* Quick Align + Sit on Floor + Transform X/Y/Z */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                      Transform
+                      Align &amp; Transform
                     </span>
                     <button
                       type="button"
@@ -1499,38 +2010,58 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                     </button>
                   </div>
 
-                  {(['position', 'rotation', 'scale'] as const).map((field) => {
-                    const label = field === 'position' ? 'Pos' : field === 'rotation' ? 'Rot°' : 'Scale';
-                    const step = field === 'rotation' ? 5 : 0.1;
-                    const vec = selectedObj[field];
-                    return (
-                      <div key={field} className="space-y-0.5">
-                        <div className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">{label}</div>
-                        <div className="grid grid-cols-3 gap-1">
-                          {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                            <div key={axis} className="relative">
-                              <span className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#64748B]">
-                                {axis}
-                              </span>
-                              <input
-                                type="number"
-                                step={step}
-                                value={vec[idx]}
-                                onChange={(e) => {
-                                  const val = parseFloat(e.target.value);
-                                  if (Number.isNaN(val)) return;
-                                  const next: [number, number, number] = [...vec];
-                                  next[idx] = val;
-                                  updateSelected({ [field]: next });
-                                }}
-                                className={numInputCls}
-                              />
-                            </div>
-                          ))}
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSitOnFloor(selectedIds)}
+                      className="h-6 px-1.5 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <ArrowDownToLine className="w-3 h-3 text-[#2563EB]" />
+                      <span>Sit on Floor</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAlignSelection('x')}
+                      className="h-6 px-1.5 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <AlignCenterHorizontal className="w-3 h-3 text-[#2563EB]" />
+                      <span>{selectedObjects.length > 1 ? 'Align X' : 'Center X'}</span>
+                    </button>
+                  </div>
+
+                  {selectedObjects.length === 1 &&
+                    (['position', 'rotation', 'scale'] as const).map((field) => {
+                      const label = field === 'position' ? 'Pos' : field === 'rotation' ? 'Rot°' : 'Scale';
+                      const step = field === 'rotation' ? 5 : 0.1;
+                      const vec = selectedObj[field];
+                      return (
+                        <div key={field} className="space-y-0.5">
+                          <div className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">{label}</div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                              <div key={axis} className="relative">
+                                <span className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#64748B]">
+                                  {axis}
+                                </span>
+                                <input
+                                  type="number"
+                                  step={step}
+                                  value={vec[idx]}
+                                  onChange={(e) => {
+                                    const val = parseFloat(e.target.value);
+                                    if (Number.isNaN(val)) return;
+                                    const next: [number, number, number] = [...vec];
+                                    next[idx] = val;
+                                    updateSelected({ [field]: next });
+                                  }}
+                                  className={numInputCls}
+                                />
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               </>
             ) : (
@@ -1586,6 +2117,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                         { id: 'warm', label: 'Warm Gold' },
                         { id: 'cool', label: 'Cool Rim' },
                         { id: 'dramatic', label: 'Dramatic' },
+                        { id: 'sunset', label: 'Sunset' },
                       ] as { id: SceneLightingMode; label: string }[]
                     ).map((l) => (
                       <button
@@ -1600,7 +2132,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-1 pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
+                <div className="space-y-0.5 pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
                   <button
                     type="button"
                     onClick={() => updateEnv({ showGrid: !doc.env.showGrid })}
@@ -1625,6 +2157,17 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => updateEnv({ showWireframe: !doc.env.showWireframe })}
+                    className={menuItemCls}
+                  >
+                    <Box className="w-3.5 h-3.5 text-[#64748B]" />
+                    <span className="flex-1">Wireframe (W)</span>
+                    <span className="text-[10.5px] font-mono text-[#2563EB] dark:text-[#60A5FA]">
+                      {doc.env.showWireframe ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => updateEnv({ autoSpin: !doc.env.autoSpin })}
                     className={menuItemCls}
                   >
@@ -1635,16 +2178,12 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                     </span>
                   </button>
                 </div>
-
-                <p className="text-[10.5px] leading-relaxed text-[#64748B] dark:text-[#94A3B8] pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
-                  Click any 3D object on the canvas to select, move, rotate, resize, or change its text and material.
-                </p>
               </>
             )}
           </aside>
         )}
 
-        {/* 6. Floating Bottom-Left Dock (1:1 visual match with DrawBottomControls) */}
+        {/* 6. Floating Bottom-Left Undo/Redo + Camera Dock */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="pointer-events-none absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between gap-2"
@@ -1703,12 +2242,198 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
           </div>
 
           <div className="hidden sm:block text-[11px] text-[#64748B] dark:text-[#94A3B8] pr-1">
-            {doc.objects.length} {doc.objects.length === 1 ? 'object' : 'objects'} · Drag canvas to orbit · Click object to edit
+            {doc.objects.length} {doc.objects.length === 1 ? 'object' : 'objects'} · Double-click text to edit · Right-click for actions
           </div>
         </div>
       </div>
 
-      {/* Portal Flyout Popovers (never clipped!) */}
+      {/* Right-Click Context Menu Portal */}
+      {contextMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={contextMenuRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: Math.min(window.innerWidth - 210, Math.max(8, contextMenu.clientX)),
+              top: Math.min(window.innerHeight - 280, Math.max(8, contextMenu.clientY)),
+              zIndex: 9999,
+              width: 200,
+            }}
+            className={`rounded-[12px] p-1.5 space-y-0.5 ${floatingCardCls}`}
+          >
+            {contextMenu.objectId ? (
+              (() => {
+                const target = doc.objects.find((o) => o.id === contextMenu.objectId);
+                if (!target) return null;
+                return (
+                  <>
+                    {target.kind === 'text' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          openInlineTextEditorFor(target.id);
+                        }}
+                        className={menuItemCls}
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>Edit 3D Text</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        engineRef.current?.focusObject(target.id);
+                      }}
+                      className={menuItemCls}
+                    >
+                      <Focus className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span>Focus Camera</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleSitOnFloor([target.id]);
+                      }}
+                      className={menuItemCls}
+                    >
+                      <ArrowDownToLine className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span>Sit on Floor</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleDuplicateSelected();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <Copy className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span>Duplicate</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleCopyStyle();
+                      }}
+                      className={menuItemCls}
+                    >
+                      <ClipboardCopy className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span>Copy Material</span>
+                    </button>
+                    {copiedStyle && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          handlePasteStyle();
+                        }}
+                        className={menuItemCls}
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>Paste Material</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        updateObjectsByIds([target.id], { locked: !target.locked }, false);
+                      }}
+                      className={menuItemCls}
+                    >
+                      {target.locked ? (
+                        <LockOpen className="w-3.5 h-3.5 text-[#64748B]" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5 text-[#64748B]" />
+                      )}
+                      <span>{target.locked ? 'Unlock' : 'Lock'}</span>
+                    </button>
+                    <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleDeleteSelected();
+                      }}
+                      className={`${menuItemCls} text-rose-600 dark:text-rose-400`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </>
+                );
+              })()
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    handleAddObject(createTextObject('YOUR TEXT', 0.9), true);
+                  }}
+                  className={menuItemCls}
+                >
+                  <Type className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Add 3D Text</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    handleAddObject(createShapeObject('box', doc.objects.length));
+                  }}
+                  className={menuItemCls}
+                >
+                  <Box className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Add Rounded Cube</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    handleAddObject(createShapeObject('sphere', doc.objects.length));
+                  }}
+                  className={menuItemCls}
+                >
+                  <Circle className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Add Sphere</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    svgInputRef.current?.click();
+                  }}
+                  className={menuItemCls}
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Import .SVG Logo</span>
+                </button>
+                <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    engineRef.current?.focusObject(null);
+                  }}
+                  className={menuItemCls}
+                >
+                  <Focus className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Frame All Objects</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
+
+      {/* Toolbar & Header Portal Flyout Popovers */}
       {openMenu &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -1722,16 +2447,15 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               zIndex: 9999,
               width:
                 openMenu === 'emblems'
-                  ? 276
+                  ? 284
                   : openMenu === 'shapes'
-                    ? 248
+                    ? 262
                     : openMenu === 'color'
-                      ? 204
-                      : 224,
+                      ? 210
+                      : 228,
             }}
             className={`rounded-[12px] p-1.5 ${floatingCardCls}`}
           >
-            {/* Canvas Menu */}
             {openMenu === 'canvas' && (
               <div className="space-y-0.5">
                 <button
@@ -1781,10 +2505,22 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => updateEnv({ showWireframe: !doc.env.showWireframe })}
+                  className={menuItemCls}
+                >
+                  <Box className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span className="flex-1">Wireframe Overlay</span>
+                  <span className="text-[10.5px] font-mono text-[#2563EB]">
+                    {doc.env.showWireframe ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setOpenMenu(null);
                     commitDoc((p) => ({ ...p, objects: [] }), false);
-                    setSelectedId(null);
+                    setSelectedIds([]);
+                    setInlineTextEdit(null);
                   }}
                   className={`${menuItemCls} text-rose-600 dark:text-rose-400`}
                 >
@@ -1794,24 +2530,23 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Export Menu */}
             {openMenu === 'export' && (
               <div className="space-y-0.5">
                 <button
                   type="button"
-                  onClick={() => void handleExportPng(true)}
+                  onClick={() => void handleExportPng(true, true)}
                   className={menuItemCls}
                 >
                   <ImageIcon className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>Transparent PNG (Logo)</span>
+                  <span>Transparent PNG (2× Hi-Res)</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleExportPng(false)}
+                  onClick={() => void handleExportPng(false, true)}
                   className={menuItemCls}
                 >
                   <Download className="w-3.5 h-3.5 text-[#64748B]" />
-                  <span>Full Canvas PNG</span>
+                  <span>Full Canvas PNG (2×)</span>
                 </button>
                 <button
                   type="button"
@@ -1824,9 +2559,8 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               </div>
             )}
 
-            {/* More Shapes Flyout */}
             {openMenu === 'shapes' && (
-              <div className="space-y-2 p-1">
+              <div className="space-y-2 p-1 max-h-[360px] overflow-y-auto island-scroll">
                 {(['3D Solids', 'Logo Badges'] as const).map((group) => (
                   <div key={group}>
                     <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] px-1 mb-1">
@@ -1853,12 +2587,11 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               </div>
             )}
 
-            {/* 3D Emblems & SVG Flyout */}
             {openMenu === 'emblems' && (
               <div className="space-y-2 p-1">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
-                    3D Vector Emblems
+                    20 Vector Emblems
                   </span>
                   <button
                     type="button"
@@ -1872,7 +2605,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                     <span>Upload .SVG</span>
                   </button>
                 </div>
-                <div className="grid grid-cols-4 gap-1">
+                <div className="grid grid-cols-4 gap-1 max-h-[260px] overflow-y-auto island-scroll">
                   {STUDIO3D_EMBLEMS.map((em) => (
                     <button
                       key={em.id}
@@ -1896,7 +2629,6 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Quick Color Flyout */}
             {openMenu === 'color' && selectedObj && (
               <div className="p-1 space-y-2">
                 <div className="grid grid-cols-5 gap-1.5">

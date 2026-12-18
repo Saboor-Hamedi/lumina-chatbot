@@ -44,7 +44,7 @@ export const STUDIO3D_EMBLEMS: EmblemDef[] = [
   },
   {
     id: 'starburst',
-    label: 'Star',
+    label: 'Nova Star',
     svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><path d="M50 4 L60 38 L96 50 L60 62 L50 96 L40 62 L4 50 L40 38 Z"/></svg>`,
   },
   {
@@ -54,7 +54,7 @@ export const STUDIO3D_EMBLEMS: EmblemDef[] = [
   },
   {
     id: 'cube',
-    label: 'Cube',
+    label: 'Iso Cube',
     svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><polygon points="50,8 88,28 50,48 12,28"/><polygon points="10,34 47,53 47,92 10,72"/><polygon points="90,34 90,72 53,92 53,53"/></svg>`,
   },
   {
@@ -79,13 +79,33 @@ export const STUDIO3D_EMBLEMS: EmblemDef[] = [
   },
   {
     id: 'infinity',
-    label: 'Loop',
+    label: 'Infinity',
     svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><path d="M28 28 C14 28 6 38 6 50 C6 62 14 72 28 72 C40 72 47 62 50 56 C53 62 60 72 72 72 C86 72 94 62 94 50 C94 38 86 28 72 28 C60 28 53 38 50 44 C47 38 40 28 28 28 Z M28 40 C34 40 39 45 43 50 C39 55 34 60 28 60 C21 60 17 55 17 50 C17 45 21 40 28 40 Z M72 40 C79 40 83 45 83 50 C83 55 79 60 72 60 C66 60 61 55 57 50 C61 45 66 40 72 40 Z" fill-rule="evenodd"/></svg>`,
   },
   {
     id: 'wave',
     label: 'Wave',
     svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><path d="M8 60 C22 24 38 24 50 50 C62 76 78 76 92 40 L92 58 C78 90 60 90 50 66 C40 42 24 42 8 78 Z"/><path d="M8 34 C22 10 38 10 50 32 C62 54 78 54 92 22 L92 34 C78 64 60 64 50 42 C40 20 24 20 8 46 Z"/></svg>`,
+  },
+  {
+    id: 'compass',
+    label: 'Compass',
+    svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><path d="M50 8 A42 42 0 1 0 50 92 A42 42 0 1 0 50 8 Z M50 18 A32 32 0 1 1 50 82 A32 32 0 1 1 50 18 Z" fill-rule="evenodd"/><polygon points="68,32 56,56 32,68 44,44"/></svg>`,
+  },
+  {
+    id: 'mountain',
+    label: 'Summit',
+    svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><polygon points="6,82 42,20 62,56 72,38 94,82"/><polygon points="42,20 52,38 44,44 38,36"/></svg>`,
+  },
+  {
+    id: 'neural',
+    label: 'Neural',
+    svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><circle cx="22" cy="24" r="11"/><circle cx="78" cy="24" r="11"/><circle cx="50" cy="50" r="14"/><circle cx="22" cy="76" r="11"/><circle cx="78" cy="76" r="11"/><polygon points="26,28 46,46 42,50 22,32"/><polygon points="74,28 54,46 58,50 78,32"/><polygon points="26,72 46,54 42,50 22,68"/><polygon points="74,72 54,54 58,50 78,68"/></svg>`,
+  },
+  {
+    id: 'heart',
+    label: 'Heart',
+    svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><path d="M50 88 C20 66 8 50 8 33 C8 19 19 10 32 10 C41 10 47 15 50 22 C53 15 59 10 68 10 C81 10 92 19 92 33 C92 50 80 66 50 88 Z"/></svg>`,
   },
 ];
 
@@ -97,11 +117,13 @@ export interface FontStyleDef {
 
 export const STUDIO3D_FONTS: FontStyleDef[] = [
   { id: 'geometric', label: 'Geometric', canvasFont: '900 160px "Inter", "Segoe UI", system-ui, sans-serif' },
-  { id: 'display', label: 'Bold', canvasFont: '900 162px "Arial Black", "Impact", "Segoe UI", sans-serif' },
+  { id: 'display', label: 'Impact', canvasFont: '900 162px "Arial Black", "Impact", "Segoe UI", sans-serif' },
   { id: 'editorial', label: 'Serif', canvasFont: '800 162px Georgia, "Times New Roman", serif' },
-  { id: 'condensed', label: 'Condensed', canvasFont: '900 166px "Arial Narrow", "Roboto Condensed", sans-serif' },
-  { id: 'rounded', label: 'Rounded', canvasFont: '800 158px "Segoe UI", "Trebuchet MS", sans-serif' },
+  { id: 'condensed', label: 'Tall', canvasFont: '900 166px "Arial Narrow", "Roboto Condensed", sans-serif' },
+  { id: 'rounded', label: 'Round', canvasFont: '800 158px "Segoe UI", "Trebuchet MS", sans-serif' },
   { id: 'tech-mono', label: 'Mono', canvasFont: '800 152px "JetBrains Mono", Consolas, monospace' },
+  { id: 'italic-sport', label: 'Sport', canvasFont: 'italic 900 158px "Arial Black", "Segoe UI", sans-serif' },
+  { id: 'architectural', label: 'Clean', canvasFont: '700 154px "Segoe UI", system-ui, sans-serif' },
 ];
 
 export interface FinishPreset {
@@ -110,20 +132,24 @@ export interface FinishPreset {
   metalness: number;
   roughness: number;
   clearcoat: number;
+  iridescence: number;
   emissiveIntensity: number;
+  brushed?: boolean;
   transmission?: number;
   defaultColor?: string;
 }
 
 export const FINISH_PRESETS: Record<MaterialFinishId, FinishPreset> = {
-  matte: { id: 'matte', label: 'Matte', metalness: 0.05, roughness: 0.62, clearcoat: 0.05, emissiveIntensity: 0 },
-  ceramic: { id: 'ceramic', label: 'Satin', metalness: 0.08, roughness: 0.34, clearcoat: 0.45, emissiveIntensity: 0 },
-  gloss: { id: 'gloss', label: 'Gloss', metalness: 0.14, roughness: 0.12, clearcoat: 1.0, emissiveIntensity: 0 },
-  metal: { id: 'metal', label: 'Metal', metalness: 0.88, roughness: 0.24, clearcoat: 0.35, emissiveIntensity: 0 },
-  gold: { id: 'gold', label: 'Gold', metalness: 0.96, roughness: 0.18, clearcoat: 0.4, emissiveIntensity: 0, defaultColor: '#E5B84B' },
-  chrome: { id: 'chrome', label: 'Chrome', metalness: 1.0, roughness: 0.07, clearcoat: 0.85, emissiveIntensity: 0, defaultColor: '#E2E8F0' },
-  glass: { id: 'glass', label: 'Glass', metalness: 0.05, roughness: 0.08, clearcoat: 1.0, emissiveIntensity: 0.05, transmission: 0.78 },
-  neon: { id: 'neon', label: 'Glow', metalness: 0.2, roughness: 0.2, clearcoat: 0.7, emissiveIntensity: 1.15 },
+  matte: { id: 'matte', label: 'Matte', metalness: 0.04, roughness: 0.65, clearcoat: 0.04, iridescence: 0, emissiveIntensity: 0 },
+  ceramic: { id: 'ceramic', label: 'Satin', metalness: 0.08, roughness: 0.32, clearcoat: 0.45, iridescence: 0, emissiveIntensity: 0 },
+  gloss: { id: 'gloss', label: 'Gloss', metalness: 0.14, roughness: 0.11, clearcoat: 1.0, iridescence: 0, emissiveIntensity: 0 },
+  metal: { id: 'metal', label: 'Metal', metalness: 0.9, roughness: 0.22, clearcoat: 0.35, iridescence: 0, emissiveIntensity: 0, brushed: true },
+  gold: { id: 'gold', label: 'Gold', metalness: 0.96, roughness: 0.18, clearcoat: 0.4, iridescence: 0, emissiveIntensity: 0, brushed: true, defaultColor: '#E5B84B' },
+  chrome: { id: 'chrome', label: 'Chrome', metalness: 1.0, roughness: 0.06, clearcoat: 0.9, iridescence: 0, emissiveIntensity: 0, defaultColor: '#E5EBF2' },
+  copper: { id: 'copper', label: 'Copper', metalness: 0.94, roughness: 0.22, clearcoat: 0.35, iridescence: 0, emissiveIntensity: 0, brushed: true, defaultColor: '#DF8B72' },
+  glass: { id: 'glass', label: 'Glass', metalness: 0.04, roughness: 0.07, clearcoat: 1.0, iridescence: 0.2, emissiveIntensity: 0.04, transmission: 0.82 },
+  pearl: { id: 'pearl', label: 'Pearl', metalness: 0.48, roughness: 0.14, clearcoat: 1.0, iridescence: 1.0, emissiveIntensity: 0, defaultColor: '#E2E8F0' },
+  neon: { id: 'neon', label: 'Glow', metalness: 0.18, roughness: 0.18, clearcoat: 0.75, iridescence: 0.25, emissiveIntensity: 1.2 },
 };
 
 export const QUICK_PALETTE: string[] = [
@@ -131,10 +157,10 @@ export const QUICK_PALETTE: string[] = [
   '#0F172A', // Obsidian Slate
   '#F8FAFC', // Ceramic White
   '#E5B84B', // Brushed Gold
+  '#DF8B72', // Rose Copper
   '#10B981', // Emerald
   '#7C3AED', // Indigo Violet
   '#EF4444', // Crimson
-  '#F97316', // Amber Coral
   '#06B6D4', // Cyan
   '#EC4899', // Rose
 ];

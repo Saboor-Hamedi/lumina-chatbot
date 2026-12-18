@@ -4,7 +4,9 @@ export type Studio3DFontId =
   | 'editorial'
   | 'condensed'
   | 'rounded'
-  | 'tech-mono';
+  | 'tech-mono'
+  | 'italic-sport'
+  | 'architectural';
 
 export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape';
 
@@ -18,20 +20,27 @@ export type Shape3DPrimitive =
   | 'octahedron'
   | 'prism'
   | 'capsule'
+  | 'star3d'
+  | 'arch'
+  | 'pedestal'
   | 'plate-square'
   | 'plate-circle'
   | 'plate-hex'
-  | 'plate-shield';
+  | 'plate-shield'
+  | 'plate-octagon'
+  | 'plate-pill';
 
 export type MaterialFinishId =
   | 'matte'
+  | 'ceramic'
   | 'gloss'
   | 'metal'
   | 'gold'
   | 'chrome'
+  | 'copper'
   | 'glass'
-  | 'neon'
-  | 'ceramic';
+  | 'pearl'
+  | 'neon';
 
 export type TransformToolMode = 'select' | 'orbit' | 'translate' | 'rotate' | 'scale';
 
@@ -39,7 +48,7 @@ export type CameraViewId = 'hero' | 'front' | 'top' | 'side' | 'iso';
 
 export type SceneBackdropMode = 'auto' | 'light' | 'dark' | 'midnight' | 'transparent';
 
-export type SceneLightingMode = 'studio' | 'warm' | 'cool' | 'dramatic';
+export type SceneLightingMode = 'studio' | 'warm' | 'cool' | 'dramatic' | 'sunset';
 
 export interface SceneObject3D {
   id: string;
@@ -47,7 +56,7 @@ export interface SceneObject3D {
   kind: Object3DKind;
   visible: boolean;
   locked: boolean;
-  // Transform (world units; rotation in degrees for clean inspector editing)
+  // Transform (world units; rotation in degrees)
   position: [number, number, number];
   rotation: [number, number, number];
   scale: [number, number, number];
@@ -58,12 +67,16 @@ export interface SceneObject3D {
   metalness: number;
   roughness: number;
   clearcoat: number;
+  iridescence?: number;
   emissiveIntensity: number;
+  brushed?: boolean;
   // Kind-specific payload
   text?: string;
+  uppercase?: boolean;
   fontId?: Studio3DFontId;
   letterSpacing?: number;
   curveArc?: number;
+  verticalArch?: number;
   emblemId?: string;
   customSvg?: string;
   shape?: Shape3DPrimitive;
@@ -78,6 +91,8 @@ export interface SceneEnvConfig {
   lighting: SceneLightingMode;
   showGrid: boolean;
   showFloor: boolean;
+  showWireframe: boolean;
+  snapToGrid: boolean;
   autoSpin: boolean;
 }
 
@@ -87,7 +102,7 @@ export interface Scene3DDocument {
   env: SceneEnvConfig;
 }
 
-export type TemplateCategory = 'All' | 'Logos' | 'Tech' | 'Badges' | 'Abstract';
+export type TemplateCategory = 'All' | 'Logos' | 'Tech' | 'Gaming' | 'Badges' | 'Abstract';
 
 export interface Scene3DTemplate {
   id: string;
