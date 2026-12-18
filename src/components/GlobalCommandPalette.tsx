@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
+  Box,
   Command,
   Database,
   FileText,
@@ -30,7 +31,7 @@ export interface PaletteVaultFileItem {
   folder: string;
 }
 
-export type WorkspaceTabId = 'chat' | 'library' | 'database' | 'search' | 'draw';
+export type WorkspaceTabId = 'chat' | 'library' | 'database' | 'search' | 'draw' | 'studio3d';
 
 interface PaletteItem {
   id: string;
@@ -280,6 +281,16 @@ export function GlobalCommandPalette({
         keywords: 'draw whiteboard diagram canvas mermaid',
         icon: <PenTool className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
         onSelect: run(() => onSelectTab('draw')),
+      },
+      {
+        id: 'tab-studio3d',
+        group: 'Workspaces',
+        title: '3D Logo Studio',
+        subtitle: activeTab === 'studio3d' ? 'Active tab' : '3D logos, templates, PBR materials, and GLB export',
+        shortcut: getShortcutLabel('switchTabStudio3d'),
+        keywords: '3d logo text studio badge emblem glb templates render',
+        icon: <Box className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
+        onSelect: run(() => onSelectTab('studio3d')),
       },
     ];
 

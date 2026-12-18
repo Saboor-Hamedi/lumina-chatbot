@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { ShortcutsProvider } from './contexts/ShortcutsContext';
 import { UpdaterProvider } from './contexts/UpdaterContext';
@@ -9,6 +9,8 @@ import { GlobalCommandPalette, type PaletteVaultFileItem } from './components/Gl
 import { HybridSearchLab } from './components/HybridSearchLab';
 import { LuminaDrawWorkspace } from './lumina-draw';
 import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
+
+const Lumina3DWorkspace = lazy(() => import('./lumina-3d/Lumina3DWorkspace'));
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Statusbar } from './components/statusbar/Statusbar';
@@ -228,6 +230,11 @@ function LuminaWorkspace() {
     label: string;
     id: number;
   } | null>(null);
+  const [pendingImageImport, setPendingImageImport] = useState<{
+    blob: Blob;
+    label: string;
+    id: number;
+  } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   // Global error log (shown as a single small pill on the Statusbar; click to open modal & copy error code).
   const [globalErrors, setGlobalErrors] = useState<GlobalErrorEntry[]>([]);
@@ -267,6 +274,7 @@ function LuminaWorkspace() {
   const clearPendingMermaid = useCallback(() => setPendingMermaidImport(null), []);
   const clearPendingPaperCard = useCallback(() => setPendingPaperCardImport(null), []);
   const clearPendingElementsImport = useCallback(() => setPendingElementsImport(null), []);
+  const clearPendingImageImport = useCallback(() => setPendingImageImport(null), []);
   const openShortcutsSettings = useCallback(() => {
     setSettingsInitialSection('shortcuts');
     setShowSettings(true);
@@ -1089,6 +1097,10 @@ function LuminaWorkspace() {
       setShowSettings(false);
       selectTab('draw');
     },
+    switchTabStudio3d: () => {
+      setShowSettings(false);
+      selectTab('studio3d');
+    },
     cycleTheme: () => {
       const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
       setTheme(next);
@@ -1144,6 +1156,14 @@ function LuminaWorkspace() {
     [selectTab]
   );
 
+  const handleSend3DImageToDraw = useCallback(
+    (blob: Blob, label: string) => {
+      setPendingImageImport({ blob, label, id: Date.now() });
+      selectTab('draw');
+    },
+    [selectTab]
+  );
+
   const paletteVaultFiles = useMemo<PaletteVaultFileItem[]>(() => {
     return (vault.vaultTree?.files ?? []).map((f) => ({
       path: f.relativePath,
@@ -1160,6 +1180,7 @@ function LuminaWorkspace() {
     library: 'Library',
     database: 'Database Explorer',
     draw: 'Whiteboard',
+    studio3d: '3D Logo Studio',
   };
 
   // Island window shell: unified atmospheric gradient canvas behind
@@ -1398,6 +1419,8 @@ function LuminaWorkspace() {
                 onClearPendingPaperCard={clearPendingPaperCard}
                 pendingElementsImport={pendingElementsImport}
                 onClearPendingElementsImport={clearPendingElementsImport}
+                pendingImageImport={pendingImageImport}
+                onClearPendingImageImport={clearPendingImageImport}
                 onOpenPaperPdf={handleOpenPaperPdf}
                 vaultTree={vault.vaultTree}
                 activeVaultFile={vault.activeFile}
@@ -1526,6 +1549,38 @@ function LuminaWorkspace() {
                 }}
                 onNotify={notify}
               />
+            </div>
+          )}
+
+          {visitedTabs.has('studio3d') && (
+            <div
+              className={
+                activeTab === 'studio3d'
+                  ? zenMode
+                    ? 'flex-1 min-w-0 h-full flex overflow-hidden'
+                    : 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  : 'hidden'
+              }
+            >
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center bg-[#F4F6FA] dark:bg-[#131620] text-xs text-[#64748B] dark:text-[#94A3B8]">
+                    Loading 3D Canvas…
+                  </div>
+                }
+              >
+                <Lumina3DWorkspace
+                  isActive={
+                    activeTab === 'studio3d' &&
+                    !showSettings &&
+                    !showErrorModal &&
+                    !vaultDialog.open &&
+                    !commandPaletteOpen
+                  }
+                  onSendToDraw={handleSend3DImageToDraw}
+                  onNotify={notify}
+                />
+              </Suspense>
             </div>
           )}
         </main>

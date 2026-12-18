@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
+  Box,
   Check,
   Database,
   FlaskConical,
@@ -19,7 +20,7 @@ import { useUpdater } from '../../contexts/UpdaterContext';
 import type { ShortcutCommandId } from '../../shortcuts/shortcutRegistry';
 import type { ThemeMode } from '../../types/lumina';
 
-export type WorkspaceTab = 'chat' | 'search' | 'library' | 'database' | 'draw';
+export type WorkspaceTab = 'chat' | 'search' | 'library' | 'database' | 'draw' | 'studio3d';
 
 interface ActivitybarProps {
   activeTab: WorkspaceTab;
@@ -38,6 +39,7 @@ const NAV_ITEMS: { id: WorkspaceTab; label: string; shortcutId: ShortcutCommandI
   { id: 'library', label: 'Library', shortcutId: 'switchTabLibrary', icon: <BookOpen className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
   { id: 'database', label: 'Database Explorer', shortcutId: 'switchTabDatabase', icon: <Database className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
   { id: 'draw', label: 'Whiteboard', shortcutId: 'switchTabDraw', icon: <PenTool className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
+  { id: 'studio3d', label: '3D Studio', shortcutId: 'switchTabStudio3d', icon: <Box className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
 ];
 
 const THEME_CHOICES: { id: ThemeMode; label: string; icon: ReactNode }[] = [

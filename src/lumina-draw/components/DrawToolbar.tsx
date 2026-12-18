@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   BookMarked,
-  Box,
   ChevronDown,
   Circle,
   Cloud,
@@ -112,7 +111,6 @@ interface DrawToolbarProps {
   onToggleLock: () => void;
   onTogglePenOnly: () => void;
   onInsertImage: () => void;
-  onOpen3DStudio?: () => void;
 }
 
 export const DrawToolbar = memo(function DrawToolbar({
@@ -128,7 +126,6 @@ export const DrawToolbar = memo(function DrawToolbar({
   onToggleLock,
   onTogglePenOnly,
   onInsertImage,
-  onOpen3DStudio,
 }: DrawToolbarProps) {
   const [openMenu, setOpenMenu] = useState<'shapes' | 'insert' | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
@@ -411,21 +408,6 @@ export const DrawToolbar = memo(function DrawToolbar({
                 <span>Insert Image</span>
               </span>
             </button>
-            {onOpen3DStudio && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenMenu(null);
-                  onOpen3DStudio();
-                }}
-                className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-xs text-[#1E293B] dark:text-[#E2E8F0] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer transition-colors"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Box className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" strokeWidth={1.8} />
-                  <span>3D Logo &amp; Text Studio</span>
-                </span>
-              </button>
-            )}
             <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
             <button
               type="button"

@@ -11,7 +11,6 @@ import {
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
-  Box,
   Boxes,
   Check,
   ChevronDown,
@@ -194,7 +193,6 @@ interface DrawStudioHeaderProps {
   exportWithBackground?: boolean;
   onToggleExportBackground?: () => void;
   onOpenImportModal: (tab: 'mermaid' | 'papers') => void;
-  onOpen3DStudio?: () => void;
   onAutoLayoutBoard: (dir: 'LR' | 'TB') => void;
   canResetLayout?: boolean;
   onResetLayout?: () => void;
@@ -268,7 +266,6 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
   exportWithBackground = true,
   onToggleExportBackground,
   onOpenImportModal,
-  onOpen3DStudio,
   onAutoLayoutBoard,
   canResetLayout = false,
   onResetLayout,
@@ -411,19 +408,6 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
             <GitBranch className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
             <span>Build from Mermaid / arXiv</span>
           </button>
-          {onOpen3DStudio && (
-            <button
-              type="button"
-              onClick={() => {
-                closeAll();
-                onOpen3DStudio();
-              }}
-              className={menuItemCls}
-            >
-              <Box className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-              <span>3D Logo &amp; Text Studio</span>
-            </button>
-          )}
           <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
           <button type="button" onClick={onCycleGridMode} className={menuItemCls}>
             <Grid className="w-3.5 h-3.5 text-[#64748B]" />
@@ -718,22 +702,6 @@ export const DrawStudioHeader = memo(function DrawStudioHeader({
 
       {/* Right: Responsive Action Group */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {!isSmall && onOpen3DStudio && (
-          <button
-            type="button"
-            onClick={() => {
-              closeAll();
-              onOpen3DStudio();
-            }}
-            data-lumina-tooltip="3D Logo & Text Studio — extrude text, emblems, SVG & canvas drawings into 3D"
-            aria-label="Open 3D Logo and Text Studio"
-            className={isCompactLabels ? iconOnlyBtnCls : headerBtnCls}
-          >
-            <Box className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-            {!isCompactLabels && <span>3D Studio</span>}
-          </button>
-        )}
-
         {!isSmall && showStyleToggle && (
           <button
             type="button"

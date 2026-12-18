@@ -1,8 +1,19 @@
 import * as THREE from 'three';
 import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
-import type { DrawElement } from '../types/draw';
-import type { FontOption } from './emblems3d';
-import type { Studio3DBackingPlate } from './types3d';
+
+export interface TraceFontSpec {
+  id: string;
+  canvasFont: string;
+}
+
+export type BackingPlateKind =
+  | 'none'
+  | 'rounded-square'
+  | 'circle-coin'
+  | 'hex-badge'
+  | 'shield-crest'
+  | 'octagon'
+  | 'pill-bar';
 
 interface Pt2 {
   x: number;
@@ -11,7 +22,7 @@ interface Pt2 {
 
 const ISO_THRESHOLD = 124;
 
-// Simple LRU cache so tweaking depth/bevel/material sliders doesn't re-trace unchanged text
+// Lightweight LRU cache so tweaking depth/bevel/material/lighting never re-traces unchanged glyphs
 const textShapeCache = new Map<string, { shapes: THREE.Shape[]; width: number; height: number }>();
 
 function signedPolygonArea(pts: Pt2[]): number {
@@ -50,10 +61,8 @@ function distPointToSegSq(p: Pt2, a: Pt2, b: Pt2): number {
   let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
   if (t < 0) t = 0;
   else if (t > 1) t = 1;
-  const projX = a.x + t * dx;
-  const projY = a.y + t * dy;
-  const px = p.x - projX;
-  const py = p.y - projY;
+  const px = p.x - (a.x + t * dx);
+  const py = p.y - (a.y + t * dy);
   return px * px + py * py;
 }
 
@@ -80,7 +89,6 @@ function rdpOpen(pts: Pt2[], epsSq: number): Pt2[] {
 
 function simplifyClosedLoop(pts: Pt2[], epsilon: number): Pt2[] {
   if (pts.length < 4) return pts;
-  // Split at the two farthest points from index 0 so closed RDP never collapses a loop
   let farIdx = 1;
   let farDist = -1;
   for (let i = 1; i < pts.length; i++) {
@@ -99,10 +107,6 @@ function simplifyClosedLoop(pts: Pt2[], epsilon: number): Pt2[] {
   return merged.length >= 3 ? merged : pts;
 }
 
-/**
- * Corner-preserving curve smoothing:
- * Smooths obtuse curve joints (e.g. O, S, C, G) while locking sharp corners (e.g. A, M, E, K).
- */
 function smoothCurvesPreserveCorners(pts: Pt2[]): Pt2[] {
   const n = pts.length;
   if (n < 5) return pts;
@@ -124,7 +128,6 @@ function smoothCurvesPreserveCorners(pts: Pt2[]): Pt2[] {
       continue;
     }
     const cosAngle = (v1x * v2x + v1y * v2y) / (len1 * len2);
-    // cosAngle > 0.72 means bend angle < ~44 degrees -> smooth curve segment!
     if (cosAngle > 0.72 && len1 < 28 && len2 < 28) {
       out.push({
         x: prev.x * 0.2 + curr.x * 0.6 + next.x * 0.2,
@@ -137,10 +140,6 @@ function smoothCurvesPreserveCorners(pts: Pt2[]): Pt2[] {
   return out;
 }
 
-/**
- * Exact Marching Squares contour tracer on an 8-bit alpha field.
- * Produces clean, non-self-intersecting closed loops (outer boundaries + interior holes).
- */
 function traceAlphaContours(alpha: Uint8Array, width: number, height: number): Pt2[][] {
   const keyOf = (x: number, y: number) => `${Math.round(x * 16)},${Math.round(y * 16)}`;
 
@@ -177,19 +176,18 @@ function traceAlphaContours(alpha: Uint8Array, width: number, height: number): P
     const row0 = y * width;
     const row1 = (y + 1) * width;
     for (let x = 0; x < width - 1; x++) {
-      const a0 = alpha[row0 + x]; // TL
-      const a1 = alpha[row0 + x + 1]; // TR
-      const a2 = alpha[row1 + x + 1]; // BR
-      const a3 = alpha[row1 + x]; // BL
+      const a0 = alpha[row0 + x];
+      const a1 = alpha[row0 + x + 1];
+      const a2 = alpha[row1 + x + 1];
+      const a3 = alpha[row1 + x];
 
-      const b0 = a0 >= ISO_THRESHOLD ? 1 : 0;
-      const b1 = a1 >= ISO_THRESHOLD ? 2 : 0;
-      const b2 = a2 >= ISO_THRESHOLD ? 4 : 0;
-      const b3 = a3 >= ISO_THRESHOLD ? 8 : 0;
-      const mask = b0 | b1 | b2 | b3;
+      const mask =
+        (a0 >= ISO_THRESHOLD ? 1 : 0) |
+        (a1 >= ISO_THRESHOLD ? 2 : 0) |
+        (a2 >= ISO_THRESHOLD ? 4 : 0) |
+        (a3 >= ISO_THRESHOLD ? 8 : 0);
       if (mask === 0 || mask === 15) continue;
 
-      // Edge intersection points (top, right, bottom, left)
       const topX = x + interp(a0, a1);
       const topY = y;
       const rightX = x + 1;
@@ -199,7 +197,6 @@ function traceAlphaContours(alpha: Uint8Array, width: number, height: number): P
       const leftX = x;
       const leftY = y + interp(a0, a3);
 
-      // Consistent CCW orientation around solid interior (solid on left of directed edge)
       switch (mask) {
         case 1:
           pushSeg(topX, topY, leftX, leftY);
@@ -214,7 +211,6 @@ function traceAlphaContours(alpha: Uint8Array, width: number, height: number): P
           pushSeg(botX, botY, rightX, rightY);
           break;
         case 5: {
-          // Saddle disambiguation using cell center average
           const avg = (a0 + a1 + a2 + a3) * 0.25;
           if (avg >= ISO_THRESHOLD) {
             pushSeg(topX, topY, rightX, rightY);
@@ -288,31 +284,26 @@ function traceAlphaContours(alpha: Uint8Array, width: number, height: number): P
       }
       currIdx = nextIdx;
     }
-    if (loop.length >= 4) {
-      loops.push(loop);
-    }
+    if (loop.length >= 4) loops.push(loop);
   }
-
   return loops;
 }
 
-/**
- * Converts raw pixel-space closed loops into centered, normalized THREE.Shape[]
- * with automatic nesting-based hole assignment (supports O, A, B, 8, concentric rings).
- */
 function loopsToThreeShapes(
   rawLoops: Pt2[][],
-  targetSize: number,
-  fitBy: 'height' | 'max' = 'height'
+  targetHeight: number
 ): { shapes: THREE.Shape[]; width: number; height: number } {
-  const simplified: Array<{ pts: Pt2[]; area: number; absArea: number; bbox: [number, number, number, number] }> = [];
+  const simplified: Array<{
+    pts: Pt2[];
+    absArea: number;
+    bbox: [number, number, number, number];
+  }> = [];
 
   for (const raw of rawLoops) {
     const rdp = simplifyClosedLoop(raw, 0.72);
     const smooth = smoothCurvesPreserveCorners(rdp);
     if (smooth.length < 3) continue;
-    const area = signedPolygonArea(smooth);
-    const absArea = Math.abs(area);
+    const absArea = Math.abs(signedPolygonArea(smooth));
     if (absArea < 8) continue;
 
     let minX = Infinity;
@@ -325,14 +316,11 @@ function loopsToThreeShapes(
       if (p.x > maxX) maxX = p.x;
       if (p.y > maxY) maxY = p.y;
     }
-    simplified.push({ pts: smooth, area, absArea, bbox: [minX, minY, maxX, maxY] });
+    simplified.push({ pts: smooth, absArea, bbox: [minX, minY, maxX, maxY] });
   }
 
-  if (simplified.length === 0) {
-    return { shapes: [], width: 0, height: 0 };
-  }
+  if (simplified.length === 0) return { shapes: [], width: 0, height: 0 };
 
-  // Global bounding box across all polygons
   let gMinX = Infinity;
   let gMinY = Infinity;
   let gMaxX = -Infinity;
@@ -348,9 +336,8 @@ function loopsToThreeShapes(
   const spanY = Math.max(1, gMaxY - gMinY);
   const centerX = (gMinX + gMaxX) * 0.5;
   const centerY = (gMinY + gMaxY) * 0.5;
-  const scale = fitBy === 'height' ? targetSize / spanY : targetSize / Math.max(spanX, spanY);
+  const scale = targetHeight / spanY;
 
-  // Sort largest area first so parent solids always come before inner holes
   simplified.sort((a, b) => b.absArea - a.absArea);
 
   const depthOf: number[] = new Array(simplified.length).fill(0);
@@ -367,7 +354,7 @@ function loopsToThreeShapes(
       }
       if (pointInPolygon(samplePt, simplified[j].pts)) {
         count++;
-        bestParent = j; // Since sorted descending by area, the last enclosing polygon is the tightest parent
+        bestParent = j;
       }
     }
     depthOf[i] = count;
@@ -378,16 +365,12 @@ function loopsToThreeShapes(
   const shapes: THREE.Shape[] = [];
 
   const toWorldPts = (pts: Pt2[], wantCCW: boolean): Pt2[] => {
-    // Flip Y (canvas Y-down -> Three.js Y-up)
     const mapped = pts.map((p) => ({
       x: (p.x - centerX) * scale,
       y: -(p.y - centerY) * scale,
     }));
-    const a = signedPolygonArea(mapped);
-    const isCCW = a > 0;
-    if (isCCW !== wantCCW) {
-      mapped.reverse();
-    }
+    const isCCW = signedPolygonArea(mapped) > 0;
+    if (isCCW !== wantCCW) mapped.reverse();
     return mapped;
   };
 
@@ -396,9 +379,7 @@ function loopsToThreeShapes(
       const worldPts = toWorldPts(simplified[i].pts, true);
       const shape = new THREE.Shape();
       shape.moveTo(worldPts[0].x, worldPts[0].y);
-      for (let k = 1; k < worldPts.length; k++) {
-        shape.lineTo(worldPts[k].x, worldPts[k].y);
-      }
+      for (let k = 1; k < worldPts.length; k++) shape.lineTo(worldPts[k].x, worldPts[k].y);
       shape.closePath();
       shapeByIdx.set(i, shape);
       shapes.push(shape);
@@ -412,55 +393,57 @@ function loopsToThreeShapes(
       const worldPts = toWorldPts(simplified[i].pts, false);
       const hole = new THREE.Path();
       hole.moveTo(worldPts[0].x, worldPts[0].y);
-      for (let k = 1; k < worldPts.length; k++) {
-        hole.lineTo(worldPts[k].x, worldPts[k].y);
-      }
+      for (let k = 1; k < worldPts.length; k++) hole.lineTo(worldPts[k].x, worldPts[k].y);
       hole.closePath();
       parentShape.holes.push(hole);
     }
   }
 
-  return {
-    shapes,
-    width: spanX * scale,
-    height: spanY * scale,
-  };
+  return { shapes, width: spanX * scale, height: spanY * scale };
 }
 
 /**
- * Converts arbitrary text (any font style, multi-character, symbols) into clean 3D THREE.Shape[]
- * with crisp interior holes — 100% procedural & offline (zero external font JSON files).
+ * Converts 1 or 2 lines of typography into crisp, centered, holed THREE.Shape[].
  */
-export function textToShapes(
-  rawText: string,
-  font: FontOption,
+export function textLinesToShapes(
+  lines: string[],
+  font: TraceFontSpec,
   letterSpacing: number,
-  targetHeight = 1.25
+  targetLineHeight = 1.15
 ): { shapes: THREE.Shape[]; width: number; height: number } {
-  const clean = rawText.trim().slice(0, 28);
-  if (!clean) return { shapes: [], width: 0, height: 0 };
+  const cleanLines = lines
+    .map((l) => l.trim().slice(0, 26))
+    .filter((l) => l.length > 0);
+  if (cleanLines.length === 0) return { shapes: [], width: 0, height: 0 };
 
-  const cacheKey = `${clean}|${font.id}|${letterSpacing.toFixed(3)}|${targetHeight.toFixed(2)}`;
+  const cacheKey = `${cleanLines.join('\n')}|${font.id}|${letterSpacing.toFixed(3)}|${targetLineHeight.toFixed(2)}`;
   const cached = textShapeCache.get(cacheKey);
   if (cached) return cached;
 
-  const fontSize = 112;
-  const fontDecl = `${font.weight} ${fontSize}px ${font.cssFont}`;
-  const trackingPx = fontSize * (font.trackingFactor + letterSpacing);
+  const fontSize = 104;
+  const fontDecl = font.canvasFont.replace(/\d+px/, `${fontSize}px`);
+  const trackingPx = fontSize * letterSpacing;
 
   const measureCanvas = document.createElement('canvas');
   const mCtx = measureCanvas.getContext('2d');
   if (!mCtx) return { shapes: [], width: 0, height: 0 };
   mCtx.font = fontDecl;
 
-  const chars = Array.from(clean);
-  const advances = chars.map((ch) => mCtx.measureText(ch).width);
-  const totalWidth =
-    advances.reduce((acc, w) => acc + w, 0) + Math.max(0, chars.length - 1) * trackingPx;
+  const measuredLines = cleanLines.map((line) => {
+    const chars = Array.from(line);
+    const advances = chars.map((ch) => mCtx.measureText(ch).width);
+    const totalW =
+      advances.reduce((acc, w) => acc + w, 0) + Math.max(0, chars.length - 1) * trackingPx;
+    return { chars, advances, totalW };
+  });
 
-  const pad = 24;
-  const canvasW = Math.min(1800, Math.max(120, Math.ceil(totalWidth + pad * 2)));
-  const canvasH = Math.ceil(fontSize * 1.65 + pad * 2);
+  const maxLineW = Math.max(...measuredLines.map((m) => m.totalW), 80);
+  const pad = 28;
+  const lineGap = fontSize * 1.18;
+  const canvasW = Math.min(1800, Math.max(140, Math.ceil(maxLineW + pad * 2 + 20)));
+  const canvasH = Math.ceil(
+    fontSize * 1.4 + Math.max(0, cleanLines.length - 1) * lineGap + pad * 2
+  );
 
   const canvas = document.createElement('canvas');
   canvas.width = canvasW;
@@ -474,28 +457,32 @@ export function textToShapes(
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
 
-  // Fit inside max width cleanly if string is very long
-  const fitScale = totalWidth > canvasW - pad * 2 ? (canvasW - pad * 2) / totalWidth : 1;
+  const fitScale = maxLineW > canvasW - pad * 2 ? (canvasW - pad * 2) / maxLineW : 1;
   ctx.save();
   ctx.translate(canvasW * 0.5, canvasH * 0.5);
   ctx.scale(fitScale, fitScale);
-  let cursorX = -totalWidth * 0.5;
-  for (let i = 0; i < chars.length; i++) {
-    ctx.fillText(chars[i], cursorX, 0);
-    cursorX += advances[i] + trackingPx;
-  }
+
+  const startY = -((cleanLines.length - 1) * lineGap) * 0.5;
+  measuredLines.forEach((lineObj, idx) => {
+    let cursorX = -lineObj.totalW * 0.5;
+    const y = startY + idx * lineGap;
+    for (let i = 0; i < lineObj.chars.length; i++) {
+      ctx.fillText(lineObj.chars[i], cursorX, y);
+      cursorX += lineObj.advances[i] + trackingPx;
+    }
+  });
   ctx.restore();
 
   const img = ctx.getImageData(0, 0, canvasW, canvasH).data;
   const alpha = new Uint8Array(canvasW * canvasH);
-  for (let i = 0; i < alpha.length; i++) {
-    alpha[i] = img[i * 4 + 3];
-  }
+  for (let i = 0; i < alpha.length; i++) alpha[i] = img[i * 4 + 3];
 
   const loops = traceAlphaContours(alpha, canvasW, canvasH);
-  const result = loopsToThreeShapes(loops, targetHeight, 'height');
+  const desiredHeight =
+    cleanLines.length > 1 ? targetLineHeight * (1 + (cleanLines.length - 1) * 0.96) : targetLineHeight;
+  const result = loopsToThreeShapes(loops, desiredHeight);
 
-  if (textShapeCache.size > 32) {
+  if (textShapeCache.size > 40) {
     const firstKey = textShapeCache.keys().next().value;
     if (firstKey) textShapeCache.delete(firstKey);
   }
@@ -504,12 +491,11 @@ export function textToShapes(
 }
 
 /**
- * Parses an inline SVG string (built-in logo emblem or user-uploaded .svg)
- * into centered, normalized THREE.Shape[] with Y-axis flipped to Three.js Y-up.
+ * Parses inline SVG strings (20 built-in vector emblems or uploaded .svg logos) into normalized THREE.Shape[].
  */
 export function svgStringToShapes(
   svgString: string,
-  targetSize = 1.65
+  targetSize = 1.6
 ): { shapes: THREE.Shape[]; width: number; height: number } {
   try {
     const loader = new SVGLoader();
@@ -518,21 +504,11 @@ export function svgStringToShapes(
 
     for (const path of parsed.paths) {
       const style = path.userData?.style as Record<string, string> | undefined;
-      if (style?.fill === 'none' && style?.stroke && style.stroke !== 'none') {
-        // Skip stroke-only invisible fills; we handle fallback via canvas tracer if empty
-        continue;
-      }
-      const created = SVGLoader.createShapes(path);
-      for (const sh of created) {
-        rawShapes.push(sh);
-      }
+      if (style?.fill === 'none' && style?.stroke && style.stroke !== 'none') continue;
+      for (const sh of SVGLoader.createShapes(path)) rawShapes.push(sh);
     }
+    if (rawShapes.length === 0) return { shapes: [], width: 0, height: 0 };
 
-    if (rawShapes.length === 0) {
-      return { shapes: [], width: 0, height: 0 };
-    }
-
-    // Measure combined bounding box across all shape curves
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -554,9 +530,7 @@ export function svgStringToShapes(
 
     const transformPts = (vecPts: THREE.Vector2[], wantCCW: boolean): THREE.Vector2[] => {
       const mapped = vecPts.map((p) => new THREE.Vector2((p.x - cx) * scale, -(p.y - cy) * scale));
-      const area = THREE.ShapeUtils.area(mapped);
-      const isCCW = area > 0;
-      if (isCCW !== wantCCW) mapped.reverse();
+      if (THREE.ShapeUtils.area(mapped) > 0 !== wantCCW) mapped.reverse();
       return mapped;
     };
 
@@ -567,240 +541,23 @@ export function svgStringToShapes(
       const next = new THREE.Shape(outer);
       for (const hole of sh.holes) {
         const hPts = transformPts(hole.getPoints(16), false);
-        if (hPts.length >= 3) {
-          next.holes.push(new THREE.Path(hPts));
-        }
+        if (hPts.length >= 3) next.holes.push(new THREE.Path(hPts));
       }
       normalized.push(next);
     }
 
-    return {
-      shapes: normalized,
-      width: spanX * scale,
-      height: spanY * scale,
-    };
+    return { shapes: normalized, width: spanX * scale, height: spanY * scale };
   } catch {
     return { shapes: [], width: 0, height: 0 };
   }
 }
 
 /**
- * Converts the user's Lumina Draw 2D elements (shapes, freehand calligraphy ink, text, arrows)
- * into clean, extrudable 3D THREE.Shape[] by rasterizing into a crisp silhouette mask and tracing exact contours.
- */
-export function drawElementsToShapes(
-  elements: DrawElement[],
-  targetSize = 3.2
-): { shapes: THREE.Shape[]; width: number; height: number } {
-  const visible = elements.filter((el) => !el.isHidden && el.type !== 'frame' && el.type !== 'image');
-  if (visible.length === 0) return { shapes: [], width: 0, height: 0 };
-
-  // Compute global scene bounding box
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  for (const el of visible) {
-    if (el.points && el.points.length > 0) {
-      for (const p of el.points) {
-        const px = el.x + p.x;
-        const py = el.y + p.y;
-        if (px < minX) minX = px;
-        if (py < minY) minY = py;
-        if (px > maxX) maxX = px;
-        if (py > maxY) maxY = py;
-      }
-    } else {
-      const x1 = Math.min(el.x, el.x + el.width);
-      const y1 = Math.min(el.y, el.y + el.height);
-      const x2 = Math.max(el.x, el.x + el.width);
-      const y2 = Math.max(el.y, el.y + el.height);
-      if (x1 < minX) minX = x1;
-      if (y1 < minY) minY = y1;
-      if (x2 > maxX) maxX = x2;
-      if (y2 > maxY) maxY = y2;
-    }
-  }
-
-  const spanX = Math.max(10, maxX - minX);
-  const spanY = Math.max(10, maxY - minY);
-  const pad = 28;
-  const maxDim = 540;
-  const drawScale = (maxDim - pad * 2) / Math.max(spanX, spanY);
-  const canvasW = Math.max(120, Math.ceil(spanX * drawScale + pad * 2));
-  const canvasH = Math.max(120, Math.ceil(spanY * drawScale + pad * 2));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = canvasW;
-  canvas.height = canvasH;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return { shapes: [], width: 0, height: 0 };
-
-  ctx.clearRect(0, 0, canvasW, canvasH);
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  const tx = (x: number) => (x - minX) * drawScale + pad;
-  const ty = (y: number) => (y - minY) * drawScale + pad;
-
-  for (const el of visible) {
-    const strokeW = Math.max(10, (el.strokeWidth || 2.5) * drawScale * 2.2);
-    ctx.lineWidth = strokeW;
-
-    const x = tx(el.x);
-    const y = ty(el.y);
-    const w = el.width * drawScale;
-    const h = el.height * drawScale;
-    const isFilled = el.backgroundColor && el.backgroundColor !== 'transparent';
-
-    ctx.save();
-    if (el.angle) {
-      ctx.translate(x + w * 0.5, y + h * 0.5);
-      ctx.rotate(el.angle);
-      ctx.translate(-(x + w * 0.5), -(y + h * 0.5));
-    }
-
-    switch (el.type) {
-      case 'rectangle':
-      case 'sticky':
-      case 'card':
-      case 'table': {
-        const r = el.roundness === 'round' ? Math.min(Math.abs(w), Math.abs(h)) * 0.16 : 4;
-        ctx.beginPath();
-        ctx.roundRect(Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h), r);
-        if (isFilled) ctx.fill();
-        else ctx.stroke();
-        break;
-      }
-      case 'pill': {
-        const rx = Math.min(Math.abs(w), Math.abs(h)) * 0.5;
-        ctx.beginPath();
-        ctx.roundRect(Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h), rx);
-        if (isFilled) ctx.fill();
-        else ctx.stroke();
-        break;
-      }
-      case 'ellipse':
-      case 'cylinder': {
-        ctx.beginPath();
-        ctx.ellipse(x + w * 0.5, y + h * 0.5, Math.abs(w) * 0.5, Math.abs(h) * 0.5, 0, 0, Math.PI * 2);
-        if (isFilled) ctx.fill();
-        else ctx.stroke();
-        break;
-      }
-      case 'diamond': {
-        ctx.beginPath();
-        ctx.moveTo(x + w * 0.5, y);
-        ctx.lineTo(x + w, y + h * 0.5);
-        ctx.lineTo(x + w * 0.5, y + h);
-        ctx.lineTo(x, y + h * 0.5);
-        ctx.closePath();
-        if (isFilled) ctx.fill();
-        else ctx.stroke();
-        break;
-      }
-      case 'triangle': {
-        ctx.beginPath();
-        ctx.moveTo(x + w * 0.5, y);
-        ctx.lineTo(x + w, y + h);
-        ctx.lineTo(x, y + h);
-        ctx.closePath();
-        if (isFilled) ctx.fill();
-        else ctx.stroke();
-        break;
-      }
-      case 'parallelogram': {
-        const skew = w * 0.18;
-        ctx.beginPath();
-        ctx.moveTo(x + skew, y);
-        ctx.lineTo(x + w, y);
-        ctx.lineTo(x + w - skew, y + h);
-        ctx.lineTo(x, y + h);
-        ctx.closePath();
-        if (isFilled) ctx.fill();
-        else ctx.stroke();
-        break;
-      }
-      case 'cloud':
-      case 'callout': {
-        ctx.beginPath();
-        ctx.roundRect(Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h), Math.min(Math.abs(w), Math.abs(h)) * 0.35);
-        if (isFilled) ctx.fill();
-        else ctx.stroke();
-        break;
-      }
-      case 'freedraw':
-      case 'line':
-      case 'arrow': {
-        const pts = el.points && el.points.length > 1
-          ? el.points.map((p) => ({ x: tx(el.x + p.x), y: ty(el.y + p.y) }))
-          : [
-              { x, y },
-              { x: x + w, y: y + h },
-            ];
-        if (pts.length >= 2) {
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y);
-          for (let i = 1; i < pts.length; i++) {
-            ctx.lineTo(pts[i].x, pts[i].y);
-          }
-          // Check if freedraw loop is nearly closed -> fill interior if small gap
-          const distEnd = Math.hypot(
-            pts[0].x - pts[pts.length - 1].x,
-            pts[0].y - pts[pts.length - 1].y
-          );
-          if (el.type === 'freedraw' && pts.length > 6 && distEnd < strokeW * 1.8 && isFilled) {
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.stroke();
-        }
-        break;
-      }
-      case 'text': {
-        const txt = (el.text || '').trim();
-        if (txt) {
-          const fs = Math.max(24, (el.fontSize || 24) * drawScale);
-          ctx.font = `800 ${fs}px "Plus Jakarta Sans", system-ui, sans-serif`;
-          ctx.textBaseline = 'top';
-          ctx.fillText(txt, x, y);
-        }
-        break;
-      }
-      default:
-        break;
-    }
-
-    // Also stamp bound label text inside shapes if present
-    if (el.type !== 'text' && el.text && el.text.trim() && !isFilled) {
-      const fs = Math.max(20, (el.fontSize || 18) * drawScale);
-      ctx.font = `800 ${fs}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = 'center';
-      ctx.fillText(el.text.trim(), x + w * 0.5, y + h * 0.5);
-    }
-
-    ctx.restore();
-  }
-
-  const img = ctx.getImageData(0, 0, canvasW, canvasH).data;
-  const alpha = new Uint8Array(canvasW * canvasH);
-  for (let i = 0; i < alpha.length; i++) {
-    alpha[i] = img[i * 4 + 3];
-  }
-  const loops = traceAlphaContours(alpha, canvasW, canvasH);
-  return loopsToThreeShapes(loops, targetSize, 'max');
-}
-
-/**
- * Generates precision composite shapes for backing plates:
- * returns both the solid plate shape and a matching raised outer bezel ring.
+ * Generates composite backing plate shapes (solid core + raised metallic outer bezel ring)
+ * for 6 architectural/heraldic badge silhouettes.
  */
 export function buildBackingPlateGeometryShapes(
-  kind: Studio3DBackingPlate,
+  kind: BackingPlateKind,
   contentWidth: number,
   contentHeight: number
 ): { body: THREE.Shape; rimRing: THREE.Shape } | null {
@@ -823,15 +580,29 @@ export function buildBackingPlateGeometryShapes(
     return s;
   };
 
-  const makeHex = (rx: number, ry: number): THREE.Shape => {
+  const makeRegularPoly = (sides: number, rx: number, ry: number, rotOffset: number): THREE.Shape => {
     const s = new THREE.Shape();
-    for (let i = 0; i < 6; i++) {
-      const a = (Math.PI / 3) * i - Math.PI / 6;
+    for (let i = 0; i < sides; i++) {
+      const a = ((Math.PI * 2) / sides) * i + rotOffset;
       const px = Math.cos(a) * rx;
       const py = Math.sin(a) * ry;
       if (i === 0) s.moveTo(px, py);
       else s.lineTo(px, py);
     }
+    s.closePath();
+    return s;
+  };
+
+  const makeShield = (w: number, h: number): THREE.Shape => {
+    const hw = w * 0.5;
+    const hh = h * 0.5;
+    const s = new THREE.Shape();
+    s.moveTo(0, hh);
+    s.lineTo(hw, hh * 0.68);
+    s.lineTo(hw * 0.92, -hh * 0.1);
+    s.quadraticCurveTo(hw * 0.72, -hh * 0.72, 0, -hh);
+    s.quadraticCurveTo(-hw * 0.72, -hh * 0.72, -hw * 0.92, -hh * 0.1);
+    s.lineTo(-hw, hh * 0.68);
     s.closePath();
     return s;
   };
@@ -850,38 +621,53 @@ export function buildBackingPlateGeometryShapes(
 
   const w = Math.max(3.6, contentWidth + 1.35);
   const h = Math.max(2.6, contentHeight + 1.15);
-  const rimWidth = 0.14;
+  const rim = 0.14;
 
   if (kind === 'rounded-square') {
     const body = makeRoundedRect(w, h, 0.42);
-    const rimRing = makeRoundedRect(w + rimWidth, h + rimWidth, 0.48);
-    rimRing.holes.push(toHole(makeRoundedRect(w - rimWidth, h - rimWidth, 0.36)));
+    const rimRing = makeRoundedRect(w + rim, h + rim, 0.48);
+    rimRing.holes.push(toHole(makeRoundedRect(w - rim, h - rim, 0.36)));
     return { body, rimRing };
   }
 
   if (kind === 'pill-bar') {
     const ph = Math.max(2.1, contentHeight + 0.95);
-    const pw = Math.max(ph + 1.4, contentWidth + 1.6);
+    const pw = Math.max(ph + 1.4, contentWidth + 1.65);
     const body = makeRoundedRect(pw, ph, ph * 0.5);
-    const rimRing = makeRoundedRect(pw + rimWidth, ph + rimWidth, (ph + rimWidth) * 0.5);
-    rimRing.holes.push(toHole(makeRoundedRect(pw - rimWidth, ph - rimWidth, (ph - rimWidth) * 0.5)));
+    const rimRing = makeRoundedRect(pw + rim, ph + rim, (ph + rim) * 0.5);
+    rimRing.holes.push(toHole(makeRoundedRect(pw - rim, ph - rim, (ph - rim) * 0.5)));
     return { body, rimRing };
   }
 
   if (kind === 'circle-coin') {
-    const radius = Math.max(2.0, Math.hypot(contentWidth * 0.5, contentHeight * 0.5) + 0.58);
-    const body = makeCircle(radius);
-    const rimRing = makeCircle(radius + rimWidth * 0.7);
-    rimRing.holes.push(toHole(makeCircle(radius - rimWidth * 0.8)));
+    const r = Math.max(2.05, Math.hypot(contentWidth * 0.5, contentHeight * 0.5) + 0.58);
+    const body = makeCircle(r);
+    const rimRing = makeCircle(r + rim * 0.7);
+    rimRing.holes.push(toHole(makeCircle(r - rim * 0.8)));
+    return { body, rimRing };
+  }
+
+  if (kind === 'shield-crest') {
+    const sw = Math.max(3.8, contentWidth + 1.5);
+    const sh = Math.max(3.8, contentHeight + 1.65);
+    const body = makeShield(sw, sh);
+    const rimRing = makeShield(sw + rim * 1.4, sh + rim * 1.4);
+    rimRing.holes.push(toHole(makeShield(sw - rim * 1.1, sh - rim * 1.1)));
+    return { body, rimRing };
+  }
+
+  if (kind === 'octagon') {
+    const r = Math.max(2.2, contentWidth * 0.5 + 0.85, contentHeight * 0.5 + 0.85);
+    const body = makeRegularPoly(8, r * 1.12, r, Math.PI / 8);
+    const rimRing = makeRegularPoly(8, (r + rim) * 1.12, r + rim, Math.PI / 8);
+    rimRing.holes.push(toHole(makeRegularPoly(8, (r - rim) * 1.12, r - rim, Math.PI / 8)));
     return { body, rimRing };
   }
 
   // hex-badge
-  const rx = Math.max(2.2, contentWidth * 0.5 + 0.85);
-  const ry = Math.max(2.0, contentHeight * 0.5 + 0.85);
-  const r = Math.max(rx, ry);
-  const body = makeHex(r * 1.12, r);
-  const rimRing = makeHex((r + rimWidth) * 1.12, r + rimWidth);
-  rimRing.holes.push(toHole(makeHex((r - rimWidth) * 1.12, r - rimWidth)));
+  const r = Math.max(2.2, contentWidth * 0.5 + 0.85, contentHeight * 0.5 + 0.85);
+  const body = makeRegularPoly(6, r * 1.12, r, -Math.PI / 6);
+  const rimRing = makeRegularPoly(6, (r + rim) * 1.12, r + rim, -Math.PI / 6);
+  rimRing.holes.push(toHole(makeRegularPoly(6, (r - rim) * 1.12, r - rim, -Math.PI / 6)));
   return { body, rimRing };
 }

@@ -13,6 +13,7 @@ export type ShortcutCommandId =
   | 'switchTabDatabase'
   | 'switchTabSearch'
   | 'switchTabDraw'
+  | 'switchTabStudio3d'
   | 'cycleTheme'
   | 'toggleVoiceInput'
   | 'stopGeneration'
@@ -156,6 +157,14 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     description: 'Open the hand-drawn Excalidraw-style Whiteboard workspace tab.',
     category: 'Navigation',
     defaultBinding: 'Mod+5',
+    allowInInputs: true,
+  },
+  {
+    id: 'switchTabStudio3d',
+    label: 'Switch to 3D Studio',
+    description: 'Open the standalone 3D Logo & Text Studio workspace tab.',
+    category: 'Navigation',
+    defaultBinding: 'Mod+6',
     allowInInputs: true,
   },
   {

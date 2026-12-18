@@ -23,6 +23,7 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   library: 'arXiv & PDFs',
   database: 'Database',
   draw: 'Whiteboard',
+  studio3d: '3D Studio',
 };
 
 interface StatusbarProps {
@@ -126,7 +127,7 @@ export const Statusbar = memo(function Statusbar({
     };
   }, [modelMenuOpen]);
 
-  const showAiControls = activeTab !== 'draw' && providers.length > 0 && onChangeProvider && onChangeModel;
+  const showAiControls = activeTab !== 'draw' && activeTab !== 'studio3d' && providers.length > 0 && onChangeProvider && onChangeModel;
 
   return (
     <footer
@@ -200,7 +201,7 @@ export const Statusbar = memo(function Statusbar({
           </>
         )}
 
-        {developMode && activeTab !== 'draw' && (
+        {developMode && activeTab !== 'draw' && activeTab !== 'studio3d' && (
           <span className="hidden lg:inline whitespace-nowrap opacity-70">{searchAlgorithm}</span>
         )}
 
