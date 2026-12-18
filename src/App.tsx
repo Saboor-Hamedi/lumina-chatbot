@@ -26,11 +26,13 @@ import type {
   ChatCitation,
   ChatMessageRecord,
   ChatSessionRecord,
+  GeneratedMediaItem,
   JudgeMode,
   JudgeVerdict,
   LocalDownloadJob,
   LocalEngineConfig,
   LocalModelSpec,
+  MediaGenerationRequest,
   PaperRecord,
   ProviderStatusInfo,
   ScrapedPageMeta,
@@ -65,12 +67,25 @@ const DEFAULT_PROVIDERS: ProviderStatusInfo[] = [
   {
     id: 'gemini',
     name: 'Google Gemini',
-    description: 'Gemini 4 Hydrogen & Flash Lite models via @google/genai.',
+    description: 'Gemini 4 Hydrogen & Flash Lite models via @google/genai + Visual & Motion Studio.',
     configured: false,
     isOfflineCapable: false,
     models: [
       { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', contextWindow: '1M tokens' },
       { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', contextWindow: '1M tokens' },
+    ],
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    description: 'GPT-4.1, GPT-4o & o4-mini with native images, Sora video & Motion Studio.',
+    configured: false,
+    isOfflineCapable: false,
+    models: [
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini (Fast & Smart)', contextWindow: '1M tokens' },
+      { id: 'gpt-4.1', label: 'GPT-4.1 (Flagship)', contextWindow: '1M tokens' },
+      { id: 'gpt-4o', label: 'GPT-4o', contextWindow: '128K' },
+      { id: 'o4-mini', label: 'o4-mini (Reasoning)', contextWindow: '200K' },
     ],
   },
   {
@@ -190,6 +205,7 @@ function LuminaWorkspace() {
   const [streamingAccuracy, setStreamingAccuracy] = useState<AlgorithmAccuracySummary | null>(null);
   const [streamingJudgeVerdict, setStreamingJudgeVerdict] = useState<JudgeVerdict | null>(null);
   const [streamingScrapedPages, setStreamingScrapedPages] = useState<ScrapedPageMeta[]>([]);
+  const [streamingMedia, setStreamingMedia] = useState<GeneratedMediaItem[]>([]);
   const [memoryBadge, setMemoryBadge] = useState<{
     action: 'saved' | 'updated' | 'deleted';
     summary: string;
@@ -748,6 +764,7 @@ function LuminaWorkspace() {
   const handleSendPrompt = async (
     prompt: string,
     quotedText?: string,
+    mediaRequest?: MediaGenerationRequest,
     historyOverride?: ChatMessageRecord[]
   ) => {
     // Only require a configured AI provider key when RAG (AI generation) is ON.
@@ -792,6 +809,7 @@ function LuminaWorkspace() {
     setStreamingAccuracy(null);
     setStreamingJudgeVerdict(null);
     setStreamingScrapedPages([]);
+    setStreamingMedia([]);
     setMemoryBadge(null);
 
     const controller = new AbortController();
@@ -803,6 +821,7 @@ function LuminaWorkspace() {
     let accAccuracy: AlgorithmAccuracySummary | null = null;
     let accJudge: JudgeVerdict | null = null;
     let accScraped: ScrapedPageMeta[] = [];
+    const accMedia: GeneratedMediaItem[] = [];
     let accTokens = 0;
     let accLatency = 0;
     const clientHistory = baseMessages
@@ -816,6 +835,7 @@ function LuminaWorkspace() {
           prompt,
           history: clientHistory,
           quotedText: quotedText || undefined,
+          mediaRequest,
           provider: selectedProvider,
           model: selectedModel,
           searchAlgorithm,
@@ -847,6 +867,10 @@ function LuminaWorkspace() {
           onScraped: (pages) => {
             accScraped = pages;
             setStreamingScrapedPages(pages);
+          },
+          onMedia: (item) => {
+            accMedia.push(item);
+            setStreamingMedia((prev) => [...prev, item]);
           },
           onDelta: (delta) => {
             accText += delta;
@@ -899,7 +923,7 @@ function LuminaWorkspace() {
           setActiveDatabaseName(sessionsResp.activeDatabase);
         }
         await loadSessionMessages(resolvedSessionId);
-      } else if (accText.trim() || accCitations.length > 0 || accScraped.length > 0) {
+      } else if (accText.trim() || accCitations.length > 0 || accScraped.length > 0 || accMedia.length > 0) {
         const localAssistantMsg: ChatMessageRecord = {
           id: Date.now() + 1,
           sessionId: 0,
@@ -914,6 +938,7 @@ function LuminaWorkspace() {
           accuracySummary: accAccuracy,
           judgeVerdict: accJudge,
           scrapedPages: accScraped.length > 0 ? accScraped : undefined,
+          generatedMedia: accMedia.length > 0 ? accMedia : undefined,
           createdAt: new Date().toISOString(),
         };
         setMessages((prev) => [...prev, localAssistantMsg]);
@@ -935,6 +960,7 @@ function LuminaWorkspace() {
       setStreamingAccuracy(null);
       setStreamingJudgeVerdict(null);
       setStreamingScrapedPages([]);
+      setStreamingMedia([]);
       abortRef.current = null;
     }
   };
@@ -994,7 +1020,7 @@ function LuminaWorkspace() {
     const idx = messages.findIndex((m) => m.id === messageId);
     if (idx < 0) return;
     const kept = await truncateMessagesFromIndex(idx);
-    void handleSendPrompt(newPrompt, quotedText, kept);
+    void handleSendPrompt(newPrompt, quotedText, undefined, kept);
   };
 
   const handleRegenerateMessage = async (
@@ -1007,7 +1033,7 @@ function LuminaWorkspace() {
     if (idx < 0) return;
     const startIdx = idx > 0 && messages[idx - 1].role === 'user' ? idx - 1 : idx;
     const kept = await truncateMessagesFromIndex(startIdx);
-    void handleSendPrompt(prompt, quotedText, kept);
+    void handleSendPrompt(prompt, quotedText, undefined, kept);
   };
 
   useGlobalShortcuts({
@@ -1240,6 +1266,7 @@ function LuminaWorkspace() {
               streamingAccuracy={streamingAccuracy}
               streamingJudgeVerdict={streamingJudgeVerdict}
               streamingScrapedPages={streamingScrapedPages}
+              streamingMedia={streamingMedia}
               memoryBadge={memoryBadge}
               isStreaming={isStreaming}
               selectedProvider={selectedProvider}

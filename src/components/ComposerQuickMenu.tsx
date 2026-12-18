@@ -5,7 +5,9 @@ import {
   Code2,
   Eraser,
   FileText,
+  Film,
   GitCompare,
+  Image as ImageIcon,
   Lightbulb,
   PenTool,
   ShieldAlert,
@@ -26,6 +28,30 @@ export interface SlashCommandDef {
 }
 
 export const SLASH_COMMANDS: SlashCommandDef[] = [
+  {
+    id: 'image',
+    command: '/image',
+    label: 'Generate image',
+    description: 'Create high-res artwork or photorealistic images with any AI model',
+    template: '/image ',
+    icon: <ImageIcon className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />,
+  },
+  {
+    id: 'gif',
+    command: '/gif',
+    label: 'Generate animated GIF',
+    description: 'Direct a seamless looping GIF89a animation with 1-click .gif download',
+    template: '/gif ',
+    icon: <Sparkles className="w-3.5 h-3.5 text-fuchsia-600 dark:text-fuchsia-400" />,
+  },
+  {
+    id: 'video',
+    command: '/video',
+    label: 'Generate motion video',
+    description: 'Direct a cinematic video clip with timeline playback, WebM & GIF export',
+    template: '/video ',
+    icon: <Film className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />,
+  },
   {
     id: 'diagram',
     command: '/diagram',

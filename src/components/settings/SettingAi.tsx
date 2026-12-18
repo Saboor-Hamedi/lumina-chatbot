@@ -59,6 +59,7 @@ const RESULT_COUNT_OPTIONS: LuminaSelectOption<string>[] = Array.from({ length: 
 
 const API_KEY_PLACEHOLDERS: Record<string, string> = {
   gemini: 'Paste Gemini API key (AIza…)',
+  openai: 'Paste OpenAI API key (sk-…)',
   deepseek: 'Paste DeepSeek API key (sk-…)',
   anthropic: 'Paste Anthropic Claude API key (sk-ant-…)',
   openrouter: 'Or paste OpenRouter API key (sk-or-v1-…)',

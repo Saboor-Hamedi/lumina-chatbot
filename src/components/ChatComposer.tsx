@@ -8,7 +8,10 @@ import {
   CornerDownRight,
   FileCode2,
   FileText,
+  Film,
+  Image as ImageIcon,
   PenTool,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -23,7 +26,14 @@ import {
 } from './ComposerQuickMenu';
 import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
 import { VoiceInputButton } from './VoiceInputButton';
-import type { AIProviderId, PaperRecord, SearchAlgorithm } from '../types/lumina';
+import type {
+  AIProviderId,
+  GeneratedMediaKind,
+  MediaAspectRatio,
+  MediaGenerationRequest,
+  PaperRecord,
+  SearchAlgorithm,
+} from '../types/lumina';
 import type { VaultFileEntry } from '../types/vault';
 
 export interface ComposerAttachment {
@@ -56,7 +66,7 @@ interface ChatComposerProps {
   onClearQuotedSelection: () => void;
   onChangeAlgorithm: (alg: SearchAlgorithm) => void;
   onToggleRag: (enabled: boolean) => void;
-  onSendPrompt: (prompt: string, quotedText?: string) => void;
+  onSendPrompt: (prompt: string, quotedText?: string, mediaRequest?: MediaGenerationRequest) => void;
   onStopStreaming: () => void;
   onNotify?: (
     title: string,
@@ -157,6 +167,8 @@ export function ChatComposer({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [expandedAttachmentId, setExpandedAttachmentId] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [mediaKind, setMediaKind] = useState<GeneratedMediaKind | null>(null);
+  const [mediaAspect, setMediaAspect] = useState<MediaAspectRatio>('16:9');
   const [quickMenu, setQuickMenu] = useState<{
     mode: 'slash' | 'mention';
     query: string;
@@ -340,14 +352,18 @@ export function ChatComposer({
     if (!finalPrompt) return;
 
     const quoteToSend = quotedSelection.trim() || undefined;
+    const mediaReqToSend: MediaGenerationRequest | undefined = mediaKind
+      ? { kind: mediaKind, aspectRatio: mediaAspect, enginePreference: 'auto' }
+      : undefined;
     setInput('');
     setAttachments([]);
     setExpandedAttachmentId(null);
+    setMediaKind(null);
     historyIdxRef.current = -1;
     draftBeforeHistoryRef.current = '';
     draftsRef.current.delete(threadKey);
     onClearQuotedSelection();
-    onSendPrompt(finalPrompt, quoteToSend);
+    onSendPrompt(finalPrompt, quoteToSend, mediaReqToSend);
   };
 
   const insertAtSelection = (insertText: string) => {
@@ -701,6 +717,51 @@ export function ChatComposer({
             : 'border-black/[0.095] dark:border-white/[0.1] hover:border-black/[0.14] dark:hover:border-white/[0.14] focus-within:border-[#2563EB]/55 dark:focus-within:border-[#60A5FA]/55 focus-within:ring-[3px] focus-within:ring-[#2563EB]/[0.08] dark:focus-within:ring-[#60A5FA]/[0.12]'
         }`}
       >
+        {mediaKind && (
+          <div className="mb-2 px-3 py-1.5 rounded-[11px] border border-[#2563EB]/25 dark:border-[#60A5FA]/30 bg-[#2563EB]/[0.06] dark:bg-[#3B82F6]/[0.12] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#1D4ED8] dark:text-[#93C5FD]">
+              {mediaKind === 'video' ? (
+                <Film className="w-3.5 h-3.5 shrink-0" />
+              ) : mediaKind === 'gif' ? (
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {mediaKind === 'video'
+                  ? 'Generate Video'
+                  : mediaKind === 'gif'
+                    ? 'Generate Animated GIF'
+                    : 'Generate Image'}
+              </span>
+              <div className="inline-flex items-center gap-0.5 ml-1 p-0.5 rounded-[7px] bg-white/80 dark:bg-[#131722]/90 border border-black/[0.06] dark:border-white/[0.08]">
+                {(['16:9', '1:1', '9:16'] as MediaAspectRatio[]).map((ar) => (
+                  <button
+                    key={ar}
+                    type="button"
+                    onClick={() => setMediaAspect(ar)}
+                    className={`px-1.5 py-0.5 rounded-[5px] text-[10px] font-mono transition-colors cursor-pointer ${
+                      mediaAspect === ar
+                        ? 'bg-[#2563EB] text-white'
+                        : 'text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                    }`}
+                  >
+                    {ar}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMediaKind(null)}
+              aria-label="Cancel media mode"
+              className="w-5 h-5 rounded-md text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {quotedSelection && (
           <div className="mb-2 px-3 py-2 rounded-[12px] border border-black/[0.07] dark:border-white/[0.08] bg-[#F5F7FB] dark:bg-[#13161E] flex items-start justify-between gap-2.5">
             <div className="min-w-0 flex-1 space-y-0.5">
@@ -839,20 +900,65 @@ export function ChatComposer({
           placeholder={
             isDragOver
               ? 'Drop text, code, CSV, or Markdown files here…'
-              : quotedSelection
-                ? 'Ask or reply based on the selected text…'
-                : attachments.length > 0
-                  ? 'Add instructions for your attached context (or press Enter to send)…'
-                  : focusShortcut
-                    ? `Ask anything, type / for commands or @ to attach a Canvas/PDF… (${focusShortcut})`
-                    : 'Ask anything, type / for commands or @ to attach a Canvas/PDF…'
+              : mediaKind === 'video'
+                ? 'Describe the video scene, motion, and visual mood to generate…'
+                : mediaKind === 'gif'
+                  ? 'Describe the looping animation or GIF to generate…'
+                  : mediaKind === 'image'
+                    ? 'Describe the image, artwork, or visual scene to generate…'
+                    : quotedSelection
+                      ? 'Ask or reply based on the selected text…'
+                      : attachments.length > 0
+                        ? 'Add instructions for your attached context (or press Enter to send)…'
+                        : focusShortcut
+                          ? `Ask anything, or try /image, /gif, /video, @context… (${focusShortcut})`
+                          : 'Ask anything, or try /image, /gif, /video, @context…'
           }
           className="w-full resize-none bg-transparent px-1 py-1.5 text-sm text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#8E95A5] focus:outline-none min-h-[44px] max-h-[240px] leading-relaxed [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
         />
 
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-          {/* Context trigger + Developer controls */}
+          {/* Media creation + Context trigger + Developer controls */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {useRag && (
+              <div
+                role="group"
+                aria-label="Create visual media"
+                className="inline-flex items-center p-0.5 rounded-[9px] bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.07]"
+              >
+                {(
+                  [
+                    { kind: 'image' as const, label: 'Image', icon: ImageIcon, tip: 'Generate an image (PNG)' },
+                    { kind: 'gif' as const, label: 'GIF', icon: Sparkles, tip: 'Generate an animated looping GIF' },
+                    { kind: 'video' as const, label: 'Video', icon: Film, tip: 'Generate a motion video (WebM / MP4)' },
+                  ] as const
+                ).map(({ kind, label, icon: Icon, tip }) => {
+                  const active = mediaKind === kind;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => {
+                        setMediaKind((prev) => (prev === kind ? null : kind));
+                        setMediaAspect(kind === 'image' ? '1:1' : '16:9');
+                        window.requestAnimationFrame(() => textareaRef.current?.focus());
+                      }}
+                      data-lumina-tooltip={tip}
+                      aria-pressed={active}
+                      className={`h-[26px] px-2 rounded-[7px] text-[11px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#2563EB] text-white shadow-2xs'
+                          : 'text-[#64748B] dark:text-[#8E95A5] hover:text-[#181B20] dark:hover:text-[#F3F5FA] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" strokeWidth={2} />
+                      <span className="hidden sm:inline">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {(vaultFiles.length > 0 || libraryPapers.length > 0) && (
               <button
                 type="button"

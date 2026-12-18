@@ -17,6 +17,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Sparkles,
   User,
   Workflow,
   X,
@@ -25,6 +26,7 @@ import { apiJson } from '../lib/apiClient';
 import { useIslandResize } from '../hooks/useIslandResize';
 import type { LuminaSelectOption } from './LuminaSelect';
 import { ChatComposer } from './ChatComposer';
+import { GeneratedMediaGallery } from './GeneratedMediaGallery';
 import { RightSidebar } from './rightsidebar/RightSidebar';
 import { RichMarkdown } from './RichMarkdown';
 import { ScrapedPagesBar } from './ScrapedPagesBar';
@@ -34,8 +36,10 @@ import type {
   ChatCitation,
   ChatMessageRecord,
   ChatSessionRecord,
+  GeneratedMediaItem,
   JudgeMode,
   JudgeVerdict,
+  MediaGenerationRequest,
   PaperRecord,
   ScrapedPageMeta,
   SearchAlgorithm,
@@ -51,6 +55,7 @@ interface ChatWorkspaceProps {
   streamingAccuracy: AlgorithmAccuracySummary | null;
   streamingJudgeVerdict: JudgeVerdict | null;
   streamingScrapedPages?: ScrapedPageMeta[];
+  streamingMedia?: GeneratedMediaItem[];
   memoryBadge?: { action: 'saved' | 'updated' | 'deleted'; summary: string } | null;
   isStreaming: boolean;
   selectedProvider: AIProviderId;
@@ -68,7 +73,7 @@ interface ChatWorkspaceProps {
   onChangeJudgeMode: (mode: JudgeMode) => void;
   onSaveMessageJudge: (messageId: number, verdict: JudgeVerdict) => Promise<void>;
   onOpenSettings: () => void;
-  onSendPrompt: (prompt: string, quotedText?: string) => void;
+  onSendPrompt: (prompt: string, quotedText?: string, mediaRequest?: MediaGenerationRequest) => void;
   onEditMessage?: (messageId: number, newPrompt: string, quotedText?: string) => void;
   onRegenerateMessage?: (assistantMessageId: number, prompt: string, quotedText?: string) => void;
   onStopStreaming: () => void;
@@ -135,9 +140,9 @@ const ALGORITHM_DROPDOWN_OPTIONS: LuminaSelectOption<SearchAlgorithm>[] = [
 
 const STARTER_PROMPTS = [
   {
-    kicker: 'Concepts',
-    icon: BookOpen,
-    prompt: 'What is RAG and how does it combine parametric and non-parametric memory?',
+    kicker: 'Motion GIF',
+    icon: Sparkles,
+    prompt: '/gif A glowing neon solar system with orbiting planets and drifting stardust particles',
   },
   {
     kicker: 'Whiteboard',
@@ -162,6 +167,7 @@ export function ChatWorkspace({
   streamingAccuracy,
   streamingJudgeVerdict,
   streamingScrapedPages = [],
+  streamingMedia = [],
   memoryBadge = null,
   isStreaming,
   selectedProvider,
@@ -452,11 +458,15 @@ export function ChatWorkspace({
     setAnalyticsJudgeVerdict(verdict);
   };
 
-  const handleComposerSend = (promptText: string, quoteText?: string) => {
+  const handleComposerSend = (
+    promptText: string,
+    quoteText?: string,
+    mediaRequest?: MediaGenerationRequest
+  ) => {
     setSelectionReplyAnchor(null);
     setEditingMsgId(null);
     setAnalyticsQuery(promptText);
-    onSendPrompt(promptText, quoteText);
+    onSendPrompt(promptText, quoteText, mediaRequest);
   };
 
   const markCopied = (key: string) => {
@@ -956,6 +966,14 @@ export function ChatWorkspace({
 
                   return (
                     <article key={msg.id} className="group space-y-2.5">
+                      {msg.generatedMedia && msg.generatedMedia.length > 0 && (
+                        <GeneratedMediaGallery
+                          items={msg.generatedMedia}
+                          activeProvider={selectedProvider}
+                          activeModel={selectedModel}
+                        />
+                      )}
+
                       <RichMarkdown content={msg.content} />
 
                       {msg.scrapedPages && msg.scrapedPages.length > 0 && (
@@ -1102,6 +1120,14 @@ export function ChatWorkspace({
                           </span>
                         </span>
                       </div>
+                    )}
+
+                    {streamingMedia.length > 0 && (
+                      <GeneratedMediaGallery
+                        items={streamingMedia}
+                        activeProvider={selectedProvider}
+                        activeModel={selectedModel}
+                      />
                     )}
 
                     {streamingText ? (

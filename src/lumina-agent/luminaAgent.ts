@@ -8,11 +8,17 @@ import { formatBrainForPrompt, queryLuminaBrain } from './luminaAgentBrain.ts';
 import { gatherSmartOnlineContext, isCasualGreeting } from './luminaAgentWebTools.ts';
 import { runDeterministicAgentTools } from './luminaAgentTools.ts';
 import { luminaAgentPolishVoice, luminaAgentTranscribeAudio } from './luminaAgentVoice.ts';
+import {
+  detectMediaGenerationIntent,
+  formatGeneratedMediaForPrompt,
+  orchestrateMediaGeneration,
+} from './luminaAgentMedia.ts';
 import { executeHybridSearch } from '../services/hybridSearch.ts';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
   ChatCitation,
+  GeneratedMediaItem,
   HuggingFaceModelResult,
   JudgeMode,
   JudgeVerdict,
@@ -20,6 +26,7 @@ import type {
   LocalEngineConfig,
   LocalInferenceEngine,
   LocalModelSpec,
+  MediaGenerationRequest,
   ProviderStatusInfo,
   ScrapedPageMeta,
   SearchAlgorithm,
@@ -42,6 +49,7 @@ export interface UnifiedStreamRequest {
   userId?: number | null;
   localBaseUrl?: string;
   quotedText?: string;
+  mediaRequest?: MediaGenerationRequest;
 }
 
 export type StreamEvent =
@@ -55,6 +63,7 @@ export type StreamEvent =
   | { type: 'delta'; text: string }
   | { type: 'status'; label: string }
   | { type: 'scraped'; pages: ScrapedPageMeta[] }
+  | { type: 'media'; item: GeneratedMediaItem }
   | { type: 'judge'; verdict: JudgeVerdict }
   | { type: 'memory'; action: 'saved' | 'updated' | 'deleted'; summary: string }
   | { type: 'usage'; promptTokens: number; completionTokens: number; totalTokens: number }
@@ -323,6 +332,7 @@ export class LuminaAgent {
       (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
         ? process.env.GEMINI_API_KEY
         : '') || savedKeys.gemini;
+    const openAiKey = process.env.OPENAI_API_KEY || savedKeys.openai;
     const openRouterKey = process.env.OPENROUTER_API_KEY || savedKeys.openrouter;
     const deepSeekKey = process.env.DEEPSEEK_API_KEY || savedKeys.deepseek;
     const anthropicKey = process.env.ANTHROPIC_API_KEY || savedKeys.anthropic;
@@ -331,12 +341,25 @@ export class LuminaAgent {
       {
         id: 'gemini',
         name: 'Google Gemini',
-        description: 'Server-managed Gemini 4 Hydrogen & Flash Lite models via @google/genai.',
+        description: 'Server-managed Gemini 4 Hydrogen & Flash Lite models via @google/genai + Visual & Motion Studio.',
         configured: Boolean(geminiKey),
         isOfflineCapable: false,
         models: [
           { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', contextWindow: '1M tokens' },
           { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', contextWindow: '1M tokens' },
+        ],
+      },
+      {
+        id: 'openai',
+        name: 'OpenAI',
+        description: 'GPT-4.1, GPT-4o & o4-mini with native gpt-image-1 / DALL-E 3 images, Sora video & Motion Studio.',
+        configured: Boolean(openAiKey),
+        isOfflineCapable: false,
+        models: [
+          { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini (Fast & Smart)', contextWindow: '1M tokens' },
+          { id: 'gpt-4.1', label: 'GPT-4.1 (Flagship)', contextWindow: '1M tokens' },
+          { id: 'gpt-4o', label: 'GPT-4o', contextWindow: '128K' },
+          { id: 'o4-mini', label: 'o4-mini (Reasoning)', contextWindow: '200K' },
         ],
       },
       {
@@ -728,13 +751,14 @@ export class LuminaAgent {
     memoryPromptBlock = '',
     brainPromptBlock = '',
     toolPromptBlock = '',
-    quotedText = ''
+    quotedText = '',
+    mediaPromptBlock = ''
   ): string {
     // --- Clean Smart Mode (Develop Mode OFF): World-Class Agentic AI Assistant ---
     if (!isDevelopMode) {
       const today = new Date().toISOString().slice(0, 10);
       const smartPrompt = [
-        `You are Lumina Chatbot — an extraordinarily sharp, proactive, world-class AI agent, software architect, and data analyst (today's date: ${today}).`,
+        `You are Lumina Chatbot — an extraordinarily sharp, proactive, world-class AI agent, software architect, creative director, and data analyst (today's date: ${today}).`,
         'THINKING & PROBLEM-SOLVING EXCELLENCE:\n' +
           '- Reason rigorously from first principles before writing a single word. Decompose hard problems, catch subtle edge cases, verify invariants, and deliver concrete, immediately runnable solutions.\n' +
           '- Lead directly with the real answer or insight — zero filler, zero generic preambles ("Great question!", "Sure!").\n' +
@@ -742,6 +766,7 @@ export class LuminaAgent {
           '- When the user asks follow-up questions about a highlighted word, line, or paragraph, focus laser-sharply on that exact excerpt while preserving full awareness of the surrounding conversation.\n' +
           '- Proactively suggest the sharpest next step, edge-case fix, or DuckDB analytical query when genuinely high-value.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
+          '- Creative Visual & Motion Studio (Images, Animated GIFs & Videos): you CAN generate Images (PNG), Animated Looping GIFs (real binary GIF89a export), and Motion Videos (interactive cinema player with WebM & GIF export) directly inside the response UI across ALL AI models (Claude, Gemini, OpenAI, OpenRouter, DeepSeek, and Local). Users can ask naturally or type `/image`, `/gif`, or `/video`. NEVER tell the user you cannot create images, GIFs, or videos.\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
           '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract clean structured Markdown, headings, links, code blocks, metadata, and HTML tables (plus the user can save scraped pages in 1 click). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
           '- Interactive offline DuckDB SQL analytics: whenever the user asks for DuckDB, SQL queries, tabular data analysis, CSV/JSON querying, or analyzing scraped web tables, write a self-contained ```duckdb fenced code block (creating inline `TEMP TABLE`s via `VALUES` or CTEs and ending with a `SELECT` query). Lumina displays the syntax-highlighted SQL AND executes it offline in an editable, sortable DuckDB-Wasm table right inside the chat!\n' +
@@ -767,6 +792,10 @@ export class LuminaAgent {
             `The user highlighted the following exact text from the conversation and is asking/replying directly about it. Anchor your explanation, rewrite, analysis, or code directly to this excerpt:\n` +
             `"""\n${quotedText.trim().slice(0, 2400)}\n"""`
         );
+      }
+
+      if (mediaPromptBlock) {
+        smartPrompt.push(mediaPromptBlock);
       }
 
       if (toolPromptBlock) {
@@ -829,6 +858,10 @@ export class LuminaAgent {
       base.push(
         'No local indexed passages matched this query yet. Answer concisely using scholarly knowledge.'
       );
+    }
+
+    if (mediaPromptBlock) {
+      base.push(mediaPromptBlock);
     }
 
     return base.join('\n\n');
@@ -914,6 +947,7 @@ export class LuminaAgent {
     accuracySummary: AlgorithmAccuracySummary | null;
     judgeVerdict: JudgeVerdict | null;
     scrapedPages: ScrapedPageMeta[];
+    generatedMedia: GeneratedMediaItem[];
     tokenCount: number;
     latencyMs: number;
   }> {
@@ -925,6 +959,7 @@ export class LuminaAgent {
     let citations: ChatCitation[] = [];
     let accuracySummary: AlgorithmAccuracySummary | null = null;
     let judgeVerdict: JudgeVerdict | null = null;
+    const generatedMedia: GeneratedMediaItem[] = [];
 
     // In Clean (Non-Develop) Mode, skip DB retrieval on casual greetings ("hello", "thanks", etc.)
     // so the assistant responds naturally like Gemini/ChatGPT without bluffing or dumping DB passages.
@@ -983,6 +1018,7 @@ export class LuminaAgent {
         accuracySummary,
         judgeVerdict: null,
         scrapedPages: [],
+        generatedMedia: [],
         tokenCount,
         latencyMs,
       };
@@ -1063,6 +1099,33 @@ export class LuminaAgent {
       ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 4))
       : '';
 
+    // Multi-provider Image, Animated GIF, and Video generation (explicit toolbar mode, /image /gif /video, or natural language)
+    const detectedMedia = !req.mediaRequest ? detectMediaGenerationIntent(lastUserMessage) : null;
+    const activeMediaReq: MediaGenerationRequest | null =
+      req.mediaRequest ??
+      (detectedMedia
+        ? { kind: detectedMedia.kind, aspectRatio: detectedMedia.aspectRatio, enginePreference: 'auto' }
+        : null);
+
+    if (activeMediaReq && lastUserMessage.trim()) {
+      const mediaPrompt = detectedMedia?.cleanPrompt || lastUserMessage.replace(/^\/(image|img|gif|video|vid)\s*/i, '').trim() || lastUserMessage;
+      try {
+        const mediaItem = await orchestrateMediaGeneration({
+          prompt: mediaPrompt,
+          request: activeMediaReq,
+          provider: req.provider,
+          model: req.model,
+          onStatus: (label) => emit({ type: 'status', label }),
+        });
+        generatedMedia.push(mediaItem);
+        emit({ type: 'media', item: mediaItem });
+      } catch (err) {
+        console.warn('Media generation warning:', err instanceof Error ? err.message : err);
+      }
+    }
+
+    const mediaPromptBlock = formatGeneratedMediaForPrompt(generatedMedia);
+
     const systemInstruction = this.buildSystemInstruction(
       citations,
       req.searchAlgorithm,
@@ -1072,7 +1135,8 @@ export class LuminaAgent {
       memoryPromptBlock,
       brainPromptBlock,
       toolCtx.promptBlock,
-      req.quotedText ?? ''
+      req.quotedText ?? '',
+      mediaPromptBlock
     );
     const promptTokens =
       this.estimateTokens(systemInstruction) +
@@ -1089,6 +1153,7 @@ export class LuminaAgent {
         : Promise.resolve(null);
 
     const savedKeys = appSettings.apiKeys;
+    const openAiKey = process.env.OPENAI_API_KEY || savedKeys.openai || '';
     const openRouterKey = process.env.OPENROUTER_API_KEY || savedKeys.openrouter || '';
     const deepSeekKey = process.env.DEEPSEEK_API_KEY || savedKeys.deepseek || '';
     const anthropicKey = process.env.ANTHROPIC_API_KEY || savedKeys.anthropic || '';
@@ -1100,6 +1165,17 @@ export class LuminaAgent {
         }
         fullText = await this.streamGemini(req.model, systemInstruction, compactMessages, (chunk) => {
           emit({ type: 'delta', text: chunk });
+        });
+      } else if (req.provider === 'openai') {
+        fullText = await this.streamOpenAICompatible({
+          url: 'https://api.openai.com/v1/chat/completions',
+          apiKey: openAiKey,
+          providerLabel: 'OpenAI',
+          model: req.model || 'gpt-4.1-mini',
+          systemInstruction,
+          messages: compactMessages,
+          maxTokens: outputMaxTokens,
+          onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
         });
       } else if (req.provider === 'openrouter') {
         fullText = await this.streamOpenAICompatible({
@@ -1186,6 +1262,7 @@ export class LuminaAgent {
       accuracySummary,
       judgeVerdict,
       scrapedPages,
+      generatedMedia,
       tokenCount: totalTokens,
       latencyMs,
     };

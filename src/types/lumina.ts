@@ -1,6 +1,6 @@
 export type SearchAlgorithm = 'hybrid' | 'semantic' | 'bm25' | 'keyword' | 'rrf';
 
-export type AIProviderId = 'gemini' | 'openrouter' | 'deepseek' | 'anthropic' | 'local';
+export type AIProviderId = 'gemini' | 'openai' | 'openrouter' | 'deepseek' | 'anthropic' | 'local';
 
 export type LocalInferenceEngine = 'llama.cpp' | 'ollama' | 'candle' | 'lumina-extractive';
 
@@ -187,6 +187,44 @@ export interface ChatSessionRecord {
   updatedAt: string;
 }
 
+export type GeneratedMediaKind = 'image' | 'gif' | 'video';
+
+export type MediaAspectRatio = '16:9' | '1:1' | '9:16' | '4:3';
+
+export interface MediaGenerationRequest {
+  kind: GeneratedMediaKind;
+  aspectRatio?: MediaAspectRatio;
+  enginePreference?: 'auto' | 'native' | 'studio';
+}
+
+export interface GeneratedMediaItem {
+  id: string;
+  kind: GeneratedMediaKind;
+  prompt: string;
+  title: string;
+  engine:
+    | 'openai-image'
+    | 'openai-sora'
+    | 'openrouter-image'
+    | 'lumina-visual-studio'
+    | 'lumina-motion-studio';
+  provider: AIProviderId;
+  model: string;
+  mimeType: string;
+  /** Served URL for native cached raster/MP4 outputs (e.g. /api/media/...) */
+  url?: string;
+  width: number;
+  height: number;
+  aspectRatio?: MediaAspectRatio;
+  durationSec?: number;
+  fps?: number;
+  /** Deterministic Canvas 2D renderFrame(ctx, w, h, t, frame, totalFrames) body for sandboxed studio playback & real PNG/GIF/WebM export */
+  motionScript?: string;
+  /** Optional art-direction note from the active LLM */
+  note?: string;
+  createdAt: string;
+}
+
 export interface ChatMessageRecord {
   id: number;
   sessionId: number;
@@ -201,6 +239,7 @@ export interface ChatMessageRecord {
   accuracySummary?: AlgorithmAccuracySummary | null;
   judgeVerdict?: JudgeVerdict | null;
   scrapedPages?: ScrapedPageMeta[];
+  generatedMedia?: GeneratedMediaItem[];
   quotedText?: string;
   createdAt: string;
 }

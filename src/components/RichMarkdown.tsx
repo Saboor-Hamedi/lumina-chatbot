@@ -24,6 +24,8 @@ import { apiJson } from '../lib/apiClient';
 import { useTheme } from '../contexts/ThemeContext';
 import { CodeBlockWrapper } from './CodeBlockWrapper';
 import { DuckDbCodeBlock } from './DuckDbCodeBlock';
+import { MotionMediaRenderer } from './MotionMediaRenderer';
+import type { GeneratedMediaItem } from '../types/lumina';
 
 interface ExtractedMediaItem {
   kind: 'image' | 'video' | 'youtube';
@@ -839,6 +841,45 @@ export const RichMarkdown = memo(function RichMarkdown({
 
         if (lang === 'mermaid') {
           return <MermaidDiagram code={text} isStreaming={isStreaming} />;
+        }
+
+        if (lang === 'lumina-media' && !isStreaming) {
+          try {
+            const parsed = JSON.parse(text) as {
+              kind?: 'image' | 'gif' | 'video';
+              title?: string;
+              note?: string;
+              width?: number;
+              height?: number;
+              durationSec?: number;
+              fps?: number;
+              script?: string;
+            };
+            if (parsed?.script && typeof parsed.script === 'string') {
+              const kind =
+                parsed.kind === 'video' || parsed.kind === 'image' ? parsed.kind : 'gif';
+              const inlineItem: GeneratedMediaItem = {
+                id: `inline-${text.length}-${(parsed.title || 'media').slice(0, 12)}`,
+                kind,
+                prompt: parsed.title || 'Lumina Media',
+                title: parsed.title || 'Lumina Media Studio',
+                engine: kind === 'image' ? 'lumina-visual-studio' : 'lumina-motion-studio',
+                provider: 'local',
+                model: 'studio',
+                mimeType: kind === 'video' ? 'video/webm' : kind === 'gif' ? 'image/gif' : 'image/png',
+                width: Number(parsed.width) || (kind === 'image' ? 896 : 640),
+                height: Number(parsed.height) || (kind === 'image' ? 896 : 360),
+                durationSec: Number(parsed.durationSec) || (kind === 'video' ? 6 : kind === 'gif' ? 4 : undefined),
+                fps: Number(parsed.fps) || (kind === 'video' ? 30 : kind === 'gif' ? 16 : undefined),
+                motionScript: parsed.script,
+                note: parsed.note,
+                createdAt: new Date().toISOString(),
+              };
+              return <MotionMediaRenderer item={inlineItem} />;
+            }
+          } catch {
+            // Fall through to standard code block if invalid JSON
+          }
         }
 
         if (isBlock && (lang === 'duckdb' || lang === 'sql')) {

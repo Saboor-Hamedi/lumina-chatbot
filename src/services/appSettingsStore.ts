@@ -5,7 +5,7 @@ import path from 'path';
 import type { AIProviderId, FontScale, JudgeMode, SearchAlgorithm, ShellAccent, ThemeMode, UiDensity } from '../types/lumina.ts';
 import { sanitizeShortcutMap, type ShortcutOverrideMap } from '../shortcuts/shortcutRegistry.ts';
 
-export type CloudProviderKeyId = 'gemini' | 'deepseek' | 'anthropic' | 'openrouter';
+export type CloudProviderKeyId = 'gemini' | 'openai' | 'deepseek' | 'anthropic' | 'openrouter';
 export type DrawGridMode = 'dots' | 'lines' | 'clean';
 
 export interface RecentDrawingRecord {
@@ -75,6 +75,7 @@ interface StoredSettingsFile {
 
 const ENV_KEY_MAP: Record<CloudProviderKeyId, string> = {
   gemini: 'GEMINI_API_KEY',
+  openai: 'OPENAI_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
   anthropic: 'ANTHROPIC_API_KEY',
   openrouter: 'OPENROUTER_API_KEY',
@@ -210,6 +211,7 @@ export function getAppSettings(): AppSettingsPayload {
   const raw = readRawFile();
   const apiKeys: Record<CloudProviderKeyId, string> = {
     gemini: decryptSecret(raw.encryptedKeys.gemini) || (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' ? process.env.GEMINI_API_KEY : ''),
+    openai: decryptSecret(raw.encryptedKeys.openai) || process.env.OPENAI_API_KEY || '',
     deepseek: decryptSecret(raw.encryptedKeys.deepseek) || process.env.DEEPSEEK_API_KEY || '',
     anthropic: decryptSecret(raw.encryptedKeys.anthropic) || process.env.ANTHROPIC_API_KEY || '',
     openrouter: decryptSecret(raw.encryptedKeys.openrouter) || process.env.OPENROUTER_API_KEY || '',
@@ -314,6 +316,7 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   }
   if (
     patch.selectedProvider === 'gemini' ||
+    patch.selectedProvider === 'openai' ||
     patch.selectedProvider === 'openrouter' ||
     patch.selectedProvider === 'deepseek' ||
     patch.selectedProvider === 'anthropic' ||

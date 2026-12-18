@@ -11,9 +11,11 @@ import { chatMessages, chatSessions, papers, searchLogs } from './src/db/schema.
 import { dbAdmin, dbOptionalAuth, optionalAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
   clearUserMemory,
+  getCachedMediaFile,
   getUserMemory,
   initLuminaBrainInBackground,
   luminaAgent,
+  orchestrateMediaGeneration,
 } from './src/lumina-agent/index.ts';
 import { isPublicHttpUrl } from './src/lumina-agent/luminaAgentScraper.ts';
 import {
@@ -73,8 +75,12 @@ import type {
   AIProviderId,
   AlgorithmAccuracySummary,
   ChatCitation,
+  GeneratedMediaItem,
+  GeneratedMediaKind,
   JudgeMode,
   JudgeVerdict,
+  MediaAspectRatio,
+  MediaGenerationRequest,
   ScrapedPageMeta,
   SearchAlgorithm,
 } from './src/types/lumina.ts';
@@ -114,32 +120,34 @@ const logError = (...args: unknown[]) => {
   if (process.env.LUMINA_DEBUG === '1') console.error(...args);
 };
 const VALID_ALGORITHMS = new Set<SearchAlgorithm>(['hybrid', 'semantic', 'bm25', 'keyword', 'rrf']);
-const VALID_PROVIDERS = new Set<AIProviderId>(['gemini', 'openrouter', 'deepseek', 'anthropic', 'local']);
+const VALID_PROVIDERS = new Set<AIProviderId>(['gemini', 'openai', 'openrouter', 'deepseek', 'anthropic', 'local']);
 
 interface PersistedMessageMeta {
   citations: ChatCitation[];
   accuracySummary?: AlgorithmAccuracySummary | null;
   judgeVerdict?: JudgeVerdict | null;
   scrapedPages?: ScrapedPageMeta[];
+  generatedMedia?: GeneratedMediaItem[];
   quotedText?: string;
 }
 
 function parsePersistedMessageMeta(raw: string | null): PersistedMessageMeta {
-  if (!raw) return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [] };
+  if (!raw) return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [] };
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return { citations: parsed as ChatCitation[], accuracySummary: null, judgeVerdict: null, scrapedPages: [] };
+      return { citations: parsed as ChatCitation[], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [] };
     }
     return {
       citations: Array.isArray(parsed?.citations) ? (parsed.citations as ChatCitation[]) : [],
       accuracySummary: (parsed?.accuracySummary as AlgorithmAccuracySummary | null) ?? null,
       judgeVerdict: (parsed?.judgeVerdict as JudgeVerdict | null) ?? null,
       scrapedPages: Array.isArray(parsed?.scrapedPages) ? (parsed.scrapedPages as ScrapedPageMeta[]) : [],
+      generatedMedia: Array.isArray(parsed?.generatedMedia) ? (parsed.generatedMedia as GeneratedMediaItem[]) : [],
       quotedText: typeof parsed?.quotedText === 'string' ? parsed.quotedText : undefined,
     };
   } catch {
-    return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [] };
+    return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [] };
   }
 }
 
@@ -693,6 +701,7 @@ async function startServer() {
             accuracySummary: meta.accuracySummary ?? null,
             judgeVerdict: meta.judgeVerdict ?? null,
             scrapedPages: meta.scrapedPages ?? [],
+            generatedMedia: meta.generatedMedia ?? [],
             quotedText: meta.quotedText,
             createdAt: m.createdAt.toISOString(),
           };
@@ -774,6 +783,23 @@ async function startServer() {
     const localBaseUrl = typeof req.body?.localBaseUrl === 'string' ? req.body.localBaseUrl : undefined;
     const quotedText =
       typeof req.body?.quotedText === 'string' ? req.body.quotedText.trim().slice(0, 2500) : '';
+    const rawMediaReq = req.body?.mediaRequest as Partial<MediaGenerationRequest> | undefined;
+    const validMediaKinds = new Set<GeneratedMediaKind>(['image', 'gif', 'video']);
+    const validAspectRatios = new Set<MediaAspectRatio>(['16:9', '1:1', '9:16', '4:3']);
+    const mediaRequest: MediaGenerationRequest | undefined =
+      rawMediaReq && rawMediaReq.kind && validMediaKinds.has(rawMediaReq.kind)
+        ? {
+            kind: rawMediaReq.kind,
+            aspectRatio:
+              rawMediaReq.aspectRatio && validAspectRatios.has(rawMediaReq.aspectRatio)
+                ? rawMediaReq.aspectRatio
+                : undefined,
+            enginePreference:
+              rawMediaReq.enginePreference === 'native' || rawMediaReq.enginePreference === 'studio'
+                ? rawMediaReq.enginePreference
+                : 'auto',
+          }
+        : undefined;
 
     const rawClientHistory: unknown[] = Array.isArray(req.body?.history) ? req.body.history : [];
     const sanitizedClientHistory = rawClientHistory
@@ -905,17 +931,19 @@ async function startServer() {
             userId,
             localBaseUrl,
             quotedText: quotedText || undefined,
+            mediaRequest,
           },
           (evt) => writeEvent(evt as unknown as Record<string, unknown>)
         );
 
         if (hasDb && sessionId != null) {
-          // Persist assistant response with citations, 4-algorithm accuracy winner, judge verdict & scraped pages
+          // Persist assistant response with citations, 4-algorithm accuracy winner, judge verdict, scraped pages & generated media
           const persistedMeta: PersistedMessageMeta = {
             citations: result.citations,
             accuracySummary: result.accuracySummary,
             judgeVerdict: result.judgeVerdict,
             scrapedPages: result.scrapedPages.length > 0 ? result.scrapedPages : undefined,
+            generatedMedia: result.generatedMedia.length > 0 ? result.generatedMedia : undefined,
           };
           await db.insert(chatMessages).values({
             sessionId,
@@ -1588,8 +1616,8 @@ async function startServer() {
 
   app.post('/api/providers/keys', (req, res) => {
     const provider = String(req.body?.provider ?? '').trim() as CloudProviderKeyId;
-    if (!['gemini', 'deepseek', 'anthropic', 'openrouter'].includes(provider)) {
-      return res.status(400).json({ error: 'Unsupported provider. Use gemini, deepseek, anthropic, or openrouter.' });
+    if (!['gemini', 'openai', 'deepseek', 'anthropic', 'openrouter'].includes(provider)) {
+      return res.status(400).json({ error: 'Unsupported provider. Use gemini, openai, deepseek, anthropic, or openrouter.' });
     }
     const apiKey = String(req.body?.apiKey ?? '').trim();
     const settings = saveProviderApiKey(provider, apiKey);
@@ -1604,7 +1632,7 @@ async function startServer() {
 
   app.post('/api/providers/test', async (req, res) => {
     const provider = String(req.body?.provider ?? '').trim() as CloudProviderKeyId;
-    if (!['gemini', 'deepseek', 'anthropic', 'openrouter'].includes(provider)) {
+    if (!['gemini', 'openai', 'deepseek', 'anthropic', 'openrouter'].includes(provider)) {
       return res.status(400).json({ ok: false, message: 'Unsupported provider.' });
     }
     const savedSettings = getAppSettings();
@@ -1622,6 +1650,12 @@ async function startServer() {
         response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
           method: 'GET',
           headers: { 'x-goog-api-key': apiKey },
+          signal,
+        });
+      } else if (provider === 'openai') {
+        response = await fetch('https://api.openai.com/v1/models?limit=1', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${apiKey}` },
           signal,
         });
       } else if (provider === 'deepseek') {
@@ -1674,6 +1708,59 @@ async function startServer() {
         latencyMs,
         message: isTimeout ? 'Connection timed out after 7s.' : 'Unable to reach provider endpoint.',
       });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // DB-Free Media Serving & Direct Multi-Provider Media Regeneration
+  // ------------------------------------------------------------------
+  app.get('/api/media/:filename', (req, res) => {
+    const filename = String(req.params.filename ?? '').trim();
+    const cached = getCachedMediaFile(filename);
+    if (!cached) {
+      return res.status(404).json({ error: 'Media asset not found.' });
+    }
+    res.setHeader('Content-Type', cached.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.sendFile(cached.filePath);
+  });
+
+  app.post('/api/media/generate', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt ?? '').trim().slice(0, 1200);
+      if (!prompt) {
+        return res.status(400).json({ error: 'Prompt cannot be empty.' });
+      }
+      const rawKind = String(req.body?.kind ?? 'image');
+      const kind: GeneratedMediaKind =
+        rawKind === 'gif' || rawKind === 'video' ? rawKind : 'image';
+      const rawAr = String(req.body?.aspectRatio ?? '');
+      const aspectRatio: MediaAspectRatio | undefined =
+        rawAr === '16:9' || rawAr === '1:1' || rawAr === '9:16' || rawAr === '4:3' ? rawAr : undefined;
+      const settings = getAppSettings();
+      const provider: AIProviderId = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : settings.selectedProvider;
+      const model =
+        typeof req.body?.model === 'string' && req.body.model.trim()
+          ? req.body.model.trim().slice(0, 120)
+          : settings.selectedModel;
+      const enginePref =
+        req.body?.enginePreference === 'native' || req.body?.enginePreference === 'studio'
+          ? req.body.enginePreference
+          : 'auto';
+
+      const item = await orchestrateMediaGeneration({
+        prompt,
+        request: { kind, aspectRatio, enginePreference: enginePref },
+        provider,
+        model,
+      });
+      return res.json({ item });
+    } catch (err) {
+      logError('Direct media generation failed:', err);
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to generate media.' });
     }
   });
 

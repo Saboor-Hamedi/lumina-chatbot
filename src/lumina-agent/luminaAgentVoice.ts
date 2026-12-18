@@ -372,12 +372,23 @@ export async function luminaAgentPolishVoice(
   const active = preferredProvider ?? settings.selectedProvider;
 
   const geminiKey = process.env.GEMINI_API_KEY || keys.gemini || '';
+  const openAiKey = process.env.OPENAI_API_KEY || keys.openai || '';
   const anthropicKey = process.env.ANTHROPIC_API_KEY || keys.anthropic || '';
   const deepSeekKey = process.env.DEEPSEEK_API_KEY || keys.deepseek || '';
   const openRouterKey = process.env.OPENROUTER_API_KEY || keys.openrouter || '';
 
   const runners: Record<string, () => Promise<{ polished: string; engine: string } | null>> = {
     anthropic: () => (anthropicKey ? polishWithAnthropic(anthropicKey, cleaned) : Promise.resolve(null)),
+    openai: () =>
+      openAiKey
+        ? polishWithOpenAiCompatible(
+            'https://api.openai.com/v1/chat/completions',
+            openAiKey,
+            'gpt-4.1-mini',
+            cleaned,
+            'openai'
+          )
+        : Promise.resolve(null),
     gemini: () => (geminiKey ? polishWithGemini(geminiKey, cleaned) : Promise.resolve(null)),
     deepseek: () =>
       deepSeekKey
@@ -403,7 +414,7 @@ export async function luminaAgentPolishVoice(
 
   // Try active provider first, then failover across all other configured cloud providers
   const order = Array.from(
-    new Set([active, 'anthropic', 'gemini', 'deepseek', 'openrouter'].filter((p) => p in runners))
+    new Set([active, 'anthropic', 'openai', 'gemini', 'deepseek', 'openrouter'].filter((p) => p in runners))
   );
 
   for (const p of order) {

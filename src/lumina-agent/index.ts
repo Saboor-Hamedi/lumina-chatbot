@@ -43,4 +43,13 @@ export {
   runDeterministicAgentTools,
   type AgentToolExecutionResult,
 } from './luminaAgentTools.ts';
+export {
+  detectMediaGenerationIntent,
+  formatGeneratedMediaForPrompt,
+  getCachedMediaFile,
+  orchestrateMediaGeneration,
+  sanitizeMotionScript,
+  type DetectedMediaIntent,
+} from './luminaAgentMedia.ts';
+
 
