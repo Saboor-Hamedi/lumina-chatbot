@@ -1767,12 +1767,78 @@ async function startServer() {
   // ------------------------------------------------------------------
   // OpenRouter One-Click OAuth PKCE + Live Free Models Loader
   // ------------------------------------------------------------------
-  let pendingOpenRouterPkce: { verifier: string; createdAt: number } | null = null;
+  const OPENROUTER_PKCE_TTL_MS = 15 * 60 * 1000;
+  const OPENROUTER_PKCE_FILE = path.join(
+    process.env.LUMINA_DATA_DIR || process.cwd(),
+    '.lumina-cache',
+    'openrouter-pkce.json'
+  );
+  interface OpenRouterPkceEntry {
+    verifier: string;
+    createdAt: number;
+  }
+  const completedOpenRouterCodes = new Map<string, number>();
+
+  function readOpenRouterPkceQueue(): OpenRouterPkceEntry[] {
+    try {
+      if (!fs.existsSync(OPENROUTER_PKCE_FILE)) return [];
+      const raw = JSON.parse(fs.readFileSync(OPENROUTER_PKCE_FILE, 'utf8'));
+      const now = Date.now();
+      const list = Array.isArray(raw) ? raw : [];
+      return list.filter(
+        (e): e is OpenRouterPkceEntry =>
+          Boolean(
+            e &&
+              typeof e.verifier === 'string' &&
+              typeof e.createdAt === 'number' &&
+              now - e.createdAt < OPENROUTER_PKCE_TTL_MS
+          )
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  function writeOpenRouterPkceQueue(entries: OpenRouterPkceEntry[]): void {
+    try {
+      fs.mkdirSync(path.dirname(OPENROUTER_PKCE_FILE), { recursive: true });
+      fs.writeFileSync(OPENROUTER_PKCE_FILE, JSON.stringify(entries.slice(0, 6)), { mode: 0o600 });
+    } catch {
+      // Non-fatal if cache directory is read-only
+    }
+  }
+
+  function escapeHtmlText(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function buildOpenRouterSuccessHtml(): string {
+    return `<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>OpenRouter Connected — Lumina Chatbot</title></head>
+  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f121a;color:#eceff4;font-family:system-ui,-apple-system,sans-serif">
+    <div style="max-width:420px;padding:28px 32px;border-radius:14px;background:#16181f;border:1px solid rgba(255,255,255,0.08);text-align:center">
+      <div style="font-size:28px;margin-bottom:10px">✓</div>
+      <h2 style="margin:0 0 8px;font-size:18px">OpenRouter Connected</h2>
+      <p style="margin:0;font-size:13px;color:#9ca3b4;line-height:1.5">
+        Your OpenRouter account and free models are now active in Lumina Chatbot. You can close this tab and return to the app.
+      </p>
+    </div>
+    <script>setTimeout(() => { try { window.close(); } catch {} }, 1800);</script>
+  </body>
+</html>`;
+  }
 
   app.get('/api/providers/openrouter/auth-url', (req, res) => {
     const verifier = crypto.randomBytes(48).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-    pendingOpenRouterPkce = { verifier, createdAt: Date.now() };
+    const existing = readOpenRouterPkceQueue();
+    writeOpenRouterPkceQueue([{ verifier, createdAt: Date.now() }, ...existing]);
 
     const host = req.get('host') || `127.0.0.1:${process.env.PORT || 3000}`;
     const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
@@ -1791,58 +1857,89 @@ async function startServer() {
       return;
     }
 
-    const pkce = pendingOpenRouterPkce;
-    pendingOpenRouterPkce = null;
+    // Prune completed-code cache and return success idempotently on duplicate/reloaded callbacks
+    const now = Date.now();
+    for (const [k, ts] of completedOpenRouterCodes.entries()) {
+      if (now - ts > 5 * 60 * 1000) completedOpenRouterCodes.delete(k);
+    }
+    if (completedOpenRouterCodes.has(code)) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(buildOpenRouterSuccessHtml());
+      return;
+    }
+
+    const pkceQueue = readOpenRouterPkceQueue();
 
     try {
-      const bodyPayload: Record<string, string> = { code };
-      if (pkce && Date.now() - pkce.createdAt < 15 * 60 * 1000) {
-        bodyPayload.code_verifier = pkce.verifier;
-        bodyPayload.code_challenge_method = 'S256';
-      }
+      const candidates: Array<{ payload: Record<string, string>; verifier?: string }> = pkceQueue.map(
+        (entry) => ({
+          payload: {
+            code,
+            code_verifier: entry.verifier,
+            code_challenge_method: 'S256',
+          },
+          verifier: entry.verifier,
+        })
+      );
+      // Fallback for non-PKCE authorization links (only tried if S256 candidates fail or queue is empty)
+      candidates.push({ payload: { code } });
 
-      const exchangeRes = await fetch('https://openrouter.ai/api/v1/auth/keys', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(bodyPayload),
-        signal: AbortSignal.timeout(15000),
-      });
+      let exchangedKey: string | null = null;
+      let matchedVerifier: string | undefined;
+      let lastErrorMsg = 'OpenRouter key exchange failed.';
 
-      if (!exchangeRes.ok) {
+      for (const candidate of candidates) {
+        const exchangeRes = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(candidate.payload),
+          signal: AbortSignal.timeout(15000),
+        });
+
+        if (exchangeRes.ok) {
+          const data = (await exchangeRes.json()) as { key?: string };
+          if (data.key) {
+            exchangedKey = data.key;
+            matchedVerifier = candidate.verifier;
+            break;
+          }
+          lastErrorMsg = 'OpenRouter did not return an API key.';
+          break;
+        }
+
         const errText = await exchangeRes.text();
-        throw new Error(`OpenRouter key exchange failed (${exchangeRes.status}): ${errText.slice(0, 180)}`);
+        lastErrorMsg = `OpenRouter key exchange failed (${exchangeRes.status}): ${errText.slice(0, 180)}`;
+        // Only retry alternate verifiers / non-PKCE fallback on 400 PKCE mismatch errors
+        if (exchangeRes.status !== 400) {
+          break;
+        }
       }
 
-      const data = (await exchangeRes.json()) as { key?: string };
-      if (!data.key) {
-        throw new Error('OpenRouter did not return an API key.');
+      if (!exchangedKey) {
+        if (pkceQueue.length === 0 && getAppSettings().apiKeys.openrouter) {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.send(buildOpenRouterSuccessHtml());
+          return;
+        }
+        throw new Error(lastErrorMsg);
       }
 
-      saveProviderApiKey('openrouter', data.key);
+      if (matchedVerifier) {
+        writeOpenRouterPkceQueue(pkceQueue.filter((e) => e.verifier !== matchedVerifier));
+      }
+      completedOpenRouterCodes.set(code, Date.now());
+      saveProviderApiKey('openrouter', exchangedKey);
 
       // Immediately refresh live free models catalog in the background
       await luminaAgent.fetchOpenRouterFreeModels().catch(() => {});
 
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(`<!doctype html>
-<html>
-  <head><meta charset="utf-8" /><title>OpenRouter Connected — Lumina Chatbot</title></head>
-  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f121a;color:#eceff4;font-family:system-ui,-apple-system,sans-serif">
-    <div style="max-width:420px;padding:28px 32px;border-radius:14px;background:#16181f;border:1px solid rgba(255,255,255,0.08);text-align:center">
-      <div style="font-size:28px;margin-bottom:10px">✓</div>
-      <h2 style="margin:0 0 8px;font-size:18px">OpenRouter Connected</h2>
-      <p style="margin:0;font-size:13px;color:#9ca3b4;line-height:1.5">
-        Your OpenRouter account and free models are now active in Lumina Chatbot. You can close this tab and return to the app.
-      </p>
-    </div>
-    <script>setTimeout(() => { try { window.close(); } catch {} }, 1800);</script>
-  </body>
-</html>`);
+      res.send(buildOpenRouterSuccessHtml());
     } catch (error) {
       logError('OpenRouter OAuth callback failed:', error);
       const msg = error instanceof Error ? error.message : 'Authorization failed.';
       res.status(502).send(
-        `<html><body style="font-family:system-ui,sans-serif;padding:32px;background:#0f121a;color:#eceff4"><h3>OpenRouter Connection Failed</h3><p style="color:#f87171">${msg}</p></body></html>`
+        `<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;background:#0f121a;color:#eceff4"><h3>OpenRouter Connection Failed</h3><p style="color:#f87171">${escapeHtmlText(msg)}</p><p style="color:#9ca3b4;font-size:13px">Close this tab and click <strong>Connect OpenRouter</strong> in Lumina Settings to start a fresh sign-in.</p></body></html>`
       );
     }
   });

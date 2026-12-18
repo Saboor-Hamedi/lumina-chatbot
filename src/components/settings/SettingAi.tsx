@@ -346,6 +346,7 @@ export function SettingAi({
         body: JSON.stringify({ url }),
       });
 
+      const previousKey = savedKeys.openrouter || '';
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
       const startedAt = Date.now();
       pollTimerRef.current = window.setInterval(() => {
@@ -362,15 +363,17 @@ export function SettingAi({
               providers: ProviderStatusInfo[];
             }>('/api/settings');
             const orProv = data.providers.find((p) => p.id === 'openrouter');
-            if (orProv?.configured) {
+            const nextKey = data.settings.apiKeys.openrouter || '';
+            const keyUpdated = previousKey ? nextKey !== '' && nextKey !== previousKey : Boolean(orProv?.configured);
+            if (keyUpdated) {
               if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
               pollTimerRef.current = null;
               setConnectingOpenRouter(false);
               setSavedKeys(data.settings.apiKeys);
-              setKeyDrafts((prev) => ({ ...prev, openrouter: data.settings.apiKeys.openrouter }));
+              setKeyDrafts((prev) => ({ ...prev, openrouter: nextKey }));
               await onRefreshProviders();
-              onChangeProvider('openrouter', orProv.models[0]?.id ?? 'openrouter/free');
-              onNotify('OpenRouter connected', `${orProv.models.length} free models ready.`, 'success');
+              onChangeProvider('openrouter', orProv?.models[0]?.id ?? 'openrouter/free');
+              onNotify('OpenRouter connected', `${orProv?.models.length ?? 0} free models ready.`, 'success');
             }
           } catch {
             // keep polling

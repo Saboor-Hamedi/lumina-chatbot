@@ -24,11 +24,20 @@ interface MotionMediaRendererProps {
   regenerating?: boolean;
 }
 
+function escapeInlineScript(script: string): string {
+  return script
+    .replace(/<\/(script)/gi, '<\\/$1')
+    .replace(/<!--/g, '<\\!--');
+}
+
 /**
  * Strict CSP-hardened sandbox HTML document (runs inside <iframe sandbox="allow-scripts">
- * WITHOUT allow-same-origin, blocking network, cookies, DOM parent access, and Tauri IPC).
+ * WITHOUT allow-same-origin and WITHOUT 'unsafe-eval', blocking network, cookies, DOM parent
+ * access, dynamic eval, and Tauri IPC).
  */
-const SANDBOX_HTML = `<!doctype html>
+function buildSandboxHtml(motionScript: string): string {
+  const safeScript = escapeInlineScript(motionScript || '');
+  return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
@@ -40,6 +49,20 @@ const SANDBOX_HTML = `<!doctype html>
 </head>
 <body>
 <canvas id="stage"></canvas>
+<script>
+window.__luminaRender = null;
+window.__luminaCompileError = null;
+window.addEventListener('error', function(ev) {
+  var msg = (ev && ev.message) ? String(ev.message) : 'Scene script error';
+  window.__luminaCompileError = msg;
+  parent.postMessage({ type: 'error', message: msg }, '*');
+});
+</script>
+<script>
+window.__luminaRender = function(ctx, w, h, t, frame, totalFrames) {
+${safeScript}
+};
+</script>
 <script>
 (() => {
   const canvas = document.getElementById('stage');
@@ -119,8 +142,13 @@ const SANDBOX_HTML = `<!doctype html>
       speed = 1;
       progress = kind === 'image' ? 0.5 : 0;
 
+      if (typeof window.__luminaRender !== 'function') {
+        parent.postMessage({ type: 'error', message: window.__luminaCompileError || 'Scene script failed to compile.' }, '*');
+        return;
+      }
+
       try {
-        renderFn = new Function('ctx', 'w', 'h', 't', 'frame', 'totalFrames', msg.script);
+        renderFn = window.__luminaRender;
         drawAt(progress);
         parent.postMessage({ type: 'ready' }, '*');
         if (kind === 'image') {
@@ -240,6 +268,7 @@ const SANDBOX_HTML = `<!doctype html>
 </script>
 </body>
 </html>`;
+}
 
 function formatTimecode(sec: number): string {
   const s = Math.max(0, sec);
@@ -289,10 +318,27 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
   const pendingGifDownloadRef = useRef(false);
 
   const durationSec = item.durationSec ?? (item.kind === 'video' ? 6 : 4);
+  const sandboxHtml = useMemo(
+    () => buildSandboxHtml(item.motionScript || ''),
+    [item.motionScript]
+  );
   const aspectStyle = useMemo(
     () => ({ aspectRatio: `${item.width || 16} / ${item.height || 9}` }),
     [item.width, item.height]
   );
+
+  // Reset rendered artifacts when a fresh variation replaces the script
+  useEffect(() => {
+    setReady(false);
+    setRenderError(null);
+    setPngDataUrl(null);
+    setGifSizeKb(null);
+    gifBlobRef.current = null;
+    setGifObjectUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, [item.id, item.motionScript]);
 
   const postToSandbox = useCallback((payload: Record<string, unknown>) => {
     iframeRef.current?.contentWindow?.postMessage(payload, '*');
@@ -304,7 +350,6 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
     setRenderError(null);
     postToSandbox({
       type: 'init',
-      script: item.motionScript,
       width: item.width,
       height: item.height,
       kind: item.kind,
@@ -503,10 +548,11 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
           ) : null}
 
           <iframe
+            key={item.id}
             ref={iframeRef}
             title={item.title}
             sandbox="allow-scripts"
-            srcDoc={SANDBOX_HTML}
+            srcDoc={sandboxHtml}
             onLoad={handleIframeLoad}
             className={`w-full h-full border-0 block ${
               item.kind === 'gif' && gifObjectUrl ? 'hidden' : ''
