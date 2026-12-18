@@ -74,6 +74,7 @@ import {
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
+  AttachedImageInput,
   ChatCitation,
   GeneratedMediaItem,
   GeneratedMediaKind,
@@ -801,10 +802,40 @@ async function startServer() {
           }
         : undefined;
 
+    const rawAttachedImages: unknown[] = Array.isArray(req.body?.attachedImages)
+      ? req.body.attachedImages
+      : [];
+    const attachedImages: AttachedImageInput[] = rawAttachedImages
+      .filter((img): img is AttachedImageInput => {
+        if (!img || typeof img !== 'object') return false;
+        const rec = img as Record<string, unknown>;
+        return (
+          typeof rec.dataUrl === 'string' &&
+          rec.dataUrl.startsWith('data:image/') &&
+          rec.dataUrl.includes(';base64,') &&
+          rec.dataUrl.length <= 8_500_000
+        );
+      })
+      .slice(0, 4)
+      .map((img, i) => ({
+        id: typeof img.id === 'string' ? img.id.slice(0, 64) : `img-${i}`,
+        name: typeof img.name === 'string' ? img.name.slice(0, 120) : `image-${i + 1}`,
+        mimeType: typeof img.mimeType === 'string' ? img.mimeType.slice(0, 40) : 'image/png',
+        dataUrl: img.dataUrl,
+      }));
+
+    const stripHeavyMedia = (items?: GeneratedMediaItem[]): GeneratedMediaItem[] | undefined => {
+      if (!Array.isArray(items) || items.length === 0) return undefined;
+      return items.slice(0, 4).map((it) => ({
+        ...it,
+        motionScript: undefined,
+      }));
+    };
+
     const rawClientHistory: unknown[] = Array.isArray(req.body?.history) ? req.body.history : [];
     const sanitizedClientHistory = rawClientHistory
       .filter(
-        (m: unknown): m is { role: 'user' | 'assistant' | 'system'; content: string } =>
+        (m: unknown): m is { role: 'user' | 'assistant' | 'system'; content: string; generatedMedia?: GeneratedMediaItem[] } =>
           Boolean(m) &&
           typeof m === 'object' &&
           typeof (m as { content?: unknown }).content === 'string' &&
@@ -813,12 +844,20 @@ async function startServer() {
             (m as { role?: unknown }).role === 'system')
       )
       .slice(-15)
-      .map((m) => ({ role: m.role, content: m.content }));
+      .map((m) => ({
+        role: m.role,
+        content: m.content,
+        generatedMedia: stripHeavyMedia(m.generatedMedia),
+      }));
 
     let sessionId: number | null = hasDb ? Number(req.body?.sessionId) : null;
 
     try {
-      let messagesForAgent: Array<{ role: 'user' | 'assistant' | 'system'; content: string }> = [
+      let messagesForAgent: Array<{
+        role: 'user' | 'assistant' | 'system';
+        content: string;
+        generatedMedia?: GeneratedMediaItem[];
+      }> = [
         ...sanitizedClientHistory,
         { role: 'user', content: prompt },
       ];
@@ -881,10 +920,14 @@ async function startServer() {
           .orderBy(desc(chatMessages.createdAt))
           .limit(8);
         historyRows.reverse();
-        messagesForAgent = historyRows.map((m) => ({
-          role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
-          content: m.content,
-        }));
+        messagesForAgent = historyRows.map((m) => {
+          const parsedMeta = m.citationsJson ? parsePersistedMessageMeta(m.citationsJson) : null;
+          return {
+            role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+            content: m.content,
+            generatedMedia: stripHeavyMedia(parsedMeta?.generatedMedia),
+          };
+        });
       }
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -932,6 +975,7 @@ async function startServer() {
             localBaseUrl,
             quotedText: quotedText || undefined,
             mediaRequest,
+            attachedImages: attachedImages.length > 0 ? attachedImages : undefined,
           },
           (evt) => writeEvent(evt as unknown as Record<string, unknown>)
         );

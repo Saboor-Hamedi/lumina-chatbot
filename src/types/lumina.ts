@@ -195,6 +195,17 @@ export interface MediaGenerationRequest {
   kind: GeneratedMediaKind;
   aspectRatio?: MediaAspectRatio;
   enginePreference?: 'auto' | 'native' | 'studio';
+  count?: number;
+}
+
+export interface AttachedImageInput {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Base64 data URL (data:image/...;base64,...) */
+  dataUrl: string;
+  width?: number;
+  height?: number;
 }
 
 export interface GeneratedMediaItem {
@@ -218,8 +229,10 @@ export interface GeneratedMediaItem {
   aspectRatio?: MediaAspectRatio;
   durationSec?: number;
   fps?: number;
-  /** Deterministic Canvas 2D renderFrame(ctx, w, h, t, frame, totalFrames) body for sandboxed studio playback & real PNG/GIF/WebM export */
+  /** Deterministic Canvas 2D renderFrame(ctx, w, h, t, frame, totalFrames, L) body for sandboxed studio playback & real PNG/GIF/WebM export */
   motionScript?: string;
+  /** Concise visual / scene description stored for follow-up agent understanding (not shown as overlay) */
+  visualSummary?: string;
   /** Optional art-direction note from the active LLM */
   note?: string;
   createdAt: string;

@@ -9,14 +9,19 @@ import { gatherSmartOnlineContext, isCasualGreeting } from './luminaAgentWebTool
 import { runDeterministicAgentTools } from './luminaAgentTools.ts';
 import { luminaAgentPolishVoice, luminaAgentTranscribeAudio } from './luminaAgentVoice.ts';
 import {
+  buildGraphAndVisualHistorySummary,
+  describeImagesForTextOnlyModel,
   detectMediaGenerationIntent,
   formatGeneratedMediaForPrompt,
-  orchestrateMediaGeneration,
+  orchestrateMediaBatch,
+  resolveVisionImagesForTurn,
+  type ResolvedVisionImage,
 } from './luminaAgentMedia.ts';
 import { executeHybridSearch } from '../services/hybridSearch.ts';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
+  AttachedImageInput,
   ChatCitation,
   GeneratedMediaItem,
   HuggingFaceModelResult,
@@ -35,6 +40,7 @@ import type {
 export interface UnifiedChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
+  generatedMedia?: GeneratedMediaItem[];
 }
 
 export interface UnifiedStreamRequest {
@@ -50,6 +56,7 @@ export interface UnifiedStreamRequest {
   localBaseUrl?: string;
   quotedText?: string;
   mediaRequest?: MediaGenerationRequest;
+  attachedImages?: AttachedImageInput[];
 }
 
 export type StreamEvent =
@@ -752,7 +759,8 @@ export class LuminaAgent {
     brainPromptBlock = '',
     toolPromptBlock = '',
     quotedText = '',
-    mediaPromptBlock = ''
+    mediaPromptBlock = '',
+    visualAndGraphBlock = ''
   ): string {
     // --- Clean Smart Mode (Develop Mode OFF): World-Class Agentic AI Assistant ---
     if (!isDevelopMode) {
@@ -761,12 +769,13 @@ export class LuminaAgent {
         `You are Lumina Chatbot — an extraordinarily sharp, proactive, world-class AI agent, software architect, creative director, and data analyst (today's date: ${today}).`,
         'THINKING & PROBLEM-SOLVING EXCELLENCE:\n' +
           '- Reason rigorously from first principles before writing a single word. Decompose hard problems, catch subtle edge cases, verify invariants, and deliver concrete, immediately runnable solutions.\n' +
-          '- Lead directly with the real answer or insight — zero filler, zero generic preambles ("Great question!", "Sure!").\n' +
+          '- Lead directly with the real answer or insight — zero filler, zero generic preambles ("Great question!", "Sure!"). Be concise and token-disciplined unless depth is requested.\n' +
           '- When writing code, always tag every fenced code block with its exact language (e.g. ```typescript, ```python, ```rust, ```bash, ```duckdb, ```sql, ```json) so the offline syntax highlighter and interactive runners activate cleanly. Write complete, idiomatic, bug-free code rather than hand-wavy skeletons.\n' +
           '- When the user asks follow-up questions about a highlighted word, line, or paragraph, focus laser-sharply on that exact excerpt while preserving full awareness of the surrounding conversation.\n' +
-          '- Proactively suggest the sharpest next step, edge-case fix, or DuckDB analytical query when genuinely high-value.',
+          '- When analyzing images, screenshots, charts, Mermaid graphs, or numeric tables present in the conversation, read every label, trend, node/edge relationship, and data point accurately.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
-          '- Creative Visual & Motion Studio (Images, Animated GIFs & Videos): you CAN generate Images (PNG), Animated Looping GIFs (real binary GIF89a export), and Motion Videos (interactive cinema player with WebM & GIF export) directly inside the response UI across ALL AI models (Claude, Gemini, OpenAI, OpenRouter, DeepSeek, and Local). Users can ask naturally or type `/image`, `/gif`, or `/video`. NEVER tell the user you cannot create images, GIFs, or videos.\n' +
+          '- Creative Visual & Cinema Studio (Images, Multi-Image Galleries, Animated GIFs & Borderless Videos): you CAN generate single or multiple Images (PNG), Animated Looping GIFs (real binary GIF89a export), and Cinema Videos (borderless player with WebM & GIF export) directly inside the response UI across ALL AI models (Claude, Gemini, OpenAI, OpenRouter, DeepSeek, and Local). Users can ask naturally or type `/image`, `/gif`, or `/video`. NEVER tell the user you cannot create images, GIFs, or videos.\n' +
+          '- Visual & Graph Comprehension: you can inspect and reason over generated images, pasted/dropped screenshots or charts, Mermaid diagrams, and tabular results across every provider (including DeepSeek).\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
           '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract clean structured Markdown, headings, links, code blocks, metadata, and HTML tables (plus the user can save scraped pages in 1 click). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
           '- Interactive offline DuckDB SQL analytics: whenever the user asks for DuckDB, SQL queries, tabular data analysis, CSV/JSON querying, or analyzing scraped web tables, write a self-contained ```duckdb fenced code block (creating inline `TEMP TABLE`s via `VALUES` or CTEs and ending with a `SELECT` query). Lumina displays the syntax-highlighted SQL AND executes it offline in an editable, sortable DuckDB-Wasm table right inside the chat!\n' +
@@ -796,6 +805,10 @@ export class LuminaAgent {
 
       if (mediaPromptBlock) {
         smartPrompt.push(mediaPromptBlock);
+      }
+
+      if (visualAndGraphBlock) {
+        smartPrompt.push(visualAndGraphBlock);
       }
 
       if (toolPromptBlock) {
@@ -862,6 +875,10 @@ export class LuminaAgent {
 
     if (mediaPromptBlock) {
       base.push(mediaPromptBlock);
+    }
+
+    if (visualAndGraphBlock) {
+      base.push(visualAndGraphBlock);
     }
 
     return base.join('\n\n');
@@ -1099,32 +1116,84 @@ export class LuminaAgent {
       ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 4))
       : '';
 
-    // Multi-provider Image, Animated GIF, and Video generation (explicit toolbar mode, /image /gif /video, or natural language)
+    // Multi-provider Image (1..4), Animated GIF, and Borderless Cinema Video generation
     const detectedMedia = !req.mediaRequest ? detectMediaGenerationIntent(lastUserMessage) : null;
     const activeMediaReq: MediaGenerationRequest | null =
       req.mediaRequest ??
       (detectedMedia
-        ? { kind: detectedMedia.kind, aspectRatio: detectedMedia.aspectRatio, enginePreference: 'auto' }
+        ? {
+            kind: detectedMedia.kind,
+            aspectRatio: detectedMedia.aspectRatio,
+            enginePreference: 'auto',
+            count: detectedMedia.count,
+          }
         : null);
 
     if (activeMediaReq && lastUserMessage.trim()) {
-      const mediaPrompt = detectedMedia?.cleanPrompt || lastUserMessage.replace(/^\/(image|img|gif|video|vid)\s*/i, '').trim() || lastUserMessage;
+      const cleanedSingle =
+        detectedMedia?.cleanPrompt ||
+        lastUserMessage.replace(/^\/(image|img|gif|video|vid)\s*/i, '').trim() ||
+        lastUserMessage;
+      const promptsToGenerate =
+        detectedMedia?.prompts && detectedMedia.prompts.length > 0
+          ? detectedMedia.prompts
+          : [cleanedSingle];
       try {
-        const mediaItem = await orchestrateMediaGeneration({
-          prompt: mediaPrompt,
+        const items = await orchestrateMediaBatch({
+          prompts: promptsToGenerate,
           request: activeMediaReq,
           provider: req.provider,
           model: req.model,
           onStatus: (label) => emit({ type: 'status', label }),
+          onItemReady: (item) => {
+            generatedMedia.push(item);
+            emit({ type: 'media', item });
+          },
         });
-        generatedMedia.push(mediaItem);
-        emit({ type: 'media', item: mediaItem });
+        if (generatedMedia.length === 0 && items.length > 0) {
+          generatedMedia.push(...items);
+        }
       } catch (err) {
         console.warn('Media generation warning:', err instanceof Error ? err.message : err);
       }
     }
 
     const mediaPromptBlock = formatGeneratedMediaForPrompt(generatedMedia);
+
+    // Visual, image & graph/chart understanding across ALL providers (including text-only DeepSeek!)
+    const graphAndHistorySummary = buildGraphAndVisualHistorySummary({ messages: req.messages });
+    const resolvedVisionImages = resolveVisionImagesForTurn({
+      attachedImages: req.attachedImages,
+      recentMessages: req.messages,
+      userPrompt: lastUserMessage,
+    });
+
+    const isTextOnlyProvider = req.provider === 'deepseek' || req.provider === 'local';
+    let visionTextBridgeBlock = '';
+    let nativeVisionImages: ResolvedVisionImage[] = [];
+
+    if (resolvedVisionImages.length > 0) {
+      if (isTextOnlyProvider) {
+        emit({ type: 'status', label: 'Inspecting image & chart details…' });
+        visionTextBridgeBlock = await describeImagesForTextOnlyModel(
+          resolvedVisionImages,
+          lastUserMessage
+        ).catch(() => '');
+      } else {
+        nativeVisionImages = resolvedVisionImages;
+      }
+    }
+
+    const visualAndGraphBlock = [graphAndHistorySummary, visionTextBridgeBlock]
+      .filter(Boolean)
+      .join('\n\n');
+
+    // Token efficiency: when media was just generated without a separate complex question,
+    // keep the accompanying chat text crisp and cap output tokens tightly.
+    const effectiveOutputMaxTokens =
+      generatedMedia.length > 0 && lastUserMessage.length < 240
+        ? Math.min(outputMaxTokens, 380)
+        : outputMaxTokens;
 
     const systemInstruction = this.buildSystemInstruction(
       citations,
@@ -1136,7 +1205,8 @@ export class LuminaAgent {
       brainPromptBlock,
       toolCtx.promptBlock,
       req.quotedText ?? '',
-      mediaPromptBlock
+      mediaPromptBlock,
+      visualAndGraphBlock
     );
     const promptTokens =
       this.estimateTokens(systemInstruction) +
@@ -1163,9 +1233,15 @@ export class LuminaAgent {
         if (!process.env.GEMINI_API_KEY && savedKeys.gemini) {
           process.env.GEMINI_API_KEY = savedKeys.gemini;
         }
-        fullText = await this.streamGemini(req.model, systemInstruction, compactMessages, (chunk) => {
-          emit({ type: 'delta', text: chunk });
-        });
+        fullText = await this.streamGemini(
+          req.model,
+          systemInstruction,
+          compactMessages,
+          (chunk) => {
+            emit({ type: 'delta', text: chunk });
+          },
+          nativeVisionImages
+        );
       } else if (req.provider === 'openai') {
         fullText = await this.streamOpenAICompatible({
           url: 'https://api.openai.com/v1/chat/completions',
@@ -1174,24 +1250,52 @@ export class LuminaAgent {
           model: req.model || 'gpt-4.1-mini',
           systemInstruction,
           messages: compactMessages,
-          maxTokens: outputMaxTokens,
+          maxTokens: effectiveOutputMaxTokens,
+          visionImages: nativeVisionImages,
           onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
         });
       } else if (req.provider === 'openrouter') {
-        fullText = await this.streamOpenAICompatible({
-          url: 'https://openrouter.ai/api/v1/chat/completions',
-          apiKey: openRouterKey,
-          providerLabel: 'OpenRouter',
-          model: req.model,
-          systemInstruction,
-          messages: compactMessages,
-          maxTokens: outputMaxTokens,
-          extraHeaders: {
-            'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
-            'X-Title': 'lumina-chatbot',
-          },
-          onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
-        });
+        try {
+          fullText = await this.streamOpenAICompatible({
+            url: 'https://openrouter.ai/api/v1/chat/completions',
+            apiKey: openRouterKey,
+            providerLabel: 'OpenRouter',
+            model: req.model,
+            systemInstruction,
+            messages: compactMessages,
+            maxTokens: effectiveOutputMaxTokens,
+            visionImages: nativeVisionImages,
+            extraHeaders: {
+              'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
+              'X-Title': 'lumina-chatbot',
+            },
+            onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
+          });
+        } catch (orErr) {
+          // If the chosen OpenRouter model is text-only and rejected multimodal image_url, bridge via text description cleanly
+          if (nativeVisionImages.length > 0 && !fullText) {
+            const bridged = await describeImagesForTextOnlyModel(nativeVisionImages, lastUserMessage).catch(
+              () => ''
+            );
+            const fallbackSys = bridged ? `${systemInstruction}\n\n${bridged}` : systemInstruction;
+            fullText = await this.streamOpenAICompatible({
+              url: 'https://openrouter.ai/api/v1/chat/completions',
+              apiKey: openRouterKey,
+              providerLabel: 'OpenRouter',
+              model: req.model,
+              systemInstruction: fallbackSys,
+              messages: compactMessages,
+              maxTokens: effectiveOutputMaxTokens,
+              extraHeaders: {
+                'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
+                'X-Title': 'lumina-chatbot',
+              },
+              onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
+            });
+          } else {
+            throw orErr;
+          }
+        }
       } else if (req.provider === 'deepseek') {
         fullText = await this.streamOpenAICompatible({
           url: 'https://api.deepseek.com/chat/completions',
@@ -1200,7 +1304,7 @@ export class LuminaAgent {
           model: req.model,
           systemInstruction,
           messages: compactMessages,
-          maxTokens: outputMaxTokens,
+          maxTokens: effectiveOutputMaxTokens,
           onDelta: (chunk) => emit({ type: 'delta', text: chunk }),
         });
       } else if (req.provider === 'anthropic') {
@@ -1211,8 +1315,9 @@ export class LuminaAgent {
           req.model,
           systemInstruction,
           compactMessages,
-          outputMaxTokens,
-          (chunk) => emit({ type: 'delta', text: chunk })
+          effectiveOutputMaxTokens,
+          (chunk) => emit({ type: 'delta', text: chunk }),
+          nativeVisionImages
         );
       } else {
         fullText = await this.streamLocalEngine(
@@ -1272,7 +1377,8 @@ export class LuminaAgent {
     model: string,
     systemInstruction: string,
     messages: UnifiedChatMessage[],
-    onDelta: (text: string) => void
+    onDelta: (text: string) => void,
+    visionImages: ResolvedVisionImage[] = []
   ): Promise<string> {
     const ai = getServerGeminiClient();
     if (!ai) {
@@ -1284,10 +1390,27 @@ export class LuminaAgent {
     const validModels = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
     const resolvedModel = validModels.has(model) ? model : 'gemini-4-hydrogen';
 
-    const contents = messages.map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
+    const lastUserIdx = (() => {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === 'user') return i;
+      }
+      return -1;
+    })();
+
+    const contents = messages.map((m, idx) => {
+      const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
+        { text: m.content },
+      ];
+      if (idx === lastUserIdx && visionImages.length > 0) {
+        for (const img of visionImages) {
+          parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64 } });
+        }
+      }
+      return {
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts,
+      };
+    });
 
     const stream = await ai.models.generateContentStream({
       model: resolvedModel,
@@ -1316,6 +1439,7 @@ export class LuminaAgent {
     systemInstruction: string;
     messages: UnifiedChatMessage[];
     maxTokens?: number;
+    visionImages?: ResolvedVisionImage[];
     extraHeaders?: Record<string, string>;
     onDelta: (text: string) => void;
   }): Promise<string> {
@@ -1324,6 +1448,30 @@ export class LuminaAgent {
         `${opts.providerLabel} needs an API key. Add your key or switch provider in Settings → AI & Retrieval.`
       );
     }
+
+    const images = opts.visionImages ?? [];
+    const lastUserIdx = (() => {
+      for (let i = opts.messages.length - 1; i >= 0; i--) {
+        if (opts.messages[i].role === 'user') return i;
+      }
+      return -1;
+    })();
+
+    const formattedMessages = opts.messages.map((m, idx) => {
+      if (idx === lastUserIdx && images.length > 0) {
+        return {
+          role: m.role,
+          content: [
+            { type: 'text', text: m.content },
+            ...images.map((img) => ({
+              type: 'image_url',
+              image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+            })),
+          ],
+        };
+      }
+      return { role: m.role, content: m.content };
+    });
 
     const doRequest = async (modelId: string) => {
       try {
@@ -1341,7 +1489,7 @@ export class LuminaAgent {
             max_tokens: opts.maxTokens ?? 4096,
             messages: [
               { role: 'system', content: opts.systemInstruction },
-              ...opts.messages,
+              ...formattedMessages,
             ],
           }),
         });
@@ -1413,7 +1561,8 @@ export class LuminaAgent {
     systemInstruction: string,
     messages: UnifiedChatMessage[],
     maxTokens: number,
-    onDelta: (text: string) => void
+    onDelta: (text: string) => void,
+    visionImages: ResolvedVisionImage[] = []
   ): Promise<string> {
     const apiKey = process.env.ANTHROPIC_API_KEY || getAppSettings().apiKeys.anthropic || '';
     if (!apiKey) {
@@ -1421,6 +1570,36 @@ export class LuminaAgent {
         'Anthropic Claude needs an API key. Add your key or switch provider in Settings → AI & Retrieval.'
       );
     }
+
+    const nonSys = messages.filter((m) => m.role !== 'system');
+    const lastUserIdx = (() => {
+      for (let i = nonSys.length - 1; i >= 0; i--) {
+        if (nonSys[i].role === 'user') return i;
+      }
+      return -1;
+    })();
+
+    const anthropicMessages = nonSys.map((m, idx) => {
+      if (idx === lastUserIdx && visionImages.length > 0) {
+        const blocks: Array<Record<string, unknown>> = visionImages.map((img) => ({
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type:
+              img.mimeType === 'image/jpeg' ||
+              img.mimeType === 'image/png' ||
+              img.mimeType === 'image/gif' ||
+              img.mimeType === 'image/webp'
+                ? img.mimeType
+                : 'image/png',
+            data: img.base64,
+          },
+        }));
+        blocks.push({ type: 'text', text: m.content });
+        return { role: m.role, content: blocks };
+      }
+      return { role: m.role, content: m.content };
+    });
 
     const doAnthropicReq = async (modelId: string) =>
       fetch('https://api.anthropic.com/v1/messages', {
@@ -1436,9 +1615,7 @@ export class LuminaAgent {
           max_tokens: maxTokens,
           stream: true,
           system: systemInstruction,
-          messages: messages
-            .filter((m) => m.role !== 'system')
-            .map((m) => ({ role: m.role, content: m.content })),
+          messages: anthropicMessages,
         }),
       });
 

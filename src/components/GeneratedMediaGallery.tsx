@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ChevronLeft,
+  ChevronRight,
   Download,
-  Film,
-  Image as ImageIcon,
   Loader2,
   Maximize2,
   RefreshCw,
@@ -39,14 +39,17 @@ function downloadUrl(url: string, filename: string) {
 
 function NativeImageCard({
   item,
+  compact,
   onRegenerate,
+  onOpenLightbox,
   regenerating,
 }: {
   item: GeneratedMediaItem;
+  compact: boolean;
   onRegenerate: () => void;
+  onOpenLightbox: () => void;
   regenerating: boolean;
 }) {
-  const [lightbox, setLightbox] = useState(false);
   const src = resolveMediaUrl(item.url);
 
   const safeFile =
@@ -57,103 +60,61 @@ function NativeImageCard({
       .slice(0, 40) || 'lumina-image') + '.png';
 
   return (
-    <>
-      <div className="rounded-[14px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#10141F] shadow-xs max-w-[680px]">
-        <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/80 dark:bg-[#141926]/90">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold tracking-wide bg-[#2563EB]/10 dark:bg-[#60A5FA]/15 text-[#1D4ED8] dark:text-[#93C5FD]">
-              <ImageIcon className="w-3 h-3" />
-              IMAGE
-            </span>
-            <span className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
-              {item.title}
-            </span>
-          </div>
-          <span className="text-[10px] font-mono text-[#6B7280] dark:text-[#8E95A5] shrink-0">
-            {item.model} · {item.width}×{item.height}
-          </span>
-        </div>
+    <div
+      className={`group/img relative mx-auto w-full rounded-[16px] overflow-hidden bg-[#050811] shadow-[0_14px_38px_-14px_rgba(0,0,0,0.42)] select-none ${
+        compact ? '' : 'max-w-[660px]'
+      }`}
+    >
+      <img
+        src={src}
+        alt="Generated image"
+        onClick={onOpenLightbox}
+        className={`w-full block cursor-zoom-in ${
+          compact ? 'aspect-square object-cover' : 'h-auto max-h-[480px] object-contain mx-auto'
+        }`}
+      />
 
-        <div className="relative bg-[#070B14] flex items-center justify-center max-h-[440px] overflow-hidden">
-          <img
-            src={src}
-            alt={item.title}
-            onClick={() => setLightbox(true)}
-            className="w-full h-auto max-h-[440px] object-contain cursor-zoom-in block"
-          />
-        </div>
-
-        <div className="px-3 py-2 flex items-center justify-between gap-2 bg-white/70 dark:bg-[#141926]/80 border-t border-black/[0.06] dark:border-white/[0.07]">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => downloadUrl(src, safeFile)}
-              className="px-2.5 py-1 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download PNG</span>
-            </button>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={regenerating}
-              onClick={onRegenerate}
-              className="px-2 py-1 rounded-[8px] text-[11px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
-              <span>Variation</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLightbox(true)}
-              title="Expand image"
-              className="p-1.5 rounded-[8px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
+      {/* Minimal floating glass pill on hover — zero prompt bar or chrome border */}
+      <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 p-1 rounded-full bg-black/55 backdrop-blur-md text-white opacity-0 group-hover/img:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+        <button
+          type="button"
+          onClick={() => downloadUrl(src, safeFile)}
+          title="Download PNG"
+          className="px-2 py-1 rounded-full hover:bg-white/18 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Download className="w-3 h-3" />
+          <span>PNG</span>
+        </button>
+        <button
+          type="button"
+          disabled={regenerating}
+          onClick={onRegenerate}
+          title="Generate variation"
+          className="p-1.5 rounded-full hover:bg-white/18 cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3 h-3 ${regenerating ? 'animate-spin' : ''}`} />
+        </button>
+        <button
+          type="button"
+          onClick={onOpenLightbox}
+          title="Expand"
+          className="p-1.5 rounded-full hover:bg-white/18 cursor-pointer"
+        >
+          <Maximize2 className="w-3 h-3" />
+        </button>
       </div>
-
-      {lightbox &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-6"
-            onClick={() => setLightbox(false)}
-          >
-            <div
-              className="relative max-w-[92vw] max-h-[90vh] flex flex-col items-center gap-3"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => setLightbox(false)}
-                aria-label="Close image preview"
-                className="absolute -top-3 -right-3 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-              <img
-                src={src}
-                alt={item.title}
-                className="max-w-[88vw] max-h-[82vh] rounded-[12px] shadow-2xl object-contain"
-              />
-              {item.note && <p className="text-xs text-white/80 max-w-xl text-center">{item.note}</p>}
-            </div>
-          </div>,
-          document.body
-        )}
-    </>
+    </div>
   );
 }
 
 function NativeVideoCard({
   item,
+  compact,
   onRegenerate,
   regenerating,
 }: {
   item: GeneratedMediaItem;
+  compact: boolean;
   onRegenerate: () => void;
   regenerating: boolean;
 }) {
@@ -188,63 +149,52 @@ function NativeVideoCard({
   };
 
   return (
-    <div className="rounded-[14px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#10141F] shadow-xs max-w-[680px]">
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/80 dark:bg-[#141926]/90">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold tracking-wide bg-[#2563EB]/10 dark:bg-[#60A5FA]/15 text-[#1D4ED8] dark:text-[#93C5FD]">
-            <Film className="w-3 h-3" />
-            VIDEO
-          </span>
-          <span className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
-            {item.title}
-          </span>
-        </div>
-        <span className="text-[10px] font-mono text-[#6B7280] dark:text-[#8E95A5] shrink-0">
-          {item.model} · {item.width}×{item.height}
-        </span>
-      </div>
+    <div
+      className={`group/vid relative mx-auto w-full rounded-[16px] overflow-hidden bg-[#050811] shadow-[0_14px_38px_-14px_rgba(0,0,0,0.45)] ${
+        compact ? '' : 'max-w-[660px]'
+      }`}
+    >
+      <video
+        ref={videoRef}
+        src={src}
+        controls
+        autoPlay
+        loop
+        muted
+        playsInline
+        crossOrigin="anonymous"
+        className="w-full max-h-[440px] block object-cover"
+      />
 
-      <div className="bg-[#070B14]">
-        <video
-          ref={videoRef}
-          src={src}
-          controls
-          loop
-          playsInline
-          crossOrigin="anonymous"
-          className="w-full max-h-[420px] block"
-        />
-      </div>
-
-      <div className="px-3 py-2 flex items-center justify-between gap-2 bg-white/70 dark:bg-[#141926]/80 border-t border-black/[0.06] dark:border-white/[0.07]">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => downloadUrl(src, `${baseName}.mp4`)}
-            className="px-2.5 py-1 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download MP4</span>
-          </button>
-          <button
-            type="button"
-            disabled={convertingGif}
-            onClick={() => void handleConvertToGif()}
-            className="px-2.5 py-1 rounded-[8px] border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B2132] text-[#181B20] dark:text-[#ECEFF4] text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {convertingGif ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>{convertingGif ? `GIF ${gifProgress}%` : 'Export GIF'}</span>
-          </button>
-        </div>
-
+      {/* Minimal top-right hover glass pill for downloads & variation (no prompt overlay) */}
+      <div className="absolute top-2.5 right-2.5 flex items-center gap-1 p-1 rounded-full bg-black/55 backdrop-blur-md text-white opacity-0 group-hover/vid:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+        <button
+          type="button"
+          onClick={() => downloadUrl(src, `${baseName}.mp4`)}
+          title="Download MP4"
+          className="px-2 py-1 rounded-full hover:bg-white/18 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Download className="w-3 h-3" />
+          <span>MP4</span>
+        </button>
+        <button
+          type="button"
+          disabled={convertingGif}
+          onClick={() => void handleConvertToGif()}
+          title="Export GIF"
+          className="px-2 py-1 rounded-full hover:bg-white/18 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+        >
+          {convertingGif ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+          <span>{convertingGif ? `${gifProgress}%` : 'GIF'}</span>
+        </button>
         <button
           type="button"
           disabled={regenerating}
           onClick={onRegenerate}
-          className="px-2 py-1 rounded-[8px] text-[11px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+          title="Generate variation"
+          className="p-1.5 rounded-full hover:bg-white/18 cursor-pointer disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
-          <span>Variation</span>
+          <RefreshCw className={`w-3 h-3 ${regenerating ? 'animate-spin' : ''}`} />
         </button>
       </div>
     </div>
@@ -259,8 +209,33 @@ export function GeneratedMediaGallery({
 }: GeneratedMediaGalleryProps) {
   const [localOverrides, setLocalOverrides] = useState<Record<string, GeneratedMediaItem>>({});
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [standaloneLightboxSrc, setStandaloneLightboxSrc] = useState<string | null>(null);
+
+  const resolvedItems = (items ?? []).map((orig) => localOverrides[orig.id] ?? orig);
+  const nativeImages = resolvedItems.filter((it) => Boolean(it.url) && it.kind === 'image');
+
+  useEffect(() => {
+    if (lightboxIndex === null && !standaloneLightboxSrc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxIndex(null);
+        setStandaloneLightboxSrc(null);
+      } else if (lightboxIndex !== null && nativeImages.length > 1) {
+        if (e.key === 'ArrowRight') {
+          setLightboxIndex((i) => (i === null ? null : (i + 1) % nativeImages.length));
+        } else if (e.key === 'ArrowLeft') {
+          setLightboxIndex((i) => (i === null ? null : (i - 1 + nativeImages.length) % nativeImages.length));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxIndex, standaloneLightboxSrc, nativeImages.length]);
 
   if (!items || items.length === 0) return null;
+
+  const isMultiGrid = resolvedItems.length >= 2;
 
   const handleRegenerate = async (item: GeneratedMediaItem) => {
     setRegeneratingId(item.id);
@@ -286,47 +261,151 @@ export function GeneratedMediaGallery({
     }
   };
 
+  const activeLightboxItem = lightboxIndex !== null ? nativeImages[lightboxIndex] : null;
+  const activeLightboxSrc = activeLightboxItem ? resolveMediaUrl(activeLightboxItem.url) : standaloneLightboxSrc;
+
   return (
-    <div className="space-y-3 my-2.5">
-      {items.map((original) => {
-        const item = localOverrides[original.id] ?? original;
-        const isRegen = regeneratingId === original.id;
+    <>
+      <div className="w-full flex flex-col items-center my-3">
+        <div
+          className={
+            isMultiGrid
+              ? 'grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-[720px] mx-auto place-items-center'
+              : 'w-full flex flex-col items-center'
+          }
+        >
+          {items.map((original) => {
+            const item = localOverrides[original.id] ?? original;
+            const isRegen = regeneratingId === original.id;
 
-        if (item.motionScript) {
-          return (
-            <MotionMediaRenderer
-              key={item.id}
-              item={item}
-              regenerating={isRegen}
-              onRegenerate={() => void handleRegenerate(item)}
-            />
-          );
-        }
+            if (item.motionScript) {
+              return (
+                <MotionMediaRenderer
+                  key={item.id}
+                  item={item}
+                  compact={isMultiGrid}
+                  regenerating={isRegen}
+                  onRegenerate={() => void handleRegenerate(item)}
+                  onOpenLightbox={(src) => {
+                    setLightboxIndex(null);
+                    setStandaloneLightboxSrc(src);
+                  }}
+                />
+              );
+            }
 
-        if (item.url && item.kind === 'video') {
-          return (
-            <NativeVideoCard
-              key={item.id}
-              item={item}
-              regenerating={isRegen}
-              onRegenerate={() => void handleRegenerate(item)}
-            />
-          );
-        }
+            if (item.url && item.kind === 'video') {
+              return (
+                <NativeVideoCard
+                  key={item.id}
+                  item={item}
+                  compact={isMultiGrid}
+                  regenerating={isRegen}
+                  onRegenerate={() => void handleRegenerate(item)}
+                />
+              );
+            }
 
-        if (item.url) {
-          return (
-            <NativeImageCard
-              key={item.id}
-              item={item}
-              regenerating={isRegen}
-              onRegenerate={() => void handleRegenerate(item)}
-            />
-          );
-        }
+            if (item.url) {
+              const imgIdx = nativeImages.findIndex((x) => x.id === item.id);
+              return (
+                <NativeImageCard
+                  key={item.id}
+                  item={item}
+                  compact={isMultiGrid}
+                  regenerating={isRegen}
+                  onRegenerate={() => void handleRegenerate(item)}
+                  onOpenLightbox={() => {
+                    setStandaloneLightboxSrc(null);
+                    setLightboxIndex(imgIdx >= 0 ? imgIdx : 0);
+                  }}
+                />
+              );
+            }
 
-        return null;
-      })}
-    </div>
+            return null;
+          })}
+        </div>
+      </div>
+
+      {/* Unified Centered Fullscreen Lightbox with multi-image prev/next arrows (no prompt clutter) */}
+      {activeLightboxSrc &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] bg-black/88 backdrop-blur-md flex items-center justify-center p-6"
+            onClick={() => {
+              setLightboxIndex(null);
+              setStandaloneLightboxSrc(null);
+            }}
+          >
+            <div
+              className="relative max-w-[92vw] max-h-[90vh] flex items-center justify-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setLightboxIndex(null);
+                  setStandaloneLightboxSrc(null);
+                }}
+                aria-label="Close preview"
+                className="fixed top-5 right-5 w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              {lightboxIndex !== null && nativeImages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightboxIndex((i) =>
+                        i === null ? null : (i - 1 + nativeImages.length) % nativeImages.length
+                      )
+                    }
+                    aria-label="Previous image"
+                    className="fixed left-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightboxIndex((i) => (i === null ? null : (i + 1) % nativeImages.length))
+                    }
+                    aria-label="Next image"
+                    className="fixed right-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
+
+              <img
+                src={activeLightboxSrc}
+                alt="Expanded media"
+                className="max-w-[88vw] max-h-[86vh] rounded-[14px] shadow-2xl object-contain"
+              />
+
+              <div className="fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md text-white text-xs">
+                {lightboxIndex !== null && nativeImages.length > 1 && (
+                  <span className="font-mono text-white/75 pr-1">
+                    {lightboxIndex + 1} / {nativeImages.length}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => downloadUrl(activeLightboxSrc, 'lumina-media.png')}
+                  className="inline-flex items-center gap-1.5 hover:text-[#93C5FD] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
   );
 }

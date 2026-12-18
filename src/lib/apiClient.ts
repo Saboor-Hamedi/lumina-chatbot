@@ -2,6 +2,7 @@ import { isTauriRuntime } from '../components/titlebar/utils/windowControls';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
+  AttachedImageInput,
   ChatCitation,
   GeneratedMediaItem,
   JudgeMode,
@@ -90,9 +91,14 @@ export async function streamChatMessage(
   payload: {
     sessionId?: number | null;
     prompt: string;
-    history?: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
+    history?: Array<{
+      role: 'user' | 'assistant' | 'system';
+      content: string;
+      generatedMedia?: GeneratedMediaItem[];
+    }>;
     quotedText?: string;
     mediaRequest?: MediaGenerationRequest;
+    attachedImages?: AttachedImageInput[];
     provider: AIProviderId;
     model: string;
     searchAlgorithm: SearchAlgorithm;

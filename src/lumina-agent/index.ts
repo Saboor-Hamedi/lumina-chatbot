@@ -44,12 +44,17 @@ export {
   type AgentToolExecutionResult,
 } from './luminaAgentTools.ts';
 export {
+  buildGraphAndVisualHistorySummary,
+  describeImagesForTextOnlyModel,
   detectMediaGenerationIntent,
   formatGeneratedMediaForPrompt,
   getCachedMediaFile,
+  orchestrateMediaBatch,
   orchestrateMediaGeneration,
+  resolveVisionImagesForTurn,
   sanitizeMotionScript,
   type DetectedMediaIntent,
+  type ResolvedVisionImage,
 } from './luminaAgentMedia.ts';
 
 

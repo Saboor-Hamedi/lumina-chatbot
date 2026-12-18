@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Camera,
-  Code2,
   Download,
-  Film,
-  Image as ImageIcon,
   Loader2,
   Maximize2,
   Pause,
@@ -22,6 +19,8 @@ interface MotionMediaRendererProps {
   item: GeneratedMediaItem;
   onRegenerate?: () => void;
   regenerating?: boolean;
+  compact?: boolean;
+  onOpenLightbox?: (src: string, kind: 'image' | 'gif') => void;
 }
 
 function escapeInlineScript(script: string): string {
@@ -31,9 +30,359 @@ function escapeInlineScript(script: string): string {
 }
 
 /**
+ * Deterministic Canvas 2D Cinema Graphics Toolkit (`L`) injected inside the
+ * strict CSP sandbox (no network, no eval, no same-origin). Gives every AI model
+ * cinema-grade atmosphere, camera choreography, reflections, particles & bokeh
+ * while keeping generated scripts ultra-compact and token-efficient.
+ */
+const CINEMA_TOOLKIT_JS = `
+const L = (() => {
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (a, b, x) => { const k = clamp((x - a) / (b - a || 1), 0, 1); return k * k * (3 - 2 * k); };
+  const ease = (t) => { const x = clamp(t, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+  const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123; return x - Math.floor(x); };
+  const noise = (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y);
+    const xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const n00 = hash(xi * 57 + yi * 131);
+    const n10 = hash((xi + 1) * 57 + yi * 131);
+    const n01 = hash(xi * 57 + (yi + 1) * 131);
+    const n11 = hash((xi + 1) * 57 + (yi + 1) * 131);
+    return lerp(lerp(n00, n10, u), lerp(n01, n11, u), v);
+  };
+  const fbm = (x, y, oct = 4) => {
+    let val = 0, amp = 0.5, freq = 1;
+    for (let i = 0; i < oct; i++) { val += amp * noise(x * freq, y * freq); freq *= 2.02; amp *= 0.5; }
+    return val;
+  };
+  const hexRgba = (hex, a) => {
+    if (typeof hex !== 'string') return 'rgba(255,255,255,' + a + ')';
+    if (hex.startsWith('rgb') || hex.startsWith('hsl')) return hex;
+    const h = hex.replace('#', '');
+    const full = h.length === 3 ? h[0]+h[0]+h[1]+h[1]+h[2]+h[2] : h.slice(0, 6);
+    const r = parseInt(full.slice(0, 2), 16) || 255;
+    const g = parseInt(full.slice(2, 4), 16) || 255;
+    const b = parseInt(full.slice(4, 6), 16) || 255;
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + clamp(a, 0, 1).toFixed(3) + ')';
+  };
+  const camera = (ctx, w, h, zoom = 1, panX = 0, panY = 0, tilt = 0) => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(w * 0.5 + panX, h * 0.5 + panY);
+    if (tilt) ctx.rotate(tilt);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-w * 0.5, -h * 0.5);
+  };
+  const sky = (ctx, w, h, stops) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    const arr = Array.isArray(stops) && stops.length >= 2 ? stops : [[0, '#040814'], [1, '#101E38']];
+    for (const s of arr) g.addColorStop(clamp(s[0], 0, 1), s[1]);
+    ctx.fillStyle = g;
+    ctx.fillRect(-w * 0.25, -h * 0.25, w * 1.5, h * 1.5);
+  };
+  const glow = (ctx, x, y, r, color = '#60A5FA', alpha = 0.45) => {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1, r));
+    g.addColorStop(0, hexRgba(color, alpha));
+    g.addColorStop(0.45, hexRgba(color, alpha * 0.35));
+    g.addColorStop(1, hexRgba(color, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+  const sun = (ctx, x, y, r, core = '#FFFBEB', halo = '#F59E0B') => {
+    glow(ctx, x, y, r * 4.2, halo, 0.42);
+    glow(ctx, x, y, r * 2.1, core, 0.55);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, '#FFFFFF');
+    g.addColorStop(0.65, core);
+    g.addColorStop(1, hexRgba(halo, 0.9));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  };
+  const stars = (ctx, w, h, count = 120, t = 0, seed = 1) => {
+    ctx.save();
+    for (let i = 0; i < count; i++) {
+      const sx = hash(i * 17.3 + seed) * w;
+      const sy = hash(i * 31.7 + seed + 19) * h;
+      const sz = 0.6 + hash(i * 43.1 + seed) * 1.8;
+      const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * TAU * (1 + Math.floor(hash(i + seed) * 3)) + i * 2.3));
+      ctx.fillStyle = i % 7 === 0 ? hexRgba('#93C5FD', tw) : i % 11 === 0 ? hexRgba('#FDE68A', tw) : hexRgba('#FFFFFF', tw * 0.92);
+      ctx.beginPath(); ctx.arc(sx, sy, sz, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  };
+  const aurora = (ctx, w, h, t = 0, c1 = '#10B981', c2 = '#38BDF8', c3 = '#8B5CF6') => {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const phase = t * TAU;
+    for (let band = 0; band < 4; band++) {
+      const baseY = h * (0.2 + band * 0.11);
+      const grad = ctx.createLinearGradient(0, baseY - h * 0.18, 0, baseY + h * 0.22);
+      const col = band % 3 === 0 ? c1 : band % 3 === 1 ? c2 : c3;
+      grad.addColorStop(0, hexRgba(col, 0));
+      grad.addColorStop(0.45, hexRgba(col, 0.34));
+      grad.addColorStop(0.75, hexRgba(band % 2 === 0 ? c2 : c3, 0.16));
+      grad.addColorStop(1, hexRgba(col, 0));
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      const step = Math.max(12, Math.round(w / 48));
+      const pts = [];
+      for (let x = -step; x <= w + step; x += step) {
+        const nx = x / w;
+        const y = baseY
+          + Math.sin(nx * TAU * (1.1 + band * 0.25) + phase * (band % 2 === 0 ? 1 : -1) + band * 1.4) * h * 0.08
+          + Math.cos(nx * TAU * 2.2 - phase + band) * h * 0.032;
+        pts.push([x, y]);
+      }
+      ctx.moveTo(pts[0][0], pts[0][1] - h * 0.14);
+      for (const p of pts) ctx.lineTo(p[0], p[1] - h * (0.1 + 0.04 * Math.sin(p[0] * 0.01 + phase)));
+      for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][1] + h * 0.11);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+  const clouds = (ctx, w, h, t = 0, count = 8, yMin = 0, yMax = h * 0.45, color = '#FFFFFF', alpha = 0.3, seed = 1) => {
+    ctx.save();
+    for (let i = 0; i < count; i++) {
+      const speed = 0.15 + hash(i * 9 + seed) * 0.35;
+      const cx = ((hash(i * 23 + seed) + t * speed) % 1.35 - 0.17) * w;
+      const cy = lerp(yMin, yMax, hash(i * 37 + seed));
+      const rx = w * (0.12 + hash(i * 53 + seed) * 0.16);
+      const ry = rx * (0.28 + hash(i * 61 + seed) * 0.12);
+      for (let p = -1; p <= 1; p++) {
+        const px = cx + p * rx * 0.42;
+        const py = cy + Math.abs(p) * ry * 0.18;
+        const pr = rx * (p === 0 ? 0.72 : 0.54);
+        const g = ctx.createRadialGradient(px, py - pr * 0.15, 0, px, py, pr);
+        g.addColorStop(0, hexRgba(color, alpha));
+        g.addColorStop(0.55, hexRgba(color, alpha * 0.42));
+        g.addColorStop(1, hexRgba(color, 0));
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(px, py, pr, pr * 0.44, 0, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+  const rays = (ctx, x, y, count = 10, len = 500, t = 0, color = '#FEF08A', alpha = 0.16) => {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(x, y);
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * TAU + Math.sin(t * TAU + i) * 0.05;
+      const spread = 0.045 + 0.025 * Math.sin(t * TAU * 2 + i * 1.7);
+      const g = ctx.createLinearGradient(0, 0, Math.cos(ang) * len, Math.sin(ang) * len);
+      g.addColorStop(0, hexRgba(color, alpha));
+      g.addColorStop(0.6, hexRgba(color, alpha * 0.25));
+      g.addColorStop(1, hexRgba(color, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(ang - spread) * len, Math.sin(ang - spread) * len);
+      ctx.lineTo(Math.cos(ang + spread) * len, Math.sin(ang + spread) * len);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+  const mountains = (ctx, w, h, yBase, amp, seed = 1, color = '#101828', parallaxX = 0, mistColor) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.2, h * 1.2);
+    const step = Math.max(8, Math.round(w / 90));
+    for (let x = -w * 0.15; x <= w * 1.15; x += step) {
+      const nx = (x + parallaxX) / (w * 0.28) + seed * 0.17;
+      const ridge = 1 - Math.abs(fbm(nx, seed * 0.31, 4) * 2 - 1);
+      const y = yBase - Math.pow(ridge, 1.35) * amp;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(w * 1.2, h * 1.2);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    if (mistColor) {
+      const mg = ctx.createLinearGradient(0, yBase - amp * 0.35, 0, yBase + amp * 0.45);
+      mg.addColorStop(0, 'rgba(0,0,0,0)');
+      mg.addColorStop(0.55, mistColor);
+      mg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mg;
+      ctx.fillRect(-w * 0.2, yBase - amp * 0.35, w * 1.4, amp * 0.8);
+    }
+    ctx.restore();
+  };
+  const ocean = (ctx, w, h, yHorizon, t = 0, deepCol = '#031224', midCol = '#0C3559', specCol = '#FDBA74', sunX = w * 0.5) => {
+    ctx.save();
+    const g = ctx.createLinearGradient(0, yHorizon, 0, h);
+    g.addColorStop(0, midCol);
+    g.addColorStop(0.45, deepCol);
+    g.addColorStop(1, '#020812');
+    ctx.fillStyle = g;
+    ctx.fillRect(-w * 0.2, yHorizon, w * 1.4, h - yHorizon + h * 0.2);
+
+    // Specular shimmering reflection bands
+    const phase = t * TAU;
+    const rows = 36;
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < rows; i++) {
+      const f = i / rows;
+      const py = yHorizon + Math.pow(f, 1.65) * (h - yHorizon);
+      const bandW = (0.04 + f * 0.26) * w;
+      const jitter = Math.sin(phase * 2 + i * 1.9) * (6 + f * 24);
+      const alpha = (1 - f * 0.55) * (0.28 + 0.16 * Math.sin(phase * 3 + i * 2.7));
+      ctx.fillStyle = hexRgba(specCol, alpha);
+      ctx.fillRect(sunX - bandW * 0.5 + jitter, py, bandW, Math.max(1.2, 1.5 + f * 4.5));
+    }
+    // Subtle moving horizontal wave crests
+    for (let i = 0; i < 18; i++) {
+      const f = i / 18;
+      const py = yHorizon + 4 + Math.pow(f, 1.5) * (h - yHorizon - 6);
+      ctx.strokeStyle = hexRgba('#E0F2FE', 0.06 + 0.06 * (1 - f));
+      ctx.lineWidth = 1 + f * 1.4;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 24) {
+        const wy = py + Math.sin(x * 0.025 + phase * 2 + i) * (1.2 + f * 3.5);
+        if (x === 0) ctx.moveTo(x, wy); else ctx.lineTo(x, wy);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+  const city = (ctx, w, h, yBase, t = 0, seed = 1, neon1 = '#EC4899', neon2 = '#22D3EE') => {
+    ctx.save();
+    for (let layer = 0; layer < 2; layer++) {
+      const count = layer === 0 ? 22 : 16;
+      const col = layer === 0 ? '#120C28' : '#090616';
+      const par = t * (layer === 0 ? 18 : 42);
+      for (let i = -2; i < count + 2; i++) {
+        const bw = (w / count) * (0.72 + hash(i * 11 + layer * 97 + seed) * 0.65);
+        const bh = h * ((layer === 0 ? 0.16 : 0.22) + hash(i * 29 + layer * 53 + seed) * (layer === 0 ? 0.28 : 0.34));
+        const bx = ((i / count) * w - par % (w / count));
+        const by = yBase - bh;
+        ctx.fillStyle = col;
+        ctx.fillRect(bx, by, bw + 1, bh + h * 0.15);
+        // Illuminated window grid
+        const wCols = Math.max(2, Math.floor(bw / 10));
+        const wRows = Math.max(3, Math.floor(bh / 14));
+        for (let r = 0; r < wRows; r++) {
+          for (let c = 0; c < wCols; c++) {
+            const rnd = hash(i * 101 + r * 31 + c * 17 + layer * 7 + seed);
+            if (rnd > 0.62) {
+              const neon = rnd > 0.91 ? neon1 : rnd > 0.82 ? neon2 : '#FDE68A';
+              ctx.fillStyle = hexRgba(neon, layer === 0 ? 0.38 : 0.68);
+              ctx.fillRect(bx + 3 + c * (bw / wCols), by + 5 + r * 12, Math.max(2, bw / wCols - 4), 5);
+            }
+          }
+        }
+        if (layer === 1 && hash(i * 41 + seed) > 0.65) {
+          ctx.fillStyle = i % 2 === 0 ? neon1 : neon2;
+          ctx.fillRect(bx + 2, by + 2, bw - 4, 2.5);
+        }
+      }
+    }
+    ctx.restore();
+  };
+  const forest = (ctx, w, h, yBase, t = 0, seed = 1, color = '#061B20', fireflies = true) => {
+    ctx.save();
+    const phase = t * TAU;
+    for (let layer = 0; layer < 2; layer++) {
+      const n = layer === 0 ? 28 : 18;
+      ctx.fillStyle = layer === 0 ? hexRgba(color, 0.72) : color;
+      for (let i = -1; i <= n + 1; i++) {
+        const tx = (i / n) * w + (hash(i * 19 + layer * 41 + seed) - 0.5) * (w / n);
+        const th = h * ((layer === 0 ? 0.18 : 0.26) + hash(i * 37 + layer * 13 + seed) * 0.2);
+        const tw = th * 0.32;
+        const sway = Math.sin(phase + i * 0.7) * (layer === 0 ? 2.5 : 5);
+        ctx.beginPath();
+        ctx.moveTo(tx + sway, yBase - th);
+        ctx.lineTo(tx - tw * 0.5, yBase + h * 0.2);
+        ctx.lineTo(tx + tw * 0.5, yBase + h * 0.2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    if (fireflies) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 34; i++) {
+        const fx = hash(i * 23 + seed) * w + Math.cos(phase + i * 1.3) * 28;
+        const fy = lerp(yBase - h * 0.35, h * 0.94, hash(i * 47 + seed)) + Math.sin(phase * 2 + i * 0.9) * 18;
+        const pulse = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(phase * 2 + i * 2.1));
+        glow(ctx, fx, fy, 12 * pulse, '#FDE047', 0.55 * pulse);
+        ctx.fillStyle = hexRgba('#FEF9C3', pulse);
+        ctx.beginPath(); ctx.arc(fx, fy, 2.2, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+  const particles = (ctx, w, h, t = 0, count = 60, opts = {}) => {
+    const color = opts.color || '#FFFFFF';
+    const vx = opts.vx ?? 12;
+    const vy = opts.vy ?? -30;
+    const size = opts.size ?? 2.2;
+    const streak = Boolean(opts.streak);
+    const seed = opts.seed ?? 1;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < count; i++) {
+      const spd = 0.6 + hash(i * 19 + seed) * 0.85;
+      const x = ((hash(i * 11 + seed) * w + vx * t * spd * 3) % w + w) % w;
+      const y = ((hash(i * 29 + seed) * h + vy * t * spd * 3) % h + h) % h;
+      const a = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * TAU * 2 + i * 1.7));
+      if (streak) {
+        ctx.strokeStyle = hexRgba(color, a * 0.6);
+        ctx.lineWidth = size;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - vx * 0.04, y - vy * 0.04);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = hexRgba(color, a * 0.85);
+        ctx.beginPath();
+        ctx.arc(x, y, size * (0.55 + hash(i * 41 + seed) * 0.8), 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+  const bokeh = (ctx, w, h, t = 0, count = 16, colors = ['#60A5FA', '#A78BFA', '#F472B6'], seed = 1) => {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const phase = t * TAU;
+    for (let i = 0; i < count; i++) {
+      const bx = hash(i * 13 + seed) * w + Math.sin(phase + i * 1.1) * 24;
+      const by = hash(i * 31 + seed) * h + Math.cos(phase + i * 0.8) * 18;
+      const r = 10 + hash(i * 53 + seed) * (Math.min(w, h) * 0.065);
+      const col = colors[i % colors.length] || '#FFFFFF';
+      const a = 0.08 + 0.14 * (0.5 + 0.5 * Math.sin(phase + i * 2.3));
+      const g = ctx.createRadialGradient(bx, by, r * 0.2, bx, by, r);
+      g.addColorStop(0, hexRgba(col, a * 0.7));
+      g.addColorStop(0.75, hexRgba(col, a));
+      g.addColorStop(1, hexRgba(col, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(bx, by, r, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  };
+  const vignette = (ctx, w, h, strength = 0.45) => {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const g = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.34, w * 0.5, h * 0.5, Math.max(w, h) * 0.76);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(2,5,14,' + clamp(strength, 0, 0.85).toFixed(3) + ')');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  };
+  return { clamp, lerp, smooth, ease, hash, noise, fbm, camera, sky, glow, sun, stars, aurora, clouds, rays, mountains, ocean, city, forest, particles, bokeh, vignette };
+})();
+`;
+
+/**
  * Strict CSP-hardened sandbox HTML document (runs inside <iframe sandbox="allow-scripts">
- * WITHOUT allow-same-origin and WITHOUT 'unsafe-eval', blocking network, cookies, DOM parent
- * access, dynamic eval, and Tauri IPC).
+ * WITHOUT allow-same-origin and WITHOUT 'unsafe-eval').
  */
 function buildSandboxHtml(motionScript: string): string {
   const safeScript = escapeInlineScript(motionScript || '');
@@ -43,8 +392,8 @@ function buildSandboxHtml(motionScript: string): string {
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';" />
 <style>
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #070B14; display: flex; align-items: center; justify-content: center; }
-  canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #050811; display: flex; align-items: center; justify-content: center; }
+  canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
 </style>
 </head>
 <body>
@@ -57,9 +406,11 @@ window.addEventListener('error', function(ev) {
   window.__luminaCompileError = msg;
   parent.postMessage({ type: 'error', message: msg }, '*');
 });
+${CINEMA_TOOLKIT_JS}
+window.__luminaL = L;
 </script>
 <script>
-window.__luminaRender = function(ctx, w, h, t, frame, totalFrames) {
+window.__luminaRender = function(ctx, w, h, t, frame, totalFrames, L) {
 ${safeScript}
 };
 </script>
@@ -67,11 +418,12 @@ ${safeScript}
 (() => {
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const toolkit = window.__luminaL;
   let renderFn = null;
-  let W = 640, H = 360;
-  let kind = 'gif';
-  let durationSec = 4;
-  let fps = 24;
+  let W = 960, H = 540;
+  let kind = 'video';
+  let durationSec = 6;
+  let fps = 30;
   let playing = true;
   let loop = true;
   let speed = 1;
@@ -83,7 +435,7 @@ ${safeScript}
   function drawAt(t) {
     if (!renderFn || !ctx) return;
     const clamped = ((t % 1) + 1) % 1;
-    const totalFrames = Math.max(1, Math.round((durationSec || 1) * (fps || 24)));
+    const totalFrames = Math.max(1, Math.round((durationSec || 1) * (fps || 30)));
     const frame = Math.min(totalFrames - 1, Math.floor(clamped * totalFrames));
     try {
       ctx.save();
@@ -93,7 +445,7 @@ ${safeScript}
       ctx.shadowBlur = 0;
       ctx.shadowColor = 'transparent';
       ctx.clearRect(0, 0, W, H);
-      renderFn(ctx, W, H, clamped, frame, totalFrames);
+      renderFn(ctx, W, H, clamped, frame, totalFrames, toolkit);
       ctx.restore();
     } catch (err) {
       parent.postMessage({ type: 'error', message: String(err && err.message ? err.message : err) }, '*');
@@ -117,7 +469,7 @@ ${safeScript}
         }
       }
       drawAt(progress);
-      if (ts - lastReportTs > 75) {
+      if (ts - lastReportTs > 65) {
         lastReportTs = ts;
         parent.postMessage({ type: 'time', t: progress, playing }, '*');
       }
@@ -130,11 +482,11 @@ ${safeScript}
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.type === 'init') {
-      W = Math.max(120, Math.min(1920, Number(msg.width) || 640));
-      H = Math.max(120, Math.min(1920, Number(msg.height) || 360));
-      kind = msg.kind || 'gif';
+      W = Math.max(120, Math.min(1920, Number(msg.width) || 960));
+      H = Math.max(120, Math.min(1920, Number(msg.height) || 540));
+      kind = msg.kind || 'video';
       durationSec = Number(msg.durationSec) || (kind === 'video' ? 6 : 4);
-      fps = Number(msg.fps) || (kind === 'video' ? 30 : 16);
+      fps = Number(msg.fps) || (kind === 'video' ? 30 : 18);
       canvas.width = W;
       canvas.height = H;
       playing = kind !== 'image' && msg.autoplay !== false;
@@ -143,7 +495,7 @@ ${safeScript}
       progress = kind === 'image' ? 0.5 : 0;
 
       if (typeof window.__luminaRender !== 'function') {
-        parent.postMessage({ type: 'error', message: window.__luminaCompileError || 'Scene script failed to compile.' }, '*');
+        parent.postMessage({ type: 'error', message: window.__luminaCompileError || 'Scene failed to compile.' }, '*');
         return;
       }
 
@@ -206,7 +558,7 @@ ${safeScript}
         octx.clearRect(0, 0, gw, gh);
         octx.scale(gw / W, gh / H);
         try {
-          renderFn(octx, W, H, ft, i, frameCount);
+          renderFn(octx, W, H, ft, i, frameCount, toolkit);
         } catch {}
         octx.restore();
         const imgData = octx.getImageData(0, 0, gw, gh);
@@ -224,7 +576,7 @@ ${safeScript}
       }, '*', transfers);
     } else if (msg.type === 'recordWebm') {
       if (!renderFn || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-        parent.postMessage({ type: 'webmError', message: 'WebM MediaRecorder is unavailable in this browser.' }, '*');
+        parent.postMessage({ type: 'webmError', message: 'WebM export is unavailable in this browser.' }, '*');
         return;
       }
       try {
@@ -234,7 +586,7 @@ ${safeScript}
             ? 'video/webm;codecs=vp8'
             : 'video/webm';
         const stream = canvas.captureStream(30);
-        const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 3200000 });
+        const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4200000 });
         const chunks = [];
         recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
         const wasPlaying = playing;
@@ -299,7 +651,13 @@ function slugifyFilename(title: string, ext: string): string {
   return `${base || 'lumina-media'}.${ext}`;
 }
 
-export function MotionMediaRenderer({ item, onRegenerate, regenerating }: MotionMediaRendererProps) {
+export function MotionMediaRenderer({
+  item,
+  onRegenerate,
+  regenerating,
+  compact = false,
+  onOpenLightbox,
+}: MotionMediaRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(item.kind !== 'image');
@@ -308,31 +666,24 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
   const [progress, setProgress] = useState(0);
   const [pngDataUrl, setPngDataUrl] = useState<string | null>(null);
   const [gifObjectUrl, setGifObjectUrl] = useState<string | null>(null);
-  const [gifSizeKb, setGifSizeKb] = useState<number | null>(null);
   const [encodingGif, setEncodingGif] = useState(false);
   const [recordingWebm, setRecordingWebm] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
-  const [showScript, setShowScript] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const gifBlobRef = useRef<Blob | null>(null);
   const pendingGifDownloadRef = useRef(false);
 
   const durationSec = item.durationSec ?? (item.kind === 'video' ? 6 : 4);
-  const sandboxHtml = useMemo(
-    () => buildSandboxHtml(item.motionScript || ''),
-    [item.motionScript]
-  );
+  const sandboxHtml = useMemo(() => buildSandboxHtml(item.motionScript || ''), [item.motionScript]);
   const aspectStyle = useMemo(
     () => ({ aspectRatio: `${item.width || 16} / ${item.height || 9}` }),
     [item.width, item.height]
   );
 
-  // Reset rendered artifacts when a fresh variation replaces the script
   useEffect(() => {
     setReady(false);
     setRenderError(null);
     setPngDataUrl(null);
-    setGifSizeKb(null);
     gifBlobRef.current = null;
     setGifObjectUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -344,7 +695,6 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
     iframeRef.current?.contentWindow?.postMessage(payload, '*');
   }, []);
 
-  // Initialize sandboxed iframe whenever item changes
   const handleIframeLoad = useCallback(() => {
     if (!item.motionScript) return;
     setRenderError(null);
@@ -354,12 +704,11 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
       height: item.height,
       kind: item.kind,
       durationSec,
-      fps: item.fps ?? (item.kind === 'video' ? 30 : 16),
+      fps: item.fps ?? (item.kind === 'video' ? 30 : 18),
       autoplay: item.kind !== 'image',
     });
   }, [item.motionScript, item.width, item.height, item.kind, item.fps, durationSec, postToSandbox]);
 
-  // Listen to messages from THIS iframe instance only
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
@@ -368,7 +717,6 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
 
       if (data.type === 'ready') {
         setReady(true);
-        // For GIFs, automatically bake a real binary GIF89a in the background right away
         if (item.kind === 'gif' && !gifBlobRef.current) {
           setEncodingGif(true);
           window.setTimeout(() => {
@@ -399,7 +747,6 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
             loopCount: 0,
           });
           gifBlobRef.current = blob;
-          setGifSizeKb(Math.max(1, Math.round(blob.size / 1024)));
           setGifObjectUrl((prev) => {
             if (prev) URL.revokeObjectURL(prev);
             return URL.createObjectURL(blob);
@@ -486,293 +833,295 @@ export function MotionMediaRenderer({ item, onRegenerate, regenerating }: Motion
     }
   };
 
-  const providerLabel =
-    item.provider === 'anthropic'
-      ? 'Claude'
-      : item.provider === 'openai'
-        ? 'OpenAI'
-        : item.provider === 'gemini'
-          ? 'Gemini'
-          : item.provider === 'openrouter'
-            ? 'OpenRouter'
-            : item.provider === 'deepseek'
-              ? 'DeepSeek'
-              : 'Local';
+  const openExpand = () => {
+    const src = gifObjectUrl || pngDataUrl;
+    if (src && onOpenLightbox && (item.kind === 'image' || item.kind === 'gif')) {
+      onOpenLightbox(src, item.kind);
+      return;
+    }
+    setLightboxOpen(true);
+  };
 
-  const KindIcon = item.kind === 'video' ? Film : item.kind === 'gif' ? Sparkles : ImageIcon;
-  const kindLabel = item.kind === 'video' ? 'VIDEO' : item.kind === 'gif' ? 'GIF' : 'IMAGE';
+  const showControlsAlways = item.kind === 'video' && !playing;
 
   return (
     <>
-      <div className="rounded-[14px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#F8FAFC] dark:bg-[#10141F] shadow-xs max-w-[680px]">
-        {/* Header Bar */}
-        <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/80 dark:bg-[#141926]/90">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[6px] text-[10px] font-semibold tracking-wide bg-[#2563EB]/10 dark:bg-[#60A5FA]/15 text-[#1D4ED8] dark:text-[#93C5FD]">
-              <KindIcon className="w-3 h-3" />
-              {kindLabel}
-            </span>
-            <span className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
-              {item.title}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono text-[#6B7280] dark:text-[#8E95A5]">
-            <span>{providerLabel}</span>
-            <span>·</span>
-            <span>
-              {item.width}×{item.height}
-            </span>
-            {item.kind === 'gif' && gifSizeKb && (
-              <>
-                <span>·</span>
-                <span className="text-emerald-600 dark:text-emerald-400">{gifSizeKb} KB</span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Visual Stage */}
-        <div
-          className="relative w-full bg-[#070B14] overflow-hidden select-none"
-          style={{ ...aspectStyle, maxHeight: '420px' }}
-        >
-          {/* For encoded GIFs, display the genuine looping GIF89a <img> while keeping sandbox hidden for instant re-export */}
-          {item.kind === 'gif' && gifObjectUrl ? (
-            <img
-              src={gifObjectUrl}
-              alt={item.title}
-              className="w-full h-full object-contain block cursor-zoom-in"
-              onClick={() => setLightboxOpen(true)}
-            />
-          ) : null}
-
-          <iframe
-            key={item.id}
-            ref={iframeRef}
-            title={item.title}
-            sandbox="allow-scripts"
-            srcDoc={sandboxHtml}
-            onLoad={handleIframeLoad}
-            className={`w-full h-full border-0 block ${
-              item.kind === 'gif' && gifObjectUrl ? 'hidden' : ''
-            }`}
+      {/* Borderless, centered cinema frame — zero prompt headers or chrome borders */}
+      <div
+        className={`group/media relative mx-auto w-full rounded-[16px] overflow-hidden bg-[#050811] shadow-[0_14px_38px_-14px_rgba(0,0,0,0.45)] select-none ${
+          compact ? '' : 'max-w-[660px]'
+        }`}
+        style={{ ...aspectStyle, maxHeight: compact ? '340px' : '440px' }}
+      >
+        {/* Genuine looping GIF89a display once encoded */}
+        {item.kind === 'gif' && gifObjectUrl ? (
+          <img
+            src={gifObjectUrl}
+            alt="Generated animation"
+            className="w-full h-full object-cover block cursor-zoom-in"
+            onClick={openExpand}
           />
+        ) : null}
 
-          {!ready && !renderError && (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#070B14]/75 text-white/80 text-xs gap-2">
-              <Loader2 className="w-4 h-4 animate-spin text-[#60A5FA]" />
-              <span>Rendering {kindLabel.toLowerCase()}…</span>
+        <iframe
+          key={item.id}
+          ref={iframeRef}
+          title="Generated visual media"
+          sandbox="allow-scripts"
+          srcDoc={sandboxHtml}
+          onLoad={handleIframeLoad}
+          className={`w-full h-full border-0 block ${
+            item.kind === 'gif' && gifObjectUrl ? 'hidden' : ''
+          }`}
+        />
+
+        {/* Click-to-play/pause invisible surface for borderless cinema video */}
+        {item.kind === 'video' && ready && !renderError && (
+          <button
+            type="button"
+            onClick={handleTogglePlay}
+            aria-label={playing ? 'Pause video' : 'Play video'}
+            className="absolute inset-0 cursor-pointer bg-transparent focus:outline-none"
+          />
+        )}
+
+        {/* Subtle center play glyph only when video is paused */}
+        {item.kind === 'video' && ready && !playing && !renderError && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="w-12 h-12 rounded-full bg-black/50 backdrop-blur-md text-white flex items-center justify-center shadow-lg">
+              <Play className="w-5 h-5 ml-0.5 fill-current" />
             </div>
-          )}
-
-          {encodingGif && item.kind === 'gif' && !gifObjectUrl && (
-            <div className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-[8px] bg-black/65 backdrop-blur-md text-[11px] text-white/90 inline-flex items-center gap-1.5">
-              <Loader2 className="w-3 h-3 animate-spin text-[#60A5FA]" />
-              <span>Encoding GIF89a…</span>
-            </div>
-          )}
-
-          {renderError && (
-            <div className="absolute inset-x-3 bottom-3 px-3 py-2 rounded-[9px] bg-red-950/85 border border-red-500/40 text-red-200 text-xs">
-              {renderError}
-            </div>
-          )}
-        </div>
-
-        {/* Video Cinema Timeline Bar */}
-        {item.kind === 'video' && (
-          <div className="px-3 py-2 bg-[#0E1320] text-white/90 border-t border-white/[0.07] flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleTogglePlay}
-              aria-label={playing ? 'Pause video' : 'Play video'}
-              className="w-7 h-7 rounded-[8px] bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
-            </button>
-
-            <input
-              type="range"
-              min={0}
-              max={1000}
-              value={Math.round(progress * 1000)}
-              onChange={(e) => {
-                const nextT = Number(e.target.value) / 1000;
-                setProgress(nextT);
-                postToSandbox({ type: 'seek', t: nextT });
-              }}
-              aria-label="Video timeline"
-              className="flex-1 h-1.5 accent-[#60A5FA] cursor-pointer"
-            />
-
-            <span className="text-[11px] font-mono tabular-nums text-white/75 shrink-0">
-              {formatTimecode(progress * durationSec)} / {formatTimecode(durationSec)}
-            </span>
-
-            <button
-              type="button"
-              onClick={handleCycleSpeed}
-              title="Playback speed"
-              className="px-1.5 py-0.5 rounded-[6px] bg-white/10 hover:bg-white/20 text-[10px] font-mono cursor-pointer transition-colors"
-            >
-              {speed}×
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleLoop}
-              title={loop ? 'Loop ON' : 'Loop OFF'}
-              className={`p-1 rounded-[6px] transition-colors cursor-pointer ${
-                loop ? 'bg-[#2563EB]/70 text-white' : 'bg-white/10 text-white/60 hover:text-white'
-              }`}
-            >
-              <Repeat className="w-3.5 h-3.5" />
-            </button>
           </div>
         )}
 
-        {/* Action Toolbar */}
-        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-white/70 dark:bg-[#141926]/80 border-t border-black/[0.06] dark:border-white/[0.07]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {item.kind === 'image' && (
+        {!ready && !renderError && (
+          <div className="absolute inset-0 flex items-center justify-center bg-[#050811]/75 text-white/80 text-xs gap-2">
+            <Loader2 className="w-4 h-4 animate-spin text-[#60A5FA]" />
+          </div>
+        )}
+
+        {encodingGif && item.kind === 'gif' && !gifObjectUrl && (
+          <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md text-[11px] text-white/90 inline-flex items-center gap-1.5">
+            <Loader2 className="w-3 h-3 animate-spin text-[#60A5FA]" />
+            <span>GIF</span>
+          </div>
+        )}
+
+        {renderError && (
+          <div className="absolute inset-x-3 bottom-3 px-3 py-2 rounded-[10px] bg-red-950/85 text-red-200 text-xs">
+            {renderError}
+          </div>
+        )}
+
+        {/* Borderless Cinema Video — auto-hiding floating glass controls on hover/pause */}
+        {item.kind === 'video' && ready && !renderError && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute inset-x-0 bottom-0 pt-10 pb-2.5 px-3 bg-gradient-to-t from-black/80 via-black/40 to-transparent transition-opacity duration-200 ${
+              showControlsAlways
+                ? 'opacity-100'
+                : 'opacity-0 group-hover/media:opacity-100 focus-within:opacity-100'
+            }`}
+          >
+            <div className="flex items-center gap-2 text-white">
               <button
                 type="button"
-                onClick={handleDownloadPng}
-                className="px-2.5 py-1 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                onClick={handleTogglePlay}
+                aria-label={playing ? 'Pause' : 'Play'}
+                className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center transition-colors cursor-pointer shrink-0"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download PNG</span>
+                {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
               </button>
-            )}
 
-            {item.kind === 'gif' && (
+              <input
+                type="range"
+                min={0}
+                max={1000}
+                value={Math.round(progress * 1000)}
+                onChange={(e) => {
+                  const nextT = Number(e.target.value) / 1000;
+                  setProgress(nextT);
+                  postToSandbox({ type: 'seek', t: nextT });
+                }}
+                aria-label="Timeline"
+                className="flex-1 h-1 accent-white cursor-pointer"
+              />
+
+              <span className="text-[10.5px] font-mono tabular-nums text-white/80 shrink-0 hidden sm:inline">
+                {formatTimecode(progress * durationSec)} / {formatTimecode(durationSec)}
+              </span>
+
+              <button
+                type="button"
+                onClick={handleCycleSpeed}
+                title="Playback speed"
+                className="px-1.5 py-0.5 rounded-md bg-white/12 hover:bg-white/22 text-[10px] font-mono cursor-pointer transition-colors"
+              >
+                {speed}×
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleLoop}
+                title={loop ? 'Loop ON' : 'Loop OFF'}
+                className={`p-1.5 rounded-full transition-colors cursor-pointer ${
+                  loop ? 'bg-[#2563EB]/85 text-white' : 'bg-white/12 text-white/70 hover:text-white'
+                }`}
+              >
+                <Repeat className="w-3 h-3" />
+              </button>
+
+              <button
+                type="button"
+                disabled={recordingWebm}
+                onClick={handleExportWebm}
+                title="Download WebM video"
+                className="px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                {recordingWebm ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                <span className="hidden sm:inline">{recordingWebm ? 'Saving…' : 'WebM'}</span>
+              </button>
+
               <button
                 type="button"
                 disabled={encodingGif}
                 onClick={handleExportGif}
-                className="px-2.5 py-1 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Export as GIF"
+                className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md cursor-pointer disabled:opacity-50"
               >
-                {encodingGif ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                <span>{encodingGif ? 'Encoding GIF…' : 'Download GIF'}</span>
+                {encodingGif ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
               </button>
-            )}
 
-            {item.kind === 'video' && (
-              <>
-                <button
-                  type="button"
-                  disabled={recordingWebm}
-                  onClick={handleExportWebm}
-                  className="px-2.5 py-1 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  {recordingWebm ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                  <span>{recordingWebm ? 'Recording WebM…' : 'Export WebM'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={encodingGif}
-                  onClick={handleExportGif}
-                  className="px-2.5 py-1 rounded-[8px] border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#1B2132] hover:border-black/[0.2] dark:hover:border-white/[0.24] text-[#181B20] dark:text-[#ECEFF4] text-[11px] font-medium disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  {encodingGif ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                  <span>{encodingGif ? 'Encoding…' : 'Export GIF'}</span>
-                </button>
-              </>
-            )}
-
-            {item.kind !== 'image' && (
               <button
                 type="button"
                 onClick={handleDownloadPng}
-                title="Save current frame as PNG"
-                className="px-2 py-1 rounded-[8px] border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1B2132] hover:border-black/[0.2] dark:hover:border-white/[0.22] text-[#525A69] dark:text-[#A9B2C3] hover:text-[#181B20] dark:hover:text-[#ECEFF4] text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                title="Save frame as PNG"
+                className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md cursor-pointer"
               >
-                <Camera className="w-3.5 h-3.5" />
-                <span>Frame</span>
+                <Camera className="w-3 h-3" />
               </button>
-            )}
-          </div>
 
-          <div className="flex items-center gap-1">
+              {onRegenerate && (
+                <button
+                  type="button"
+                  disabled={regenerating}
+                  onClick={onRegenerate}
+                  title="Generate variation"
+                  className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${regenerating ? 'animate-spin' : ''}`} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                title="Fullscreen"
+                className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md cursor-pointer"
+              >
+                <Maximize2 className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Borderless Image / GIF — minimal hover glass pill in bottom-right corner */}
+        {item.kind !== 'video' && ready && !renderError && (
+          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 p-1 rounded-full bg-black/55 backdrop-blur-md text-white opacity-0 group-hover/media:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
+            <button
+              type="button"
+              disabled={item.kind === 'gif' && encodingGif}
+              onClick={item.kind === 'gif' ? handleExportGif : handleDownloadPng}
+              title={item.kind === 'gif' ? 'Download GIF' : 'Download PNG'}
+              className="px-2 py-1 rounded-full hover:bg-white/18 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              {item.kind === 'gif' && encodingGif ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Download className="w-3 h-3" />
+              )}
+              <span>{item.kind === 'gif' ? 'GIF' : 'PNG'}</span>
+            </button>
+
             {onRegenerate && (
               <button
                 type="button"
                 disabled={regenerating}
                 onClick={onRegenerate}
-                title="Generate a fresh variation"
-                className="px-2 py-1 rounded-[8px] text-[11px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                title="Generate variation"
+                className="p-1.5 rounded-full hover:bg-white/18 cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
-                <span>Variation</span>
+                <RefreshCw className={`w-3 h-3 ${regenerating ? 'animate-spin' : ''}`} />
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => setShowScript((v) => !v)}
-              title="Inspect prompt & motion script"
-              className={`p-1.5 rounded-[8px] transition-colors cursor-pointer ${
-                showScript
-                  ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]'
-                  : 'text-[#525A69] dark:text-[#9CA3B4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-              }`}
-            >
-              <Code2 className="w-3.5 h-3.5" />
-            </button>
 
             {(gifObjectUrl || pngDataUrl) && (
               <button
                 type="button"
-                onClick={() => setLightboxOpen(true)}
-                title="Expand preview"
-                className="p-1.5 rounded-[8px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                onClick={openExpand}
+                title="Expand"
+                className="p-1.5 rounded-full hover:bg-white/18 cursor-pointer"
               >
-                <Maximize2 className="w-3.5 h-3.5" />
+                <Maximize2 className="w-3 h-3" />
               </button>
             )}
-          </div>
-        </div>
-
-        {/* Collapsible Script / Art Direction Inspector */}
-        {showScript && (
-          <div className="px-3 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] bg-[#F3F5FA] dark:bg-[#0B0E17] space-y-1.5 text-[11px]">
-            {item.note && (
-              <p className="text-[#525A69] dark:text-[#9CA3B4]">{item.note}</p>
-            )}
-            <pre className="p-2.5 rounded-[8px] bg-white dark:bg-[#111522] border border-black/[0.06] dark:border-white/[0.07] text-[10.5px] font-mono text-[#272D38] dark:text-[#CBD5E1] overflow-x-auto max-h-48">
-              {item.motionScript}
-            </pre>
           </div>
         )}
       </div>
 
-      {/* Fullscreen Lightbox */}
+      {/* Borderless Fullscreen Lightbox (no prompt overlay) */}
       {lightboxOpen &&
-        (gifObjectUrl || pngDataUrl) &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-6"
+            className="fixed inset-0 z-[9999] bg-black/88 backdrop-blur-md flex items-center justify-center p-6"
             onClick={() => setLightboxOpen(false)}
           >
             <div
-              className="relative max-w-[92vw] max-h-[90vh] flex flex-col items-center gap-3"
+              className="relative max-w-[92vw] max-h-[90vh] w-full flex items-center justify-center"
               onClick={(e) => e.stopPropagation()}
             >
               <button
                 type="button"
                 onClick={() => setLightboxOpen(false)}
-                aria-label="Close preview"
-                className="absolute -top-3 -right-3 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close fullscreen"
+                className="fixed top-5 right-5 w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
-              <img
-                src={gifObjectUrl || pngDataUrl || ''}
-                alt={item.title}
-                className="max-w-[88vw] max-h-[82vh] rounded-[12px] shadow-2xl object-contain"
-              />
-              <p className="text-xs text-white/80 font-medium">{item.title}</p>
+
+              {item.kind === 'video' ? (
+                <div
+                  className="w-full max-w-[1100px] rounded-[16px] overflow-hidden bg-[#050811] shadow-2xl"
+                  style={aspectStyle}
+                >
+                  <iframe
+                    title="Fullscreen video"
+                    sandbox="allow-scripts"
+                    srcDoc={sandboxHtml}
+                    onLoad={(e) => {
+                      e.currentTarget.contentWindow?.postMessage(
+                        {
+                          type: 'init',
+                          width: item.width,
+                          height: item.height,
+                          kind: 'video',
+                          durationSec,
+                          fps: item.fps ?? 30,
+                          autoplay: true,
+                        },
+                        '*'
+                      );
+                    }}
+                    className="w-full h-full border-0 block"
+                  />
+                </div>
+              ) : (
+                <img
+                  src={gifObjectUrl || pngDataUrl || ''}
+                  alt="Expanded visual"
+                  className="max-w-[90vw] max-h-[86vh] rounded-[14px] shadow-2xl object-contain"
+                />
+              )}
             </div>
           </div>,
           document.body

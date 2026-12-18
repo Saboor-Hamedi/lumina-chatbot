@@ -23,6 +23,7 @@ import { apiJson, streamChatMessage } from './lib/apiClient';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
+  AttachedImageInput,
   ChatCitation,
   ChatMessageRecord,
   ChatSessionRecord,
@@ -765,6 +766,7 @@ function LuminaWorkspace() {
     prompt: string,
     quotedText?: string,
     mediaRequest?: MediaGenerationRequest,
+    attachedImages?: AttachedImageInput[],
     historyOverride?: ChatMessageRecord[]
   ) => {
     // Only require a configured AI provider key when RAG (AI generation) is ON.
@@ -824,9 +826,14 @@ function LuminaWorkspace() {
     const accMedia: GeneratedMediaItem[] = [];
     let accTokens = 0;
     let accLatency = 0;
-    const clientHistory = baseMessages
-      .slice(-15)
-      .map((m) => ({ role: m.role, content: m.content }));
+    const clientHistory = baseMessages.slice(-15).map((m) => ({
+      role: m.role,
+      content: m.content,
+      generatedMedia: m.generatedMedia?.map((gm) => ({
+        ...gm,
+        motionScript: undefined,
+      })),
+    }));
 
     try {
       await streamChatMessage(
@@ -836,6 +843,7 @@ function LuminaWorkspace() {
           history: clientHistory,
           quotedText: quotedText || undefined,
           mediaRequest,
+          attachedImages: attachedImages && attachedImages.length > 0 ? attachedImages : undefined,
           provider: selectedProvider,
           model: selectedModel,
           searchAlgorithm,
@@ -1020,7 +1028,7 @@ function LuminaWorkspace() {
     const idx = messages.findIndex((m) => m.id === messageId);
     if (idx < 0) return;
     const kept = await truncateMessagesFromIndex(idx);
-    void handleSendPrompt(newPrompt, quotedText, undefined, kept);
+    void handleSendPrompt(newPrompt, quotedText, undefined, undefined, kept);
   };
 
   const handleRegenerateMessage = async (
@@ -1033,7 +1041,7 @@ function LuminaWorkspace() {
     if (idx < 0) return;
     const startIdx = idx > 0 && messages[idx - 1].role === 'user' ? idx - 1 : idx;
     const kept = await truncateMessagesFromIndex(startIdx);
-    void handleSendPrompt(prompt, quotedText, undefined, kept);
+    void handleSendPrompt(prompt, quotedText, undefined, undefined, kept);
   };
 
   useGlobalShortcuts({

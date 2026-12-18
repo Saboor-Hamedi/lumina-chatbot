@@ -33,6 +33,7 @@ import { ScrapedPagesBar } from './ScrapedPagesBar';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
+  AttachedImageInput,
   ChatCitation,
   ChatMessageRecord,
   ChatSessionRecord,
@@ -73,7 +74,12 @@ interface ChatWorkspaceProps {
   onChangeJudgeMode: (mode: JudgeMode) => void;
   onSaveMessageJudge: (messageId: number, verdict: JudgeVerdict) => Promise<void>;
   onOpenSettings: () => void;
-  onSendPrompt: (prompt: string, quotedText?: string, mediaRequest?: MediaGenerationRequest) => void;
+  onSendPrompt: (
+    prompt: string,
+    quotedText?: string,
+    mediaRequest?: MediaGenerationRequest,
+    attachedImages?: AttachedImageInput[]
+  ) => void;
   onEditMessage?: (messageId: number, newPrompt: string, quotedText?: string) => void;
   onRegenerateMessage?: (assistantMessageId: number, prompt: string, quotedText?: string) => void;
   onStopStreaming: () => void;
@@ -461,12 +467,13 @@ export function ChatWorkspace({
   const handleComposerSend = (
     promptText: string,
     quoteText?: string,
-    mediaRequest?: MediaGenerationRequest
+    mediaRequest?: MediaGenerationRequest,
+    attachedImages?: AttachedImageInput[]
   ) => {
     setSelectionReplyAnchor(null);
     setEditingMsgId(null);
     setAnalyticsQuery(promptText);
-    onSendPrompt(promptText, quoteText, mediaRequest);
+    onSendPrompt(promptText, quoteText, mediaRequest, attachedImages);
   };
 
   const markCopied = (key: string) => {

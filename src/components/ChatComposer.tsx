@@ -25,6 +25,7 @@ import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
 import { VoiceInputButton } from './VoiceInputButton';
 import type {
   AIProviderId,
+  AttachedImageInput,
   MediaGenerationRequest,
   PaperRecord,
   SearchAlgorithm,
@@ -61,7 +62,12 @@ interface ChatComposerProps {
   onClearQuotedSelection: () => void;
   onChangeAlgorithm: (alg: SearchAlgorithm) => void;
   onToggleRag: (enabled: boolean) => void;
-  onSendPrompt: (prompt: string, quotedText?: string, mediaRequest?: MediaGenerationRequest) => void;
+  onSendPrompt: (
+    prompt: string,
+    quotedText?: string,
+    mediaRequest?: MediaGenerationRequest,
+    attachedImages?: AttachedImageInput[]
+  ) => void;
   onStopStreaming: () => void;
   onNotify?: (
     title: string,
@@ -160,6 +166,7 @@ export function ChatComposer({
 
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachedImages, setAttachedImages] = useState<AttachedImageInput[]>([]);
   const [expandedAttachmentId, setExpandedAttachmentId] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [quickMenu, setQuickMenu] = useState<{
@@ -266,6 +273,48 @@ export function ChatComposer({
   const ingestTextFiles = useCallback(
     async (files: FileList | File[]) => {
       for (const file of Array.from(files)) {
+        if (file.type.startsWith('image/')) {
+          if (file.size > 6 * 1024 * 1024) {
+            onNotify?.(
+              'Image too large',
+              `"${file.name}" exceeds 6 MB. Use a smaller image or screenshot.`,
+              'warning'
+            );
+            continue;
+          }
+          try {
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => reject(new Error('read failed'));
+              reader.readAsDataURL(file);
+            });
+            if (!dataUrl.startsWith('data:image/')) continue;
+            setAttachedImages((prev) => {
+              if (prev.length >= MAX_ATTACHMENTS) {
+                onNotify?.(
+                  'Image limit reached',
+                  `You can attach up to ${MAX_ATTACHMENTS} images per message.`,
+                  'warning'
+                );
+                return prev;
+              }
+              return [
+                ...prev,
+                {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                  name: file.name || 'pasted-image.png',
+                  mimeType: file.type || 'image/png',
+                  dataUrl,
+                },
+              ];
+            });
+          } catch {
+            onNotify?.('Unable to read image', `Could not read "${file.name}".`, 'error');
+          }
+          continue;
+        }
+
         const isText =
           file.type.startsWith('text/') ||
           file.type === 'application/json' ||
@@ -276,7 +325,7 @@ export function ChatComposer({
         if (!isText) {
           onNotify?.(
             'Unsupported file type',
-            `"${file.name}" is not a plain-text, code, Markdown, JSON, SQL, or CSV file.`,
+            `"${file.name}" is not an image, plain-text, code, Markdown, JSON, SQL, or CSV file.`,
             'warning'
           );
           continue;
@@ -336,23 +385,29 @@ export function ChatComposer({
     return `${typed}\n\n${blocks.join('\n\n')}`;
   };
 
-  const canSubmit = Boolean(input.trim() || attachments.length > 0);
+  const canSubmit = Boolean(input.trim() || attachments.length > 0 || attachedImages.length > 0);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!canSubmit || isStreaming) return;
-    const finalPrompt = buildCombinedPrompt();
+    const finalPrompt =
+      buildCombinedPrompt() ||
+      (attachedImages.length > 0
+        ? 'Analyze the attached image(s) and explain any charts, graphs, or key details.'
+        : '');
     if (!finalPrompt) return;
 
     const quoteToSend = quotedSelection.trim() || undefined;
+    const imagesToSend = attachedImages.length > 0 ? [...attachedImages] : undefined;
     setInput('');
     setAttachments([]);
+    setAttachedImages([]);
     setExpandedAttachmentId(null);
     historyIdxRef.current = -1;
     draftBeforeHistoryRef.current = '';
     draftsRef.current.delete(threadKey);
     onClearQuotedSelection();
-    onSendPrompt(finalPrompt, quoteToSend);
+    onSendPrompt(finalPrompt, quoteToSend, undefined, imagesToSend);
   };
 
   const insertAtSelection = (insertText: string) => {
@@ -725,6 +780,31 @@ export function ChatComposer({
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          </div>
+        )}
+
+        {attachedImages.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {attachedImages.map((img) => (
+              <div
+                key={img.id}
+                className="relative group/thumb w-14 h-14 rounded-[10px] overflow-hidden border border-black/[0.08] dark:border-white/[0.1] bg-[#0B0E17] shrink-0"
+              >
+                <img
+                  src={img.dataUrl}
+                  alt={img.name}
+                  className="w-full h-full object-cover block"
+                />
+                <button
+                  type="button"
+                  onClick={() => setAttachedImages((prev) => prev.filter((x) => x.id !== img.id))}
+                  aria-label={`Remove ${img.name}`}
+                  className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
