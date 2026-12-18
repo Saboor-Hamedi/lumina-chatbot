@@ -28,6 +28,13 @@ const _selBox = new THREE.Box3();
 const _tmpBox = new THREE.Box3();
 const _tmpVec = new THREE.Vector3();
 const _tmpSize = new THREE.Vector3();
+const _floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _pivotInv = new THREE.Matrix4();
+const _childWorldMat = new THREE.Matrix4();
+const _decompPos = new THREE.Vector3();
+const _decompQuat = new THREE.Quaternion();
+const _decompScale = new THREE.Vector3();
+const _decompEuler = new THREE.Euler();
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
@@ -246,11 +253,23 @@ interface NodeRecord {
   group: THREE.Group;
   geoKey: string;
   matKey: string;
+  matTopoKey: string;
+}
+
+export interface ObjectTransformSnapshot {
+  id: string;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
 }
 
 export interface Canvas3DEngineCallbacks {
   onSelectObject?: (id: string | null, additive: boolean) => void;
   onDoubleClickObject?: (id: string, screenPos: { x: number; y: number }) => void;
+  onDoubleClickEmpty?: (
+    worldPos: [number, number, number],
+    screenPos: { x: number; y: number }
+  ) => void;
   onContextMenuObject?: (id: string | null, clientX: number, clientY: number) => void;
   onTransformCommit?: (
     id: string,
@@ -259,6 +278,10 @@ export interface Canvas3DEngineCallbacks {
       rotation: [number, number, number];
       scale: [number, number, number];
     }
+  ) => void;
+  onMultiTransformCommit?: (updates: ObjectTransformSnapshot[]) => void;
+  onSelectionScreenChange?: (
+    anchor: { x: number; y: number; visible: boolean } | null
   ) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
@@ -289,10 +312,14 @@ export class Lumina3DCanvasEngine {
   private gridHelper: THREE.GridHelper;
   private shadowFloor: THREE.Mesh;
   private selectionHelper: THREE.Box3Helper;
+  private multiPivot: THREE.Group;
+  private multiDragStart = new Map<string, THREE.Matrix4>();
+  private isMultiPivotActive = false;
 
   private selectedIds: string[] = [];
   private toolMode: TransformToolMode = 'select';
   private isDarkTheme = false;
+  private lastEnvKey = '';
   private lastEnv: SceneEnvConfig = {
     backdrop: 'auto',
     lighting: 'studio',
@@ -312,6 +339,7 @@ export class Lumina3DCanvasEngine {
   private renderDirty = false;
   private disposed = false;
   private lastFrameTime = performance.now();
+  private lastAnchorEmit = { x: -9999, y: -9999, visible: false };
   private resizeObserver: ResizeObserver;
   private callbacks: Canvas3DEngineCallbacks;
 
@@ -381,37 +409,98 @@ export class Lumina3DCanvasEngine {
     this.transformHelper.visible = false;
     this.scene.add(this.transformHelper);
 
+    this.multiPivot = new THREE.Group();
+    this.scene.add(this.multiPivot);
+
     this.transformControls.addEventListener('dragging-changed', (event) => {
       const dragging = Boolean((event as { value?: unknown }).value);
       this.isDraggingGizmo = dragging;
       this.controls.enabled = !dragging;
-      const primaryId = this.selectedIds[0] ?? null;
-      if (!dragging && primaryId) {
-        const rec = this.nodes.get(primaryId);
-        if (rec) {
+
+      if (dragging && this.isMultiPivotActive) {
+        this.multiPivot.updateMatrixWorld(true);
+        _pivotInv.copy(this.multiPivot.matrixWorld).invert();
+        this.multiDragStart.clear();
+        for (const id of this.selectedIds) {
+          const rec = this.nodes.get(id);
+          if (!rec || rec.group.userData.locked) continue;
+          rec.group.updateMatrixWorld(true);
+          const rel = new THREE.Matrix4().multiplyMatrices(_pivotInv, rec.group.matrixWorld);
+          this.multiDragStart.set(id, rel);
+        }
+      }
+
+      if (!dragging) {
+        if (this.isMultiPivotActive && this.multiDragStart.size > 0) {
+          const updates: ObjectTransformSnapshot[] = [];
+          for (const id of this.multiDragStart.keys()) {
+            const rec = this.nodes.get(id);
+            if (!rec) continue;
+            updates.push({
+              id,
+              position: [
+                Number(rec.group.position.x.toFixed(2)),
+                Number(rec.group.position.y.toFixed(2)),
+                Number(rec.group.position.z.toFixed(2)),
+              ],
+              rotation: [
+                Math.round(rec.group.rotation.x * RAD2DEG),
+                Math.round(rec.group.rotation.y * RAD2DEG),
+                Math.round(rec.group.rotation.z * RAD2DEG),
+              ],
+              scale: [
+                Number(rec.group.scale.x.toFixed(2)),
+                Number(rec.group.scale.y.toFixed(2)),
+                Number(rec.group.scale.z.toFixed(2)),
+              ],
+            });
+          }
+          this.multiDragStart.clear();
           this.updateSelectionHelper();
-          this.callbacks.onTransformCommit?.(primaryId, {
-            position: [
-              Number(rec.group.position.x.toFixed(2)),
-              Number(rec.group.position.y.toFixed(2)),
-              Number(rec.group.position.z.toFixed(2)),
-            ],
-            rotation: [
-              Math.round(rec.group.rotation.x * RAD2DEG),
-              Math.round(rec.group.rotation.y * RAD2DEG),
-              Math.round(rec.group.rotation.z * RAD2DEG),
-            ],
-            scale: [
-              Number(rec.group.scale.x.toFixed(2)),
-              Number(rec.group.scale.y.toFixed(2)),
-              Number(rec.group.scale.z.toFixed(2)),
-            ],
-          });
+          if (updates.length > 0) this.callbacks.onMultiTransformCommit?.(updates);
+        } else {
+          const primaryId = this.selectedIds[0] ?? null;
+          if (primaryId) {
+            const rec = this.nodes.get(primaryId);
+            if (rec) {
+              this.updateSelectionHelper();
+              this.callbacks.onTransformCommit?.(primaryId, {
+                position: [
+                  Number(rec.group.position.x.toFixed(2)),
+                  Number(rec.group.position.y.toFixed(2)),
+                  Number(rec.group.position.z.toFixed(2)),
+                ],
+                rotation: [
+                  Math.round(rec.group.rotation.x * RAD2DEG),
+                  Math.round(rec.group.rotation.y * RAD2DEG),
+                  Math.round(rec.group.rotation.z * RAD2DEG),
+                ],
+                scale: [
+                  Number(rec.group.scale.x.toFixed(2)),
+                  Number(rec.group.scale.y.toFixed(2)),
+                  Number(rec.group.scale.z.toFixed(2)),
+                ],
+              });
+            }
+          }
         }
       }
       this.requestRender();
     });
     this.transformControls.addEventListener('change', () => {
+      if (this.isDraggingGizmo && this.isMultiPivotActive && this.multiDragStart.size > 0) {
+        this.multiPivot.updateMatrixWorld(true);
+        for (const [id, relMat] of this.multiDragStart.entries()) {
+          const rec = this.nodes.get(id);
+          if (!rec) continue;
+          _childWorldMat.multiplyMatrices(this.multiPivot.matrixWorld, relMat);
+          _childWorldMat.decompose(_decompPos, _decompQuat, _decompScale);
+          _decompEuler.setFromQuaternion(_decompQuat);
+          rec.group.position.copy(_decompPos);
+          rec.group.rotation.copy(_decompEuler);
+          rec.group.scale.copy(_decompScale);
+        }
+      }
       this.updateSelectionHelper();
       this.requestRender();
     });
@@ -533,14 +622,31 @@ export class Lumina3DCanvasEngine {
     this.callbacks.onSelectObject?.(hitId, e.shiftKey);
   };
 
+  private raycastFloorPoint(clientX: number, clientY: number): [number, number, number] {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    _raycaster.setFromCamera(_pointerNdc, this.camera);
+    const hit = _raycaster.ray.intersectPlane(_floorPlane, _tmpVec);
+    if (!hit) return [0, 0.9, 0];
+    return [
+      Number(Math.max(-6.5, Math.min(6.5, hit.x)).toFixed(2)),
+      0.9,
+      Number(Math.max(-6.5, Math.min(6.5, hit.z)).toFixed(2)),
+    ];
+  }
+
   private handleDoubleClick = (e: MouseEvent): void => {
     const hitId = this.raycastObjectId(e.clientX, e.clientY);
-    if (!hitId) return;
-    const screenPos = this.getObjectScreenPos(hitId);
-    this.callbacks.onDoubleClickObject?.(
-      hitId,
-      screenPos ?? { x: e.clientX, y: e.clientY }
-    );
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const localPt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    if (!hitId) {
+      const worldPt = this.raycastFloorPoint(e.clientX, e.clientY);
+      this.callbacks.onDoubleClickEmpty?.(worldPt, localPt);
+      return;
+    }
+    const screenPos = this.getObjectTopScreenPos(hitId);
+    this.callbacks.onDoubleClickObject?.(hitId, screenPos ?? localPt);
   };
 
   private handleContextMenu = (e: MouseEvent): void => {
@@ -549,7 +655,7 @@ export class Lumina3DCanvasEngine {
     this.callbacks.onContextMenuObject?.(hitId, e.clientX, e.clientY);
   };
 
-  public getObjectScreenPos(id: string): { x: number; y: number } | null {
+  public getObjectTopScreenPos(id: string): { x: number; y: number } | null {
     const rec = this.nodes.get(id);
     if (!rec) return null;
     rec.group.updateMatrixWorld(true);
@@ -558,6 +664,7 @@ export class Lumina3DCanvasEngine {
       _tmpVec.copy(rec.group.position);
     } else {
       _tmpBox.getCenter(_tmpVec);
+      _tmpVec.y = _tmpBox.max.y + 0.12;
     }
     _tmpVec.project(this.camera);
     const w = this.container.clientWidth || 800;
@@ -565,6 +672,44 @@ export class Lumina3DCanvasEngine {
     return {
       x: (_tmpVec.x * 0.5 + 0.5) * w,
       y: (-_tmpVec.y * 0.5 + 0.5) * h,
+    };
+  }
+
+  public getObjectScreenPos(id: string): { x: number; y: number } | null {
+    return this.getObjectTopScreenPos(id);
+  }
+
+  public getSelectionTopAnchor(): { x: number; y: number; visible: boolean } | null {
+    if (this.selectedIds.length === 0 || !this.selectionHelper.visible) return null;
+    _selBox.getCenter(_tmpVec);
+    _tmpVec.y = _selBox.max.y + 0.14;
+    _tmpVec.project(this.camera);
+    const w = this.container.clientWidth || 800;
+    const h = this.container.clientHeight || 520;
+    const x = (_tmpVec.x * 0.5 + 0.5) * w;
+    const y = (-_tmpVec.y * 0.5 + 0.5) * h;
+    const inFront = _tmpVec.z >= -1 && _tmpVec.z <= 1;
+    return { x, y, visible: inFront && !this.isDraggingGizmo };
+  }
+
+  public getSceneWorldBounds(): {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  } | null {
+    this.sceneRoot.updateMatrixWorld(true);
+    _tmpBox.setFromObject(this.sceneRoot);
+    if (_tmpBox.isEmpty()) return null;
+    return {
+      minX: _tmpBox.min.x,
+      maxX: _tmpBox.max.x,
+      minY: _tmpBox.min.y,
+      maxY: _tmpBox.max.y,
+      minZ: _tmpBox.min.z,
+      maxZ: _tmpBox.max.z,
     };
   }
 
@@ -576,6 +721,46 @@ export class Lumina3DCanvasEngine {
     if (_tmpBox.isEmpty()) return 0;
     const deltaY = -_tmpBox.min.y;
     return Number((rec.group.position.y + deltaY).toFixed(2));
+  }
+
+  public focusObjects(ids: string[]): void {
+    if (ids.length === 0) {
+      this.focusObject(null);
+      return;
+    }
+    if (ids.length === 1) {
+      this.focusObject(ids[0]);
+      return;
+    }
+    _tmpBox.makeEmpty();
+    for (const id of ids) {
+      const rec = this.nodes.get(id);
+      if (!rec || !rec.group.visible) continue;
+      rec.group.updateMatrixWorld(true);
+      _selBox.setFromObject(rec.group);
+      if (!_selBox.isEmpty()) _tmpBox.union(_selBox);
+    }
+    if (_tmpBox.isEmpty()) {
+      this.setCameraView('hero');
+      return;
+    }
+    _tmpBox.getCenter(_camGoalTarget);
+    _tmpBox.getSize(_tmpSize);
+    const radius = Math.max(1.1, Math.hypot(_tmpSize.x, _tmpSize.y, _tmpSize.z) * 0.5);
+    const dist = Math.min(20, Math.max(4.0, radius * 2.75));
+    const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+    if (dir.lengthSq() < 0.01) dir.set(0.35, 0.3, 1);
+    dir.normalize();
+    _camGoalPos.copy(_camGoalTarget).addScaledVector(dir, dist);
+    if (this.isSoftwareGl || this.reducedMotion) {
+      this.camera.position.copy(_camGoalPos);
+      this.controls.target.copy(_camGoalTarget);
+      this.controls.update();
+      this.cameraTransitionActive = false;
+    } else {
+      this.cameraTransitionActive = true;
+    }
+    this.requestRender();
   }
 
   public focusObject(id: string | null): void {
@@ -641,13 +826,50 @@ export class Lumina3DCanvasEngine {
   }
 
   private syncSelectionGizmo(): void {
-    const primaryId = this.selectedIds[0] ?? null;
-    if (!primaryId || this.toolMode === 'orbit') {
+    this.isMultiPivotActive = false;
+    if (this.selectedIds.length === 0 || this.toolMode === 'orbit') {
       this.transformControls.detach();
       this.transformHelper.visible = false;
       this.selectionHelper.visible = false;
       return;
     }
+
+    const gizmoMode: 'translate' | 'rotate' | 'scale' =
+      this.toolMode === 'rotate'
+        ? 'rotate'
+        : this.toolMode === 'scale'
+          ? 'scale'
+          : 'translate';
+
+    if (this.selectedIds.length > 1) {
+      const movable: THREE.Group[] = [];
+      for (const id of this.selectedIds) {
+        const rec = this.nodes.get(id);
+        if (rec && rec.group.visible && !rec.group.userData.locked) {
+          movable.push(rec.group);
+        }
+      }
+      this.updateSelectionHelper();
+      if (movable.length === 0) {
+        this.transformControls.detach();
+        this.transformHelper.visible = false;
+        return;
+      }
+      if (!this.isDraggingGizmo) {
+        _selBox.getCenter(_tmpVec);
+        this.multiPivot.position.copy(_tmpVec);
+        this.multiPivot.rotation.set(0, 0, 0);
+        this.multiPivot.scale.set(1, 1, 1);
+        this.multiPivot.updateMatrixWorld(true);
+      }
+      this.isMultiPivotActive = true;
+      this.transformControls.setMode(gizmoMode);
+      this.transformControls.attach(this.multiPivot);
+      this.transformHelper.visible = true;
+      return;
+    }
+
+    const primaryId = this.selectedIds[0];
     const rec = this.nodes.get(primaryId);
     if (!rec || !rec.group.visible) {
       this.transformControls.detach();
@@ -656,16 +878,10 @@ export class Lumina3DCanvasEngine {
       return;
     }
     const isLocked = Boolean(rec.group.userData.locked);
-    if (isLocked || this.selectedIds.length > 1) {
+    if (isLocked) {
       this.transformControls.detach();
       this.transformHelper.visible = false;
     } else {
-      const gizmoMode: 'translate' | 'rotate' | 'scale' =
-        this.toolMode === 'rotate'
-          ? 'rotate'
-          : this.toolMode === 'scale'
-            ? 'scale'
-            : 'translate';
       this.transformControls.setMode(gizmoMode);
       this.transformControls.attach(rec.group);
       this.transformHelper.visible = true;
@@ -697,6 +913,10 @@ export class Lumina3DCanvasEngine {
 
   private applyEnvironment(env: SceneEnvConfig): void {
     this.lastEnv = env;
+    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.lighting}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}`;
+    if (envKey === this.lastEnvKey) return;
+    this.lastEnvKey = envKey;
+
     this.autoSpin = env.autoSpin && !this.isSoftwareGl && !this.reducedMotion;
 
     // Snap-to-grid on TransformControls
@@ -764,6 +984,23 @@ export class Lumina3DCanvasEngine {
     if (this.softboxA) this.softboxA.color.setHex(rig.softA);
     if (this.softboxB) this.softboxB.color.setHex(rig.softB);
     this.renderer.toneMappingExposure = rig.exposure;
+  }
+
+  private patchMaterialInPlace(
+    mat: THREE.MeshPhysicalMaterial,
+    obj: SceneObject3D,
+    overrideHex?: string
+  ): void {
+    const preset = FINISH_PRESETS[obj.finish] ?? FINISH_PRESETS.ceramic;
+    const hex = overrideHex || obj.color;
+    const isNeon = obj.finish === 'neon' || obj.emissiveIntensity > 0.05;
+    mat.color.set(hex);
+    mat.metalness = obj.metalness;
+    mat.roughness = Math.max(0.04, obj.roughness);
+    mat.clearcoat = obj.clearcoat;
+    mat.iridescence = obj.iridescence ?? preset.iridescence;
+    mat.emissive.set(isNeon ? hex : '#000000');
+    mat.emissiveIntensity = obj.emissiveIntensity;
   }
 
   private buildMaterial(obj: SceneObject3D, overrideHex?: string): THREE.MeshPhysicalMaterial {
@@ -995,8 +1232,6 @@ export class Lumina3DCanvasEngine {
       }
     }
 
-    const primarySelectedId = this.selectedIds[0] ?? null;
-
     for (const obj of objects) {
       const geoKey = JSON.stringify({
         kind: obj.kind,
@@ -1027,12 +1262,18 @@ export class Lumina3DCanvasEngine {
         brushed: obj.brushed,
       });
 
+      const matTopoKey = JSON.stringify({
+        isGlass: obj.finish === 'glass',
+        useBrushed: Boolean(obj.brushed && obj.metalness >= 0.45 && obj.finish !== 'glass'),
+        hasSide: Boolean(obj.sideColor),
+      });
+
       let rec = this.nodes.get(obj.id);
       if (!rec) {
         const group = new THREE.Group();
         group.userData.objectId = obj.id;
         this.sceneRoot.add(group);
-        rec = { group, geoKey: '', matKey: '' };
+        rec = { group, geoKey: '', matKey: '', matTopoKey: '' };
         this.nodes.set(obj.id, rec);
       }
 
@@ -1040,15 +1281,33 @@ export class Lumina3DCanvasEngine {
       rec.group.visible = obj.visible;
 
       if (rec.geoKey !== geoKey || rec.matKey !== matKey) {
-        // Fast path: if only material changed on a single-mesh non-plate object, swap material only
-        const canSwapMatOnly =
+        const isPlate = obj.kind === 'shape' && Boolean(obj.shape?.startsWith('plate-'));
+        const firstChild = rec.group.children[0];
+        const canPatchInPlace =
           rec.geoKey === geoKey &&
-          rec.group.children.length === 1 &&
-          rec.group.children[0] instanceof THREE.Mesh &&
-          !(obj.kind === 'shape' && obj.shape?.startsWith('plate-'));
+          rec.matTopoKey === matTopoKey &&
+          !isPlate &&
+          firstChild instanceof THREE.Mesh;
 
-        if (canSwapMatOnly) {
-          const mesh = rec.group.children[0] as THREE.Mesh;
+        if (canPatchInPlace) {
+          const mesh = firstChild as THREE.Mesh;
+          if (Array.isArray(mesh.material) && mesh.material.length >= 2) {
+            this.patchMaterialInPlace(mesh.material[0] as THREE.MeshPhysicalMaterial, obj);
+            this.patchMaterialInPlace(
+              mesh.material[1] as THREE.MeshPhysicalMaterial,
+              obj,
+              obj.sideColor
+            );
+          } else if (mesh.material instanceof THREE.MeshPhysicalMaterial) {
+            this.patchMaterialInPlace(mesh.material, obj);
+          }
+          rec.matKey = matKey;
+        } else if (
+          rec.geoKey === geoKey &&
+          !isPlate &&
+          firstChild instanceof THREE.Mesh
+        ) {
+          const mesh = firstChild as THREE.Mesh;
           if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
           else mesh.material?.dispose();
           const frontMat = this.buildMaterial(obj);
@@ -1057,6 +1316,7 @@ export class Lumina3DCanvasEngine {
             Boolean(obj.sideColor);
           mesh.material = useDual ? [frontMat, this.buildMaterial(obj, obj.sideColor)] : frontMat;
           rec.matKey = matKey;
+          rec.matTopoKey = matTopoKey;
         } else {
           disposeObjectTree(rec.group);
           rec.group.clear();
@@ -1064,10 +1324,11 @@ export class Lumina3DCanvasEngine {
           for (const m of meshes) rec.group.add(m);
           rec.geoKey = geoKey;
           rec.matKey = matKey;
+          rec.matTopoKey = matTopoKey;
         }
       }
 
-      if (!(this.isDraggingGizmo && primarySelectedId === obj.id)) {
+      if (!(this.isDraggingGizmo && this.selectedIds.includes(obj.id))) {
         rec.group.position.set(obj.position[0], obj.position[1], obj.position[2]);
         rec.group.rotation.set(
           obj.rotation[0] * DEG2RAD,
@@ -1274,6 +1535,25 @@ export class Lumina3DCanvasEngine {
       }
 
       this.renderer.render(this.scene, this.camera);
+
+      // Update floating quick-bar anchor only when it moved noticeably (>1.5px) or toggled visibility
+      if (this.callbacks.onSelectionScreenChange) {
+        const anchor = this.getSelectionTopAnchor();
+        const prev = this.lastAnchorEmit;
+        if (!anchor) {
+          if (prev.visible) {
+            this.lastAnchorEmit = { x: -9999, y: -9999, visible: false };
+            this.callbacks.onSelectionScreenChange(null);
+          }
+        } else if (
+          anchor.visible !== prev.visible ||
+          Math.abs(anchor.x - prev.x) > 1.5 ||
+          Math.abs(anchor.y - prev.y) > 1.5
+        ) {
+          this.lastAnchorEmit = { x: anchor.x, y: anchor.y, visible: anchor.visible };
+          this.callbacks.onSelectionScreenChange(anchor);
+        }
+      }
 
       const finish = () => {
         this.renderBusy = false;

@@ -141,7 +141,30 @@ function smoothCurvesPreserveCorners(pts: Pt2[]): Pt2[] {
 }
 
 function traceAlphaContours(alpha: Uint8Array, width: number, height: number): Pt2[][] {
-  const keyOf = (x: number, y: number) => `${Math.round(x * 16)},${Math.round(y * 16)}`;
+  // Fast integer spatial hash avoids tens of thousands of string allocations per keystroke
+  const keyOf = (x: number, y: number) => ((Math.round(x * 16) & 0xffff) << 16) | (Math.round(y * 16) & 0xffff);
+
+  // Scan tight non-empty alpha bounding box to skip empty padding pixels
+  let minScanX = width - 1;
+  let maxScanX = 0;
+  let minScanY = height - 1;
+  let maxScanY = 0;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      if (alpha[row + x] >= ISO_THRESHOLD) {
+        if (x < minScanX) minScanX = x;
+        if (x > maxScanX) maxScanX = x;
+        if (y < minScanY) minScanY = y;
+        if (y > maxScanY) maxScanY = y;
+      }
+    }
+  }
+  if (maxScanX < minScanX || maxScanY < minScanY) return [];
+  const yStart = Math.max(0, minScanY - 1);
+  const yEnd = Math.min(height - 2, maxScanY + 1);
+  const xStart = Math.max(0, minScanX - 1);
+  const xEnd = Math.min(width - 2, maxScanX + 1);
 
   interface EdgeSeg {
     a: Pt2;
@@ -150,7 +173,7 @@ function traceAlphaContours(alpha: Uint8Array, width: number, height: number): P
   }
 
   const segments: EdgeSeg[] = [];
-  const startBuckets = new Map<string, number[]>();
+  const startBuckets = new Map<number, number[]>();
 
   const pushSeg = (ax: number, ay: number, bx: number, by: number) => {
     if (Math.abs(ax - bx) < 1e-5 && Math.abs(ay - by) < 1e-5) return;
@@ -172,10 +195,10 @@ function traceAlphaContours(alpha: Uint8Array, width: number, height: number): P
     return Math.max(0.05, Math.min(0.95, t));
   };
 
-  for (let y = 0; y < height - 1; y++) {
+  for (let y = yStart; y <= yEnd; y++) {
     const row0 = y * width;
     const row1 = (y + 1) * width;
-    for (let x = 0; x < width - 1; x++) {
+    for (let x = xStart; x <= xEnd; x++) {
       const a0 = alpha[row0 + x];
       const a1 = alpha[row0 + x + 1];
       const a2 = alpha[row1 + x + 1];
@@ -420,7 +443,7 @@ export function textLinesToShapes(
   const cached = textShapeCache.get(cacheKey);
   if (cached) return cached;
 
-  const fontSize = 104;
+  const fontSize = 86;
   const fontDecl = font.canvasFont.replace(/\d+px/, `${fontSize}px`);
   const trackingPx = fontSize * letterSpacing;
 
@@ -437,12 +460,12 @@ export function textLinesToShapes(
     return { chars, advances, totalW };
   });
 
-  const maxLineW = Math.max(...measuredLines.map((m) => m.totalW), 80);
-  const pad = 28;
+  const maxLineW = Math.max(...measuredLines.map((m) => m.totalW), 72);
+  const pad = 18;
   const lineGap = fontSize * 1.18;
-  const canvasW = Math.min(1800, Math.max(140, Math.ceil(maxLineW + pad * 2 + 20)));
+  const canvasW = Math.min(1500, Math.max(120, Math.ceil(maxLineW + pad * 2 + 16)));
   const canvasH = Math.ceil(
-    fontSize * 1.4 + Math.max(0, cleanLines.length - 1) * lineGap + pad * 2
+    fontSize * 1.38 + Math.max(0, cleanLines.length - 1) * lineGap + pad * 2
   );
 
   const canvas = document.createElement('canvas');

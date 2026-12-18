@@ -99,7 +99,11 @@ export function createShapeObject(shape: Shape3DPrimitive, indexOffset = 0): Sce
   });
 }
 
-export function createTextObject(text = 'LUMINA', offsetY = 0.9): SceneObject3D {
+export function createTextObject(
+  text = 'LUMINA',
+  offsetY = 0.9,
+  position?: [number, number, number]
+): SceneObject3D {
   return createObject3D({
     kind: 'text',
     name: `Text "${text.split('\n')[0]}"`,
@@ -109,7 +113,7 @@ export function createTextObject(text = 'LUMINA', offsetY = 0.9): SceneObject3D 
     color: '#2563EB',
     sideColor: '#1E293B',
     finish: 'gloss',
-    position: [0, offsetY, 0],
+    position: position ?? [0, offsetY, 0],
     depth: 0.38,
     bevelThickness: 0.05,
     bevelSize: 0.03,
@@ -118,6 +122,61 @@ export function createTextObject(text = 'LUMINA', offsetY = 0.9): SceneObject3D 
     curveArc: 0,
     verticalArch: 0,
   });
+}
+
+export function createLabelBadgeCombo(
+  text = 'BRAND',
+  origin: [number, number, number] = [0, 1.15, 0]
+): SceneObject3D[] {
+  const [ox, oy, oz] = origin;
+  return [
+    createObject3D({
+      kind: 'text',
+      name: `Label "${text}"`,
+      text,
+      uppercase: true,
+      fontId: 'geometric',
+      color: '#F8FAFC',
+      sideColor: '#60A5FA',
+      finish: 'ceramic',
+      position: [ox, oy, Number((oz + 0.24).toFixed(2))],
+      scale: [0.74, 0.74, 1],
+      depth: 0.24,
+      bevelThickness: 0.04,
+      bevelSize: 0.025,
+      bevelSegments: 4,
+      letterSpacing: 0.08,
+    }),
+    createObject3D({
+      kind: 'shape',
+      shape: 'plate-pill',
+      name: 'Label Plate',
+      color: '#1E293B',
+      sideColor: '#2563EB',
+      finish: 'gloss',
+      position: [ox, oy, Number((oz - 0.16).toFixed(2))],
+      scale: [1.42, 1.12, 1],
+      depth: 0.22,
+    }),
+  ];
+}
+
+export function offsetObjectsForInsert(
+  objects: SceneObject3D[],
+  offsetX: number,
+  offsetZ = 0
+): SceneObject3D[] {
+  return objects.map((o) => ({
+    ...o,
+    id: next3DId(o.kind),
+    position: [
+      Number((o.position[0] + offsetX).toFixed(2)),
+      o.position[1],
+      Number((o.position[2] + offsetZ).toFixed(2)),
+    ],
+    rotation: [...o.rotation],
+    scale: [...o.scale],
+  }));
 }
 
 export function createEmblemObject(emblemId: string, label: string): SceneObject3D {
