@@ -42,6 +42,8 @@ export type MaterialFinishId =
   | 'pearl'
   | 'neon';
 
+export type BevelProfileId = 'sharp' | 'chamfer' | 'round' | 'stepped';
+
 export type TransformToolMode = 'select' | 'orbit' | 'translate' | 'rotate' | 'scale';
 
 export type CameraViewId = 'hero' | 'front' | 'top' | 'side' | 'iso';
@@ -60,9 +62,10 @@ export interface SceneObject3D {
   position: [number, number, number];
   rotation: [number, number, number];
   scale: [number, number, number];
-  // Material
+  // Material (face + independent edge/rim finish)
   color: string;
   sideColor?: string;
+  sideFinish?: MaterialFinishId;
   finish: MaterialFinishId;
   metalness: number;
   roughness: number;
@@ -70,7 +73,7 @@ export interface SceneObject3D {
   iridescence?: number;
   emissiveIntensity: number;
   brushed?: boolean;
-  // Kind-specific payload
+  // Kind-specific payload & deep geometry controls
   text?: string;
   uppercase?: boolean;
   fontId?: Studio3DFontId;
@@ -81,9 +84,18 @@ export interface SceneObject3D {
   customSvg?: string;
   shape?: Shape3DPrimitive;
   depth?: number;
+  bevelProfile?: BevelProfileId;
   bevelThickness?: number;
   bevelSize?: number;
   bevelSegments?: number;
+  // Parametric shape & badge rim controls
+  cornerRadius?: number;
+  rimWidth?: number;
+  rimRaise?: number;
+  tubeThickness?: number;
+  radialSegments?: number;
+  starPoints?: number;
+  innerRadius?: number;
 }
 
 export interface SceneEnvConfig {

@@ -582,14 +582,15 @@ export function svgStringToShapes(
 export function buildBackingPlateGeometryShapes(
   kind: BackingPlateKind,
   contentWidth: number,
-  contentHeight: number
-): { body: THREE.Shape; rimRing: THREE.Shape } | null {
+  contentHeight: number,
+  options?: { rimWidth?: number; cornerRadius?: number }
+): { body: THREE.Shape; rimRing: THREE.Shape | null } | null {
   if (kind === 'none') return null;
 
   const makeRoundedRect = (w: number, h: number, r: number): THREE.Shape => {
     const hw = w * 0.5;
     const hh = h * 0.5;
-    const cr = Math.min(r, hw * 0.95, hh * 0.95);
+    const cr = Math.max(0.02, Math.min(r, hw * 0.95, hh * 0.95));
     const s = new THREE.Shape();
     s.moveTo(-hw + cr, -hh);
     s.lineTo(hw - cr, -hh);
@@ -644,29 +645,35 @@ export function buildBackingPlateGeometryShapes(
 
   const w = Math.max(3.6, contentWidth + 1.35);
   const h = Math.max(2.6, contentHeight + 1.15);
-  const rim = 0.14;
+  const rim = options?.rimWidth !== undefined ? Math.max(0, options.rimWidth) : 0.14;
+  const hasRim = rim >= 0.015;
 
   if (kind === 'rounded-square') {
-    const body = makeRoundedRect(w, h, 0.42);
-    const rimRing = makeRoundedRect(w + rim, h + rim, 0.48);
-    rimRing.holes.push(toHole(makeRoundedRect(w - rim, h - rim, 0.36)));
+    const cr = options?.cornerRadius !== undefined ? Math.max(0.04, options.cornerRadius * 1.4) : 0.42;
+    const body = makeRoundedRect(w, h, cr);
+    if (!hasRim) return { body, rimRing: null };
+    const rimRing = makeRoundedRect(w + rim, h + rim, cr + rim * 0.45);
+    rimRing.holes.push(toHole(makeRoundedRect(w - rim, h - rim, Math.max(0.02, cr - rim * 0.45))));
     return { body, rimRing };
   }
 
   if (kind === 'pill-bar') {
     const ph = Math.max(2.1, contentHeight + 0.95);
     const pw = Math.max(ph + 1.4, contentWidth + 1.65);
-    const body = makeRoundedRect(pw, ph, ph * 0.5);
-    const rimRing = makeRoundedRect(pw + rim, ph + rim, (ph + rim) * 0.5);
-    rimRing.holes.push(toHole(makeRoundedRect(pw - rim, ph - rim, (ph - rim) * 0.5)));
+    const cr = options?.cornerRadius !== undefined ? Math.max(0.06, options.cornerRadius * ph) : ph * 0.5;
+    const body = makeRoundedRect(pw, ph, cr);
+    if (!hasRim) return { body, rimRing: null };
+    const rimRing = makeRoundedRect(pw + rim, ph + rim, cr + rim * 0.5);
+    rimRing.holes.push(toHole(makeRoundedRect(pw - rim, ph - rim, Math.max(0.04, cr - rim * 0.5))));
     return { body, rimRing };
   }
 
   if (kind === 'circle-coin') {
     const r = Math.max(2.05, Math.hypot(contentWidth * 0.5, contentHeight * 0.5) + 0.58);
     const body = makeCircle(r);
+    if (!hasRim) return { body, rimRing: null };
     const rimRing = makeCircle(r + rim * 0.7);
-    rimRing.holes.push(toHole(makeCircle(r - rim * 0.8)));
+    rimRing.holes.push(toHole(makeCircle(Math.max(0.4, r - rim * 0.8))));
     return { body, rimRing };
   }
 
@@ -674,23 +681,30 @@ export function buildBackingPlateGeometryShapes(
     const sw = Math.max(3.8, contentWidth + 1.5);
     const sh = Math.max(3.8, contentHeight + 1.65);
     const body = makeShield(sw, sh);
+    if (!hasRim) return { body, rimRing: null };
     const rimRing = makeShield(sw + rim * 1.4, sh + rim * 1.4);
-    rimRing.holes.push(toHole(makeShield(sw - rim * 1.1, sh - rim * 1.1)));
+    rimRing.holes.push(toHole(makeShield(Math.max(0.8, sw - rim * 1.1), Math.max(0.8, sh - rim * 1.1))));
     return { body, rimRing };
   }
 
   if (kind === 'octagon') {
     const r = Math.max(2.2, contentWidth * 0.5 + 0.85, contentHeight * 0.5 + 0.85);
     const body = makeRegularPoly(8, r * 1.12, r, Math.PI / 8);
+    if (!hasRim) return { body, rimRing: null };
     const rimRing = makeRegularPoly(8, (r + rim) * 1.12, r + rim, Math.PI / 8);
-    rimRing.holes.push(toHole(makeRegularPoly(8, (r - rim) * 1.12, r - rim, Math.PI / 8)));
+    rimRing.holes.push(
+      toHole(makeRegularPoly(8, Math.max(0.5, r - rim) * 1.12, Math.max(0.5, r - rim), Math.PI / 8))
+    );
     return { body, rimRing };
   }
 
   // hex-badge
   const r = Math.max(2.2, contentWidth * 0.5 + 0.85, contentHeight * 0.5 + 0.85);
   const body = makeRegularPoly(6, r * 1.12, r, -Math.PI / 6);
+  if (!hasRim) return { body, rimRing: null };
   const rimRing = makeRegularPoly(6, (r + rim) * 1.12, r + rim, -Math.PI / 6);
-  rimRing.holes.push(toHole(makeRegularPoly(6, (r - rim) * 1.12, r - rim, -Math.PI / 6)));
+  rimRing.holes.push(
+    toHole(makeRegularPoly(6, Math.max(0.5, r - rim) * 1.12, Math.max(0.5, r - rim), -Math.PI / 6))
+  );
   return { body, rimRing };
 }

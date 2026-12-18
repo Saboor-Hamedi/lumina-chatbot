@@ -213,9 +213,9 @@ function buildStarShape(outerR = 0.82, innerR = 0.36, points = 5): THREE.Shape {
   return s;
 }
 
-function buildArchShape(): THREE.Shape {
+function buildArchShape(innerRatio = 0.61): THREE.Shape {
   const outerR = 1.05;
-  const innerR = 0.64;
+  const innerR = Math.max(0.22, Math.min(0.88, outerR * innerRatio));
   const legH = 0.72;
   const s = new THREE.Shape();
   s.moveTo(-outerR, -legH);
@@ -1028,15 +1028,83 @@ export class Lumina3DCanvasEngine {
     });
   }
 
+  private buildSideMaterial(obj: SceneObject3D, fallbackHex?: string): THREE.MeshPhysicalMaterial {
+    const hex = obj.sideColor || fallbackHex || obj.color;
+    if (obj.sideFinish && FINISH_PRESETS[obj.sideFinish]) {
+      const fp = FINISH_PRESETS[obj.sideFinish];
+      return this.buildMaterial(
+        {
+          ...obj,
+          color: hex,
+          finish: obj.sideFinish,
+          metalness: fp.metalness,
+          roughness: fp.roughness,
+          clearcoat: fp.clearcoat,
+          iridescence: fp.iridescence,
+          emissiveIntensity: fp.emissiveIntensity,
+          brushed: Boolean(fp.brushed),
+        },
+        hex
+      );
+    }
+    return this.buildMaterial(obj, hex);
+  }
+
+  private resolveExtrudeBevel(obj: SceneObject3D): {
+    bevelEnabled: boolean;
+    bevelThickness: number;
+    bevelSize: number;
+    bevelSegments: number;
+    bevelOffset: number;
+  } {
+    const profile = obj.bevelProfile ?? 'round';
+    const thickness = obj.bevelThickness ?? 0.045;
+    const size = obj.bevelSize ?? 0.03;
+    const segs = obj.bevelSegments ?? 4;
+    if (profile === 'sharp' || (thickness <= 0.003 && size <= 0.003)) {
+      return {
+        bevelEnabled: false,
+        bevelThickness: 0,
+        bevelSize: 0,
+        bevelSegments: 1,
+        bevelOffset: 0,
+      };
+    }
+    if (profile === 'chamfer') {
+      return {
+        bevelEnabled: true,
+        bevelThickness: Math.max(0.01, thickness),
+        bevelSize: Math.max(0.01, size),
+        bevelSegments: 1,
+        bevelOffset: 0,
+      };
+    }
+    if (profile === 'stepped') {
+      return {
+        bevelEnabled: true,
+        bevelThickness: Math.max(0.018, thickness * 1.15),
+        bevelSize: Math.max(0.015, size * 1.2),
+        bevelSegments: 2,
+        bevelOffset: Math.max(0.008, size * 0.45),
+      };
+    }
+    return {
+      bevelEnabled: true,
+      bevelThickness: Math.max(0.006, thickness),
+      bevelSize: Math.max(0.006, size),
+      bevelSegments: Math.max(2, segs),
+      bevelOffset: 0,
+    };
+  }
+
   private buildObjectMeshes(
     obj: SceneObject3D,
     showWireframe: boolean
   ): THREE.Object3D[] {
     const depth = obj.depth ?? 0.36;
-    const bevelThickness = obj.bevelThickness ?? 0.045;
-    const bevelSize = obj.bevelSize ?? 0.03;
-    const bevelSegments = obj.bevelSegments ?? 4;
+    const bevel = this.resolveExtrudeBevel(obj);
     const frontMat = this.buildMaterial(obj);
+    const hasSideOverride = Boolean(obj.sideColor || obj.sideFinish);
     const out: THREE.Object3D[] = [];
 
     const addMesh = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], zOffset = 0) => {
@@ -1059,6 +1127,40 @@ export class Lumina3DCanvasEngine {
       }
     };
 
+    const buildExtrudedLogoMeshes = (shapes: THREE.Shape[], curveSegments: number) => {
+      const geo =
+        shapes.length > 0
+          ? new THREE.ExtrudeGeometry(shapes, {
+              depth,
+              bevelEnabled: bevel.bevelEnabled,
+              bevelThickness: bevel.bevelThickness,
+              bevelSize: bevel.bevelSize,
+              bevelSegments: bevel.bevelSegments,
+              bevelOffset: bevel.bevelOffset,
+              curveSegments,
+            })
+          : new RoundedBoxGeometry(1.4, 0.8, depth, 4, 0.08);
+      geo.center();
+      applySculptDeform(geo, obj.curveArc ?? 0, obj.verticalArch ?? 0);
+      const meshMat = hasSideOverride ? [frontMat, this.buildSideMaterial(obj)] : frontMat;
+      addMesh(geo, meshMat);
+
+      // Stepped profile adds a crisp raised inner ridge cap on the front face for luxury sculpted logos
+      if (obj.bevelProfile === 'stepped' && shapes.length > 0) {
+        const stepGeo = new THREE.ExtrudeGeometry(shapes, {
+          depth: Math.max(0.03, depth * 0.22),
+          bevelEnabled: true,
+          bevelThickness: Math.max(0.008, bevel.bevelThickness * 0.35),
+          bevelSize: Math.max(0.004, bevel.bevelSize * 0.25),
+          bevelSegments: 2,
+          curveSegments,
+        });
+        stepGeo.center();
+        applySculptDeform(stepGeo, obj.curveArc ?? 0, obj.verticalArch ?? 0);
+        addMesh(stepGeo, frontMat, depth * 0.44 + bevel.bevelThickness * 0.55);
+      }
+    };
+
     if (obj.kind === 'text') {
       const font = STUDIO3D_FONTS.find((f) => f.id === obj.fontId) ?? STUDIO3D_FONTS[0];
       const rawText = (obj.text ?? '').replace(/\r/g, '');
@@ -1074,21 +1176,7 @@ export class Lumina3DCanvasEngine {
         obj.letterSpacing ?? 0.04,
         1.02
       );
-      const geo =
-        traced.shapes.length > 0
-          ? new THREE.ExtrudeGeometry(traced.shapes, {
-              depth,
-              bevelEnabled: bevelThickness > 0.004 && bevelSize > 0.004,
-              bevelThickness,
-              bevelSize,
-              bevelSegments,
-              curveSegments: 10,
-            })
-          : new RoundedBoxGeometry(1.4, 0.8, depth, 4, 0.08);
-      geo.center();
-      applySculptDeform(geo, obj.curveArc ?? 0, obj.verticalArch ?? 0);
-      const meshMat = obj.sideColor ? [frontMat, this.buildMaterial(obj, obj.sideColor)] : frontMat;
-      addMesh(geo, meshMat);
+      buildExtrudedLogoMeshes(traced.shapes, 10);
       return out;
     }
 
@@ -1098,120 +1186,134 @@ export class Lumina3DCanvasEngine {
           ? obj.customSvg
           : STUDIO3D_EMBLEMS.find((e) => e.id === obj.emblemId)?.svg ?? STUDIO3D_EMBLEMS[0].svg;
       const traced = svgStringToShapes(svgText, 1.45);
-      const geo =
-        traced.shapes.length > 0
-          ? new THREE.ExtrudeGeometry(traced.shapes, {
-              depth,
-              bevelEnabled: bevelThickness > 0.004 && bevelSize > 0.004,
-              bevelThickness,
-              bevelSize,
-              bevelSegments,
-              curveSegments: 12,
-            })
-          : new RoundedBoxGeometry(1.2, 1.2, depth, 4, 0.08);
-      geo.center();
-      const meshMat = obj.sideColor ? [frontMat, this.buildMaterial(obj, obj.sideColor)] : frontMat;
-      addMesh(geo, meshMat);
+      buildExtrudedLogoMeshes(traced.shapes, 12);
       return out;
     }
 
     const s = obj.shape ?? 'box';
 
-    // Dual-material Logo Backing Plates (Solid Core + Raised Metallic Outer Bezel Rim!)
+    // Dual-material Logo Backing Plates (Solid Core + Parametric Metallic Outer Bezel Rim!)
     if (s.startsWith('plate-')) {
-      const built = buildBackingPlateGeometryShapes(plateShapeMap(s), 1.0, 1.0);
+      const built = buildBackingPlateGeometryShapes(plateShapeMap(s), 1.0, 1.0, {
+        rimWidth: obj.rimWidth,
+        cornerRadius: obj.cornerRadius,
+      });
       if (built) {
-        const plateDepth = Math.max(0.14, depth);
+        const plateDepth = Math.max(0.1, depth);
         const bodyGeo = new THREE.ExtrudeGeometry(built.body, {
           depth: plateDepth,
-          bevelEnabled: true,
-          bevelThickness: 0.038,
-          bevelSize: 0.032,
-          bevelSegments: 4,
+          bevelEnabled: bevel.bevelEnabled,
+          bevelThickness: bevel.bevelThickness,
+          bevelSize: bevel.bevelSize,
+          bevelSegments: bevel.bevelSegments,
           curveSegments: 24,
         });
         bodyGeo.center();
         bodyGeo.scale(0.52, 0.52, 1);
         addMesh(bodyGeo, frontMat);
 
-        const rimGeo = new THREE.ExtrudeGeometry(built.rimRing, {
-          depth: plateDepth + 0.07,
-          bevelEnabled: true,
-          bevelThickness: 0.025,
-          bevelSize: 0.018,
-          bevelSegments: 3,
-          curveSegments: 24,
-        });
-        rimGeo.center();
-        rimGeo.scale(0.52, 0.52, 1);
-        const rimMat = this.buildMaterial(
-          { ...obj, metalness: Math.max(0.82, obj.metalness), roughness: Math.min(0.24, obj.roughness) },
-          obj.sideColor || '#E5B84B'
-        );
-        addMesh(rimGeo, rimMat, 0.02);
+        if (built.rimRing) {
+          const rimRaise = obj.rimRaise ?? 0.07;
+          const rimGeo = new THREE.ExtrudeGeometry(built.rimRing, {
+            depth: plateDepth + rimRaise,
+            bevelEnabled: bevel.bevelEnabled,
+            bevelThickness: Math.max(0.01, bevel.bevelThickness * 0.72),
+            bevelSize: Math.max(0.008, bevel.bevelSize * 0.72),
+            bevelSegments: Math.max(1, bevel.bevelSegments),
+            curveSegments: 24,
+          });
+          rimGeo.center();
+          rimGeo.scale(0.52, 0.52, 1);
+          const rimMat = obj.sideFinish
+            ? this.buildSideMaterial(obj, '#E5B84B')
+            : this.buildMaterial(
+                {
+                  ...obj,
+                  metalness: Math.max(0.82, obj.metalness),
+                  roughness: Math.min(0.24, obj.roughness),
+                },
+                obj.sideColor || '#E5B84B'
+              );
+          addMesh(rimGeo, rimMat, rimRaise * 0.28);
+        }
         return out;
       }
     }
 
+    const segs = Math.max(3, Math.round(obj.radialSegments ?? (s === 'prism' ? 6 : 36)));
+    const tube = Math.max(0.05, Math.min(0.45, obj.tubeThickness ?? 0.22));
     let geo: THREE.BufferGeometry;
+    let useDualMat = false;
+
     switch (s) {
       case 'sphere':
-        geo = new THREE.SphereGeometry(0.75, 36, 28);
+        geo = new THREE.SphereGeometry(0.75, Math.max(8, segs), Math.max(6, Math.round(segs * 0.75)));
         break;
       case 'cylinder':
-        geo = new THREE.CylinderGeometry(0.68, 0.68, 1.35, 36);
+        geo = new THREE.CylinderGeometry(0.68, 0.68, Math.max(0.3, depth * 3.4), segs);
         break;
       case 'cone':
-        geo = new THREE.ConeGeometry(0.75, 1.45, 36);
+        geo = new THREE.ConeGeometry(0.75, Math.max(0.4, depth * 3.6), segs);
         break;
       case 'torus':
-        geo = new THREE.TorusGeometry(0.82, 0.22, 24, 56);
+        geo = new THREE.TorusGeometry(0.82, tube, Math.max(10, Math.round(segs * 0.65)), Math.max(16, segs));
         break;
       case 'torusKnot':
-        geo = new THREE.TorusKnotGeometry(0.62, 0.2, 96, 20);
+        geo = new THREE.TorusKnotGeometry(0.62, tube, 96, Math.max(10, Math.round(segs * 0.55)));
         break;
       case 'octahedron':
-        geo = new THREE.OctahedronGeometry(0.85, 0);
+        geo = new THREE.OctahedronGeometry(0.85, Math.max(0, Math.min(3, Math.round((obj.radialSegments ?? 0) / 12))));
         break;
       case 'prism':
-        geo = new THREE.CylinderGeometry(0.76, 0.76, 1.25, 6);
+        geo = new THREE.CylinderGeometry(0.76, 0.76, Math.max(0.3, depth * 3.2), Math.max(3, Math.min(16, segs)));
         break;
       case 'capsule':
-        geo = new THREE.CapsuleGeometry(0.48, 0.72, 12, 24);
+        geo = new THREE.CapsuleGeometry(Math.max(0.22, tube * 2.1), 0.72, 10, Math.max(12, segs));
         break;
       case 'star3d': {
-        geo = new THREE.ExtrudeGeometry(buildStarShape(), {
-          depth: Math.max(0.18, depth),
-          bevelEnabled: true,
-          bevelThickness: 0.055,
-          bevelSize: 0.04,
-          bevelSegments: 4,
+        const pts = Math.max(4, Math.min(12, Math.round(obj.starPoints ?? 5)));
+        const innerR = Math.max(0.18, Math.min(0.68, obj.innerRadius ?? 0.36));
+        geo = new THREE.ExtrudeGeometry(buildStarShape(0.82, innerR, pts), {
+          depth: Math.max(0.12, depth),
+          bevelEnabled: bevel.bevelEnabled,
+          bevelThickness: bevel.bevelThickness,
+          bevelSize: bevel.bevelSize,
+          bevelSegments: bevel.bevelSegments,
         });
         geo.center();
+        useDualMat = hasSideOverride;
         break;
       }
       case 'arch': {
-        geo = new THREE.ExtrudeGeometry(buildArchShape(), {
-          depth: Math.max(0.22, depth),
-          bevelEnabled: true,
-          bevelThickness: 0.045,
-          bevelSize: 0.032,
-          bevelSegments: 4,
+        geo = new THREE.ExtrudeGeometry(buildArchShape(obj.innerRadius ?? 0.61), {
+          depth: Math.max(0.12, depth),
+          bevelEnabled: bevel.bevelEnabled,
+          bevelThickness: bevel.bevelThickness,
+          bevelSize: bevel.bevelSize,
+          bevelSegments: bevel.bevelSegments,
           curveSegments: 24,
         });
         geo.center();
+        useDualMat = hasSideOverride;
         break;
       }
       case 'pedestal': {
-        geo = new THREE.CylinderGeometry(1.38, 1.5, 0.32, 48);
+        geo = new THREE.CylinderGeometry(1.38, 1.5, Math.max(0.14, depth), Math.max(6, segs));
         break;
       }
       case 'box':
-      default:
-        geo = new RoundedBoxGeometry(1.18, 1.18, 1.18, 4, 0.14);
+      default: {
+        const cr = obj.cornerRadius !== undefined ? Math.max(0, Math.min(0.5, obj.cornerRadius)) : 0.14;
+        const boxSegs = obj.bevelProfile === 'sharp' || cr <= 0.008 ? 1 : Math.max(1, obj.bevelSegments ?? 4);
+        geo =
+          cr <= 0.008 || obj.bevelProfile === 'sharp'
+            ? new THREE.BoxGeometry(1.18, 1.18, 1.18)
+            : new RoundedBoxGeometry(1.18, 1.18, 1.18, boxSegs, cr);
         break;
+      }
     }
-    addMesh(geo, frontMat);
+    const finalMat = useDualMat ? [frontMat, this.buildSideMaterial(obj)] : frontMat;
+    addMesh(geo, finalMat);
     return out;
   }
 
@@ -1245,14 +1347,23 @@ export class Lumina3DCanvasEngine {
         customSvgLen: obj.customSvg?.length ?? 0,
         shape: obj.shape,
         depth: obj.depth,
+        bevelProfile: obj.bevelProfile,
         bevelThickness: obj.bevelThickness,
         bevelSize: obj.bevelSize,
         bevelSegments: obj.bevelSegments,
+        cornerRadius: obj.cornerRadius,
+        rimWidth: obj.rimWidth,
+        rimRaise: obj.rimRaise,
+        tubeThickness: obj.tubeThickness,
+        radialSegments: obj.radialSegments,
+        starPoints: obj.starPoints,
+        innerRadius: obj.innerRadius,
         wire: env.showWireframe,
       });
       const matKey = JSON.stringify({
         color: obj.color,
         sideColor: obj.sideColor,
+        sideFinish: obj.sideFinish,
         finish: obj.finish,
         metalness: obj.metalness,
         roughness: obj.roughness,
@@ -1265,7 +1376,8 @@ export class Lumina3DCanvasEngine {
       const matTopoKey = JSON.stringify({
         isGlass: obj.finish === 'glass',
         useBrushed: Boolean(obj.brushed && obj.metalness >= 0.45 && obj.finish !== 'glass'),
-        hasSide: Boolean(obj.sideColor),
+        hasSide: Boolean(obj.sideColor || obj.sideFinish),
+        sideFinish: obj.sideFinish ?? '',
       });
 
       let rec = this.nodes.get(obj.id);
@@ -1282,11 +1394,14 @@ export class Lumina3DCanvasEngine {
 
       if (rec.geoKey !== geoKey || rec.matKey !== matKey) {
         const isPlate = obj.kind === 'shape' && Boolean(obj.shape?.startsWith('plate-'));
+        const isStepped = obj.bevelProfile === 'stepped';
         const firstChild = rec.group.children[0];
         const canPatchInPlace =
           rec.geoKey === geoKey &&
           rec.matTopoKey === matTopoKey &&
           !isPlate &&
+          !isStepped &&
+          !obj.sideFinish &&
           firstChild instanceof THREE.Mesh;
 
         if (canPatchInPlace) {
@@ -1305,16 +1420,21 @@ export class Lumina3DCanvasEngine {
         } else if (
           rec.geoKey === geoKey &&
           !isPlate &&
+          !isStepped &&
           firstChild instanceof THREE.Mesh
         ) {
           const mesh = firstChild as THREE.Mesh;
           if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
           else mesh.material?.dispose();
           const frontMat = this.buildMaterial(obj);
-          const useDual =
-            (obj.kind === 'text' || obj.kind === 'emblem' || obj.kind === 'svg') &&
-            Boolean(obj.sideColor);
-          mesh.material = useDual ? [frontMat, this.buildMaterial(obj, obj.sideColor)] : frontMat;
+          const supportsDual =
+            obj.kind === 'text' ||
+            obj.kind === 'emblem' ||
+            obj.kind === 'svg' ||
+            obj.shape === 'star3d' ||
+            obj.shape === 'arch';
+          const useDual = supportsDual && Boolean(obj.sideColor || obj.sideFinish);
+          mesh.material = useDual ? [frontMat, this.buildSideMaterial(obj)] : frontMat;
           rec.matKey = matKey;
           rec.matTopoKey = matTopoKey;
         } else {

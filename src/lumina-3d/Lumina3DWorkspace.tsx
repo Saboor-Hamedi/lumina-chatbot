@@ -16,6 +16,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  FlipHorizontal2,
   Focus,
   FolderOpen,
   Grid,
@@ -54,6 +55,10 @@ import {
   X,
 } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
+import {
+  DrawColorPicker,
+  type DrawColorSwatch,
+} from '../lumina-draw/components/DrawColorPicker';
 import { Lumina3DCanvasEngine, type ObjectTransformSnapshot } from './canvas3dEngine';
 import { FINISH_PRESETS, QUICK_PALETTE, STUDIO3D_EMBLEMS, STUDIO3D_FONTS } from './emblems3d';
 import {
@@ -69,6 +74,7 @@ import {
   SCENE_3D_TEMPLATES,
 } from './sceneTemplates';
 import type {
+  BevelProfileId,
   CameraViewId,
   MaterialFinishId,
   Scene3DDocument,
@@ -83,6 +89,66 @@ import type {
 } from './sceneTypes';
 
 const MAX_HISTORY = 45;
+
+const STUDIO3D_SWATCHES: DrawColorSwatch[] = QUICK_PALETTE.map((hex) => ({
+  value: hex,
+  label: hex,
+  kind: 'solid',
+}));
+
+const BEVEL_PROFILE_OPTIONS: { id: BevelProfileId; label: string }[] = [
+  { id: 'sharp', label: 'Sharp' },
+  { id: 'chamfer', label: 'Chamfer' },
+  { id: 'round', label: 'Round' },
+  { id: 'stepped', label: 'Step' },
+];
+
+const SIDE_FINISH_OPTIONS: { id: '' | MaterialFinishId; label: string }[] = [
+  { id: '', label: 'Match' },
+  { id: 'metal', label: 'Metal' },
+  { id: 'gold', label: 'Gold' },
+  { id: 'chrome', label: 'Chrome' },
+  { id: 'neon', label: 'Neon' },
+  { id: 'matte', label: 'Matte' },
+];
+
+const BADGE_SHAPE_OPTIONS: { id: Shape3DPrimitive; label: string }[] = [
+  { id: 'plate-square', label: 'Square' },
+  { id: 'plate-circle', label: 'Coin' },
+  { id: 'plate-hex', label: 'Hex' },
+  { id: 'plate-shield', label: 'Shield' },
+  { id: 'plate-octagon', label: 'Octa' },
+  { id: 'plate-pill', label: 'Pill' },
+];
+
+const SOLID_SHAPE_OPTIONS: { id: Shape3DPrimitive; label: string }[] = [
+  { id: 'box', label: 'Cube' },
+  { id: 'sphere', label: 'Sphere' },
+  { id: 'cylinder', label: 'Cyl' },
+  { id: 'cone', label: 'Cone' },
+  { id: 'torus', label: 'Ring' },
+  { id: 'torusKnot', label: 'Knot' },
+  { id: 'octahedron', label: 'Gem' },
+  { id: 'prism', label: 'Prism' },
+  { id: 'capsule', label: 'Pill' },
+  { id: 'star3d', label: 'Star' },
+  { id: 'arch', label: 'Arch' },
+  { id: 'pedestal', label: 'Base' },
+];
+
+function supportsDualEdge(obj: SceneObject3D): boolean {
+  if (obj.kind === 'text' || obj.kind === 'emblem' || obj.kind === 'svg') return true;
+  if (obj.kind === 'shape') {
+    return Boolean(
+      obj.shape?.startsWith('plate-') || obj.shape === 'star3d' || obj.shape === 'arch'
+    );
+  }
+  return false;
+}
+
+function supportsExtrudeBevel(obj: SceneObject3D): boolean {
+  return supportsDualEdge(obj);
+}
 
 const SHAPE_FLYOUT_ITEMS: { id: Shape3DPrimitive; label: string; group: '3D Solids' | 'Logo Badges' }[] = [
   { id: 'box', label: 'Rounded Cube', group: '3D Solids' },
@@ -125,6 +191,8 @@ const TEMPLATE_CATEGORIES: TemplateCategory[] = [
 interface CopiedMaterialStyle {
   color: string;
   sideColor?: string;
+  sideFinish?: MaterialFinishId;
+  bevelProfile?: BevelProfileId;
   finish: MaterialFinishId;
   metalness: number;
   roughness: number;
@@ -222,11 +290,12 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
 
   // Floating Lumina canvas overlays
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
+  const [inspectorTab, setInspectorTab] = useState<'style' | 'edge' | 'move'>('style');
   const [leftDrawer, setLeftDrawer] = useState<'none' | 'templates' | 'layers'>('none');
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>('All');
   const [templateInsertMode, setTemplateInsertMode] = useState<'add' | 'replace'>('add');
   const [openMenu, setOpenMenu] = useState<
-    null | 'canvas' | 'export' | 'shapes' | 'emblems' | 'color'
+    null | 'canvas' | 'export' | 'shapes' | 'emblems'
   >(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [renamingScene, setRenamingScene] = useState<boolean>(false);
@@ -259,13 +328,13 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
   const exportBtnRef = useRef<HTMLButtonElement | null>(null);
   const shapesBtnRef = useRef<HTMLButtonElement | null>(null);
   const emblemsBtnRef = useRef<HTMLButtonElement | null>(null);
-  const colorBtnRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
   const inlineTextAreaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const svgInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceSvgTargetIdRef = useRef<string | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync initial selectedId cleanly with actual first object id of mounted doc
@@ -591,6 +660,8 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
     setCopiedStyle({
       color: selectedObj.color,
       sideColor: selectedObj.sideColor,
+      sideFinish: selectedObj.sideFinish,
+      bevelProfile: selectedObj.bevelProfile,
       finish: selectedObj.finish,
       metalness: selectedObj.metalness,
       roughness: selectedObj.roughness,
@@ -599,7 +670,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
       emissiveIntensity: selectedObj.emissiveIntensity,
       brushed: selectedObj.brushed,
     });
-    onNotify?.('Material copied', `Copied ${selectedObj.finish} style from "${selectedObj.name}".`, 'info');
+    onNotify?.('Style copied', `Copied ${selectedObj.finish} material.`, 'info');
   }, [onNotify, selectedObj]);
 
   const handlePasteStyle = useCallback(() => {
@@ -629,6 +700,76 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
             pos[idx] = targetVal;
             return { ...o, position: pos };
           }),
+        }),
+        false
+      );
+    },
+    [commitDoc]
+  );
+
+  const handleMirrorX = useCallback(() => {
+    const targets = docRef.current.objects.filter((o) => selectedIdsRef.current.includes(o.id));
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      const t = targets[0];
+      updateObjectsByIds(
+        [t.id],
+        {
+          rotation: [t.rotation[0], Number((-t.rotation[1]).toFixed(1)), t.rotation[2]],
+          position: [Number((-t.position[0]).toFixed(2)), t.position[1], t.position[2]],
+        },
+        false
+      );
+      return;
+    }
+    const centerX = targets.reduce((acc, o) => acc + o.position[0], 0) / targets.length;
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        objects: prev.objects.map((o) =>
+          selectedIdsRef.current.includes(o.id)
+            ? {
+                ...o,
+                position: [
+                  Number((centerX * 2 - o.position[0]).toFixed(2)),
+                  o.position[1],
+                  o.position[2],
+                ],
+              }
+            : o
+        ),
+      }),
+      false
+    );
+  }, [commitDoc, updateObjectsByIds]);
+
+  const handleSpreadZ = useCallback(
+    (factor: number) => {
+      const targets = docRef.current.objects.filter((o) => selectedIdsRef.current.includes(o.id));
+      if (targets.length < 2) return;
+      const centerZ = targets.reduce((acc, o) => acc + o.position[2], 0) / targets.length;
+      const sorted = [...targets].sort((a, b) => a.position[2] - b.position[2]);
+      const allSameZ = sorted[sorted.length - 1].position[2] - sorted[0].position[2] < 0.04;
+      const nextZMap = new Map<string, number>();
+      if (allSameZ) {
+        const step = factor > 1 ? 0.22 : 0.1;
+        sorted.forEach((o, i) => {
+          const offset = (i - (sorted.length - 1) / 2) * step;
+          nextZMap.set(o.id, Number((centerZ + offset).toFixed(2)));
+        });
+      } else {
+        sorted.forEach((o) => {
+          nextZMap.set(o.id, Number((centerZ + (o.position[2] - centerZ) * factor).toFixed(2)));
+        });
+      }
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) =>
+            nextZMap.has(o.id)
+              ? { ...o, position: [o.position[0], o.position[1], nextZMap.get(o.id)!] }
+              : o
+          ),
         }),
         false
       );
@@ -776,20 +917,12 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
             ? exportBtnRef.current
             : openMenu === 'shapes'
               ? shapesBtnRef.current
-              : openMenu === 'emblems'
-                ? emblemsBtnRef.current
-                : colorBtnRef.current;
+              : emblemsBtnRef.current;
 
       if (anchor) {
         const rect = anchor.getBoundingClientRect();
         const popW =
-          openMenu === 'emblems'
-            ? 284
-            : openMenu === 'shapes'
-              ? 262
-              : openMenu === 'color'
-                ? 210
-                : 228;
+          openMenu === 'emblems' ? 284 : openMenu === 'shapes' ? 262 : 228;
         const desiredLeft =
           openMenu === 'export'
             ? rect.right - popW
@@ -811,8 +944,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
         menuBtnRef.current?.contains(t) ||
         exportBtnRef.current?.contains(t) ||
         shapesBtnRef.current?.contains(t) ||
-        emblemsBtnRef.current?.contains(t) ||
-        colorBtnRef.current?.contains(t)
+        emblemsBtnRef.current?.contains(t)
       ) {
         return;
       }
@@ -979,6 +1111,8 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
   const handleUploadSvg = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
+      const replaceTargetId = replaceSvgTargetIdRef.current;
+      replaceSvgTargetIdRef.current = null;
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
@@ -987,9 +1121,18 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
           onNotify?.('Invalid SVG', 'Please choose a valid .svg vector file.', 'warning');
           return;
         }
+        const cleanName = file.name.replace(/\.svg$/i, '') || 'SVG Logo';
+        if (replaceTargetId) {
+          updateObjectsByIds(
+            [replaceTargetId],
+            { kind: 'svg', customSvg: text, emblemId: undefined, name: cleanName },
+            false
+          );
+          return;
+        }
         const obj = createObject3D({
           kind: 'svg',
-          name: file.name.replace(/\.svg$/i, '') || 'SVG Logo',
+          name: cleanName,
           customSvg: text,
           color: '#2563EB',
           sideColor: '#1E293B',
@@ -1002,7 +1145,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
       reader.readAsText(file);
       e.target.value = '';
     },
-    [handleAddObject, onNotify]
+    [handleAddObject, onNotify, updateObjectsByIds]
   );
 
   const handleSaveProject = useCallback(() => {
@@ -1449,13 +1592,13 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               )}
               {selectedObjects.length > 1 && (
                 <>
-                  <span className="px-1.5 text-[10px] font-semibold text-[#2563EB] dark:text-[#60A5FA] tabular-nums whitespace-nowrap">
-                    {selectedObjects.length} selected
+                  <span className="px-1 text-[10px] font-semibold text-[#2563EB] dark:text-[#60A5FA] tabular-nums whitespace-nowrap">
+                    {selectedObjects.length}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleAlignSelection('x')}
-                    title="Align horizontally"
+                    title="Align X"
                     className="h-5 w-5 rounded-[5px] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer"
                   >
                     <AlignCenterHorizontal className="w-3 h-3" />
@@ -1464,7 +1607,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={handleDistributeX}
-                      title="Distribute evenly"
+                      title="Distribute X"
                       className="h-5 w-5 rounded-[5px] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer"
                     >
                       <AlignHorizontalSpaceAround className="w-3 h-3" />
@@ -1472,6 +1615,23 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   )}
                   <div className="w-px h-3.5 bg-black/[0.08] dark:bg-white/[0.1] mx-0.5" />
                 </>
+              )}
+              {selectedObj && (
+                <DrawColorPicker
+                  mode="fill"
+                  variant="dot"
+                  value={selectedObj.color}
+                  isDark={isDark}
+                  swatches={STUDIO3D_SWATCHES}
+                  label="Face"
+                  tooltip="Color"
+                  closeTriggerKey={primarySelectedId ?? 'none'}
+                  onChange={(hex, meta) => {
+                    if (hex && hex !== 'transparent') {
+                      updateSelected({ color: hex }, meta?.kind === 'custom');
+                    }
+                  }}
+                />
               )}
               <button
                 type="button"
@@ -1492,7 +1652,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => engineRef.current?.focusObjects(selectedIds)}
-                title="Focus Camera (F)"
+                title="Focus (F)"
                 className="h-5 w-5 rounded-[5px] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer"
               >
                 <Focus className="w-3 h-3" />
@@ -1661,20 +1821,22 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               <Magnet className="w-4 h-4" strokeWidth={1.8} />
             </button>
 
-            <button
-              ref={colorBtnRef}
-              type="button"
+            <DrawColorPicker
+              mode="fill"
+              variant="icon"
+              value={selectedObj?.color ?? '#2563EB'}
+              isDark={isDark}
+              swatches={STUDIO3D_SWATCHES}
               disabled={!selectedObj}
-              onClick={() => setOpenMenu((m) => (m === 'color' ? null : 'color'))}
-              data-lumina-tooltip={selectedObj ? 'Selected object color' : 'Select an object to recolor'}
-              aria-label="Object color"
-              className="w-8 h-8 shrink-0 rounded-[9px] flex items-center justify-center hover:bg-black/[0.05] dark:hover:bg-white/[0.07] disabled:opacity-40 cursor-pointer"
-            >
-              <span
-                className="w-4 h-4 rounded-[5px] border border-black/20 dark:border-white/25"
-                style={{ backgroundColor: selectedObj?.color ?? '#2563EB' }}
-              />
-            </button>
+              label="Face"
+              tooltip={selectedObj ? 'Color' : 'Select object'}
+              closeTriggerKey={primarySelectedId ?? 'none'}
+              onChange={(hex, meta) => {
+                if (hex && hex !== 'transparent') {
+                  updateSelected({ color: hex }, meta?.kind === 'custom');
+                }
+              }}
+            />
           </div>
         </div>
 
@@ -1714,14 +1876,14 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                       onClick={() => setTemplateInsertMode('add')}
                       className={miniSegCls(templateInsertMode === 'add')}
                     >
-                      + Add to Scene
+                      + Add
                     </button>
                     <button
                       type="button"
                       onClick={() => setTemplateInsertMode('replace')}
                       className={miniSegCls(templateInsertMode === 'replace')}
                     >
-                      Replace All
+                      Replace
                     </button>
                   </div>
                   <div className="flex items-center gap-1 flex-wrap">
@@ -1737,45 +1899,43 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                     ))}
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto island-scroll p-2 space-y-1.5">
+                <div className="flex-1 overflow-y-auto island-scroll p-2 space-y-1">
                   {filteredTemplates.map((tpl) => {
                     const emSvg = tpl.emblemId ? emblemMap.get(tpl.emblemId) : undefined;
                     return (
                       <div
                         key={tpl.id}
-                        className="group relative w-full p-2 rounded-[10px] border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 hover:bg-[#2563EB]/[0.04] flex items-center gap-2.5 text-left transition-colors"
+                        className="group relative w-full p-1.5 rounded-[9px] border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 hover:bg-[#2563EB]/[0.04] flex items-center gap-2 text-left transition-colors"
                       >
                         <button
                           type="button"
                           onClick={() => handleApplyTemplate(tpl)}
-                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                          title={tpl.subtitle}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <div
-                            className="w-9 h-9 rounded-[8px] shrink-0 flex items-center justify-center border border-black/10 dark:border-white/10"
+                            className="w-7 h-7 rounded-[7px] shrink-0 flex items-center justify-center border border-black/10 dark:border-white/10"
                             style={{ background: tpl.secondary }}
                           >
                             {emSvg ? (
                               <span
-                                className="w-5 h-5 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
+                                className="w-4 h-4 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
                                 style={{ color: tpl.accent }}
                                 dangerouslySetInnerHTML={{ __html: emSvg }}
                               />
                             ) : (
-                              <Box className="w-4 h-4" style={{ color: tpl.accent }} />
+                              <Box className="w-3.5 h-3.5" style={{ color: tpl.accent }} />
                             )}
                           </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11.5px] font-semibold truncate">{tpl.name}</div>
-                            <div className="text-[10px] text-[#64748B] dark:text-[#94A3B8] truncate">
-                              {tpl.subtitle}
-                            </div>
-                          </div>
+                          <span className="text-[11.5px] font-medium truncate flex-1">
+                            {tpl.name}
+                          </span>
                         </button>
                         {doc.objects.length > 0 && templateInsertMode === 'add' && (
                           <button
                             type="button"
                             onClick={() => handleApplyTemplate(tpl, 'replace')}
-                            title="Replace entire canvas with this template"
+                            title="Replace scene"
                             className="h-6 w-6 rounded-md opacity-0 group-hover:opacity-100 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center shrink-0 cursor-pointer transition-opacity"
                           >
                             <Replace className="w-3 h-3" />
@@ -1867,13 +2027,13 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
           </aside>
         )}
 
-        {/* 5. Compact Floating Right Inspector */}
+        {/* 5. Compact 3-Tab Floating Right Inspector (Style | Edge | Move) */}
         {inspectorOpen && (
           <aside
             aria-label="3D Properties"
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className={`absolute right-3 top-[58px] max-h-[calc(100%-74px)] z-20 w-[224px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-2.5 space-y-2.5 ${floatingCardCls}`}
+            className={`absolute right-3 top-[58px] max-h-[calc(100%-74px)] z-20 w-[224px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-2.5 space-y-2 ${floatingCardCls}`}
           >
             {selectedObj ? (
               <>
@@ -1881,7 +2041,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                 <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
                   {selectedObjects.length > 1 ? (
                     <span className="flex-1 min-w-0 text-[11.5px] font-semibold text-[#2563EB] dark:text-[#60A5FA] truncate">
-                      {selectedObjects.length} selected
+                      {selectedObjects.length} parts
                     </span>
                   ) : (
                     <input
@@ -1893,8 +2053,8 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => engineRef.current?.focusObject(primarySelectedId)}
-                      title="Focus camera (F)"
+                      onClick={() => engineRef.current?.focusObjects(selectedIds)}
+                      title="Focus (F)"
                       className="h-6 w-6 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[#475569] dark:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer"
                     >
                       <Focus className="w-3 h-3" />
@@ -1918,7 +2078,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => setInspectorOpen(false)}
-                      title="Close inspector (I)"
+                      title="Close (I)"
                       className="h-6 w-6 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.09] text-[#64748B] inline-flex items-center justify-center cursor-pointer"
                     >
                       <X className="w-3 h-3" />
@@ -1926,511 +2086,1060 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   </div>
                 </div>
 
-                {/* Single-object 3D Text Editor (Multi-line + 8 Fonts + Sculpt!) */}
-                {selectedObjects.length === 1 && selectedObj.kind === 'text' && (
-                  <div className="space-y-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                        3D Text
-                      </span>
+                {/* Multi-Select Clickable Parts Strip (1-click isolate any bit of a template!) */}
+                {selectedObjects.length > 1 && (
+                  <div className="flex flex-wrap gap-1 pb-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
+                    {selectedObjects.map((part) => (
                       <button
+                        key={part.id}
                         type="button"
-                        onClick={() => updateSelected({ uppercase: !selectedObj.uppercase }, false)}
-                        className={miniSegCls(Boolean(selectedObj.uppercase))}
+                        onClick={() => setSelectedIds([part.id])}
+                        title={`Edit ${part.name}`}
+                        className="h-5 px-1.5 rounded-[5px] border border-black/[0.08] dark:border-white/[0.1] hover:border-[#2563EB]/60 hover:bg-[#2563EB]/10 inline-flex items-center gap-1 max-w-[96px] cursor-pointer transition-colors"
                       >
-                        AA
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0 border border-black/15"
+                          style={{ backgroundColor: part.color }}
+                        />
+                        <span className="text-[10px] font-medium truncate">{part.name}</span>
                       </button>
-                    </div>
-                    <textarea
-                      rows={2}
-                      value={selectedObj.text ?? ''}
-                      maxLength={60}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const first = val.split('\n')[0]?.trim() || '3D';
-                        updateSelected({ text: val, name: `Text "${first.slice(0, 18)}"` }, true);
-                      }}
-                      placeholder="Type 3D text… (Enter for line 2)"
-                      className="w-full px-2 py-1.5 rounded-[7px] border border-black/[0.1] dark:border-white/[0.12] bg-black/[0.02] dark:bg-white/[0.04] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB] resize-none select-text"
-                    />
-                    <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
-                      {STUDIO3D_FONTS.map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => updateSelected({ fontId: f.id }, false)}
-                          className={miniSegCls(selectedObj.fontId === f.id)}
-                        >
-                          {f.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Depth</span>
-                          <span className="font-mono tabular-nums">{(selectedObj.depth ?? 0.36).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.08}
-                          max={1.1}
-                          step={0.02}
-                          value={selectedObj.depth ?? 0.36}
-                          onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Spacing</span>
-                          <span className="font-mono tabular-nums">{(selectedObj.letterSpacing ?? 0.04).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-0.02}
-                          max={0.22}
-                          step={0.01}
-                          value={selectedObj.letterSpacing ?? 0.04}
-                          onChange={(e) => updateSelected({ letterSpacing: parseFloat(e.target.value) })}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Bevel</span>
-                          <span className="font-mono tabular-nums">{(selectedObj.bevelThickness ?? 0.045).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={0.12}
-                          step={0.005}
-                          value={selectedObj.bevelThickness ?? 0.045}
-                          onChange={(e) => {
-                            const v = parseFloat(e.target.value);
-                            updateSelected({ bevelThickness: v, bevelSize: v * 0.65 });
-                          }}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Smooth</span>
-                          <span className="font-mono tabular-nums">{selectedObj.bevelSegments ?? 4}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={1}
-                          max={6}
-                          step={1}
-                          value={selectedObj.bevelSegments ?? 4}
-                          onChange={(e) => updateSelected({ bevelSegments: Math.round(parseFloat(e.target.value)) })}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Curve</span>
-                          <span className="font-mono tabular-nums">{(selectedObj.curveArc ?? 0).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-0.55}
-                          max={0.55}
-                          step={0.02}
-                          value={selectedObj.curveArc ?? 0}
-                          onChange={(e) => updateSelected({ curveArc: parseFloat(e.target.value) })}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Arch</span>
-                          <span className="font-mono tabular-nums">{(selectedObj.verticalArch ?? 0).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-0.35}
-                          max={0.35}
-                          step={0.02}
-                          value={selectedObj.verticalArch ?? 0}
-                          onChange={(e) => updateSelected({ verticalArch: parseFloat(e.target.value) })}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                )}
-
-                {/* Emblem / SVG Inspector + Quick Emblem Swapper */}
-                {selectedObjects.length === 1 && (selectedObj.kind === 'emblem' || selectedObj.kind === 'svg') && (
-                  <div className="space-y-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                      {selectedObj.kind === 'emblem' ? 'Emblem & Depth' : 'SVG Extrusion'}
-                    </div>
-                    {selectedObj.kind === 'emblem' && (
-                      <div className="grid grid-cols-5 gap-1">
-                        {STUDIO3D_EMBLEMS.slice(0, 10).map((em) => (
-                          <button
-                            key={em.id}
-                            type="button"
-                            onClick={() => updateSelected({ emblemId: em.id, name: em.label }, false)}
-                            title={em.label}
-                            className={`h-7 rounded-[6px] border flex items-center justify-center cursor-pointer transition-colors ${
-                              selectedObj.emblemId === em.id
-                                ? 'border-[#2563EB] bg-[#2563EB]/12 text-[#2563EB]'
-                                : 'border-black/[0.07] dark:border-white/[0.08] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                            }`}
-                          >
-                            <span
-                              className="w-3.5 h-3.5 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
-                              dangerouslySetInnerHTML={{ __html: em.svg }}
-                            />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Depth</span>
-                          <span className="font-mono">{(selectedObj.depth ?? 0.32).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.08}
-                          max={1.0}
-                          step={0.02}
-                          value={selectedObj.depth ?? 0.32}
-                          onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Bevel</span>
-                          <span className="font-mono">{(selectedObj.bevelThickness ?? 0.045).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={0.12}
-                          step={0.005}
-                          value={selectedObj.bevelThickness ?? 0.045}
-                          onChange={(e) => {
-                            const v = parseFloat(e.target.value);
-                            updateSelected({ bevelThickness: v, bevelSize: v * 0.65 });
-                          }}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                )}
-
-                {/* Shape Quick-Swap */}
-                {selectedObjects.length === 1 && selectedObj.kind === 'shape' && (
-                  <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                      Shape
-                    </div>
-                    <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
-                      {(
-                        [
-                          { id: 'box', label: 'Cube' },
-                          { id: 'sphere', label: 'Sphere' },
-                          { id: 'cylinder', label: 'Cyl' },
-                          { id: 'torus', label: 'Ring' },
-                          { id: 'star3d', label: 'Star' },
-                          { id: 'plate-hex', label: 'Badge' },
-                        ] as { id: Shape3DPrimitive; label: string }[]
-                      ).map((sh) => (
-                        <button
-                          key={sh.id}
-                          type="button"
-                          onClick={() => updateSelected({ shape: sh.id }, false)}
-                          className={miniSegCls(selectedObj.shape === sh.id)}
-                        >
-                          {sh.label}
-                        </button>
-                      ))}
-                    </div>
-                    {(selectedObj.shape?.startsWith('plate-') ||
-                      selectedObj.shape === 'star3d' ||
-                      selectedObj.shape === 'arch') && (
-                      <label className="block space-y-0.5">
-                        <div className="flex justify-between text-[10px] text-[#64748B]">
-                          <span>Thickness</span>
-                          <span className="font-mono">{(selectedObj.depth ?? 0.24).toFixed(2)}</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.12}
-                          max={0.9}
-                          step={0.02}
-                          value={selectedObj.depth ?? 0.24}
-                          onChange={(e) => updateSelected({ depth: parseFloat(e.target.value) })}
-                          className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
-
-                {/* Color & PBR Material */}
-                <div className="space-y-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                      Material
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={handleCopyStyle}
-                        title="Copy Material (Alt+C)"
-                        className="h-5 w-5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#64748B] inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <ClipboardCopy className="w-3 h-3" />
-                      </button>
-                      {copiedStyle && (
-                        <button
-                          type="button"
-                          onClick={handlePasteStyle}
-                          title="Paste Material (Alt+V)"
-                          className="h-5 w-5 rounded hover:bg-[#2563EB]/15 text-[#2563EB] inline-flex items-center justify-center cursor-pointer"
-                        >
-                          <ClipboardPaste className="w-3 h-3" />
-                        </button>
-                      )}
-                      <label className="inline-flex items-center gap-0.5 text-[10px] text-[#64748B] cursor-pointer ml-1">
-                        <span>Face</span>
-                        <input
-                          type="color"
-                          value={selectedObj.color}
-                          onChange={(e) => updateSelected({ color: e.target.value })}
-                          className="w-4 h-4 rounded border border-black/20 bg-transparent cursor-pointer"
-                        />
-                      </label>
-                      {(selectedObj.kind === 'text' ||
-                        selectedObj.kind === 'emblem' ||
-                        selectedObj.shape?.startsWith('plate-')) && (
-                        <label className="inline-flex items-center gap-0.5 text-[10px] text-[#64748B] cursor-pointer">
-                          <span>Rim</span>
-                          <input
-                            type="color"
-                            value={selectedObj.sideColor ?? selectedObj.color}
-                            onChange={(e) => updateSelected({ sideColor: e.target.value })}
-                            className="w-4 h-4 rounded border border-black/20 bg-transparent cursor-pointer"
-                          />
-                        </label>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-5 gap-1">
-                    {QUICK_PALETTE.map((hex) => (
-                      <button
-                        key={hex}
-                        type="button"
-                        onClick={() => updateSelected({ color: hex }, false)}
-                        className={`h-5 rounded-[5px] border transition-transform cursor-pointer ${
-                          selectedObj.color.toLowerCase() === hex.toLowerCase()
-                            ? 'ring-2 ring-[#2563EB] scale-95 border-white'
-                            : 'border-black/15 dark:border-white/20 hover:scale-105'
-                        }`}
-                        style={{ backgroundColor: hex }}
-                      />
                     ))}
                   </div>
+                )}
 
-                  <div className="grid grid-cols-5 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
-                    {(Object.keys(FINISH_PRESETS) as MaterialFinishId[]).map((fid) => {
-                      const fp = FINISH_PRESETS[fid];
-                      return (
-                        <button
-                          key={fid}
-                          type="button"
-                          onClick={() =>
-                            updateSelected(
-                              {
-                                finish: fid,
-                                metalness: fp.metalness,
-                                roughness: fp.roughness,
-                                clearcoat: fp.clearcoat,
-                                iridescence: fp.iridescence,
-                                emissiveIntensity: fp.emissiveIntensity,
-                                brushed: Boolean(fp.brushed),
-                                ...(fp.defaultColor ? { color: fp.defaultColor } : {}),
-                              },
-                              false
-                            )
-                          }
-                          className={miniSegCls(selectedObj.finish === fid)}
-                        >
-                          {fp.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B]">
-                        <span>Metal</span>
-                        <span className="font-mono">{Math.round(selectedObj.metalness * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={selectedObj.metalness}
-                        onChange={(e) => updateSelected({ metalness: parseFloat(e.target.value) })}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B]">
-                        <span>Rough</span>
-                        <span className="font-mono">{Math.round(selectedObj.roughness * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.04}
-                        max={0.95}
-                        step={0.02}
-                        value={selectedObj.roughness}
-                        onChange={(e) => updateSelected({ roughness: parseFloat(e.target.value) })}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B]">
-                        <span>Coat</span>
-                        <span className="font-mono">{Math.round(selectedObj.clearcoat * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={selectedObj.clearcoat}
-                        onChange={(e) => updateSelected({ clearcoat: parseFloat(e.target.value) })}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
-                    <label className="block space-y-0.5">
-                      <div className="flex justify-between text-[10px] text-[#64748B]">
-                        <span>Glow</span>
-                        <span className="font-mono">{selectedObj.emissiveIntensity.toFixed(1)}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={2}
-                        step={0.1}
-                        value={selectedObj.emissiveIntensity}
-                        onChange={(e) => updateSelected({ emissiveIntensity: parseFloat(e.target.value) })}
-                        className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
-                      />
-                    </label>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => updateSelected({ brushed: !selectedObj.brushed }, false)}
-                    className={`w-full h-6 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
-                      selectedObj.brushed
-                        ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
-                        : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-                    }`}
-                  >
-                    Brushed Metal Grain: {selectedObj.brushed ? 'ON' : 'OFF'}
-                  </button>
+                {/* 3-Tab Switcher: Style | Edge | Move */}
+                <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
+                  {(
+                    [
+                      { id: 'style', label: 'Style' },
+                      { id: 'edge', label: 'Edge' },
+                      { id: 'move', label: 'Move' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setInspectorTab(tab.id)}
+                      className={miniSegCls(inspectorTab === tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Quick Align + Sit on Floor + Transform X/Y/Z */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                      Align &amp; Transform
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSelected(
-                          { position: [0, 1.0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
-                          false
-                        )
-                      }
-                      className="text-[10px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  </div>
+                {/* TAB 1: STYLE (Content + DrawColorPicker Face/Edge + Finish + PBR) */}
+                {inspectorTab === 'style' && (
+                  <div className="space-y-2">
+                    {/* 3D Text content + 8 Fonts */}
+                    {selectedObjects.length === 1 && selectedObj.kind === 'text' && (
+                      <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+                        <div className="flex items-center gap-1">
+                          <textarea
+                            rows={2}
+                            value={selectedObj.text ?? ''}
+                            maxLength={60}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const first = val.split('\n')[0]?.trim() || '3D';
+                              updateSelected(
+                                { text: val, name: `Text "${first.slice(0, 18)}"` },
+                                true
+                              );
+                            }}
+                            placeholder="Text…"
+                            className="flex-1 min-w-0 px-2 py-1 rounded-[7px] border border-black/[0.1] dark:border-white/[0.12] bg-black/[0.02] dark:bg-white/[0.04] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none focus:border-[#2563EB] resize-none select-text leading-snug"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelected({ uppercase: !selectedObj.uppercase }, false)
+                            }
+                            title="ALL CAPS"
+                            className={`self-stretch px-1.5 rounded-[7px] text-[10px] font-semibold cursor-pointer transition-colors ${
+                              selectedObj.uppercase
+                                ? 'bg-[#2563EB] text-white'
+                                : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+                            }`}
+                          >
+                            AA
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                          {STUDIO3D_FONTS.map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => updateSelected({ fontId: f.id }, false)}
+                              className={miniSegCls(selectedObj.fontId === f.id)}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleSitOnFloor(selectedIds)}
-                      className="h-6 px-1.5 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <ArrowDownToLine className="w-3 h-3 text-[#2563EB]" />
-                      <span>Sit on Floor</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAlignSelection('x')}
-                      className="h-6 px-1.5 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <AlignCenterHorizontal className="w-3 h-3 text-[#2563EB]" />
-                      <span>{selectedObjects.length > 1 ? 'Align X' : 'Center X'}</span>
-                    </button>
-                  </div>
-
-                  {selectedObjects.length === 1 &&
-                    (['position', 'rotation', 'scale'] as const).map((field) => {
-                      const label = field === 'position' ? 'Pos' : field === 'rotation' ? 'Rot°' : 'Scale';
-                      const step = field === 'rotation' ? 5 : 0.1;
-                      const vec = selectedObj[field];
-                      return (
-                        <div key={field} className="space-y-0.5">
-                          <div className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">{label}</div>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                              <div key={axis} className="relative">
-                                <span className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#64748B]">
-                                  {axis}
-                                </span>
-                                <input
-                                  type="number"
-                                  step={step}
-                                  value={vec[idx]}
-                                  onChange={(e) => {
-                                    const val = parseFloat(e.target.value);
-                                    if (Number.isNaN(val)) return;
-                                    const next: [number, number, number] = [...vec];
-                                    next[idx] = val;
-                                    updateSelected({ [field]: next });
-                                  }}
-                                  className={numInputCls}
+                    {/* All 20 Emblems Swapper + Replace .SVG */}
+                    {selectedObjects.length === 1 &&
+                      (selectedObj.kind === 'emblem' || selectedObj.kind === 'svg') && (
+                        <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                              Icon
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                replaceSvgTargetIdRef.current = selectedObj.id;
+                                svgInputRef.current?.click();
+                              }}
+                              className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Upload className="w-2.5 h-2.5" />
+                              <span>.SVG</span>
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-5 gap-1 max-h-[116px] overflow-y-auto island-scroll pr-0.5">
+                            {STUDIO3D_EMBLEMS.map((em) => (
+                              <button
+                                key={em.id}
+                                type="button"
+                                onClick={() =>
+                                  updateSelected(
+                                    {
+                                      kind: 'emblem',
+                                      emblemId: em.id,
+                                      customSvg: undefined,
+                                      name: em.label,
+                                    },
+                                    false
+                                  )
+                                }
+                                title={em.label}
+                                className={`h-7 rounded-[6px] border flex items-center justify-center cursor-pointer transition-colors ${
+                                  selectedObj.kind === 'emblem' && selectedObj.emblemId === em.id
+                                    ? 'border-[#2563EB] bg-[#2563EB]/12 text-[#2563EB]'
+                                    : 'border-black/[0.07] dark:border-white/[0.08] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                <span
+                                  className="w-3.5 h-3.5 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
+                                  dangerouslySetInnerHTML={{ __html: em.svg }}
                                 />
-                              </div>
+                              </button>
                             ))}
                           </div>
                         </div>
-                      );
-                    })}
-                </div>
+                      )}
+
+                    {/* Shape / Badge Swapper (all 6 badges + all 12 solids) */}
+                    {selectedObjects.length === 1 && selectedObj.kind === 'shape' && (
+                      <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                            {selectedObj.shape?.startsWith('plate-') ? 'Badge' : 'Solid'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelected(
+                                {
+                                  shape: selectedObj.shape?.startsWith('plate-')
+                                    ? 'box'
+                                    : 'plate-hex',
+                                },
+                                false
+                              )
+                            }
+                            className="text-[10px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
+                          >
+                            {selectedObj.shape?.startsWith('plate-') ? 'Solids →' : 'Badges →'}
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                          {(selectedObj.shape?.startsWith('plate-')
+                            ? BADGE_SHAPE_OPTIONS
+                            : SOLID_SHAPE_OPTIONS
+                          ).map((sh) => (
+                            <button
+                              key={sh.id}
+                              type="button"
+                              onClick={() => updateSelected({ shape: sh.id }, false)}
+                              className={miniSegCls(selectedObj.shape === sh.id)}
+                            >
+                              {sh.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Colors via Shared Canvas DrawColorPicker (Face + Edge/Rim) */}
+                    <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                          Color
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={handleCopyStyle}
+                            title="Copy Style (Alt+C)"
+                            className="h-5 w-5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#64748B] inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <ClipboardCopy className="w-3 h-3" />
+                          </button>
+                          {copiedStyle && (
+                            <button
+                              type="button"
+                              onClick={handlePasteStyle}
+                              title="Paste Style (Alt+V)"
+                              className="h-5 w-5 rounded hover:bg-[#2563EB]/15 text-[#2563EB] inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <ClipboardPaste className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className={`grid gap-1.5 ${
+                          supportsDualEdge(selectedObj) ? 'grid-cols-2' : 'grid-cols-1'
+                        }`}
+                      >
+                        <DrawColorPicker
+                          mode="fill"
+                          variant="field"
+                          value={selectedObj.color}
+                          isDark={isDark}
+                          swatches={STUDIO3D_SWATCHES}
+                          label="Face"
+                          tooltip="Face color"
+                          closeTriggerKey={primarySelectedId ?? 'none'}
+                          onChange={(hex, meta) => {
+                            if (hex && hex !== 'transparent') {
+                              updateSelected({ color: hex }, meta?.kind === 'custom');
+                            }
+                          }}
+                        />
+                        {supportsDualEdge(selectedObj) && (
+                          <DrawColorPicker
+                            mode="stroke"
+                            variant="field"
+                            value={selectedObj.sideColor ?? selectedObj.color}
+                            isDark={isDark}
+                            swatches={STUDIO3D_SWATCHES}
+                            label={selectedObj.shape?.startsWith('plate-') ? 'Rim' : 'Edge'}
+                            tooltip="Edge / Rim color"
+                            closeTriggerKey={primarySelectedId ?? 'none'}
+                            onChange={(hex, meta) => {
+                              if (hex && hex !== 'transparent') {
+                                updateSelected({ sideColor: hex }, meta?.kind === 'custom');
+                              }
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Finish Presets + PBR Sliders */}
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-5 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                        {(Object.keys(FINISH_PRESETS) as MaterialFinishId[]).map((fid) => {
+                          const fp = FINISH_PRESETS[fid];
+                          return (
+                            <button
+                              key={fid}
+                              type="button"
+                              onClick={() =>
+                                updateSelected(
+                                  {
+                                    finish: fid,
+                                    metalness: fp.metalness,
+                                    roughness: fp.roughness,
+                                    clearcoat: fp.clearcoat,
+                                    iridescence: fp.iridescence,
+                                    emissiveIntensity: fp.emissiveIntensity,
+                                    brushed: Boolean(fp.brushed),
+                                    ...(fp.defaultColor ? { color: fp.defaultColor } : {}),
+                                  },
+                                  false
+                                )
+                              }
+                              className={miniSegCls(selectedObj.finish === fid)}
+                            >
+                              {fp.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Metal</span>
+                            <span className="font-mono tabular-nums">
+                              {Math.round(selectedObj.metalness * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={selectedObj.metalness}
+                            onChange={(e) =>
+                              updateSelected({ metalness: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Rough</span>
+                            <span className="font-mono tabular-nums">
+                              {Math.round(selectedObj.roughness * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.04}
+                            max={0.95}
+                            step={0.02}
+                            value={selectedObj.roughness}
+                            onChange={(e) =>
+                              updateSelected({ roughness: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Coat</span>
+                            <span className="font-mono tabular-nums">
+                              {Math.round(selectedObj.clearcoat * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={selectedObj.clearcoat}
+                            onChange={(e) =>
+                              updateSelected({ clearcoat: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Glow</span>
+                            <span className="font-mono tabular-nums">
+                              {selectedObj.emissiveIntensity.toFixed(1)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={2}
+                            step={0.1}
+                            value={selectedObj.emissiveIntensity}
+                            onChange={(e) =>
+                              updateSelected({ emissiveIntensity: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => updateSelected({ brushed: !selectedObj.brushed }, false)}
+                        className={`w-full h-6 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                          selectedObj.brushed
+                            ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                            : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        Brushed · {selectedObj.brushed ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: EDGE & SHAPE (Every edge profile, rim finish, bevel, curve, arch & parametric solid!) */}
+                {inspectorTab === 'edge' && (
+                  <div className="space-y-2.5">
+                    {supportsExtrudeBevel(selectedObj) && (
+                      <>
+                        {/* Edge Bevel Profile */}
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                            Edge Profile
+                          </div>
+                          <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                            {BEVEL_PROFILE_OPTIONS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => updateSelected({ bevelProfile: p.id }, false)}
+                                className={miniSegCls(
+                                  (selectedObj.bevelProfile ?? 'round') === p.id
+                                )}
+                              >
+                                {p.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Independent Edge / Rim Material Finish */}
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                            {selectedObj.shape?.startsWith('plate-') ? 'Rim Finish' : 'Edge Finish'}
+                          </div>
+                          <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                            {SIDE_FINISH_OPTIONS.map((sf) => (
+                              <button
+                                key={sf.id || 'match'}
+                                type="button"
+                                onClick={() =>
+                                  updateSelected(
+                                    { sideFinish: sf.id ? sf.id : undefined },
+                                    false
+                                  )
+                                }
+                                className={miniSegCls((selectedObj.sideFinish ?? '') === sf.id)}
+                              >
+                                {sf.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Independent Extrusion & Bevel Depth/Width/Smooth */}
+                        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
+                          <label className="block space-y-0.5">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Depth</span>
+                              <span className="font-mono tabular-nums">
+                                {(selectedObj.depth ?? 0.34).toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.08}
+                              max={1.1}
+                              step={0.02}
+                              value={selectedObj.depth ?? 0.34}
+                              onChange={(e) =>
+                                updateSelected({ depth: parseFloat(e.target.value) })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                          <label className="block space-y-0.5">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Bevel Z</span>
+                              <span className="font-mono tabular-nums">
+                                {(selectedObj.bevelThickness ?? 0.045).toFixed(3)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={0.14}
+                              step={0.005}
+                              value={selectedObj.bevelThickness ?? 0.045}
+                              onChange={(e) =>
+                                updateSelected({ bevelThickness: parseFloat(e.target.value) })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                          <label className="block space-y-0.5">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Bevel W</span>
+                              <span className="font-mono tabular-nums">
+                                {(selectedObj.bevelSize ?? 0.028).toFixed(3)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={0.1}
+                              step={0.004}
+                              value={selectedObj.bevelSize ?? 0.028}
+                              onChange={(e) =>
+                                updateSelected({ bevelSize: parseFloat(e.target.value) })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                          <label className="block space-y-0.5">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Smooth</span>
+                              <span className="font-mono tabular-nums">
+                                {selectedObj.bevelSegments ?? 4}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={1}
+                              max={6}
+                              step={1}
+                              value={selectedObj.bevelSegments ?? 4}
+                              onChange={(e) =>
+                                updateSelected({
+                                  bevelSegments: Math.round(parseFloat(e.target.value)),
+                                })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                        </div>
+                      </>
+                    )}
+
+                    {/* Sculpt: Spacing (Text) + Curve & Arch (Text, Emblem, SVG) */}
+                    {(selectedObj.kind === 'text' ||
+                      selectedObj.kind === 'emblem' ||
+                      selectedObj.kind === 'svg') && (
+                      <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+                        {selectedObj.kind === 'text' && (
+                          <label className="block space-y-0.5 col-span-2">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Spacing</span>
+                              <span className="font-mono tabular-nums">
+                                {(selectedObj.letterSpacing ?? 0.04).toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-0.02}
+                              max={0.22}
+                              step={0.01}
+                              value={selectedObj.letterSpacing ?? 0.04}
+                              onChange={(e) =>
+                                updateSelected({ letterSpacing: parseFloat(e.target.value) })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                        )}
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Curve</span>
+                            <span className="font-mono tabular-nums">
+                              {(selectedObj.curveArc ?? 0).toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-0.55}
+                            max={0.55}
+                            step={0.02}
+                            value={selectedObj.curveArc ?? 0}
+                            onChange={(e) =>
+                              updateSelected({ curveArc: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Arch</span>
+                            <span className="font-mono tabular-nums">
+                              {(selectedObj.verticalArch ?? 0).toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-0.35}
+                            max={0.35}
+                            step={0.02}
+                            value={selectedObj.verticalArch ?? 0}
+                            onChange={(e) =>
+                              updateSelected({ verticalArch: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    {/* Badge Rim Controls (plate-*) */}
+                    {selectedObj.kind === 'shape' && selectedObj.shape?.startsWith('plate-') && (
+                      <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Rim W</span>
+                            <span className="font-mono tabular-nums">
+                              {(selectedObj.rimWidth ?? 0.14).toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.34}
+                            step={0.01}
+                            value={selectedObj.rimWidth ?? 0.14}
+                            onChange={(e) =>
+                              updateSelected({ rimWidth: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-0.5">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Rim Lift</span>
+                            <span className="font-mono tabular-nums">
+                              {(selectedObj.rimRaise ?? 0.08).toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.28}
+                            step={0.01}
+                            value={selectedObj.rimRaise ?? 0.08}
+                            onChange={(e) =>
+                              updateSelected({ rimRaise: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                        {(selectedObj.shape === 'plate-square' ||
+                          selectedObj.shape === 'plate-pill') && (
+                          <label className="block space-y-0.5 col-span-2">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Corner Radius</span>
+                              <span className="font-mono tabular-nums">
+                                {(selectedObj.cornerRadius ?? 0.32).toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.02}
+                              max={0.5}
+                              step={0.02}
+                              value={selectedObj.cornerRadius ?? 0.32}
+                              onChange={(e) =>
+                                updateSelected({ cornerRadius: parseFloat(e.target.value) })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Parametric Solid Shape Controls */}
+                    {selectedObj.kind === 'shape' && !selectedObj.shape?.startsWith('plate-') && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {selectedObj.shape === 'box' && (
+                          <>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Radius</span>
+                                <span className="font-mono tabular-nums">
+                                  {(selectedObj.cornerRadius ?? 0.16).toFixed(2)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={0.45}
+                                step={0.02}
+                                value={selectedObj.cornerRadius ?? 0.16}
+                                onChange={(e) =>
+                                  updateSelected({ cornerRadius: parseFloat(e.target.value) })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Smooth</span>
+                                <span className="font-mono tabular-nums">
+                                  {selectedObj.bevelSegments ?? 4}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={1}
+                                max={6}
+                                step={1}
+                                value={selectedObj.bevelSegments ?? 4}
+                                onChange={(e) =>
+                                  updateSelected({
+                                    bevelSegments: Math.round(parseFloat(e.target.value)),
+                                  })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                          </>
+                        )}
+
+                        {(selectedObj.shape === 'torus' ||
+                          selectedObj.shape === 'torusKnot' ||
+                          selectedObj.shape === 'capsule') && (
+                          <>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Tube</span>
+                                <span className="font-mono tabular-nums">
+                                  {(selectedObj.tubeThickness ?? 0.24).toFixed(2)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.08}
+                                max={0.5}
+                                step={0.02}
+                                value={selectedObj.tubeThickness ?? 0.24}
+                                onChange={(e) =>
+                                  updateSelected({ tubeThickness: parseFloat(e.target.value) })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Sides</span>
+                                <span className="font-mono tabular-nums">
+                                  {selectedObj.radialSegments ?? 36}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={8}
+                                max={64}
+                                step={4}
+                                value={selectedObj.radialSegments ?? 36}
+                                onChange={(e) =>
+                                  updateSelected({
+                                    radialSegments: Math.round(parseFloat(e.target.value)),
+                                  })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                            {selectedObj.shape === 'capsule' && (
+                              <label className="block space-y-0.5 col-span-2">
+                                <div className="flex justify-between text-[10px] text-[#64748B]">
+                                  <span>Height</span>
+                                  <span className="font-mono tabular-nums">
+                                    {(selectedObj.depth ?? 0.65).toFixed(2)}
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0.2}
+                                  max={1.6}
+                                  step={0.05}
+                                  value={selectedObj.depth ?? 0.65}
+                                  onChange={(e) =>
+                                    updateSelected({ depth: parseFloat(e.target.value) })
+                                  }
+                                  className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                                />
+                              </label>
+                            )}
+                          </>
+                        )}
+
+                        {selectedObj.shape === 'star3d' && (
+                          <>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Points</span>
+                                <span className="font-mono tabular-nums">
+                                  {selectedObj.starPoints ?? 5}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={4}
+                                max={12}
+                                step={1}
+                                value={selectedObj.starPoints ?? 5}
+                                onChange={(e) =>
+                                  updateSelected({
+                                    starPoints: Math.round(parseFloat(e.target.value)),
+                                  })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Inner</span>
+                                <span className="font-mono tabular-nums">
+                                  {(selectedObj.innerRadius ?? 0.45).toFixed(2)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.22}
+                                max={0.78}
+                                step={0.02}
+                                value={selectedObj.innerRadius ?? 0.45}
+                                onChange={(e) =>
+                                  updateSelected({ innerRadius: parseFloat(e.target.value) })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                          </>
+                        )}
+
+                        {selectedObj.shape === 'arch' && (
+                          <label className="block space-y-0.5 col-span-2">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Inner Cutout</span>
+                              <span className="font-mono tabular-nums">
+                                {(selectedObj.innerRadius ?? 0.62).toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.25}
+                              max={0.85}
+                              step={0.02}
+                              value={selectedObj.innerRadius ?? 0.62}
+                              onChange={(e) =>
+                                updateSelected({ innerRadius: parseFloat(e.target.value) })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                        )}
+
+                        {(selectedObj.shape === 'cylinder' ||
+                          selectedObj.shape === 'cone' ||
+                          selectedObj.shape === 'prism' ||
+                          selectedObj.shape === 'pedestal') && (
+                          <>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Sides</span>
+                                <span className="font-mono tabular-nums">
+                                  {selectedObj.radialSegments ??
+                                    (selectedObj.shape === 'prism' ? 6 : 32)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={3}
+                                max={48}
+                                step={1}
+                                value={
+                                  selectedObj.radialSegments ??
+                                  (selectedObj.shape === 'prism' ? 6 : 32)
+                                }
+                                onChange={(e) =>
+                                  updateSelected({
+                                    radialSegments: Math.round(parseFloat(e.target.value)),
+                                  })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Height</span>
+                                <span className="font-mono tabular-nums">
+                                  {(selectedObj.depth ?? 1.2).toFixed(2)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.2}
+                                max={2.4}
+                                step={0.05}
+                                value={selectedObj.depth ?? 1.2}
+                                onChange={(e) =>
+                                  updateSelected({ depth: parseFloat(e.target.value) })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                          </>
+                        )}
+
+                        {selectedObj.shape === 'sphere' && (
+                          <label className="block space-y-0.5 col-span-2">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Facets</span>
+                              <span className="font-mono tabular-nums">
+                                {selectedObj.radialSegments ?? 36}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={6}
+                              max={48}
+                              step={2}
+                              value={selectedObj.radialSegments ?? 36}
+                              onChange={(e) =>
+                                updateSelected({
+                                  radialSegments: Math.round(parseFloat(e.target.value)),
+                                })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                        )}
+
+                        {selectedObj.shape === 'octahedron' && (
+                          <label className="block space-y-0.5 col-span-2">
+                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                              <span>Detail</span>
+                              <span className="font-mono tabular-nums">
+                                {selectedObj.radialSegments ?? 0}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={2}
+                              step={1}
+                              value={selectedObj.radialSegments ?? 0}
+                              onChange={(e) =>
+                                updateSelected({
+                                  radialSegments: Math.round(parseFloat(e.target.value)),
+                                })
+                              }
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 3: MOVE (Align, Floor, Mirror, Z-Spread & Pos/Rot/Scale) */}
+                {inspectorTab === 'move' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSitOnFloor(selectedIds)}
+                        title="Sit on Floor"
+                        className="flex-1 h-7 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
+                      >
+                        <ArrowDownToLine className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAlignSelection('x')}
+                        title={selectedObjects.length > 1 ? 'Align X' : 'Center X'}
+                        className="flex-1 h-7 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
+                      >
+                        <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      {selectedObjects.length >= 3 && (
+                        <button
+                          type="button"
+                          onClick={handleDistributeX}
+                          title="Distribute X"
+                          className="flex-1 h-7 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
+                        >
+                          <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleMirrorX}
+                        title="Mirror X"
+                        className="flex-1 h-7 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
+                      >
+                        <FlipHorizontal2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSelected(
+                            { position: [0, 1.0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+                            false
+                          )
+                        }
+                        title="Reset Transform"
+                        className="flex-1 h-7 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] inline-flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {selectedObjects.length > 1 && (
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSpreadZ(0.75)}
+                          className="h-6 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium cursor-pointer"
+                        >
+                          Z Tighter
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSpreadZ(1.35)}
+                          className="h-6 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium cursor-pointer"
+                        >
+                          Z Wider
+                        </button>
+                      </div>
+                    )}
+
+                    {selectedObjects.length === 1 &&
+                      (['position', 'rotation', 'scale'] as const).map((field) => {
+                        const label =
+                          field === 'position' ? 'Pos' : field === 'rotation' ? 'Rot°' : 'Scale';
+                        const step = field === 'rotation' ? 5 : 0.1;
+                        const vec = selectedObj[field];
+                        return (
+                          <div key={field} className="space-y-0.5">
+                            <div className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                              {label}
+                            </div>
+                            <div className="grid grid-cols-3 gap-1">
+                              {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                                <div key={axis} className="relative">
+                                  <span className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono text-[#64748B]">
+                                    {axis}
+                                  </span>
+                                  <input
+                                    type="number"
+                                    step={step}
+                                    value={vec[idx]}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value);
+                                      if (Number.isNaN(val)) return;
+                                      const next: [number, number, number] = [...vec];
+                                      next[idx] = val;
+                                      updateSelected({ [field]: next });
+                                    }}
+                                    className={numInputCls}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
               </>
             ) : (
-              /* Scene & Lighting Inspector when nothing is selected */
+              /* Clean Scene & Lighting Inspector when nothing is selected */
               <>
                 <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-black/[0.06] dark:border-white/[0.07]">
                   <div className="flex items-center gap-1.5">
                     <Sun className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                    <span className="text-[11.5px] font-semibold">Canvas &amp; Stage</span>
+                    <span className="text-[11.5px] font-semibold">Stage</span>
                   </div>
                   <button
                     type="button"
@@ -2441,17 +3150,17 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   </button>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                    Canvas Backdrop
+                    Backdrop
                   </div>
                   <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
                     {(
                       [
-                        { id: 'auto', label: 'Match Theme' },
+                        { id: 'auto', label: 'Theme' },
                         { id: 'light', label: 'Light' },
                         { id: 'dark', label: 'Dark' },
-                        { id: 'transparent', label: 'Transparent' },
+                        { id: 'transparent', label: 'Clear' },
                       ] as { id: SceneBackdropMode; label: string }[]
                     ).map((b) => (
                       <button
@@ -2466,17 +3175,17 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-                    Studio Lighting
+                    Light
                   </div>
                   <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
                     {(
                       [
-                        { id: 'studio', label: 'Clean Studio' },
-                        { id: 'warm', label: 'Warm Gold' },
-                        { id: 'cool', label: 'Cool Rim' },
-                        { id: 'dramatic', label: 'Dramatic' },
+                        { id: 'studio', label: 'Studio' },
+                        { id: 'warm', label: 'Gold' },
+                        { id: 'cool', label: 'Cool' },
+                        { id: 'dramatic', label: 'Drama' },
                         { id: 'sunset', label: 'Sunset' },
                       ] as { id: SceneLightingMode; label: string }[]
                     ).map((l) => (
@@ -2492,50 +3201,34 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-0.5 pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
+                <div className="grid grid-cols-2 gap-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
                   <button
                     type="button"
                     onClick={() => updateEnv({ showGrid: !doc.env.showGrid })}
-                    className={menuItemCls}
+                    className={miniSegCls(doc.env.showGrid)}
                   >
-                    <Grid className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span className="flex-1">Canvas Grid</span>
-                    <span className="text-[10.5px] font-mono text-[#2563EB] dark:text-[#60A5FA]">
-                      {doc.env.showGrid ? 'ON' : 'OFF'}
-                    </span>
+                    Grid
                   </button>
                   <button
                     type="button"
                     onClick={() => updateEnv({ showFloor: !doc.env.showFloor })}
-                    className={menuItemCls}
+                    className={miniSegCls(doc.env.showFloor)}
                   >
-                    <Square className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span className="flex-1">Ground Shadow</span>
-                    <span className="text-[10.5px] font-mono text-[#2563EB] dark:text-[#60A5FA]">
-                      {doc.env.showFloor ? 'ON' : 'OFF'}
-                    </span>
+                    Shadow
                   </button>
                   <button
                     type="button"
                     onClick={() => updateEnv({ showWireframe: !doc.env.showWireframe })}
-                    className={menuItemCls}
+                    className={miniSegCls(doc.env.showWireframe)}
                   >
-                    <Box className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span className="flex-1">Wireframe (W)</span>
-                    <span className="text-[10.5px] font-mono text-[#2563EB] dark:text-[#60A5FA]">
-                      {doc.env.showWireframe ? 'ON' : 'OFF'}
-                    </span>
+                    Wire
                   </button>
                   <button
                     type="button"
                     onClick={() => updateEnv({ autoSpin: !doc.env.autoSpin })}
-                    className={menuItemCls}
+                    className={miniSegCls(doc.env.autoSpin)}
                   >
-                    <RotateCw className="w-3.5 h-3.5 text-[#64748B]" />
-                    <span className="flex-1">Turntable Spin</span>
-                    <span className="text-[10.5px] font-mono text-[#2563EB] dark:text-[#60A5FA]">
-                      {doc.env.autoSpin ? 'ON' : 'OFF'}
-                    </span>
+                    Spin
                   </button>
                 </div>
               </>
@@ -2601,38 +3294,33 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
             </button>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5">
-            <div className={`hidden md:flex items-center gap-0.5 px-1.5 py-1 rounded-[11px] ${floatingCardCls}`}>
-              <button
-                type="button"
-                onClick={() => {
-                  const order: SceneLightingMode[] = ['studio', 'warm', 'cool', 'dramatic', 'sunset'];
-                  const next = order[(order.indexOf(doc.env.lighting) + 1) % order.length];
-                  updateEnv({ lighting: next });
-                }}
-                data-lumina-tooltip="Cycle Studio Lighting"
-                className="h-6 px-2 rounded-[6px] text-[10.5px] font-medium text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] inline-flex items-center gap-1 cursor-pointer capitalize"
-              >
-                <Sun className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
-                <span>{doc.env.lighting}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => updateEnv({ autoSpin: !doc.env.autoSpin })}
-                data-lumina-tooltip="Toggle Turntable Spin"
-                className={`h-6 px-2 rounded-[6px] text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                  doc.env.autoSpin
-                    ? 'bg-[#2563EB] text-white'
-                    : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
-                }`}
-              >
-                <RotateCw className="w-3 h-3" />
-                <span>Spin</span>
-              </button>
-            </div>
-            <div className="hidden lg:block text-[11px] text-[#64748B] dark:text-[#94A3B8] pr-1 tabular-nums">
-              {doc.objects.length} {doc.objects.length === 1 ? 'object' : 'objects'} · Double-click table to add text
-            </div>
+          <div className={`pointer-events-auto flex items-center gap-0.5 px-1 py-1 rounded-[11px] ${floatingCardCls}`}>
+            <button
+              type="button"
+              onClick={() => {
+                const order: SceneLightingMode[] = ['studio', 'warm', 'cool', 'dramatic', 'sunset'];
+                const next = order[(order.indexOf(doc.env.lighting) + 1) % order.length];
+                updateEnv({ lighting: next });
+              }}
+              data-lumina-tooltip={`Lighting: ${doc.env.lighting}`}
+              aria-label="Cycle lighting"
+              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+            >
+              <Sun className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => updateEnv({ autoSpin: !doc.env.autoSpin })}
+              data-lumina-tooltip={doc.env.autoSpin ? 'Stop spin' : 'Turntable spin'}
+              aria-label="Toggle spin"
+              className={`w-7 h-7 rounded-[7px] flex items-center justify-center cursor-pointer transition-colors ${
+                doc.env.autoSpin
+                  ? 'bg-[#2563EB] text-white'
+                  : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+              }`}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </div>
@@ -2847,13 +3535,7 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               left: menuPos.left,
               zIndex: 9999,
               width:
-                openMenu === 'emblems'
-                  ? 284
-                  : openMenu === 'shapes'
-                    ? 262
-                    : openMenu === 'color'
-                      ? 210
-                      : 228,
+                openMenu === 'emblems' ? 284 : openMenu === 'shapes' ? 262 : 228,
             }}
             className={`rounded-[12px] p-1.5 ${floatingCardCls}`}
           >
@@ -3030,33 +3712,6 @@ export const Lumina3DWorkspace: React.FC<Lumina3DWorkspaceProps> = ({
               </div>
             )}
 
-            {openMenu === 'color' && selectedObj && (
-              <div className="p-1 space-y-2">
-                <div className="grid grid-cols-5 gap-1.5">
-                  {QUICK_PALETTE.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => {
-                        updateSelected({ color: hex }, false);
-                        setOpenMenu(null);
-                      }}
-                      className="h-6 rounded-[6px] border border-black/15 dark:border-white/20 cursor-pointer hover:scale-105 transition-transform"
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-                <label className="flex items-center justify-between text-[11px] px-0.5 cursor-pointer">
-                  <span className="text-[#64748B]">Custom Color</span>
-                  <input
-                    type="color"
-                    value={selectedObj.color}
-                    onChange={(e) => updateSelected({ color: e.target.value })}
-                    className="w-6 h-6 rounded border border-black/15 bg-transparent cursor-pointer"
-                  />
-                </label>
-              </div>
-            )}
           </div>,
           document.body
         )}
