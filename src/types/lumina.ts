@@ -217,6 +217,8 @@ export interface GeneratedMediaItem {
     | 'openai-image'
     | 'openai-sora'
     | 'openrouter-image'
+    | 'openrouter-video'
+    | 'lumina-storyboard-video'
     | 'lumina-visual-studio'
     | 'lumina-motion-studio';
   provider: AIProviderId;
@@ -224,6 +226,8 @@ export interface GeneratedMediaItem {
   mimeType: string;
   /** Served URL for native cached raster/MP4 outputs (e.g. /api/media/...) */
   url?: string;
+  /** Real high-res AI storyboard keyframe URLs rendered as a smooth 60fps borderless Ken Burns cinema video */
+  storyboardUrls?: string[];
   width: number;
   height: number;
   aspectRatio?: MediaAspectRatio;
@@ -233,7 +237,7 @@ export interface GeneratedMediaItem {
   motionScript?: string;
   /** Concise visual / scene description stored for follow-up agent understanding (not shown as overlay) */
   visualSummary?: string;
-  /** Optional art-direction note from the active LLM */
+  /** Optional neutral studio note */
   note?: string;
   createdAt: string;
 }

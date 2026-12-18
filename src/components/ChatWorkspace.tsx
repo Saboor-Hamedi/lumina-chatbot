@@ -114,11 +114,7 @@ function buildThreadMarkdown(title: string, messages: ChatMessageRecord[]): stri
       }
       lines.push(msg.content.trim(), '');
     } else {
-      const metaParts = [msg.model, msg.searchAlgorithm ? `retrieval: ${msg.searchAlgorithm}` : ''].filter(Boolean);
       lines.push('## Lumina', '');
-      if (metaParts.length > 0) {
-        lines.push(`*${metaParts.join(' · ')}*`, '');
-      }
       lines.push(msg.content.trim(), '');
       if (msg.citations && msg.citations.length > 0) {
         lines.push('### Citations', '');

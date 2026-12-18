@@ -13,6 +13,7 @@ import {
 import { API_BASE, apiJson } from '../lib/apiClient';
 import { encodeVideoElementToGif } from '../lib/gifEncoder';
 import { MotionMediaRenderer } from './MotionMediaRenderer';
+import { StoryboardVideoPlayer } from './StoryboardVideoPlayer';
 import type { AIProviderId, GeneratedMediaItem } from '../types/lumina';
 
 interface GeneratedMediaGalleryProps {
@@ -277,6 +278,18 @@ export function GeneratedMediaGallery({
           {items.map((original) => {
             const item = localOverrides[original.id] ?? original;
             const isRegen = regeneratingId === original.id;
+
+            if (item.storyboardUrls && item.storyboardUrls.length > 0) {
+              return (
+                <StoryboardVideoPlayer
+                  key={item.id}
+                  item={item}
+                  compact={isMultiGrid}
+                  regenerating={isRegen}
+                  onRegenerate={() => void handleRegenerate(item)}
+                />
+              );
+            }
 
             if (item.motionScript) {
               return (

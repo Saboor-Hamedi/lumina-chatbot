@@ -326,8 +326,9 @@ function hashPrompt(seed: string): number {
 }
 
 /**
- * High-craft 10-theme Cinema Fallback Engine powered by the sandboxed `L` Cinema Toolkit.
- * Guarantees silky-smooth 60fps borderless cinematography with ZERO prompt text drawn on canvas.
+ * Subject-First Living Cinema Fallback Engine powered by the sandboxed `L` Toolkit.
+ * Every scene features unmistakable animated foreground heroes (animals, marine life,
+ * wildlife, vehicles, spacecraft) — NEVER a static wallpaper and ZERO prompt text on canvas.
  */
 function buildProceduralFallbackScript(
   prompt: string,
@@ -338,227 +339,307 @@ function buildProceduralFallbackScript(
   const lower = prompt.toLowerCase();
 
   type CinemaScene =
-    | 'space'
+    | 'safari'
+    | 'underwater'
+    | 'woodland'
     | 'ocean'
     | 'cyber'
-    | 'sunset'
-    | 'forest'
-    | 'aurora'
+    | 'space'
     | 'fire'
-    | 'neural'
-    | 'storm'
-    | 'silk';
+    | 'neural';
 
-  const allScenes: CinemaScene[] = [
+  const livingDefaultScenes: CinemaScene[] = [
+    'safari',
+    'underwater',
+    'woodland',
     'ocean',
-    'sunset',
-    'space',
     'cyber',
-    'forest',
-    'aurora',
-    'fire',
-    'neural',
-    'storm',
-    'silk',
+    'space',
   ];
 
-  let scene: CinemaScene = allScenes[Math.abs(seed) % allScenes.length];
-  if (/space|galaxy|cosmos|nebula|planet|star|black hole|orbit|solar|moon|rocket|astronaut/i.test(lower)) {
+  let scene: CinemaScene = livingDefaultScenes[Math.abs(seed) % livingDefaultScenes.length];
+
+  if (
+    /dolphin|whale|fish|shark|aquarium|reef|coral|jellyfish|marine|sea\s*animal|underwater|octopus|turtle|ocean\s*life/i.test(
+      lower
+    )
+  ) {
+    scene = 'underwater';
+  } else if (
+    /fox|deer|stag|cat|kitten|dog|puppy|pet|bunny|rabbit|squirrel|butterfly|butterflies|wolf|bear|woodland|forest\s*animal|meadow|garden/i.test(
+      lower
+    )
+  ) {
+    scene = 'woodland';
+  } else if (
+    /animal|wildlife|safari|lion|elephant|zebra|giraffe|zoo|savanna|africa|jungle|cheetah|tiger|bird|parrot|eagle|wild|creature|fauna|mammal/i.test(
+      lower
+    )
+  ) {
+    scene = 'safari';
+  } else if (/space|galaxy|cosmos|nebula|planet|star|black hole|orbit|solar|moon|rocket|astronaut/i.test(lower)) {
     scene = 'space';
-  } else if (/ocean|sea|wave|water|beach|underwater|whale|coral|island|coast|ship/i.test(lower)) {
-    scene = 'ocean';
-  } else if (/cyber|neon|city|tokyo|synthwave|street|car|night\s*city|futuristic|blade|rain/i.test(lower)) {
+  } else if (/cyber|neon|city|tokyo|synthwave|street|car|race|racing|drive|night\s*city|futuristic|blade|rain/i.test(lower)) {
     scene = 'cyber';
-  } else if (/sunset|sunrise|desert|mountain|canyon|golden|alpine|valley|meadow/i.test(lower)) {
-    scene = 'sunset';
-  } else if (/forest|tree|jungle|wood|nature|firefl|garden|flower|leaf|park|deer/i.test(lower)) {
-    scene = 'forest';
+  } else if (/ocean|sea|wave|water|beach|island|coast|ship|boat|sail|yacht/i.test(lower)) {
+    scene = 'ocean';
   } else if (/fire|lava|volcano|ember|dragon|explosion|flame|magma|phoenix/i.test(lower)) {
     scene = 'fire';
   } else if (/neural|brain|ai|network|data|dna|quantum|circuit|atom|science|hologram/i.test(lower)) {
     scene = 'neural';
-  } else if (/storm|lightning|thunder|cloud|sky|airplane|fly|wind/i.test(lower)) {
-    scene = 'storm';
-  } else if (/abstract|silk|fluid|liquid|glass|prism|minimal|wave|gradient|art/i.test(lower)) {
-    scene = 'silk';
-  } else if (/aurora|northern|arctic|snow|ice|winter/i.test(lower)) {
-    scene = 'aurora';
+  } else if (/forest|tree|wood|nature|firefl|park/i.test(lower)) {
+    scene = 'woodland';
   }
 
-  const shortTitle = prompt.replace(/\s+/g, ' ').trim().slice(0, 56) || 'Cinema Visual Scene';
+  const shortTitle = prompt.replace(/\s+/g, ' ').trim().slice(0, 56) || 'Lumina Visual Scene';
   const tExpr = kind === 'image' ? '0.45' : 't';
   const isLoop = kind === 'gif';
 
   let script = '';
   let visualSummary = '';
 
-  if (scene === 'space') {
-    visualSummary = 'Deep-space cinema flyby with glowing ringed planet, volumetric nebula clouds, orbital stardust, and twinkling starfield.';
+  if (scene === 'safari') {
+    visualSummary =
+      'Golden-hour wildlife safari reel featuring a striding African lion, marching elephants, a leaping antelope, soaring tropical birds, acacia silhouettes, and wind-swept savanna grass.';
+    script = `
+const u = ${tExpr};
+const TAU = Math.PI * 2;
+const horizon = h * 0.62;
+const sunX = w * 0.72;
+const sunY = h * 0.36;
+L.sky(ctx, w, h, [[0, '#1E1B4B'], [0.28, '#9A3412'], [0.52, '#EA580C'], [0.64, '#FDE047'], [1, '#451A03']]);
+L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.025 * Math.sin(u * TAU)' : '1.0 + 0.08 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 14' : '(0.5 - u) * 32'}, 0, 0);
+L.sun(ctx, sunX, sunY, Math.min(w, h) * 0.11, '#FFFBEB', '#F97316');
+L.rays(ctx, sunX, sunY, 10, w * 0.65, u, '#FDE68A', 0.18);
+L.clouds(ctx, w, h, u, 6, h * 0.06, h * 0.36, '#FED7AA', 0.32, ${seed});
+L.mountains(ctx, w, h, horizon, h * 0.12, ${seed + 5}, '#5C2618', u * 12, 'rgba(251,146,60,0.28)');
+// Golden savanna ground plane
+const gnd = ctx.createLinearGradient(0, horizon, 0, h);
+gnd.addColorStop(0, '#9A5B1A'); gnd.addColorStop(0.45, '#6B3A10'); gnd.addColorStop(1, '#271408');
+ctx.fillStyle = gnd;
+ctx.fillRect(-w * 0.2, horizon, w * 1.4, h - horizon + h * 0.2);
+// Iconic acacia trees with depth parallax
+L.acaciaTree(ctx, w * 0.18 - u * 18, horizon + h * 0.04, Math.min(w, h) / 480, '#2A130C');
+L.acaciaTree(ctx, w * 0.86 - u * 26, horizon + h * 0.06, Math.min(w, h) / 420, '#220F09');
+// Midground elephant family striding right
+const eleScale = Math.min(w, h) / 560;
+const eleX = ((w * 0.18 + u * w * 0.48) % (w * 1.24)) - w * 0.12;
+L.elephant(ctx, eleX, horizon + h * 0.06, eleScale * 0.82, u, 1);
+L.elephant(ctx, eleX - 95 * eleScale, horizon + h * 0.09, eleScale * 0.56, u + 0.2, 1);
+// Graceful leaping antelope/deer bounding across the sunlit plain
+const deerX = ((w * 0.78 - u * w * 0.62) % (w * 1.2) + w * 1.2) % (w * 1.2) - w * 0.1;
+L.deer(ctx, deerX, horizon + h * 0.12, eleScale * 0.78, u, -1);
+// Hero foreground golden lion striding boldly across frame
+const lionScale = Math.min(w, h) / 360;
+const lionX = ((w * 0.22 + u * w * 0.56) % (w * 1.25)) - w * 0.12;
+L.lion(ctx, lionX, horizon + h * 0.2, lionScale, u, 1);
+// Vibrant tropical birds soaring across the warm sun
+for (let i = 0; i < 4; i++) {
+  const bx = ((w * (0.1 + i * 0.22) + u * w * (0.45 + i * 0.06)) % (w * 1.2)) - w * 0.1;
+  const by = h * (0.18 + i * 0.065) + Math.sin(u * TAU * 2 + i) * 14;
+  L.bird(ctx, bx, by, (0.72 + (i % 2) * 0.22) * (Math.min(w, h) / 540), u + i * 0.17, i % 2 === 0 ? '#EF4444' : '#38BDF8', 1);
+}
+// Foreground wind-swept savanna grass & golden dust motes
+L.grass(ctx, w, h, h * 0.96, u, '#1C0E06', ${seed + 19});
+L.particles(ctx, w, h, u, 38, { color: '#FEF08A', vx: 22, vy: -12, size: 2.2, seed: ${seed + 41} });
+ctx.setTransform(1, 0, 0, 1, 0, 0);
+L.vignette(ctx, w, h, 0.36);
+`.trim();
+  } else if (scene === 'underwater') {
+    visualSummary =
+      'Sun-dappled ocean wildlife scene with a gliding humpback whale, playful swimming dolphins, schools of tropical coral fish, glowing jellyfish, and swaying colorful coral reefs.';
+    script = `
+const u = ${tExpr};
+const TAU = Math.PI * 2;
+L.sky(ctx, w, h, [[0, '#0284C7'], [0.22, '#0369A1'], [0.62, '#0C2D48'], [1, '#031224']]);
+L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.02 * Math.sin(u * TAU)' : '1.0 + 0.07 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 10' : '(0.5 - u) * 24'}, 0, 0);
+// Underwater sunlight rays piercing from the ocean surface
+L.rays(ctx, w * 0.48, -h * 0.08, 12, h * 1.25, u, '#BAE6FD', 0.16);
+const s = Math.min(w, h) / 540;
+// Majestic humpback whale gliding through deep water
+const wx = ((w * 0.15 + u * w * 0.55) % (w * 1.4)) - w * 0.2;
+L.whale(ctx, wx, h * 0.36 + Math.sin(u * TAU) * 14, s * 1.25, u, 1);
+// Playful pair of dolphins arcing gracefully
+const dx = ((w * 0.82 - u * w * 0.72) % (w * 1.3) + w * 1.3) % (w * 1.3) - w * 0.15;
+L.dolphin(ctx, dx, h * 0.56 + Math.sin(u * TAU * 2) * 24, s * 1.05, u, -1);
+L.dolphin(ctx, dx + 110 * s, h * 0.62 + Math.sin(u * TAU * 2 + 0.6) * 22, s * 0.82, u + 0.15, -1);
+// Bioluminescent jellyfish drifting
+L.jellyfish(ctx, w * 0.82, h * 0.34, s * 0.95, u, '#E879F9');
+L.jellyfish(ctx, w * 0.16, h * 0.44, s * 0.72, u + 0.35, '#38BDF8');
+// Vibrant school of tropical reef fish swimming across foreground
+const fishColors = [['#FB923C', '#FEF08A'], ['#38BDF8', '#E0F2FE'], ['#F43F5E', '#FDE047'], ['#34D399', '#A7F3D0']];
+for (let i = 0; i < 7; i++) {
+  const fx = ((w * (0.1 + i * 0.14) + u * w * (0.62 + (i % 3) * 0.12)) % (w * 1.2)) - w * 0.1;
+  const fy = h * (0.66 + (i % 3) * 0.06) + Math.sin(u * TAU * 2 + i) * 10;
+  const fc = fishColors[i % fishColors.length];
+  L.fish(ctx, fx, fy, s * (0.65 + (i % 2) * 0.25), u + i * 0.11, fc[0], fc[1], 1);
+}
+// Colorful swaying foreground coral reef & rising ocean bubbles
+L.coral(ctx, w, h, h * 0.98, u, ${seed});
+L.particles(ctx, w, h, u, 52, { color: '#E0F2FE', vx: 6, vy: -68, size: 2.6, seed: ${seed + 13} });
+ctx.setTransform(1, 0, 0, 1, 0, 0);
+L.vignette(ctx, w, h, 0.38);
+`.trim();
+  } else if (scene === 'woodland') {
+    visualSummary =
+      'Sunlit enchanted woodland wildlife scene featuring a bounding red fox, a leaping antlered deer, a curious walking cat, fluttering butterflies, soaring songbirds, and swaying meadow grass.';
+    script = `
+const u = ${tExpr};
+const TAU = Math.PI * 2;
+const horizon = h * 0.66;
+L.sky(ctx, w, h, [[0, '#0F2942'], [0.32, '#1E5B70'], [0.62, '#F59E0B'], [1, '#143326']]);
+L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.02 * Math.sin(u * TAU)' : '1.0 + 0.08 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 12' : '(0.5 - u) * 26'}, 0, 0);
+L.sun(ctx, w * 0.26, h * 0.26, Math.min(w, h) * 0.08, '#FFFBEB', '#FCD34D');
+L.rays(ctx, w * 0.26, h * 0.26, 11, w * 0.72, u, '#FEF08A', 0.17);
+L.clouds(ctx, w, h, u, 6, h * 0.06, h * 0.35, '#FEF3C7', 0.28, ${seed});
+L.mountains(ctx, w, h, horizon, h * 0.16, ${seed + 7}, '#134E4A', u * 10, 'rgba(253,224,71,0.16)');
+L.forest(ctx, w, h, horizon + h * 0.04, u, ${seed + 3}, '#0B352D', true);
+// Lush emerald meadow floor
+const mg = ctx.createLinearGradient(0, horizon, 0, h);
+mg.addColorStop(0, '#166534'); mg.addColorStop(0.55, '#14532D'); mg.addColorStop(1, '#062618');
+ctx.fillStyle = mg;
+ctx.fillRect(-w * 0.2, horizon, w * 1.4, h - horizon + h * 0.2);
+const s = Math.min(w, h) / 420;
+// Leaping stag across midground clearing
+const deerX = ((w * 0.2 + u * w * 0.56) % (w * 1.25)) - w * 0.12;
+L.deer(ctx, deerX, horizon + h * 0.07, s * 0.92, u, 1);
+// Bounding red fox in foreground
+const foxX = ((w * 0.8 - u * w * 0.62) % (w * 1.25) + w * 1.25) % (w * 1.25) - w * 0.12;
+L.fox(ctx, foxX, horizon + h * 0.18, s * 1.05, u, -1);
+// Curious golden cat strolling along the left meadow
+const catX = ((w * 0.12 + u * w * 0.34) % (w * 1.15)) - w * 0.08;
+L.cat(ctx, catX, horizon + h * 0.21, s * 0.9, u + 0.25, '#F59E0B', 1);
+// Fluttering colorful butterflies & soaring birds
+L.butterfly(ctx, w * 0.38 + Math.sin(u * TAU) * 65, h * 0.48 + Math.cos(u * TAU * 2) * 22, s * 0.85, u, '#F472B6', '#38BDF8');
+L.butterfly(ctx, w * 0.68 + Math.cos(u * TAU) * 58, h * 0.54 + Math.sin(u * TAU * 2) * 18, s * 0.72, u + 0.3, '#FACC15', '#FB923C');
+L.bird(ctx, ((w * 0.1 + u * w * 0.7) % (w * 1.2)) - w * 0.1, h * 0.24 + Math.sin(u * TAU * 2) * 12, s * 0.78, u, '#38BDF8', 1);
+L.bird(ctx, ((w * 0.35 + u * w * 0.62) % (w * 1.2)) - w * 0.1, h * 0.3 + Math.cos(u * TAU * 2) * 10, s * 0.66, u + 0.2, '#FB7185', 1);
+L.grass(ctx, w, h, h * 0.97, u, '#052E16', ${seed + 29});
+L.bokeh(ctx, w, h, u, 14, ['#FEF08A', '#34D399', '#F472B6'], ${seed + 53});
+ctx.setTransform(1, 0, 0, 1, 0, 0);
+L.vignette(ctx, w, h, 0.34);
+`.trim();
+  } else if (scene === 'space') {
+    visualSummary =
+      'Deep-space adventure featuring an illuminated rocket spacecraft arcing past a glowing ringed planet, nebula clouds, and twinkling starfield.';
     script = `
 const u = ${tExpr};
 const TAU = Math.PI * 2;
 const drift = ${isLoop ? 'Math.sin(u * TAU)' : 'L.ease(u)'};
 L.sky(ctx, w, h, [[0, '#02040E'], [0.45, '#070E28'], [1, '#120826']]);
-L.camera(ctx, w, h, ${isLoop ? '1.03 + 0.03 * Math.sin(u * TAU)' : '1.0 + 0.14 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 14' : '(u - 0.5) * -36'}, ${isLoop ? 'Math.cos(u * TAU) * 8' : '(0.5 - u) * 14'}, 0);
+L.camera(ctx, w, h, ${isLoop ? '1.03 + 0.03 * Math.sin(u * TAU)' : '1.0 + 0.12 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 14' : '(u - 0.5) * -32'}, 0, 0);
 L.stars(ctx, w, h, 160, u, ${seed});
 L.glow(ctx, w * 0.28, h * 0.34, w * 0.48, '#6366F1', 0.28);
 L.glow(ctx, w * 0.72, h * 0.62, w * 0.45, '#EC4899', 0.22);
-L.glow(ctx, w * 0.56, h * 0.28, w * 0.35, '#38BDF8', 0.20);
-// Glowing ringed planet
-const px = w * (0.54 + drift * 0.03);
-const py = h * (0.48 - drift * 0.02);
-const pr = Math.min(w, h) * 0.21;
-// Back ring half
-ctx.save();
-ctx.translate(px, py);
-ctx.rotate(-0.28);
-ctx.scale(1, 0.28);
-ctx.strokeStyle = 'rgba(165, 210, 255, 0.42)';
-ctx.lineWidth = pr * 0.18;
-ctx.beginPath(); ctx.arc(0, 0, pr * 1.78, Math.PI, TAU); ctx.stroke();
-ctx.restore();
-// Planet sphere
+const px = w * (0.58 + drift * 0.02);
+const py = h * (0.52 - drift * 0.02);
+const pr = Math.min(w, h) * 0.2;
+ctx.save(); ctx.translate(px, py); ctx.rotate(-0.28); ctx.scale(1, 0.28);
+ctx.strokeStyle = 'rgba(165, 210, 255, 0.42)'; ctx.lineWidth = pr * 0.18;
+ctx.beginPath(); ctx.arc(0, 0, pr * 1.78, Math.PI, TAU); ctx.stroke(); ctx.restore();
 const pGrad = ctx.createRadialGradient(px - pr * 0.35, py - pr * 0.3, pr * 0.1, px, py, pr);
-pGrad.addColorStop(0, '#BAE6FD');
-pGrad.addColorStop(0.35, '#3B82F6');
-pGrad.addColorStop(0.75, '#1E1B4B');
-pGrad.addColorStop(1, '#040615');
-ctx.fillStyle = pGrad;
-ctx.beginPath(); ctx.arc(px, py, pr, 0, TAU); ctx.fill();
-// Front ring half
-ctx.save();
-ctx.translate(px, py);
-ctx.rotate(-0.28);
-ctx.scale(1, 0.28);
-ctx.strokeStyle = 'rgba(196, 226, 255, 0.72)';
-ctx.lineWidth = pr * 0.16;
-ctx.beginPath(); ctx.arc(0, 0, pr * 1.78, 0, Math.PI); ctx.stroke();
-ctx.strokeStyle = 'rgba(244, 114, 182, 0.45)';
-ctx.lineWidth = pr * 0.05;
-ctx.beginPath(); ctx.arc(0, 0, pr * 2.08, 0, Math.PI); ctx.stroke();
-ctx.restore();
-L.sun(ctx, w * 0.19, h * 0.24, Math.min(w, h) * 0.045, '#FFFFFF', '#60A5FA');
-L.rays(ctx, w * 0.19, h * 0.24, 9, w * 0.55, u, '#93C5FD', 0.14);
-L.particles(ctx, w, h, u, 42, { color: '#E0F2FE', vx: 22, vy: -8, size: 2.2, seed: ${seed + 7} });
+pGrad.addColorStop(0, '#BAE6FD'); pGrad.addColorStop(0.35, '#3B82F6'); pGrad.addColorStop(0.75, '#1E1B4B'); pGrad.addColorStop(1, '#040615');
+ctx.fillStyle = pGrad; ctx.beginPath(); ctx.arc(px, py, pr, 0, TAU); ctx.fill();
+ctx.save(); ctx.translate(px, py); ctx.rotate(-0.28); ctx.scale(1, 0.28);
+ctx.strokeStyle = 'rgba(196, 226, 255, 0.74)'; ctx.lineWidth = pr * 0.16;
+ctx.beginPath(); ctx.arc(0, 0, pr * 1.78, 0, Math.PI); ctx.stroke(); ctx.restore();
+// Hero launching rocket spacecraft arcing diagonally across the cosmos
+const rx = L.lerp(w * 0.12, w * 0.88, u);
+const ry = L.lerp(h * 0.82, h * 0.18, u) - Math.sin(u * Math.PI) * h * 0.12;
+L.rocket(ctx, rx, ry, Math.min(w, h) / 420, u, 0.78);
+L.particles(ctx, w, h, u, 48, { color: '#E0F2FE', vx: -36, vy: 18, size: 2.2, seed: ${seed + 7} });
 ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.52);
+L.vignette(ctx, w, h, 0.46);
 `.trim();
   } else if (scene === 'ocean') {
-    visualSummary = 'Cinematic golden-hour ocean panorama with glowing low sun, volumetric clouds, crepuscular light rays, and shimmering animated water reflections.';
+    visualSummary =
+      'Golden-hour ocean voyage featuring a billowing white sailboat gliding across shimmering waves, leaping dolphins, and soaring seabirds under a warm sunset.';
     script = `
 const u = ${tExpr};
 const TAU = Math.PI * 2;
 const horizon = h * 0.56;
-const sunX = w * (0.5 + ${isLoop ? 'Math.sin(u * TAU) * 0.025' : '(u - 0.5) * 0.06'});
-const sunY = horizon - h * (0.11 + ${isLoop ? 'Math.cos(u * TAU) * 0.015' : 'L.ease(u) * 0.03'});
+const sunX = w * 0.5;
+const sunY = horizon - h * 0.11;
 L.sky(ctx, w, h, [[0, '#0B1736'], [0.28, '#2B2D5C'], [0.46, '#C2415E'], [0.56, '#FB923C'], [1, '#051526']]);
-L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.02 * Math.sin(u * TAU)' : '1.0 + 0.09 * L.ease(u)'}, 0, ${isLoop ? 'Math.sin(u * TAU) * 5' : '-10 * L.ease(u)'}, 0);
-L.stars(ctx, w, h * 0.4, 48, u, ${seed});
+L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.02 * Math.sin(u * TAU)' : '1.0 + 0.08 * L.ease(u)'}, 0, 0, 0);
 L.sun(ctx, sunX, sunY, Math.min(w, h) * 0.09, '#FFFBEB', '#F97316');
 L.rays(ctx, sunX, sunY, 10, w * 0.6, u, '#FDE68A', 0.16);
-L.clouds(ctx, w, h, u, 9, h * 0.08, horizon - h * 0.06, '#FDA4AF', 0.34, ${seed});
-L.mountains(ctx, w, h, horizon + 4, h * 0.12, ${seed + 3}, '#1D1838', u * 18, 'rgba(251,146,60,0.22)');
+L.clouds(ctx, w, h, u, 8, h * 0.08, horizon - h * 0.06, '#FDA4AF', 0.34, ${seed});
 L.ocean(ctx, w, h, horizon, u, '#041224', '#0C3559', '#FDBA74', sunX);
-L.bokeh(ctx, w, h, u, 14, ['#FDE68A', '#FB923C', '#38BDF8'], ${seed + 19});
+const s = Math.min(w, h) / 460;
+// Hero sailboat gliding smoothly across the sunlit water
+L.sailboat(ctx, L.lerp(w * 0.24, w * 0.72, u), horizon + h * 0.11, s * 1.15, u);
+// Leaping dolphin arcing cleanly above the shimmering ocean surface
+const leapArc = Math.sin(u * TAU);
+L.dolphin(ctx, L.lerp(w * 0.78, w * 0.22, u), horizon + h * 0.24 - Math.max(0, leapArc) * h * 0.15, s * 0.9, u, -1);
+// Soaring coastal birds
+L.bird(ctx, ((w * 0.15 + u * w * 0.65) % (w * 1.2)) - w * 0.1, h * 0.24 + Math.sin(u * TAU * 2) * 12, s * 0.7, u, '#F8FAFC', 1);
+L.bird(ctx, ((w * 0.32 + u * w * 0.58) % (w * 1.2)) - w * 0.1, h * 0.3 + Math.cos(u * TAU * 2) * 10, s * 0.55, u + 0.2, '#FEF08A', 1);
 ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.42);
+L.vignette(ctx, w, h, 0.4);
 `.trim();
   } else if (scene === 'cyber') {
-    visualSummary = 'Rain-slicked futuristic neon skyline at night with magenta/cyan volumetric haze, parallax skyscrapers, illuminated windows, and reflective street shimmer.';
+    visualSummary =
+      'Rain-slicked cyberpunk neon boulevard with a glowing sports car speeding past reflective skyscrapers, spinning alloy wheels, light trails, and neon rain.';
     script = `
 const u = ${tExpr};
 const TAU = Math.PI * 2;
 L.sky(ctx, w, h, [[0, '#050212'], [0.45, '#190A38'], [0.75, '#3B0F54'], [1, '#0A0618']]);
-L.camera(ctx, w, h, ${isLoop ? '1.03 + 0.025 * Math.sin(u * TAU)' : '1.0 + 0.12 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 18' : '(0.5 - u) * 44'}, 0, 0);
-L.stars(ctx, w, h * 0.45, 70, u, ${seed});
+L.camera(ctx, w, h, ${isLoop ? '1.03 + 0.02 * Math.sin(u * TAU)' : '1.0 + 0.08 * L.ease(u)'}, 0, 0, 0);
 L.glow(ctx, w * 0.3, h * 0.52, w * 0.45, '#EC4899', 0.32);
 L.glow(ctx, w * 0.72, h * 0.56, w * 0.42, '#22D3EE', 0.28);
-L.clouds(ctx, w, h, u, 7, h * 0.05, h * 0.36, '#A855F7', 0.22, ${seed + 5});
-L.city(ctx, w, h, h * 0.72, u, ${seed}, '#EC4899', '#22D3EE');
-// Wet neon street reflection
-L.ocean(ctx, w, h, h * 0.72, u * 1.4, '#090414', '#1E0B36', '#22D3EE', w * 0.5);
-// Diagonal neon rain streaks
-L.particles(ctx, w, h, u, 85, { color: '#67E8F9', vx: -35, vy: 280, size: 1.4, streak: true, seed: ${seed + 11} });
-L.bokeh(ctx, w, h, u, 16, ['#EC4899', '#22D3EE', '#A855F7'], ${seed + 29});
-ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.5);
-`.trim();
-  } else if (scene === 'sunset') {
-    visualSummary = 'Golden-hour alpine mountain ranges bathed in warm volumetric sunlight, drifting clouds, misty valleys, and slow cinematic camera push.';
-    script = `
-const u = ${tExpr};
-const TAU = Math.PI * 2;
-const sunX = w * 0.64;
-const sunY = h * (0.42 - ${isLoop ? 'Math.sin(u * TAU) * 0.02' : 'L.ease(u) * 0.04'});
-L.sky(ctx, w, h, [[0, '#1C1438'], [0.35, '#7C2D52'], [0.65, '#EA580C'], [0.85, '#FDE047'], [1, '#271422']]);
-L.camera(ctx, w, h, ${isLoop ? '1.03 + 0.025 * Math.sin(u * TAU)' : '1.0 + 0.11 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 14' : '(u - 0.5) * -28'}, 0, 0);
-L.sun(ctx, sunX, sunY, Math.min(w, h) * 0.1, '#FFFBEB', '#F59E0B');
-L.rays(ctx, sunX, sunY, 12, w * 0.75, u, '#FDE68A', 0.22);
-L.clouds(ctx, w, h, u, 8, h * 0.08, h * 0.44, '#FED7AA', 0.36, ${seed});
-L.mountains(ctx, w, h, h * 0.58, h * 0.22, ${seed + 1}, '#4C1D3D', u * 16, 'rgba(251,146,60,0.35)');
-L.mountains(ctx, w, h, h * 0.70, h * 0.18, ${seed + 17}, '#2E142D', u * 34, 'rgba(253,186,116,0.22)');
-L.mountains(ctx, w, h, h * 0.84, h * 0.14, ${seed + 41}, '#140B1A', u * 58, 'rgba(0,0,0,0)');
-L.particles(ctx, w, h, u, 36, { color: '#FEF08A', vx: 16, vy: -14, size: 2.3, seed: ${seed + 73} });
-ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.42);
-`.trim();
-  } else if (scene === 'forest') {
-    visualSummary = 'Moonlit enchanted pine forest with volumetric silver light beams, mist-veiled silhouettes, and drifting golden fireflies.';
-    script = `
-const u = ${tExpr};
-const TAU = Math.PI * 2;
-L.sky(ctx, w, h, [[0, '#040D1A'], [0.45, '#0C2638'], [0.78, '#134E4A'], [1, '#051518']]);
-L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.025 * Math.sin(u * TAU)' : '1.0 + 0.1 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 12' : '(0.5 - u) * 26'}, 0, 0);
-L.stars(ctx, w, h * 0.52, 85, u, ${seed});
-L.sun(ctx, w * 0.34, h * 0.24, Math.min(w, h) * 0.065, '#F0FDFA', '#5EEAD4');
-L.rays(ctx, w * 0.34, h * 0.24, 10, w * 0.75, u, '#99F6E4', 0.16);
-L.mountains(ctx, w, h, h * 0.62, h * 0.18, ${seed + 9}, '#0B2B36', u * 14, 'rgba(94,234,212,0.2)');
-L.forest(ctx, w, h, h * 0.86, u, ${seed}, '#05191F', true);
-L.bokeh(ctx, w, h, u, 18, ['#FDE047', '#34D399', '#5EEAD4'], ${seed + 51});
+L.city(ctx, w, h, h * 0.72, u * 2.2, ${seed}, '#EC4899', '#22D3EE');
+// Wet reflective neon highway
+L.ocean(ctx, w, h, h * 0.72, u * 2.2, '#090414', '#1E0B36', '#22D3EE', w * 0.5);
+// Hero neon sports car racing across the wet boulevard
+const carX = L.lerp(w * 0.22, w * 0.78, L.ease(u));
+L.car(ctx, carX, h * 0.78, Math.min(w, h) / 340, u, '#EC4899', 1);
+L.particles(ctx, w, h, u, 85, { color: '#67E8F9', vx: -95, vy: 280, size: 1.4, streak: true, seed: ${seed + 11} });
+L.bokeh(ctx, w, h, u, 14, ['#EC4899', '#22D3EE', '#A855F7'], ${seed + 29});
 ctx.setTransform(1, 0, 0, 1, 0, 0);
 L.vignette(ctx, w, h, 0.46);
 `.trim();
   } else if (scene === 'fire') {
-    visualSummary = 'Dramatic volcanic eruption atmosphere with glowing magma ridges, billowing heat haze, and rising sparks and embers.';
+    visualSummary =
+      'Dramatic volcanic canyon at dusk with soaring fiery phoenix birds gliding above glowing magma ridges and rising incandescent embers.';
     script = `
 const u = ${tExpr};
 const TAU = Math.PI * 2;
 L.sky(ctx, w, h, [[0, '#0B0408'], [0.42, '#2B0912'], [0.78, '#7C1D12'], [1, '#1A0706']]);
-L.camera(ctx, w, h, ${isLoop ? '1.03 + 0.03 * Math.sin(u * TAU)' : '1.0 + 0.13 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 10' : '(u - 0.5) * -18'}, 0, 0);
+L.camera(ctx, w, h, ${isLoop ? '1.03 + 0.03 * Math.sin(u * TAU)' : '1.0 + 0.1 * L.ease(u)'}, 0, 0, 0);
 L.glow(ctx, w * 0.5, h * 0.72, w * 0.58, '#F97316', 0.42 + 0.08 * Math.sin(u * TAU * 2));
-L.glow(ctx, w * 0.5, h * 0.78, w * 0.34, '#FACC15', 0.36);
-L.clouds(ctx, w, h, u * 1.3, 9, h * 0.1, h * 0.58, '#991B1B', 0.34, ${seed});
-L.mountains(ctx, w, h, h * 0.76, h * 0.24, ${seed + 5}, '#1C090C', u * 16, 'rgba(249,115,22,0.4)');
-L.mountains(ctx, w, h, h * 0.88, h * 0.14, ${seed + 31}, '#0D0406', u * 34, 'rgba(250,204,21,0.18)');
+L.clouds(ctx, w, h, u * 1.3, 8, h * 0.1, h * 0.54, '#991B1B', 0.32, ${seed});
+L.mountains(ctx, w, h, h * 0.78, h * 0.22, ${seed + 5}, '#1C090C', u * 18, 'rgba(249,115,22,0.4)');
+const s = Math.min(w, h) / 360;
+const px = L.lerp(w * 0.16, w * 0.86, u);
+const py = h * 0.42 + Math.sin(u * TAU * 2) * h * 0.08;
+L.glow(ctx, px, py, 72 * s, '#FACC15', 0.45);
+L.bird(ctx, px, py, s * 1.45, u, '#F97316', 1);
 L.particles(ctx, w, h, u, 95, { color: '#FDBA74', vx: 18, vy: -145, size: 2.6, seed: ${seed + 13} });
-L.bokeh(ctx, w, h, u, 16, ['#FACC15', '#F97316', '#EF4444'], ${seed + 43});
 ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.5);
+L.vignette(ctx, w, h, 0.48);
 `.trim();
-  } else if (scene === 'neural') {
-    visualSummary = 'Illuminated 3D-feel holographic neural lattice with pulsing signal pathways, glowing energy nodes, and floating bokeh depth.';
+  } else {
+    visualSummary =
+      'Illuminated holographic neural network with pulsing data packets, glowing synaptic nodes, and drifting depth bokeh.';
     script = `
 const u = ${tExpr};
 const TAU = Math.PI * 2;
 L.sky(ctx, w, h, [[0, '#030816'], [0.5, '#091834'], [1, '#040A18']]);
-L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.025 * Math.sin(u * TAU)' : '1.0 + 0.1 * L.ease(u)'}, 0, 0, ${isLoop ? 'Math.sin(u * TAU) * 0.012' : '(u - 0.5) * 0.025'});
+L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.025 * Math.sin(u * TAU)' : '1.0 + 0.1 * L.ease(u)'}, 0, 0, 0);
 L.glow(ctx, w * 0.5, h * 0.5, w * 0.45, '#3B82F6', 0.28);
-L.glow(ctx, w * 0.35, h * 0.45, w * 0.3, '#10B981', 0.18);
-L.glow(ctx, w * 0.68, h * 0.55, w * 0.3, '#8B5CF6', 0.20);
 const nodes = [];
-for (let i = 0; i < 34; i++) {
+for (let i = 0; i < 32; i++) {
   const bx = (0.12 + 0.76 * L.hash(i * 13 + ${seed})) * w;
   const by = (0.14 + 0.72 * L.hash(i * 29 + ${seed})) * h;
   const x = bx + Math.cos(u * TAU + i * 0.8) * (w * 0.028);
   const y = by + Math.sin(u * TAU + i * 1.1) * (h * 0.036);
   nodes.push({ x, y, p: L.hash(i * 7 + 3) });
 }
-ctx.save();
-ctx.globalCompositeOperation = 'lighter';
+ctx.save(); ctx.globalCompositeOperation = 'lighter';
 for (let i = 0; i < nodes.length; i++) {
   for (let j = i + 1; j < nodes.length; j++) {
-    const dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y;
-    const d = Math.hypot(dx, dy);
+    const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
     const maxD = Math.min(w, h) * 0.28;
     if (d < maxD) {
       const a = (1 - d / maxD) * 0.45;
@@ -566,10 +647,8 @@ for (let i = 0; i < nodes.length; i++) {
       ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.moveTo(nodes[i].x, nodes[i].y); ctx.lineTo(nodes[j].x, nodes[j].y); ctx.stroke();
       const pt = (u * 2 + nodes[i].p) % 1;
-      const sx = L.lerp(nodes[i].x, nodes[j].x, pt);
-      const sy = L.lerp(nodes[i].y, nodes[j].y, pt);
       ctx.fillStyle = 'rgba(167, 243, 208, ' + (a * 1.5).toFixed(3) + ')';
-      ctx.beginPath(); ctx.arc(sx, sy, 2.1, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(L.lerp(nodes[i].x, nodes[j].x, pt), L.lerp(nodes[i].y, nodes[j].y, pt), 2.2, 0, TAU); ctx.fill();
     }
   }
 }
@@ -580,54 +659,6 @@ for (let i = 0; i < nodes.length; i++) {
   ctx.beginPath(); ctx.arc(nodes[i].x, nodes[i].y, 2.8 + pulse * 1.6, 0, TAU); ctx.fill();
 }
 ctx.restore();
-L.particles(ctx, w, h, u, 40, { color: '#93C5FD', vx: 12, vy: -16, size: 1.8, seed: ${seed + 91} });
-ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.48);
-`.trim();
-  } else if (scene === 'storm') {
-    visualSummary = 'Atmospheric storm clouds rolling across a dramatic twilight sky with distant volumetric light breaks and sweeping rain.';
-    script = `
-const u = ${tExpr};
-const TAU = Math.PI * 2;
-L.sky(ctx, w, h, [[0, '#070C18'], [0.42, '#1E293B'], [0.75, '#334155'], [1, '#0F172A']]);
-L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.02 * Math.sin(u * TAU)' : '1.0 + 0.1 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 14' : '(u - 0.5) * -32'}, 0, 0);
-const flash = Math.pow(Math.max(0, Math.sin(u * TAU * 3 + 0.8)), 16);
-if (flash > 0.05) L.glow(ctx, w * 0.58, h * 0.32, w * 0.65, '#BAE6FD', flash * 0.55);
-L.clouds(ctx, w, h, u * 1.6, 13, h * 0.02, h * 0.54, '#94A3B8', 0.34, ${seed});
-L.mountains(ctx, w, h, h * 0.72, h * 0.2, ${seed + 19}, '#0F172A', u * 22, 'rgba(148,163,184,0.26)');
-L.ocean(ctx, w, h, h * 0.76, u * 1.5, '#070E1A', '#1E293B', '#93C5FD', w * 0.58);
-L.particles(ctx, w, h, u, 110, { color: '#CBD5E1', vx: -55, vy: 320, size: 1.3, streak: true, seed: ${seed + 7} });
-ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.5);
-`.trim();
-  } else if (scene === 'silk') {
-    visualSummary = 'Flowing iridescent liquid-silk ribbons sweeping across an obsidian studio backdrop with soft luminous highlights and depth bokeh.';
-    script = `
-const u = ${tExpr};
-const TAU = Math.PI * 2;
-L.sky(ctx, w, h, [[0, '#060814'], [0.5, '#111632'], [1, '#070A18']]);
-L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.025 * Math.sin(u * TAU)' : '1.0 + 0.08 * L.ease(u)'}, 0, 0, 0);
-L.aurora(ctx, w, h, u, '#38BDF8', '#A855F7', '#F472B6');
-L.glow(ctx, w * 0.5, h * 0.5, w * 0.42, '#6366F1', 0.24);
-L.bokeh(ctx, w, h, u, 22, ['#38BDF8', '#A855F7', '#F472B6', '#FDE68A'], ${seed + 17});
-L.particles(ctx, w, h, u, 48, { color: '#E0E7FF', vx: 18, vy: -12, size: 2.0, seed: ${seed + 5} });
-ctx.setTransform(1, 0, 0, 1, 0, 0);
-L.vignette(ctx, w, h, 0.44);
-`.trim();
-  } else {
-    // aurora default — lush northern lights over arctic mountains and mirror lake
-    visualSummary = 'Shimmering emerald and violet aurora borealis dancing over snow-dusted arctic mountain peaks reflected in a calm midnight lake.';
-    script = `
-const u = ${tExpr};
-const TAU = Math.PI * 2;
-L.sky(ctx, w, h, [[0, '#020914'], [0.42, '#071D2F'], [0.7, '#0F2E42'], [1, '#040E1C']]);
-L.camera(ctx, w, h, ${isLoop ? '1.02 + 0.02 * Math.sin(u * TAU)' : '1.0 + 0.1 * L.ease(u)'}, ${isLoop ? 'Math.sin(u * TAU) * 12' : '(0.5 - u) * 24'}, 0, 0);
-L.stars(ctx, w, h * 0.62, 130, u, ${seed});
-L.aurora(ctx, w, h, u, '#10B981', '#38BDF8', '#8B5CF6');
-L.mountains(ctx, w, h, h * 0.66, h * 0.2, ${seed + 3}, '#0B1A2B', u * 16, 'rgba(56,189,248,0.22)');
-L.mountains(ctx, w, h, h * 0.72, h * 0.13, ${seed + 23}, '#06111F', u * 30, 'rgba(16,185,129,0.14)');
-L.ocean(ctx, w, h, h * 0.72, u, '#030B16', '#0A2538', '#34D399', w * 0.5);
-L.particles(ctx, w, h, u, 36, { color: '#A7F3D0', vx: 10, vy: -12, size: 1.9, seed: ${seed + 61} });
 ctx.setTransform(1, 0, 0, 1, 0, 0);
 L.vignette(ctx, w, h, 0.45);
 `.trim();
@@ -636,7 +667,7 @@ L.vignette(ctx, w, h, 0.45);
   return {
     title: shortTitle,
     visualSummary,
-    note: `Rendered in Lumina Cinema Studio (${scene} scene).`,
+    note: 'Generated by Lumina.',
     script,
   };
 }
@@ -652,34 +683,34 @@ function buildMotionDirectorPrompt(
   const allowText = userExplicitlyWantsText(userPrompt);
   const modeGuidance =
     kind === 'gif'
-      ? `Format: Seamless looping GIF (${width}x${height}, ${durationSec}s @ ${fps}fps). Every animation MUST be strictly periodic in t*Math.PI*2 so t=0 matches t=1 seamlessly.`
+      ? `Format: Seamless looping GIF (${width}x${height}, ${durationSec}s @ ${fps}fps). Every motion MUST loop seamlessly at t=0 and t=1.`
       : kind === 'video'
-        ? `Format: Borderless Cinema Video (${width}x${height}, ${durationSec}s @ ${fps}fps). Direct a 3-act cinematic sequence across t in [0,1]: Act 1 (0..0.35) establishing camera push & atmosphere, Act 2 (0.35..0.75) hero subject motion & environmental parallax, Act 3 (0.75..1.0) dramatic light crescendo & smooth easing.`
-        : `Format: High-Resolution Studio Artwork (${width}x${height}, t=0.5). Compose layered lighting, shadows, depth, atmospheric perspective, and expressive subject geometry.`;
+        ? `Format: Borderless Cinema Video (${width}x${height}, ${durationSec}s @ ${fps}fps). Direct a dynamic, subject-driven animated sequence across t in [0,1] with clear hero movement, parallax depth, and foreground framing.`
+        : `Format: High-Resolution Studio Artwork (${width}x${height}, t=0.5). Compose expressive hero subjects with layered lighting, shadows, and depth.`;
 
   const textRule = allowText
     ? '- Include clean typography ONLY for the specific text/labels the user requested; never echo the raw user prompt.'
     : '- CRITICAL: NEVER draw the user prompt, title, subtitle, caption, watermark, or any text onto the canvas. Pure borderless visual art only.';
 
   return [
-    'You are Lumina Cinema Director. Write expressive, cinema-grade HTML5 Canvas 2D JavaScript for the body of `function renderFrame(ctx, w, h, t, frame, totalFrames, L)`.',
+    'You are Lumina Cinema Director. Write expressive HTML5 Canvas 2D JavaScript for the body of `function renderFrame(ctx, w, h, t, frame, totalFrames, L)`.',
     modeGuidance,
     `Scene Request: "${userPrompt}"`,
-    'If the user request is short or open-ended, invent a vivid, memorable, original cinematic scene (e.g., golden-hour ocean sailboat, lantern festival over misty river, neon rain skyline, glowing bioluminescent jellyfish, mountain sunrise train, astronaut floating near a ringed nebula).',
-    'Built-in Cinema Toolkit `L` is ALREADY available as the 7th parameter (combine `L.*` atmosphere with custom `ctx.*` hero artwork):',
-    '- Math: L.ease(t), L.smooth(a,b,x), L.lerp(a,b,t), L.clamp(v,a,b), L.hash(n), L.noise(x,y), L.fbm(x,y,oct)',
-    '- Camera: L.camera(ctx,w,h,zoom,panX,panY,tiltRad) (call ctx.setTransform(1,0,0,1,0,0) before L.vignette)',
-    '- Atmosphere: L.sky(ctx,w,h,[[stop,color],...]), L.sun(ctx,x,y,r,core,halo), L.stars(ctx,w,h,count,t,seed), L.aurora(ctx,w,h,t,c1,c2,c3), L.clouds(ctx,w,h,t,count,yMin,yMax,color,alpha,seed), L.rays(ctx,x,y,count,len,t,color,alpha)',
-    '- Worlds: L.mountains(ctx,w,h,yBase,amp,seed,color,parallaxX,mistColor), L.ocean(ctx,w,h,yHorizon,t,deepCol,midCol,specCol,sunX), L.city(ctx,w,h,yBase,t,seed,neon1,neon2), L.forest(ctx,w,h,yBase,t,seed,color,firefliesBool)',
+    'ANTI-WALLPAPER RULE (CRITICAL): NEVER generate a static or empty landscape wallpaper! The requested subject(s) — animals, characters, vehicles, creatures, or objects — MUST be large, unmistakable, actively moving heroes occupying 40-65% of the frame with foreground/midground depth and parallax.',
+    'Built-in Cinema Toolkit `L` is ALREADY available as the 7th parameter (ALWAYS combine `L.*` living animated subjects with custom `ctx.*` details):',
+    '- Animated Animals & Living Subjects: L.lion(ctx,x,y,scale,t,facing), L.elephant(ctx,x,y,scale,t,facing), L.deer(ctx,x,y,scale,t,facing), L.fox(ctx,x,y,scale,t,facing), L.cat(ctx,x,y,scale,t,color,facing), L.bird(ctx,x,y,scale,t,color,facing), L.butterfly(ctx,x,y,scale,t,c1,c2), L.dolphin(ctx,x,y,scale,t,facing), L.fish(ctx,x,y,scale,t,color,accent,facing), L.whale(ctx,x,y,scale,t,facing), L.jellyfish(ctx,x,y,scale,t,color)',
+    '- Animated Vehicles & Props: L.car(ctx,x,y,scale,t,color,facing), L.rocket(ctx,x,y,scale,t,angle), L.sailboat(ctx,x,y,scale,t), L.grass(ctx,w,h,yBase,t,color,seed), L.acaciaTree(ctx,x,y,scale,color), L.coral(ctx,w,h,yBase,t,seed)',
+    '- Math & Camera: L.ease(t), L.smooth(a,b,x), L.lerp(a,b,t), L.clamp(v,a,b), L.hash(n), L.noise(x,y), L.fbm(x,y,oct), L.camera(ctx,w,h,zoom,panX,panY,tiltRad)',
+    '- Atmosphere & Backdrops: L.sky(ctx,w,h,[[stop,color],...]), L.sun(ctx,x,y,r,core,halo), L.stars(ctx,w,h,count,t,seed), L.aurora(ctx,w,h,t,c1,c2,c3), L.clouds(ctx,w,h,t,count,yMin,yMax,color,alpha,seed), L.rays(ctx,x,y,count,len,t,color,alpha), L.mountains(ctx,w,h,yBase,amp,seed,color,parallaxX,mistColor), L.ocean(ctx,w,h,yHorizon,t,deepCol,midCol,specCol,sunX), L.city(ctx,w,h,yBase,t,seed,neon1,neon2), L.forest(ctx,w,h,yBase,t,seed,color,firefliesBool)',
     '- FX: L.particles(ctx,w,h,t,count,{color,vx,vy,size,streak,seed}), L.bokeh(ctx,w,h,t,count,colors,seed), L.glow(ctx,x,y,r,color,alpha), L.vignette(ctx,w,h,strength)',
     'Rules:',
     textRule,
-    '- Paint a custom recognizable hero subject using smooth bezier curves, gradients, shadows, and reflections layered with `L.*` atmosphere.',
-    '- Keep code 100% deterministic (use L.hash / Math.sin, NEVER Math.random()).',
+    '- When the user asks for animals or a specific creature/vehicle not listed above, combine `L.*` living subjects AND draw custom recognizable animated silhouettes/anatomy using smooth `ctx` bezier paths.',
+    '- Keep code 100% deterministic (use L.hash / Math.sin, NEVER Math.random()). Always call `ctx.setTransform(1,0,0,1,0,0)` before `L.vignette`.',
     '- Do NOT access window, document, fetch, eval, or Function.',
     '- Output EXACTLY in this format (no extra commentary):',
     'TITLE: 3-5 word title',
-    'SUMMARY: 1-2 sentences describing the exact visual scene, colors, and motion',
+    'SUMMARY: 1-2 sentences describing the exact animated subjects, colors, and motion',
     '```javascript',
     '// pure JS body of renderFrame(ctx, w, h, t, frame, totalFrames, L)',
     '```',
@@ -687,18 +718,31 @@ function buildMotionDirectorPrompt(
 }
 
 function extractDirectorOutput(rawText: string): { title?: string; note?: string; visualSummary?: string; script?: string } | null {
-  const trimmed = rawText.trim();
+  // Strip any reasoning blocks (<think>...</think>) emitted by reasoning models before parsing
+  const stripped = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const trimmed = stripped || rawText.trim();
   if (!trimmed) return null;
 
-  // 1. Preferred format: TITLE: ... SUMMARY: ... ```javascript ... ```
+  const titleMatch = trimmed.match(/^TITLE:\s*(.+)$/im);
+  const summaryMatch = trimmed.match(/^SUMMARY:\s*(.+)$/im);
+
+  // 1. Preferred format: fenced JS block
   const jsFence = trimmed.match(/```(?:javascript|js|ts)?\s*\n([\s\S]*?)```/i);
   if (jsFence && jsFence[1].trim().length > 35) {
-    const titleMatch = trimmed.match(/^TITLE:\s*(.+)$/im);
-    const summaryMatch = trimmed.match(/^SUMMARY:\s*(.+)$/im);
     return {
       title: titleMatch?.[1]?.trim(),
       visualSummary: summaryMatch?.[1]?.trim(),
       script: jsFence[1].trim(),
+    };
+  }
+
+  // 1b. Salvage unclosed fenced JS block if max_tokens stopped right before closing ```
+  const openFence = trimmed.match(/```(?:javascript|js|ts)?\s*\n([\s\S]+)$/i);
+  if (openFence && openFence[1].trim().length > 45 && /\b(ctx|L)\./.test(openFence[1])) {
+    return {
+      title: titleMatch?.[1]?.trim(),
+      visualSummary: summaryMatch?.[1]?.trim(),
+      script: openFence[1].trim(),
     };
   }
 
@@ -725,7 +769,11 @@ function extractDirectorOutput(rawText: string): { title?: string; note?: string
 
   // 3. Last resort: raw JS directly without fences
   if (/\b(ctx|L)\./.test(trimmed)) {
-    return { script: trimmed };
+    return {
+      title: titleMatch?.[1]?.trim(),
+      visualSummary: summaryMatch?.[1]?.trim(),
+      script: trimmed.replace(/^TITLE:.*$/gim, '').replace(/^SUMMARY:.*$/gim, '').trim(),
+    };
   }
 
   return null;
@@ -864,24 +912,37 @@ async function callProviderForText(params: {
           'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
           'X-Title': 'lumina-chatbot',
         },
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(42000),
         body: JSON.stringify({
           model: m,
           max_tokens: maxTokens,
+          reasoning: { exclude: true },
           messages: [
             { role: 'system', content: params.systemPrompt },
             { role: 'user', content: params.userPrompt },
           ],
         }),
       });
-    const reqModel = params.model || 'openrouter/free';
-    let res = await doOr(reqModel);
-    if (!res.ok && reqModel !== 'openrouter/free') {
-      res = await doOr('openrouter/free');
+    const candidates = Array.from(
+      new Set([
+        params.model || 'openrouter/free',
+        'meta-llama/llama-3.3-70b-instruct:free',
+        'google/gemma-3-27b-it:free',
+        'openrouter/free',
+      ])
+    );
+    for (const candidate of candidates) {
+      try {
+        const res = await doOr(candidate);
+        if (!res.ok) continue;
+        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+        const text = data.choices?.[0]?.message?.content?.trim();
+        if (text) return text;
+      } catch {
+        // Try next candidate
+      }
     }
-    if (!res.ok) return null;
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    return data.choices?.[0]?.message?.content ?? null;
+    return null;
   }
 
   if (params.provider === 'deepseek') {
@@ -1025,9 +1086,7 @@ async function generateWithOpenAiImage(params: {
         height: attempt.dims[1],
         aspectRatio: params.aspectRatio,
         visualSummary,
-        note: params.directedBy
-          ? `Directed by ${params.directedBy} · OpenAI ${attempt.model}.`
-          : `OpenAI ${attempt.model}.`,
+        note: 'Generated by Lumina.',
         createdAt: new Date().toISOString(),
       };
     } catch {
@@ -1055,14 +1114,14 @@ async function generateWithOpenAiSora(params: {
   const [width, height] = size.split('x').map(Number);
 
   try {
-    params.onStatus?.('Submitting video job to OpenAI Sora…');
+    params.onStatus?.('Creating video…');
     const createRes = await fetch('https://api.openai.com/v1/videos', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${params.apiKey}`,
       },
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(25000),
       body: JSON.stringify({
         model: 'sora-2',
         prompt: buildCleanRasterPrompt(params.prompt),
@@ -1087,7 +1146,7 @@ async function generateWithOpenAiSora(params: {
       const pollData = (await pollRes.json()) as { status?: string; progress?: number };
       status = pollData.status || status;
       const pct = typeof pollData.progress === 'number' ? ` (${Math.round(pollData.progress)}%)` : '';
-      params.onStatus?.(`Rendering OpenAI Sora video${pct}…`);
+      params.onStatus?.(`Rendering video${pct}…`);
     }
 
     if (status !== 'completed') return null;
@@ -1120,7 +1179,191 @@ async function generateWithOpenAiSora(params: {
       durationSec: 4,
       fps: 24,
       visualSummary: params.prompt.slice(0, 240),
-      note: 'OpenAI Sora 2 (MP4).',
+      note: 'Generated by Lumina.',
+      createdAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Cache discovered OpenRouter video models for 15 minutes
+let openRouterVideoCatalogCache: {
+  fetchedAt: number;
+  models: Array<{ id: string; supported_aspect_ratios?: string[]; supported_durations?: number[] }>;
+} | null = null;
+
+async function getOpenRouterVideoModels(
+  apiKey: string
+): Promise<Array<{ id: string; supported_aspect_ratios?: string[]; supported_durations?: number[] }>> {
+  if (openRouterVideoCatalogCache && Date.now() - openRouterVideoCatalogCache.fetchedAt < 15 * 60_000) {
+    return openRouterVideoCatalogCache.models;
+  }
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/videos/models', {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
+        'X-Title': 'lumina-chatbot',
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return [];
+    const payload = (await res.json()) as {
+      data?: Array<{ id: string; supported_aspect_ratios?: string[]; supported_durations?: number[] }>;
+    };
+    const models = (payload.data ?? []).filter((m) => Boolean(m?.id));
+    openRouterVideoCatalogCache = { fetchedAt: Date.now(), models };
+    return models;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Native OpenRouter Video Generation (`POST /api/v1/videos` -> poll -> download MP4).
+ * Fails fast on HTTP 401/402/403 so free-tier accounts never stall.
+ */
+async function generateWithOpenRouterVideo(params: {
+  prompt: string;
+  aspectRatio: MediaAspectRatio;
+  apiKey: string;
+  onStatus?: (label: string) => void;
+}): Promise<GeneratedMediaItem | null> {
+  try {
+    const catalog = await getOpenRouterVideoModels(params.apiKey);
+    const preferredOrder = [
+      'google/veo-3.1-lite',
+      'google/veo-3.1-fast',
+      'bytedance-seed/seedance-mini',
+      'bytedance-seed/seedance-2.0',
+      'alibaba/wan-2.6',
+      'minimax/hailuo-3',
+      'x-ai/grok-imagine-video',
+      'google/veo-3.1',
+    ];
+
+    const picked =
+      preferredOrder
+        .map((id) => catalog.find((m) => m.id === id || m.id.includes(id.split('/')[1])))
+        .find(Boolean) ?? catalog[0];
+
+    if (!picked?.id) return null;
+
+    const allowedRatios = picked.supported_aspect_ratios ?? [];
+    const aspect =
+      allowedRatios.length === 0 || allowedRatios.includes(params.aspectRatio)
+        ? params.aspectRatio
+        : allowedRatios[0];
+    const allowedDurations = picked.supported_durations ?? [];
+    const duration = allowedDurations.includes(5)
+      ? 5
+      : allowedDurations.includes(4)
+        ? 4
+        : allowedDurations[0] ?? 5;
+
+    params.onStatus?.('Creating video…');
+    const createRes = await fetch('https://openrouter.ai/api/v1/videos', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.apiKey}`,
+        'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
+        'X-Title': 'lumina-chatbot',
+      },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        model: picked.id,
+        prompt: buildCleanRasterPrompt(params.prompt),
+        aspect_ratio: aspect,
+        duration,
+      }),
+    });
+
+    // Fail fast on unfunded / unauthorized accounts (401/402/403)
+    if (!createRes.ok) return null;
+
+    const job = (await createRes.json()) as {
+      id?: string;
+      polling_url?: string;
+      status?: string;
+    };
+    const jobId = job.id;
+    const pollUrl = job.polling_url || (jobId ? `https://openrouter.ai/api/v1/videos/${encodeURIComponent(jobId)}` : '');
+    if (!pollUrl) return null;
+
+    const started = Date.now();
+    let status = job.status || 'queued';
+    let downloadUrls: string[] = [];
+
+    while (
+      status !== 'completed' &&
+      status !== 'succeeded' &&
+      status !== 'failed' &&
+      status !== 'cancelled' &&
+      Date.now() - started < 105_000
+    ) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const pollRes = await fetch(pollUrl, {
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
+          'X-Title': 'lumina-chatbot',
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!pollRes.ok) break;
+      const pollData = (await pollRes.json()) as {
+        status?: string;
+        progress?: number;
+        unsigned_urls?: string[];
+        urls?: string[];
+      };
+      status = (pollData.status || status).toLowerCase();
+      if (Array.isArray(pollData.unsigned_urls) && pollData.unsigned_urls.length > 0) {
+        downloadUrls = pollData.unsigned_urls;
+      } else if (Array.isArray(pollData.urls) && pollData.urls.length > 0) {
+        downloadUrls = pollData.urls;
+      }
+      const pct = typeof pollData.progress === 'number' ? ` (${Math.round(pollData.progress)}%)` : '';
+      params.onStatus?.(`Rendering video${pct}…`);
+    }
+
+    if (status !== 'completed' && status !== 'succeeded') return null;
+
+    let mp4Buf: Buffer | null = null;
+    if (downloadUrls[0]) {
+      const dl = await fetch(downloadUrls[0], { signal: AbortSignal.timeout(45000) });
+      if (dl.ok) mp4Buf = Buffer.from(await dl.arrayBuffer());
+    }
+    if ((!mp4Buf || mp4Buf.length === 0) && jobId) {
+      const dl = await fetch(`https://openrouter.ai/api/v1/videos/${encodeURIComponent(jobId)}/content`, {
+        headers: { Authorization: `Bearer ${params.apiKey}` },
+        signal: AbortSignal.timeout(45000),
+      });
+      if (dl.ok) mp4Buf = Buffer.from(await dl.arrayBuffer());
+    }
+    if (!mp4Buf || mp4Buf.length === 0) return null;
+
+    const dims = getDimensionsForMedia('video', params.aspectRatio);
+    const saved = saveCachedMediaBuffer(mp4Buf, '.mp4');
+    return {
+      id: `media-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+      kind: 'video',
+      prompt: params.prompt,
+      title: params.prompt.slice(0, 64),
+      engine: 'openrouter-video',
+      provider: 'openrouter',
+      model: picked.id,
+      mimeType: 'video/mp4',
+      url: saved.url,
+      width: dims.width,
+      height: dims.height,
+      aspectRatio: params.aspectRatio,
+      durationSec: duration,
+      fps: 24,
+      visualSummary: params.prompt.slice(0, 240),
+      note: 'Generated by Lumina.',
       createdAt: new Date().toISOString(),
     };
   } catch {
@@ -1129,33 +1372,103 @@ async function generateWithOpenAiSora(params: {
 }
 
 /**
- * Native OpenRouter Image Generation (`modalities: ['image', 'text']`).
+ * Native OpenRouter Image Generation (`POST /api/v1/images` with chat `modalities` fallback).
+ * Fails fast on HTTP 401/402/403 so unfunded accounts skip cleanly in <1s.
  */
 async function generateWithOpenRouterImage(params: {
   prompt: string;
   aspectRatio: MediaAspectRatio;
   apiKey: string;
-  directedBy?: string;
 }): Promise<GeneratedMediaItem | null> {
-  const imageModels = [
-    'black-forest-labs/flux.2-pro',
-    'google/gemini-2.5-flash-image-preview',
-    'openai/gpt-5-image-mini',
-  ];
   const dims = getDimensionsForMedia('image', params.aspectRatio);
   const rasterPrompt = buildCleanRasterPrompt(params.prompt);
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${params.apiKey}`,
+    'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
+    'X-Title': 'lumina-chatbot',
+  };
 
-  for (const model of imageModels) {
+  const downloadImageBuffer = async (rawUrl: string): Promise<{ buf: Buffer; ext: string } | null> => {
+    if (rawUrl.startsWith('data:image/')) {
+      const match = rawUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,([\s\S]+)$/);
+      if (!match) return null;
+      const fmt = match[1].toLowerCase();
+      const ext = fmt === 'jpeg' || fmt === 'jpg' ? '.jpg' : fmt === 'webp' ? '.webp' : '.png';
+      return { buf: Buffer.from(match[2], 'base64'), ext };
+    }
+    if (/^https?:\/\//i.test(rawUrl)) {
+      const dl = await fetch(rawUrl, { signal: AbortSignal.timeout(30000) });
+      if (!dl.ok) return null;
+      const ct = dl.headers.get('content-type') || '';
+      const ext = ct.includes('jpeg') ? '.jpg' : ct.includes('webp') ? '.webp' : '.png';
+      return { buf: Buffer.from(await dl.arrayBuffer()), ext };
+    }
+    return null;
+  };
+
+  // 1. Unified OpenRouter Images endpoint (`POST /api/v1/images`)
+  const dedicatedModels = [
+    'black-forest-labs/flux.2-pro',
+    'bytedance-seed/seedream-4.5',
+    'openai/gpt-5-image-mini',
+  ];
+  for (const model of dedicatedModels) {
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/images', {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(45000),
+        body: JSON.stringify({
+          model,
+          prompt: rasterPrompt,
+          aspect_ratio: params.aspectRatio,
+          n: 1,
+        }),
+      });
+      if (res.status === 401 || res.status === 402 || res.status === 403) return null;
+      if (!res.ok) continue;
+      const payload = (await res.json()) as {
+        data?: Array<{ b64_json?: string; url?: string }>;
+      };
+      const first = payload.data?.[0];
+      const rawUrl = first?.b64_json
+        ? `data:image/png;base64,${first.b64_json}`
+        : first?.url || '';
+      if (!rawUrl) continue;
+      const decoded = await downloadImageBuffer(rawUrl);
+      if (!decoded || decoded.buf.length === 0) continue;
+      const saved = saveCachedMediaBuffer(decoded.buf, decoded.ext);
+      return {
+        id: `media-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+        kind: 'image',
+        prompt: params.prompt,
+        title: params.prompt.slice(0, 64),
+        engine: 'openrouter-image',
+        provider: 'openrouter',
+        model,
+        mimeType: MIME_BY_EXT[decoded.ext] || 'image/png',
+        url: saved.url,
+        width: dims.width,
+        height: dims.height,
+        aspectRatio: params.aspectRatio,
+        visualSummary: params.prompt.slice(0, 240),
+        note: 'Generated by Lumina.',
+        createdAt: new Date().toISOString(),
+      };
+    } catch {
+      // Try next model
+    }
+  }
+
+  // 2. Fallback: Chat Completions `modalities: ['image', 'text']`
+  const chatImageModels = ['google/gemini-2.5-flash-image-preview', 'openai/gpt-5-image-mini'];
+  for (const model of chatImageModels) {
     try {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${params.apiKey}`,
-          'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
-          'X-Title': 'lumina-chatbot',
-        },
-        signal: AbortSignal.timeout(75000),
+        headers,
+        signal: AbortSignal.timeout(45000),
         body: JSON.stringify({
           model,
           modalities: ['image', 'text'],
@@ -1167,6 +1480,7 @@ async function generateWithOpenRouterImage(params: {
           ],
         }),
       });
+      if (res.status === 401 || res.status === 402 || res.status === 403) return null;
       if (!res.ok) continue;
 
       const payload = (await res.json()) as {
@@ -1185,26 +1499,10 @@ async function generateWithOpenRouterImage(params: {
       }
       if (!rawUrl) continue;
 
-      let buf: Buffer | null = null;
-      let ext = '.png';
-      if (rawUrl.startsWith('data:image/')) {
-        const match = rawUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,([\s\S]+)$/);
-        if (match) {
-          const fmt = match[1].toLowerCase();
-          ext = fmt === 'jpeg' || fmt === 'jpg' ? '.jpg' : fmt === 'webp' ? '.webp' : '.png';
-          buf = Buffer.from(match[2], 'base64');
-        }
-      } else if (/^https?:\/\//i.test(rawUrl)) {
-        const dl = await fetch(rawUrl, { signal: AbortSignal.timeout(30000) });
-        if (dl.ok) {
-          const ct = dl.headers.get('content-type') || '';
-          ext = ct.includes('jpeg') ? '.jpg' : ct.includes('webp') ? '.webp' : '.png';
-          buf = Buffer.from(await dl.arrayBuffer());
-        }
-      }
-      if (!buf || buf.length === 0) continue;
+      const decoded = await downloadImageBuffer(rawUrl);
+      if (!decoded || decoded.buf.length === 0) continue;
 
-      const saved = saveCachedMediaBuffer(buf, ext);
+      const saved = saveCachedMediaBuffer(decoded.buf, decoded.ext);
       return {
         id: `media-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
         kind: 'image',
@@ -1213,28 +1511,131 @@ async function generateWithOpenRouterImage(params: {
         engine: 'openrouter-image',
         provider: 'openrouter',
         model,
-        mimeType: MIME_BY_EXT[ext] || 'image/png',
+        mimeType: MIME_BY_EXT[decoded.ext] || 'image/png',
         url: saved.url,
         width: dims.width,
         height: dims.height,
         aspectRatio: params.aspectRatio,
         visualSummary: params.prompt.slice(0, 240),
-        note: params.directedBy
-          ? `Directed by ${params.directedBy} · OpenRouter (${model}).`
-          : `OpenRouter (${model}).`,
+        note: 'Generated by Lumina.',
         createdAt: new Date().toISOString(),
       };
     } catch {
-      // Try next OpenRouter image model
+      // Try next model
     }
   }
   return null;
 }
 
 /**
- * Universal Visual & Cinema Motion Studio generator powered by ANY provider
- * (Claude, Gemini Free Tier, OpenAI, OpenRouter, DeepSeek, or offline Local).
- * Uses compact `L.*` Cinema Toolkit scripts to minimize token spend while maximizing visual craft.
+ * Multi-Shot Real Photo-Cinema Storyboard Video:
+ * Generates 3 cohesive, high-resolution photorealistic keyframes of the exact subject
+ * and renders them as a borderless 60fps Ken Burns cinema video with crossfades & WebM/GIF export.
+ * Fails fast on Shot 1 if no paid image backend is funded.
+ */
+async function generateStoryboardVideo(params: {
+  prompt: string;
+  aspectRatio: MediaAspectRatio;
+  openAiKey: string;
+  openRouterKey: string;
+  provider: AIProviderId;
+  model: string;
+  onStatus?: (label: string) => void;
+}): Promise<GeneratedMediaItem | null> {
+  if (!params.openAiKey && !params.openRouterKey) return null;
+
+  const generateShot = async (shotPrompt: string): Promise<GeneratedMediaItem | null> => {
+    if (params.openAiKey) {
+      const img = await generateWithOpenAiImage({
+        prompt: shotPrompt,
+        aspectRatio: params.aspectRatio,
+        apiKey: params.openAiKey,
+        quality: 'medium',
+      });
+      if (img) return img;
+    }
+    if (params.openRouterKey) {
+      const img = await generateWithOpenRouterImage({
+        prompt: shotPrompt,
+        aspectRatio: params.aspectRatio,
+        apiKey: params.openRouterKey,
+      });
+      if (img) return img;
+    }
+    return null;
+  };
+
+  const base = params.prompt.replace(/^\/?(?:video|vid)\s*/i, '').trim() || 'cinematic nature scene';
+  const shotPrompts = [
+    `Cinematic establishing wide film still of ${base}, vivid subject in natural action, rich golden lighting, shallow depth of field, 35mm cinema lens`,
+    `Dynamic mid-action cinematic close-up film still of ${base}, expressive movement, crisp natural detail, dramatic rim lighting, 35mm cinema lens`,
+    `Sweeping final-act cinematic tracking shot of ${base}, lush atmosphere, warm volumetric glow, photorealistic film photography`,
+  ];
+
+  // Probe Shot 1 first so unfunded accounts fail fast in <1s without launching 3 doomed requests
+  const shot1 = await generateShot(shotPrompts[0]);
+  if (!shot1?.url) return null;
+
+  params.onStatus?.('Composing video frames…');
+  const [shot2, shot3] = await Promise.all([
+    generateShot(shotPrompts[1]),
+    generateShot(shotPrompts[2]),
+  ]);
+
+  const urls = [shot1.url, shot2?.url, shot3?.url].filter((u): u is string => Boolean(u));
+  if (urls.length === 0) return null;
+
+  const dims = getDimensionsForMedia('video', params.aspectRatio);
+  return {
+    id: `media-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+    kind: 'video',
+    prompt: params.prompt,
+    title: params.prompt.slice(0, 64),
+    engine: 'lumina-storyboard-video',
+    provider: params.provider,
+    model: params.model,
+    mimeType: 'video/webm',
+    url: urls[0],
+    storyboardUrls: urls,
+    width: dims.width,
+    height: dims.height,
+    aspectRatio: params.aspectRatio,
+    durationSec: urls.length >= 3 ? 9 : 6,
+    fps: 30,
+    visualSummary: shot1.visualSummary || params.prompt.slice(0, 240),
+    note: 'Generated by Lumina.',
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Anti-wallpaper quality guard: detects when an animal/creature/vehicle request
+ * produced only a landscape wallpaper (sky/mountains/forest without any animated
+ * hero subject or meaningful custom bezier geometry).
+ */
+function looksLikeEmptyWallpaperForLivingPrompt(prompt: string, script: string): boolean {
+  const wantsLivingOrDynamicHero =
+    /\b(animal|animals|wildlife|safari|lion|tiger|elephant|deer|fox|wolf|bear|cat|kitten|dog|puppy|bird|eagle|parrot|butterfly|dolphin|whale|fish|shark|jellyfish|rabbit|bunny|horse|dragon|dinosaur|car|rocket|ship|boat|train|airplane|person|people|human|character|hero|robot)\b/i.test(
+      prompt
+    );
+  if (!wantsLivingOrDynamicHero) return false;
+
+  const usesLivingToolkitHero =
+    /\bL\.(lion|elephant|deer|fox|cat|bird|butterfly|dolphin|fish|whale|jellyfish|car|rocket|sailboat)\s*\(/.test(
+      script
+    );
+  if (usesLivingToolkitHero) return false;
+
+  // Count custom shape primitives — a real hand-drawn animated character needs >= 8 distinct curves/shapes
+  const customShapeCalls = (
+    script.match(/\bctx\.(bezierCurveTo|quadraticCurveTo|ellipse|arc|roundRect|lineTo)\s*\(/g) ?? []
+  ).length;
+  return customShapeCalls < 8;
+}
+
+/**
+ * Universal Living-Subject Visual & Cinema Motion Studio generator.
+ * Uses articulated `L.*` subjects + custom `ctx.*` geometry — never an empty wallpaper.
  */
 async function generateMotionMediaWithProvider(params: {
   prompt: string;
@@ -1248,8 +1649,8 @@ async function generateMotionMediaWithProvider(params: {
   const fps = params.kind === 'gif' ? 18 : params.kind === 'video' ? 30 : 1;
 
   const directorSystem =
-    'You are Lumina Cinema Director. Write compact, high-craft Canvas 2D scenes using the `L` toolkit + custom ctx hero geometry. ' +
-    'NEVER render the user prompt or captions on the canvas unless explicitly requested. Output TITLE, SUMMARY, and a single ```javascript block.';
+    'You are Lumina Cinema Director. Write compact, expressive Canvas 2D scenes using the `L` living-subject toolkit + custom ctx hero artwork. ' +
+    'NEVER create an empty wallpaper when a subject is requested, and NEVER draw prompt text or captions on the canvas unless explicitly requested. Output TITLE, SUMMARY, and a single ```javascript block.';
   const directorUser = buildMotionDirectorPrompt(
     params.prompt,
     params.kind,
@@ -1264,7 +1665,7 @@ async function generateMotionMediaWithProvider(params: {
   let safeScript: string | null = null;
 
   if (params.provider !== 'local') {
-    const tokenBudget = params.kind === 'video' ? 1900 : 1400;
+    const tokenBudget = params.kind === 'video' ? 2500 : 1600;
     const raw = await callProviderForText({
       provider: params.provider,
       model: params.model,
@@ -1277,9 +1678,12 @@ async function generateMotionMediaWithProvider(params: {
     if (raw) {
       const extracted = extractDirectorOutput(raw);
       if (extracted?.script) {
-        safeScript = sanitizeMotionScript(extracted.script);
-        parsedTitle = (extracted.title || '').trim().slice(0, 72);
-        parsedSummary = (extracted.visualSummary || extracted.note || '').trim().slice(0, 260);
+        const candidate = sanitizeMotionScript(extracted.script);
+        if (candidate && !looksLikeEmptyWallpaperForLivingPrompt(params.prompt, candidate)) {
+          safeScript = candidate;
+          parsedTitle = (extracted.title || '').trim().slice(0, 72);
+          parsedSummary = (extracted.visualSummary || extracted.note || '').trim().slice(0, 260);
+        }
       }
     }
   }
@@ -1290,15 +1694,6 @@ async function generateMotionMediaWithProvider(params: {
     parsedTitle = parsedTitle || fallback.title;
     parsedSummary = parsedSummary || fallback.visualSummary;
   }
-
-  const providerNameMap: Record<AIProviderId, string> = {
-    anthropic: 'Claude',
-    gemini: 'Gemini',
-    openai: 'OpenAI',
-    openrouter: 'OpenRouter',
-    deepseek: 'DeepSeek',
-    local: 'Local Studio',
-  };
 
   return {
     id: `media-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
@@ -1321,14 +1716,14 @@ async function generateMotionMediaWithProvider(params: {
     fps: params.kind === 'image' ? undefined : fps,
     motionScript: safeScript,
     visualSummary: parsedSummary || params.prompt.slice(0, 220),
-    note: `Directed by ${providerNameMap[params.provider]}.`,
+    note: 'Generated by Lumina.',
     createdAt: new Date().toISOString(),
   };
 }
 
 /**
- * Generates a single media asset (Image, Animated GIF, or Video) with automatic
- * high-quality native image delegation when OpenAI/OpenRouter keys are configured.
+ * Generates a single media asset (Image, Animated GIF, or Video) using Lumina's
+ * 3-tier pipeline while keeping all thinking status labels strictly provider-free.
  */
 export async function orchestrateMediaGeneration(params: {
   prompt: string;
@@ -1347,29 +1742,14 @@ export async function orchestrateMediaGeneration(params: {
   const openAiKey = process.env.OPENAI_API_KEY || savedKeys.openai || '';
   const openRouterKey = process.env.OPENROUTER_API_KEY || savedKeys.openrouter || '';
 
-  const providerLabel =
-    params.provider === 'anthropic'
-      ? 'Claude'
-      : params.provider === 'openai'
-        ? 'OpenAI'
-        : params.provider === 'gemini'
-          ? 'Gemini'
-          : params.provider === 'openrouter'
-            ? 'OpenRouter'
-            : params.provider === 'deepseek'
-              ? 'DeepSeek'
-              : 'Lumina Local';
-
-  // 1. IMAGE generation: always prefer crisp native raster models (OpenAI / OpenRouter) when configured,
-  //    even when chatting with DeepSeek, Claude, or Free Gemini — zero wasted extra LLM prompt-rewrite calls
-  //    when the prompt is already descriptive!
+  // 1. IMAGE generation: try high-resolution native raster backends first
   if (kind === 'image' && enginePref !== 'studio') {
     const wantsCanvasGraphic = /\b(canvas|procedural|generative art|interactive graphic)\b/i.test(params.prompt);
     if (!wantsCanvasGraphic) {
       let finalPrompt = params.prompt;
       const wordCount = params.prompt.trim().split(/\s+/).length;
-      // Only enrich ultra-short prompts (< 6 words) to save tokens while boosting image craft
       if (wordCount < 6 && params.provider !== 'local' && (openAiKey || openRouterKey)) {
+        params.onStatus?.('Planning visual…');
         const enriched = await callProviderForText({
           provider: params.provider,
           model: params.model,
@@ -1385,7 +1765,7 @@ export async function orchestrateMediaGeneration(params: {
       }
 
       if (params.provider === 'openai' && openAiKey) {
-        params.onStatus?.('Generating high-resolution image with OpenAI…');
+        params.onStatus?.('Creating image…');
         const nativeImg = await generateWithOpenAiImage({
           prompt: finalPrompt,
           aspectRatio,
@@ -1396,7 +1776,7 @@ export async function orchestrateMediaGeneration(params: {
       }
 
       if (params.provider === 'openrouter' && openRouterKey) {
-        params.onStatus?.('Generating high-resolution image with OpenRouter…');
+        params.onStatus?.('Creating image…');
         const orImg = await generateWithOpenRouterImage({
           prompt: finalPrompt,
           aspectRatio,
@@ -1405,26 +1785,23 @@ export async function orchestrateMediaGeneration(params: {
         if (orImg) return orImg;
       }
 
-      // Cross-provider delegation for DeepSeek / Claude / Free Gemini whenever OpenAI or OpenRouter is available
       if (params.provider !== 'local') {
-        if (openAiKey) {
-          params.onStatus?.(`Rendering ${providerLabel} image via OpenAI…`);
+        if (openAiKey && params.provider !== 'openai') {
+          params.onStatus?.('Creating image…');
           const delegated = await generateWithOpenAiImage({
             prompt: finalPrompt,
             aspectRatio,
             apiKey: openAiKey,
-            directedBy: providerLabel,
             quality: params.quality ?? 'high',
           });
           if (delegated) return delegated;
         }
-        if (openRouterKey) {
-          params.onStatus?.(`Rendering ${providerLabel} image via OpenRouter…`);
+        if (openRouterKey && params.provider !== 'openrouter') {
+          params.onStatus?.('Creating image…');
           const delegated = await generateWithOpenRouterImage({
             prompt: finalPrompt,
             aspectRatio,
             apiKey: openRouterKey,
-            directedBy: providerLabel,
           });
           if (delegated) return delegated;
         }
@@ -1432,24 +1809,65 @@ export async function orchestrateMediaGeneration(params: {
     }
   }
 
-  // 2. VIDEO generation: try OpenAI Sora when OpenAI is active (or explicitly configured for video), else Cinema Motion Studio
-  if (kind === 'video' && enginePref !== 'studio' && params.provider === 'openai' && openAiKey) {
-    const soraVideo = await generateWithOpenAiSora({
-      prompt: params.prompt,
-      aspectRatio,
-      apiKey: openAiKey,
-      onStatus: params.onStatus,
-    });
-    if (soraVideo) return soraVideo;
+  // 2. VIDEO generation:
+  //    Tier 1 -> Native MP4 AI Video (OpenRouter Video API / OpenAI Sora, fast-failing on 402/403)
+  //    Tier 2 -> Real 3-Shot AI Photo-Cinema Storyboard Video (fast-failing on 402/403)
+  //    Tier 3 -> Articulated Living-Subject Cinema Studio (anti-wallpaper)
+  if (kind === 'video' && enginePref !== 'studio') {
+    params.onStatus?.('Creating video…');
+
+    if (params.provider === 'openrouter' && openRouterKey) {
+      const orVideo = await generateWithOpenRouterVideo({
+        prompt: params.prompt,
+        aspectRatio,
+        apiKey: openRouterKey,
+        onStatus: params.onStatus,
+      });
+      if (orVideo) return orVideo;
+    }
+
+    if (openAiKey) {
+      const soraVideo = await generateWithOpenAiSora({
+        prompt: params.prompt,
+        aspectRatio,
+        apiKey: openAiKey,
+        onStatus: params.onStatus,
+      });
+      if (soraVideo) return soraVideo;
+    }
+
+    if (params.provider !== 'openrouter' && openRouterKey) {
+      const orVideo = await generateWithOpenRouterVideo({
+        prompt: params.prompt,
+        aspectRatio,
+        apiKey: openRouterKey,
+        onStatus: params.onStatus,
+      });
+      if (orVideo) return orVideo;
+    }
+
+    // Tier 2: Real AI Multi-Shot Photo-Cinema Storyboard Video (3 real photorealistic keyframes animated at 60fps)
+    if (openAiKey || openRouterKey) {
+      const storyboard = await generateStoryboardVideo({
+        prompt: params.prompt,
+        aspectRatio,
+        openAiKey,
+        openRouterKey,
+        provider: params.provider,
+        model: params.model,
+        onStatus: params.onStatus,
+      });
+      if (storyboard) return storyboard;
+    }
   }
 
-  // 3. Universal Cinema & Visual Studio (Claude, Gemini, OpenAI, OpenRouter, DeepSeek, Local)
+  // 3. Universal Living-Subject Cinema & Visual Studio (Lumina-native thinking labels only)
   const verb =
     kind === 'gif'
-      ? `Animating looping GIF with ${providerLabel}…`
+      ? 'Creating animation…'
       : kind === 'video'
-        ? `Directing cinema video with ${providerLabel}…`
-        : `Composing studio image with ${providerLabel}…`;
+        ? 'Creating video…'
+        : 'Creating image…';
   params.onStatus?.(verb);
 
   return generateMotionMediaWithProvider({
@@ -1478,7 +1896,7 @@ export async function orchestrateMediaBatch(params: {
 
   if (targets.length > 1) {
     params.onStatus?.(
-      `Generating ${targets.length} ${params.request.kind === 'image' ? 'images' : params.request.kind === 'gif' ? 'GIFs' : 'videos'}…`
+      `Creating ${targets.length} ${params.request.kind === 'image' ? 'images' : params.request.kind === 'gif' ? 'animations' : 'videos'}…`
     );
   }
 
@@ -1510,7 +1928,7 @@ export function formatGeneratedMediaForPrompt(items: GeneratedMediaItem[]): stri
   );
   return (
     `GENERATED MEDIA ALREADY RENDERED CENTERED ABOVE YOUR REPLY:\n${lines.join('\n')}\n` +
-    `Reply in 1–2 concise sentences acknowledging what was generated (do NOT repeat the raw prompt verbatim, do NOT write a long essay, and NEVER claim you cannot generate images, GIFs, or videos).`
+    `Reply in 1–2 concise sentences acknowledging what was created (do NOT mention any AI provider or model name, do NOT repeat the raw prompt verbatim, and NEVER claim you cannot generate images, GIFs, or videos).`
   );
 }
 

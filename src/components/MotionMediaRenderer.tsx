@@ -376,7 +376,542 @@ const L = (() => {
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   };
-  return { clamp, lerp, smooth, ease, hash, noise, fbm, camera, sky, glow, sun, stars, aurora, clouds, rays, mountains, ocean, city, forest, particles, bokeh, vignette };
+
+  // --- Articulated Living Subjects, Wildlife & Foreground Worlds (Anti-Wallpaper Engine) ---
+  const acaciaTree = (ctx, x, y, scale = 1, color = '#1A1118') => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    // Trunk
+    ctx.beginPath();
+    ctx.moveTo(-7, 0); ctx.quadraticCurveTo(-3, -46, -5, -88);
+    ctx.lineTo(5, -88); ctx.quadraticCurveTo(4, -44, 9, 0);
+    ctx.closePath(); ctx.fill();
+    // Spreading branches
+    const branches = [[-6, -72, -56, -112], [-2, -82, -26, -124], [2, -84, 34, -122], [6, -70, 62, -108]];
+    ctx.lineWidth = 5;
+    for (const b of branches) {
+      ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.quadraticCurveTo((b[0]+b[2])*0.5, b[1]-14, b[2], b[3]); ctx.stroke();
+    }
+    // Iconic flat-topped layered canopy
+    const puffs = [[-52, -116, 44, 12], [-8, -128, 56, 15], [46, -114, 48, 12], [6, -118, 72, 13]];
+    for (const p of puffs) {
+      ctx.beginPath(); ctx.ellipse(p[0], p[1], p[2], p[3], 0, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const grass = (ctx, w, h, yBase, t = 0, color = '#1A1610', seed = 1) => {
+    ctx.save();
+    const phase = t * TAU;
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    const count = 96;
+    for (let i = 0; i < count; i++) {
+      const gx = (i / count) * (w + 40) - 20 + (hash(i * 17 + seed) - 0.5) * 18;
+      const gh = 18 + hash(i * 31 + seed) * 44;
+      const lean = Math.sin(phase * 1.5 + gx * 0.015 + i * 0.3) * (6 + gh * 0.14);
+      ctx.lineWidth = 1.5 + hash(i * 7 + seed) * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(gx, yBase + 16);
+      ctx.quadraticCurveTo(gx + lean * 0.45, yBase - gh * 0.48, gx + lean, yBase - gh);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  const coral = (ctx, w, h, yBase, t = 0, seed = 1) => {
+    ctx.save();
+    const phase = t * TAU;
+    const cols = ['#FB7185', '#F97316', '#A855F7', '#2DD4BF', '#F43F5E', '#FACC15'];
+    for (let i = 0; i < 16; i++) {
+      const cx = (i / 15) * w + (hash(i * 19 + seed) - 0.5) * 40;
+      const ch = h * (0.09 + hash(i * 43 + seed) * 0.14);
+      const col = cols[i % cols.length];
+      ctx.strokeStyle = col;
+      ctx.lineCap = 'round';
+      for (let b = -2; b <= 2; b++) {
+        const sway = Math.sin(phase + i * 0.8 + b * 0.5) * 8;
+        ctx.lineWidth = 5 - Math.abs(b) * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(cx + b * 6, yBase + 14);
+        ctx.quadraticCurveTo(cx + b * 14 + sway * 0.5, yBase - ch * 0.5, cx + b * 18 + sway, yBase - ch * (0.7 + 0.3 * hash(i + b + seed)));
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  };
+
+  const lion = (ctx, x, y, scale = 1, t = 0, facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const phase = t * TAU * 2;
+    const bob = Math.abs(Math.sin(phase)) * 4;
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.beginPath(); ctx.ellipse(0, 44, 58, 9, 0, 0, TAU); ctx.fill();
+    // Swishing tufted tail
+    const tailWag = Math.sin(phase * 0.8) * 12;
+    ctx.strokeStyle = '#C8852B'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-42, -6 - bob); ctx.quadraticCurveTo(-72, -18 + tailWag, -76, -34 + tailWag * 0.6); ctx.stroke();
+    ctx.fillStyle = '#5B2B14';
+    ctx.beginPath(); ctx.ellipse(-78, -36 + tailWag * 0.6, 8, 5, -0.5, 0, TAU); ctx.fill();
+    // Back legs
+    const drawLeg = (ox, ang, col) => {
+      ctx.save(); ctx.translate(ox, 8 - bob); ctx.rotate(ang);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.roundRect(-7, 0, 14, 36, 7); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(3, 35, 9, 5, 0, 0, TAU); ctx.fill();
+      ctx.restore();
+    };
+    drawLeg(-32, Math.sin(phase + Math.PI) * 0.34, '#A96B1F');
+    drawLeg(24, Math.sin(phase) * 0.34, '#A96B1F');
+    // Muscular torso
+    const bodyG = ctx.createLinearGradient(0, -28 - bob, 0, 22 - bob);
+    bodyG.addColorStop(0, '#F5B851'); bodyG.addColorStop(0.55, '#D98E2B'); bodyG.addColorStop(1, '#9E5C16');
+    ctx.fillStyle = bodyG;
+    ctx.beginPath(); ctx.ellipse(-4, -2 - bob, 48, 22, -0.05, 0, TAU); ctx.fill();
+    // Front legs
+    drawLeg(-24, Math.sin(phase) * 0.34, '#DDA03A');
+    drawLeg(32, Math.sin(phase + Math.PI) * 0.34, '#DDA03A');
+    // Flowing layered mane
+    const maneG = ctx.createRadialGradient(36, -14 - bob, 4, 34, -12 - bob, 32);
+    maneG.addColorStop(0, '#8C3F19'); maneG.addColorStop(0.65, '#59230D'); maneG.addColorStop(1, '#341207');
+    ctx.fillStyle = maneG;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * TAU;
+      const flutter = Math.sin(phase + i) * 1.5;
+      ctx.beginPath(); ctx.ellipse(35 + Math.cos(a) * (17 + flutter), -12 - bob + Math.sin(a) * (19 + flutter), 12, 9, a, 0, TAU); ctx.fill();
+    }
+    // Head & snout
+    ctx.fillStyle = '#EAA63D';
+    ctx.beginPath(); ctx.arc(43, -15 - bob, 16, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#F7C973';
+    ctx.beginPath(); ctx.ellipse(54, -11 - bob, 10, 8, 0.1, 0, TAU); ctx.fill();
+    // Ear
+    ctx.fillStyle = '#B86E1E';
+    ctx.beginPath(); ctx.arc(34, -29 - bob, 6, 0, TAU); ctx.fill();
+    // Nose & glowing amber eye
+    ctx.fillStyle = '#2B130A';
+    ctx.beginPath(); ctx.ellipse(62, -14 - bob, 4, 3, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath(); ctx.arc(48, -19 - bob, 2.8, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#180B05';
+    ctx.beginPath(); ctx.arc(49, -19 - bob, 1.4, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const elephant = (ctx, x, y, scale = 1, t = 0, facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const phase = t * TAU * 1.5;
+    const bob = Math.abs(Math.sin(phase)) * 3;
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.beginPath(); ctx.ellipse(0, 56, 66, 11, 0, 0, TAU); ctx.fill();
+    // Tail
+    ctx.strokeStyle = '#5A5C68'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(-54, -4 - bob); ctx.quadraticCurveTo(-66, 12, -62 + Math.sin(phase) * 6, 26); ctx.stroke();
+    // Back legs
+    const leg = (ox, ang, col) => {
+      ctx.save(); ctx.translate(ox, 10 - bob); ctx.rotate(ang);
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.roundRect(-10, 0, 20, 44, 8); ctx.fill();
+      ctx.restore();
+    };
+    leg(-34, Math.sin(phase + Math.PI) * 0.2, '#575A66');
+    leg(20, Math.sin(phase) * 0.2, '#575A66');
+    // Massive arched body
+    const bg = ctx.createLinearGradient(0, -44 - bob, 0, 24 - bob);
+    bg.addColorStop(0, '#9095A4'); bg.addColorStop(0.5, '#6B7080'); bg.addColorStop(1, '#474B57');
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.ellipse(-6, -12 - bob, 54, 34, -0.04, 0, TAU); ctx.fill();
+    // Front legs
+    leg(-22, Math.sin(phase) * 0.2, '#757A8A');
+    leg(30, Math.sin(phase + Math.PI) * 0.2, '#757A8A');
+    // Head
+    ctx.fillStyle = '#7E8494';
+    ctx.beginPath(); ctx.arc(44, -22 - bob, 24, 0, TAU); ctx.fill();
+    // Animated swinging trunk
+    const swing = Math.sin(phase) * 9;
+    ctx.strokeStyle = '#737989'; ctx.lineWidth = 11; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(60, -14 - bob); ctx.bezierCurveTo(78, 2 - bob, 78 + swing, 24, 66 + swing, 34); ctx.stroke();
+    // Ivory tusk
+    ctx.strokeStyle = '#FEFCE8'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(56, -8 - bob); ctx.quadraticCurveTo(76, -2 - bob, 84, -14 - bob); ctx.stroke();
+    // Flapping large ear
+    const earFlap = Math.sin(phase * 1.2) * 0.14;
+    ctx.save(); ctx.translate(32, -24 - bob); ctx.rotate(earFlap);
+    ctx.fillStyle = '#626776';
+    ctx.beginPath(); ctx.ellipse(-10, 4, 21, 25, -0.2, 0, TAU); ctx.fill();
+    ctx.restore();
+    // Eye
+    ctx.fillStyle = '#111827';
+    ctx.beginPath(); ctx.arc(54, -26 - bob, 2.6, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const deer = (ctx, x, y, scale = 1, t = 0, facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const phase = t * TAU * 3;
+    const leap = Math.max(0, Math.sin(phase)) * 18;
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.ellipse(0, 40, 36 - leap * 0.4, 6, 0, 0, TAU); ctx.fill();
+    ctx.translate(0, -leap);
+    ctx.rotate(-Math.cos(phase) * 0.12);
+    // Legs
+    const leg = (ox, ang, col) => {
+      ctx.save(); ctx.translate(ox, 6); ctx.rotate(ang);
+      ctx.strokeStyle = col; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 32); ctx.stroke();
+      ctx.restore();
+    };
+    leg(-22, -0.45 + Math.sin(phase) * 0.5, '#7C4523');
+    leg(18, 0.35 - Math.sin(phase) * 0.5, '#7C4523');
+    // Graceful body + white tail
+    const dg = ctx.createLinearGradient(0, -18, 0, 14);
+    dg.addColorStop(0, '#D9894C'); dg.addColorStop(1, '#8F4D22');
+    ctx.fillStyle = dg;
+    ctx.beginPath(); ctx.ellipse(-2, 0, 30, 13, -0.06, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#FFF7ED';
+    ctx.beginPath(); ctx.ellipse(-32, -6, 6, 4, -0.4, 0, TAU); ctx.fill();
+    leg(-16, -0.25 + Math.sin(phase + 0.5) * 0.55, '#B76832');
+    leg(22, 0.45 - Math.sin(phase + 0.5) * 0.55, '#B76832');
+    // Neck & head
+    ctx.strokeStyle = '#C4733A'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(20, -4); ctx.lineTo(31, -26); ctx.stroke();
+    ctx.fillStyle = '#D38246';
+    ctx.beginPath(); ctx.ellipse(36, -28, 11, 7, 0.15, 0, TAU); ctx.fill();
+    // Branching antlers
+    ctx.strokeStyle = '#5C3A21'; ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(31, -34); ctx.lineTo(24, -52); ctx.lineTo(18, -58);
+    ctx.moveTo(27, -43); ctx.lineTo(35, -52);
+    ctx.moveTo(34, -34); ctx.lineTo(39, -51); ctx.lineTo(46, -57);
+    ctx.stroke();
+    ctx.fillStyle = '#1C110B';
+    ctx.beginPath(); ctx.arc(40, -29, 2, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const fox = (ctx, x, y, scale = 1, t = 0, facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const phase = t * TAU * 3;
+    const hop = Math.abs(Math.sin(phase)) * 8;
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.ellipse(0, 28, 34, 6, 0, 0, TAU); ctx.fill();
+    ctx.translate(0, -hop);
+    // Fluffy white-tipped tail
+    const tw = Math.sin(phase) * 0.22;
+    ctx.save(); ctx.translate(-22, 0); ctx.rotate(-0.35 + tw);
+    ctx.fillStyle = '#EA580C';
+    ctx.beginPath(); ctx.ellipse(-20, 0, 22, 9, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#FFF7ED';
+    ctx.beginPath(); ctx.ellipse(-36, 0, 9, 6, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+    // Legs
+    const leg = (ox, a) => {
+      ctx.save(); ctx.translate(ox, 8); ctx.rotate(a);
+      ctx.strokeStyle = '#291711'; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 19); ctx.stroke();
+      ctx.restore();
+    };
+    leg(-16, Math.sin(phase) * 0.55); leg(14, -Math.sin(phase) * 0.55);
+    // Body & white chest
+    ctx.fillStyle = '#EA580C';
+    ctx.beginPath(); ctx.ellipse(0, 2, 24, 11, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#FFF7ED';
+    ctx.beginPath(); ctx.ellipse(15, 6, 11, 7, 0.2, 0, TAU); ctx.fill();
+    // Pointed fox head & ears
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath(); ctx.moveTo(16, -12); ctx.lineTo(40, -2); ctx.lineTo(18, 6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#EA580C';
+    ctx.beginPath(); ctx.moveTo(18, -11); ctx.lineTo(14, -26); ctx.lineTo(25, -13); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(23, -10); ctx.lineTo(25, -24); ctx.lineTo(30, -10); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#18100C';
+    ctx.beginPath(); ctx.arc(40, -2, 2.5, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(28, -5, 2, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const cat = (ctx, x, y, scale = 1, t = 0, color = '#F59E0B', facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const phase = t * TAU * 2.5;
+    const bob = Math.abs(Math.sin(phase)) * 3;
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.ellipse(0, 26, 28, 5, 0, 0, TAU); ctx.fill();
+    // Swishing curved tail
+    ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-20, 0 - bob); ctx.bezierCurveTo(-36, -12, -34 + Math.sin(phase)*8, -32, -22 + Math.sin(phase)*10, -36); ctx.stroke();
+    const leg = (ox, a) => {
+      ctx.save(); ctx.translate(ox, 6 - bob); ctx.rotate(a);
+      ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 18); ctx.stroke();
+      ctx.restore();
+    };
+    leg(-14, Math.sin(phase) * 0.4); leg(14, -Math.sin(phase) * 0.4);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.ellipse(0, 2 - bob, 22, 11, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(22, -8 - bob, 11, 0, TAU); ctx.fill();
+    // Perked triangular ears
+    ctx.beginPath(); ctx.moveTo(15, -16 - bob); ctx.lineTo(13, -27 - bob); ctx.lineTo(22, -18 - bob); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(22, -18 - bob); ctx.lineTo(27, -27 - bob); ctx.lineTo(30, -15 - bob); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#A3E635';
+    ctx.beginPath(); ctx.arc(26, -9 - bob, 2.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath(); ctx.arc(26.5, -9 - bob, 1.1, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const bird = (ctx, x, y, scale = 1, t = 0, color = '#EF4444', facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const flap = Math.sin(t * TAU * 4.5);
+    const wingY = flap * 22;
+    // Back wing
+    ctx.fillStyle = hexRgba(color, 0.78);
+    ctx.beginPath(); ctx.moveTo(2, -2); ctx.quadraticCurveTo(-8, -14 - wingY * 0.85, -24, -8 - wingY); ctx.quadraticCurveTo(-8, 2, 2, 2); ctx.closePath(); ctx.fill();
+    // Tail feathers
+    ctx.fillStyle = '#2563EB';
+    ctx.beginPath(); ctx.moveTo(-14, 2); ctx.lineTo(-36, 9); ctx.lineTo(-32, 1); ctx.lineTo(-37, -3); ctx.lineTo(-14, -2); ctx.closePath(); ctx.fill();
+    // Streamlined body & head
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.ellipse(0, 0, 17, 7.5, -0.06, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(16, -3, 6.5, 0, TAU); ctx.fill();
+    // Beak & eye
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath(); ctx.moveTo(21, -5); ctx.lineTo(29, -2); ctx.lineTo(21, 1); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#111827';
+    ctx.beginPath(); ctx.arc(18, -4.5, 1.5, 0, TAU); ctx.fill();
+    // Front expressive flapping wing with bright accent tip
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(6, 0); ctx.quadraticCurveTo(-4, -18 - wingY, -22, -6 - wingY * 1.15); ctx.quadraticCurveTo(-8, 6, 4, 3); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath(); ctx.ellipse(-10, -4 - wingY * 0.65, 7, 3, -0.3, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const butterfly = (ctx, x, y, scale = 1, t = 0, c1 = '#F472B6', c2 = '#38BDF8') => {
+    ctx.save();
+    ctx.translate(x, y + Math.sin(t * TAU * 4) * 6);
+    ctx.scale(scale, scale);
+    const flap = Math.abs(Math.cos(t * TAU * 6));
+    const sx = 0.25 + flap * 0.75;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.scale(side * sx, 1);
+      const wg = ctx.createRadialGradient(12, -8, 2, 14, -6, 20);
+      wg.addColorStop(0, c2); wg.addColorStop(0.65, c1); wg.addColorStop(1, '#1E1B4B');
+      ctx.fillStyle = wg;
+      ctx.beginPath(); ctx.ellipse(13, -9, 14, 10, -0.35, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(10, 7, 10, 8, 0.35, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath(); ctx.arc(16, -10, 2.5, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#18181B';
+    ctx.beginPath(); ctx.ellipse(0, 0, 2.2, 11, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const dolphin = (ctx, x, y, scale = 1, t = 0, facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const flex = Math.sin(t * TAU * 3) * 7;
+    const dg = ctx.createLinearGradient(0, -22, 0, 18);
+    dg.addColorStop(0, '#38BDF8'); dg.addColorStop(0.55, '#0369A1'); dg.addColorStop(1, '#E0F2FE');
+    ctx.fillStyle = dg;
+    // Sleek arched dolphin body
+    ctx.beginPath();
+    ctx.moveTo(46, 2);
+    ctx.quadraticCurveTo(34, -14, 0, -14);
+    ctx.quadraticCurveTo(-30, -12, -52, 4 + flex);
+    ctx.lineTo(-64, -6 + flex * 1.3);
+    ctx.lineTo(-58, 6 + flex);
+    ctx.lineTo(-65, 16 + flex * 1.3);
+    ctx.lineTo(-48, 10 + flex);
+    ctx.quadraticCurveTo(-18, 8, 12, 10);
+    ctx.quadraticCurveTo(34, 10, 46, 2);
+    ctx.closePath(); ctx.fill();
+    // Dorsal fin
+    ctx.fillStyle = '#0284C7';
+    ctx.beginPath(); ctx.moveTo(4, -13); ctx.quadraticCurveTo(-8, -32, -16, -12); ctx.closePath(); ctx.fill();
+    // Pectoral fin & eye
+    ctx.beginPath(); ctx.moveTo(14, 5); ctx.quadraticCurveTo(6, 22, -4, 9); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath(); ctx.arc(31, -2, 2.2, 0, TAU); ctx.fill();
+    // Wet specular highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(28, -8); ctx.quadraticCurveTo(4, -11, -20, -6); ctx.stroke();
+    ctx.restore();
+  };
+
+  const fish = (ctx, x, y, scale = 1, t = 0, color = '#FB923C', accent = '#FEF08A', facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const wag = Math.sin(t * TAU * 5) * 6;
+    // Tail fin
+    ctx.fillStyle = accent;
+    ctx.beginPath(); ctx.moveTo(-16, 0); ctx.lineTo(-30, -11 + wag); ctx.lineTo(-26, wag * 0.4); ctx.lineTo(-30, 11 + wag); ctx.closePath(); ctx.fill();
+    // Body
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.ellipse(0, 0, 19, 11, 0, 0, TAU); ctx.fill();
+    // Stripes
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillRect(-5, -10, 4, 20);
+    ctx.fillRect(5, -9, 3.5, 18);
+    // Eye
+    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(12, -2.5, 3, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#0F172A'; ctx.beginPath(); ctx.arc(13, -2.5, 1.5, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const whale = (ctx, x, y, scale = 1, t = 0, facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    const wave = Math.sin(t * TAU * 1.5) * 10;
+    const wg = ctx.createLinearGradient(0, -34, 0, 32);
+    wg.addColorStop(0, '#1E3A5F'); wg.addColorStop(0.6, '#0F2544'); wg.addColorStop(1, '#BAE6FD');
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.moveTo(86, 2);
+    ctx.bezierCurveTo(70, -32, 10, -36, -50, -14);
+    ctx.quadraticCurveTo(-88, -2, -108, 6 + wave);
+    ctx.lineTo(-130, -14 + wave * 1.4);
+    ctx.lineTo(-116, 8 + wave);
+    ctx.lineTo(-128, 28 + wave * 1.4);
+    ctx.lineTo(-98, 16 + wave);
+    ctx.bezierCurveTo(-40, 26, 40, 34, 86, 2);
+    ctx.closePath(); ctx.fill();
+    // Long graceful pectoral flipper
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath(); ctx.moveTo(22, 16); ctx.quadraticCurveTo(4, 52 + wave * 0.4, -22, 36 + wave * 0.4); ctx.quadraticCurveTo(-4, 22, 6, 14); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#E0F2FE';
+    ctx.beginPath(); ctx.arc(62, -2, 2.8, 0, TAU); ctx.fill();
+    ctx.restore();
+  };
+
+  const jellyfish = (ctx, x, y, scale = 1, t = 0, color = '#E879F9') => {
+    ctx.save();
+    ctx.translate(x, y + Math.sin(t * TAU * 2) * 10);
+    ctx.scale(scale, scale);
+    ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.88 + 0.14 * Math.sin(t * TAU * 2);
+    glow(ctx, 0, -6, 38 * pulse, color, 0.35);
+    // Undulating tentacles
+    ctx.strokeStyle = hexRgba(color, 0.55); ctx.lineWidth = 2;
+    for (let i = -3; i <= 3; i++) {
+      ctx.beginPath(); ctx.moveTo(i * 5, 4);
+      for (let s = 1; s <= 5; s++) {
+        ctx.lineTo(i * 5 + Math.sin(t * TAU * 2 + s * 0.8 + i) * 7, 4 + s * 11);
+      }
+      ctx.stroke();
+    }
+    // Glowing translucent bell
+    const bg = ctx.createRadialGradient(0, -10, 2, 0, -6, 24);
+    bg.addColorStop(0, '#FFFFFF'); bg.addColorStop(0.5, hexRgba(color, 0.78)); bg.addColorStop(1, hexRgba(color, 0.15));
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.arc(0, 4, 22 * pulse, Math.PI, TAU); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  };
+
+  const sailboat = (ctx, x, y, scale = 1, t = 0) => {
+    ctx.save();
+    ctx.translate(x, y + Math.sin(t * TAU * 2) * 3);
+    ctx.rotate(Math.sin(t * TAU * 1.5) * 0.045);
+    ctx.scale(scale, scale);
+    // Hull
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath(); ctx.moveTo(-44, 0); ctx.lineTo(48, 0); ctx.lineTo(36, 14); ctx.lineTo(-36, 14); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#F8FAFC'; ctx.fillRect(-38, -3, 82, 4);
+    // Mast & billowing sails
+    ctx.strokeStyle = '#E2E8F0'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(0, -78); ctx.stroke();
+    const billow = Math.sin(t * TAU * 2) * 4;
+    ctx.fillStyle = '#FFFBEB';
+    ctx.beginPath(); ctx.moveTo(2, -74); ctx.quadraticCurveTo(32 + billow, -42, 42, -8); ctx.lineTo(2, -8); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#FDE68A';
+    ctx.beginPath(); ctx.moveTo(-3, -68); ctx.quadraticCurveTo(-24 - billow, -38, -34, -10); ctx.lineTo(-3, -10); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  };
+
+  const car = (ctx, x, y, scale = 1, t = 0, color = '#EC4899', facing = 1) => {
+    ctx.save();
+    ctx.translate(x, y + Math.sin(t * TAU * 12) * 0.8);
+    ctx.scale(scale * facing, scale);
+    // Headlight beam & neon tail trail
+    glow(ctx, 78, 2, 46, '#BAE6FD', 0.32);
+    glow(ctx, -64, 0, 32, '#F43F5E', 0.42);
+    // Sleek coupe body
+    const cg = ctx.createLinearGradient(0, -24, 0, 14);
+    cg.addColorStop(0, color); cg.addColorStop(0.65, '#1E1B4B'); cg.addColorStop(1, '#090616');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.moveTo(-58, 12); ctx.lineTo(-54, -4); ctx.lineTo(-26, -8);
+    ctx.lineTo(-6, -24); ctx.lineTo(24, -22); ctx.lineTo(44, -6);
+    ctx.lineTo(62, -1); ctx.lineTo(60, 12); ctx.closePath(); ctx.fill();
+    // Windshield
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath(); ctx.moveTo(-4, -20); ctx.lineTo(22, -19); ctx.lineTo(36, -7); ctx.lineTo(-18, -7); ctx.closePath(); ctx.fill();
+    // Spinning wheels
+    for (const wx of [-34, 34]) {
+      ctx.fillStyle = '#09090B'; ctx.beginPath(); ctx.arc(wx, 12, 13, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#E2E8F0'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(wx, 12, 7.5, 0, TAU); ctx.stroke();
+      const ang = t * TAU * 8;
+      ctx.beginPath();
+      ctx.moveTo(wx + Math.cos(ang)*7, 12 + Math.sin(ang)*7);
+      ctx.lineTo(wx - Math.cos(ang)*7, 12 - Math.sin(ang)*7);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  const rocket = (ctx, x, y, scale = 1, t = 0, angle = -0.65) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(scale, scale);
+    const flicker = 0.8 + 0.35 * Math.sin(t * TAU * 18);
+    // Plasma exhaust flame
+    glow(ctx, 0, 44, 42 * flicker, '#F97316', 0.55);
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath(); ctx.moveTo(-10, 26); ctx.lineTo(0, 62 * flicker); ctx.lineTo(10, 26); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath(); ctx.moveTo(-5, 26); ctx.lineTo(0, 46 * flicker); ctx.lineTo(5, 26); ctx.closePath(); ctx.fill();
+    // Fins
+    ctx.fillStyle = '#EF4444';
+    ctx.beginPath(); ctx.moveTo(-12, 8); ctx.lineTo(-24, 28); ctx.lineTo(-10, 24); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(12, 8); ctx.lineTo(24, 28); ctx.lineTo(10, 24); ctx.closePath(); ctx.fill();
+    // Fuselage
+    const rg = ctx.createLinearGradient(-14, 0, 14, 0);
+    rg.addColorStop(0, '#CBD5E1'); rg.addColorStop(0.5, '#FFFFFF'); rg.addColorStop(1, '#94A3B8');
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.moveTo(0, -42); ctx.quadraticCurveTo(18, -16, 13, 26); ctx.lineTo(-13, 26); ctx.quadraticCurveTo(-18, -16, 0, -42); ctx.closePath(); ctx.fill();
+    // Porthole window
+    ctx.fillStyle = '#38BDF8'; ctx.beginPath(); ctx.arc(0, -8, 6.5, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+  };
+
+  return {
+    clamp, lerp, smooth, ease, hash, noise, fbm,
+    camera, sky, glow, sun, stars, aurora, clouds, rays, mountains, ocean, city, forest, particles, bokeh, vignette,
+    acaciaTree, grass, coral, lion, elephant, deer, fox, cat, bird, butterfly, dolphin, fish, whale, jellyfish, sailboat, car, rocket,
+  };
 })();
 `;
 
