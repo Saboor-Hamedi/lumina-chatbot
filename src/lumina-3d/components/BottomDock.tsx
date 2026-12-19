@@ -5,7 +5,9 @@ import {
   Compass,
   Eye,
   EyeOff,
+  Film,
   HelpCircle,
+  Layers3,
   Pause,
   Play,
   Plus,
@@ -23,6 +25,7 @@ import type {
   CameraViewId,
   SavedCameraBookmark,
   SceneLightingMode,
+  ViewportShadingMode,
 } from '../sceneTypes';
 import { CAMERA_BUTTONS, FLOATING_CARD_CLS } from '../utils/workspaceHelpers';
 
@@ -38,9 +41,12 @@ export interface BottomDockProps {
   cameraBookmarks: SavedCameraBookmark[];
   reelPlaying: boolean;
   lighting: SceneLightingMode;
+  shadingMode: ViewportShadingMode;
   hasSceneMotion: boolean;
+  hasKeyframes: boolean;
   motionPlaying: boolean;
   autoSpin: boolean;
+  timelineOpen: boolean;
   viewCubeOpen: boolean;
   shortcutsOpen: boolean;
   onUndo: () => void;
@@ -53,6 +59,8 @@ export interface BottomDockProps {
   onTogglePreviewReel: () => void;
   onOpenCommandPalette: () => void;
   onCycleLighting: () => void;
+  onCycleShadingMode: () => void;
+  onToggleTimeline: () => void;
   onToggleMotionPlaying: () => void;
   onToggleAutoSpin: () => void;
   onToggleViewCube: () => void;
@@ -72,9 +80,12 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   cameraBookmarks,
   reelPlaying,
   lighting,
+  shadingMode,
   hasSceneMotion,
+  hasKeyframes,
   motionPlaying,
   autoSpin,
+  timelineOpen,
   viewCubeOpen,
   shortcutsOpen,
   onUndo,
@@ -87,6 +98,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onTogglePreviewReel,
   onOpenCommandPalette,
   onCycleLighting,
+  onCycleShadingMode,
+  onToggleTimeline,
   onToggleMotionPlaying,
   onToggleAutoSpin,
   onToggleViewCube,
@@ -291,6 +304,46 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
         >
           <Sun className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+        </button>
+        <button
+          type="button"
+          onClick={onCycleShadingMode}
+          data-lumina-tooltip={`Viewport Shading: ${shadingMode} (Click or press Z to cycle)`}
+          data-tooltip-shortcut="Z"
+          aria-label="Cycle Viewport Shading"
+          className={`h-7 ${
+            shadingMode !== 'rendered' ? 'px-1.5' : 'w-7'
+          } rounded-[7px] flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+            shadingMode !== 'rendered'
+              ? 'bg-indigo-600 text-white text-[10px] font-semibold font-mono'
+              : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+          }`}
+        >
+          {shadingMode === 'rendered' ? (
+            <Layers3 className="w-3.5 h-3.5" />
+          ) : (
+            <span>
+              {shadingMode === 'clay' ? 'Clay' : shadingMode === 'wireframe' ? 'Wire' : 'Norm'}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={onToggleTimeline}
+          data-lumina-tooltip={
+            timelineOpen ? 'Hide Keyframe Animation Timeline' : 'Open Keyframe Animation Timeline'
+          }
+          aria-label="Toggle Keyframe Animation Timeline"
+          aria-pressed={timelineOpen}
+          className={`w-7 h-7 rounded-[7px] flex items-center justify-center cursor-pointer transition-colors ${
+            timelineOpen
+              ? 'bg-[#2563EB] text-white'
+              : hasKeyframes
+                ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
+                : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+          }`}
+        >
+          <Film className="w-3.5 h-3.5" />
         </button>
         {hasSceneMotion && (
           <button

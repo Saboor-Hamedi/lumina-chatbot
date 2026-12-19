@@ -3,6 +3,7 @@ import type {
   CameraViewId,
   ExportFormatId,
   ExportResolutionId,
+  ObjectKeyframe,
   ObjectMotionId,
   PhotoAdjustments,
   SavedCameraBookmark,
@@ -27,17 +28,17 @@ export const CAMERA_VIEWS: Record<
 export const LIGHTING_CONFIGS = {
   studio: {
     keyColor: 0xffffff,
-    keyInt: 2.2,
+    keyInt: 2.65,
     keyPos: [5.5, 8.5, 6.5] as [number, number, number],
-    hemiSky: 0xf8fafc,
-    hemiGround: 0xcbd5e1,
-    hemiInt: 0.95,
-    rimColor: 0x93c5fd,
-    rimInt: 0.9,
+    hemiSky: 0xffffff,
+    hemiGround: 0xdbe2ec,
+    hemiInt: 1.25,
+    rimColor: 0xf1f5f9,
+    rimInt: 1.15,
     rimPos: [-5.5, 4.5, -5.5] as [number, number, number],
     softA: 0xffffff,
-    softB: 0xdbeafe,
-    exposure: 1.08,
+    softB: 0xf8fafc,
+    exposure: 1.18,
   },
   product: {
     keyColor: 0xffffff,
@@ -146,6 +147,13 @@ export interface NodeRecord {
   baseScale: THREE.Vector3;
   motion: ObjectMotionId;
   motionSpeed: number;
+  keyframes?: ObjectKeyframe[];
+}
+
+export interface SceneStats {
+  objects: number;
+  meshes: number;
+  triangles: number;
 }
 
 export interface MarqueeRect {
@@ -230,6 +238,8 @@ export interface Canvas3DEngineCallbacks {
   onWheelDepthNudge?: (deltaZ: number) => void;
   onMarqueeChange?: (rect: MarqueeRect | null) => void;
   onMarqueeSelect?: (ids: string[], additive: boolean) => void;
+  onTimelineTick?: (timeSec: number) => void;
+  onSceneStatsChange?: (stats: SceneStats) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
 }

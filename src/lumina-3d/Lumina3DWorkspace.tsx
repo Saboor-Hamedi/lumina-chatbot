@@ -13,10 +13,12 @@ import { Studio3DShortcutsModal } from './components/Studio3DShortcutsModal';
 import { Studio3DViewCube } from './components/Studio3DViewCube';
 import { StudioHeader } from './components/StudioHeader';
 import { StudioToolbar } from './components/StudioToolbar';
+import { TimelineDrawer } from './components/TimelineDrawer';
 import {
   createEmblemObject,
   createMockupObject,
   createShapeObject,
+  createStudioLightObject,
   createTextObject,
 } from './data/sceneTemplates';
 import { LIGHTING_ORDER, useStudio3DWorkspaceState } from './hooks/useStudio3DWorkspaceState';
@@ -162,6 +164,8 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           brandPackLabel={media.brandPackLabel}
           showBeginnerTip={s.showBeginnerTip}
           isNarrowStage={s.isNarrowStage}
+          sceneStats={s.sceneStats}
+          timelineOpen={s.timelineOpen}
           onReloadViewport={vp.handleReloadViewport}
           onChangeInlineDraft={vp.handleChangeInlineDraft}
           onToggleInlineMultiline={() => vp.setInlineMultiline(true)}
@@ -193,6 +197,13 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
               actions.handleAddObject(createShapeObject('sphere', doc.objects.length))
             }
             onAddText={() => actions.handleAddObject(createTextObject('YOUR TEXT', 0.9), true)}
+            onAddLight={() =>
+              actions.handleAddObject(
+                createStudioLightObject('point', doc.objects.length),
+                false,
+                true
+              )
+            }
             onTriggerPhotoUpload={() => {
               media.replacePhotoTargetIdRef.current = null;
               media.photoInputRef.current?.click();
@@ -393,11 +404,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
             onMirrorX={actions.handleMirrorX}
             onAutoLayout={actions.handleAutoLayout}
             onSpreadZ={actions.handleSpreadZ}
+            onBakeCloner={actions.handleBakeCloner}
           />
         )}
 
         {!s.cleanView && s.viewCubeOpen && !s.isNarrowStage && (
-          <div className="pointer-events-none absolute right-3 bottom-[56px] z-20">
+          <div
+            className={`pointer-events-none absolute right-3 ${
+              s.timelineOpen ? 'bottom-[266px]' : 'bottom-[56px]'
+            } z-20 transition-all`}
+          >
             <Studio3DViewCube
               yawDeg={vp.camOrient.yaw}
               pitchDeg={vp.camOrient.pitch}
@@ -405,6 +421,29 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
               onSelectView={s.handleSelectCameraView}
             />
           </div>
+        )}
+
+        {!s.cleanView && (
+          <TimelineDrawer
+            open={s.timelineOpen}
+            objects={doc.objects}
+            selectedIds={s.selectedIds}
+            currentTime={s.timelineTime}
+            duration={doc.env.timelineDuration ?? 5}
+            playing={s.timelinePlaying}
+            loop={s.timelineLoop}
+            easing={s.timelineEasing}
+            onClose={() => s.setTimelineOpen(false)}
+            onScrub={s.handleScrubTimeline}
+            onTogglePlay={s.handleToggleTimelinePlay}
+            onToggleLoop={s.handleToggleTimelineLoop}
+            onChangeDuration={(d) => s.updateEnv({ timelineDuration: d })}
+            onChangeEasing={s.setTimelineEasing}
+            onAddKeyframe={s.handleAddKeyframeNow}
+            onDeleteKeyframe={actions.handleDeleteKeyframe}
+            onClearObjectKeyframes={actions.handleClearObjectKeyframes}
+            onSelectObject={(id) => s.setSelectedIds([id])}
+          />
         )}
 
         <BottomDock
@@ -419,9 +458,12 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           cameraBookmarks={doc.cameraBookmarks ?? []}
           reelPlaying={s.reelPlaying}
           lighting={doc.env.lighting}
+          shadingMode={doc.env.shadingMode ?? 'rendered'}
           hasSceneMotion={s.hasSceneMotion}
+          hasKeyframes={s.hasKeyframes}
           motionPlaying={doc.env.motionPlaying !== false}
           autoSpin={doc.env.autoSpin}
+          timelineOpen={s.timelineOpen}
           viewCubeOpen={s.viewCubeOpen}
           shortcutsOpen={s.shortcutsOpen}
           onUndo={s.handleUndo}
@@ -437,6 +479,8 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
             const idx = LIGHTING_ORDER.indexOf(doc.env.lighting);
             s.updateEnv({ lighting: LIGHTING_ORDER[(idx + 1) % LIGHTING_ORDER.length] });
           }}
+          onCycleShadingMode={s.handleCycleShadingMode}
+          onToggleTimeline={() => s.setTimelineOpen((v) => !v)}
           onToggleMotionPlaying={() =>
             s.updateEnv({ motionPlaying: doc.env.motionPlaying === false })
           }

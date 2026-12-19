@@ -1,14 +1,15 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createDefaultScene, SCENE_3D_TEMPLATES } from '../data/sceneTemplates';
 import { STYLE_LOOK_TEMPLATES, type StyleLookCategory } from '../data/styleLooks';
 import { STUDIO3D_EMBLEMS } from '../emblems3d';
 import type { Lumina3DCanvasEngine } from '../engine/canvas3dEngine';
-import type { MarqueeRect } from '../engine/engineTypes';
+import type { MarqueeRect, SceneStats } from '../engine/engineTypes';
 import type {
   CameraViewId,
   ExportFormatId,
   ExportMotionMode,
   ExportResolutionId,
+  KeyframeEasing,
   Scene3DDocument,
   SceneEnvConfig,
   SceneLightingMode,
@@ -16,6 +17,7 @@ import type {
   Studio3DMaterialPreset,
   TemplateCategory,
   TransformToolMode,
+  ViewportShadingMode,
 } from '../sceneTypes';
 import { applyDirectorPlanToScene, type DirectorPlan } from '../utils/sceneAIDirector';
 import {
@@ -39,6 +41,13 @@ export const LIGHTING_ORDER: SceneLightingMode[] = [
   'rim',
   'dramatic',
   'sunset',
+];
+
+export const SHADING_ORDER: ViewportShadingMode[] = [
+  'rendered',
+  'clay',
+  'wireframe',
+  'normals',
 ];
 
 /**
@@ -97,6 +106,12 @@ export function useStudio3DWorkspaceState({
   const [renamingScene, setRenamingScene] = useState<boolean>(false);
   const [sceneNameDraft, setSceneNameDraft] = useState<string>('');
   const [gizmoHud, setGizmoHud] = useState<string | null>(null);
+  const [timelineOpen, setTimelineOpen] = useState<boolean>(false);
+  const [timelineTime, setTimelineTime] = useState<number>(0);
+  const [timelinePlaying, setTimelinePlaying] = useState<boolean>(false);
+  const [timelineLoop, setTimelineLoop] = useState<boolean>(true);
+  const [timelineEasing, setTimelineEasing] = useState<KeyframeEasing>('easeInOut');
+  const [sceneStats, setSceneStats] = useState<SceneStats | null>(null);
 
   const [exportResolution, setExportResolution] = useState<ExportResolutionId>('4k');
   const [exportFormat, setExportFormat] = useState<ExportFormatId>('png');
@@ -149,8 +164,17 @@ export function useStudio3DWorkspaceState({
     () => doc.objects.find((o) => o.id === primarySelectedId) ?? null,
     [doc.objects, primarySelectedId]
   );
+  const hasKeyframes = useMemo(
+    () => doc.objects.some((o) => o.visible && o.keyframes && o.keyframes.length >= 2),
+    [doc.objects]
+  );
   const hasSceneMotion = useMemo(
-    () => doc.objects.some((o) => o.visible && o.motion && o.motion !== 'none'),
+    () =>
+      doc.objects.some(
+        (o) =>
+          o.visible &&
+          ((o.motion && o.motion !== 'none') || (o.keyframes && o.keyframes.length >= 2))
+      ),
     [doc.objects]
   );
   const hasGroupedSelection = useMemo(
@@ -395,6 +419,8 @@ export function useStudio3DWorkspaceState({
     setSelectedIds,
     setGizmoHud,
     setMarqueeRect,
+    setTimelineTime,
+    setSceneStats,
     commitDoc,
     updateObjectsByIds,
     expandGroupIds: actions.expandGroupIds,
@@ -406,6 +432,52 @@ export function useStudio3DWorkspaceState({
   });
   openInlineEditorBridgeRef.current = vp.openInlineTextEditorFor;
   setInlineEditBridgeRef.current = vp.setInlineTextEdit;
+
+  useEffect(() => {
+    engineRef.current?.setTimelinePlaying(timelinePlaying);
+  }, [timelinePlaying]);
+
+  useEffect(() => {
+    engineRef.current?.setTimelineLoop(timelineLoop);
+  }, [timelineLoop]);
+
+  const handleScrubTimeline = useCallback((tSec: number) => {
+    setTimelinePlaying(false);
+    setTimelineTime(tSec);
+    engineRef.current?.setTimelinePlaying(false);
+    engineRef.current?.setTimelineTime(tSec);
+  }, []);
+
+  const handleToggleTimelinePlay = useCallback(() => {
+    setTimelinePlaying((prev) => {
+      const next = !prev;
+      engineRef.current?.setTimelinePlaying(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleTimelineLoop = useCallback(() => {
+    setTimelineLoop((prev) => {
+      const next = !prev;
+      engineRef.current?.setTimelineLoop(next);
+      return next;
+    });
+  }, []);
+
+  const handleCycleShadingMode = useCallback(() => {
+    const cur = docRef.current.env.shadingMode ?? 'rendered';
+    const next = SHADING_ORDER[(SHADING_ORDER.indexOf(cur) + 1) % SHADING_ORDER.length];
+    updateEnv({ shadingMode: next });
+  }, [updateEnv]);
+
+  const timelineTimeRef = useRef<number>(timelineTime);
+  timelineTimeRef.current = timelineTime;
+  const timelineEasingRef = useRef<KeyframeEasing>(timelineEasing);
+  timelineEasingRef.current = timelineEasing;
+
+  const handleAddKeyframeNow = useCallback(() => {
+    actions.handleAddKeyframe(timelineTimeRef.current, timelineEasingRef.current);
+  }, [actions]);
 
   const isNarrowStage = vp.stageSize.width < 680;
   const isCompactStage = vp.stageSize.width < 920;
@@ -546,6 +618,11 @@ export function useStudio3DWorkspaceState({
     openInlineTextEditorFor: vp.openInlineTextEditorFor,
     updateEnv,
     updateSelected,
+    timelineOpen,
+    setTimelineOpen,
+    handleAddKeyframeNow,
+    handleToggleTimelinePlay,
+    handleCycleShadingMode,
   });
 
   const filteredStyleLooks = useMemo(
@@ -608,6 +685,7 @@ export function useStudio3DWorkspaceState({
     primarySelectedId,
     selectedObjects,
     selectedObj,
+    hasKeyframes,
     hasSceneMotion,
     hasGroupedSelection,
     canGroupSelection,
@@ -667,6 +745,14 @@ export function useStudio3DWorkspaceState({
     sceneNameDraft,
     setSceneNameDraft,
     gizmoHud,
+    timelineOpen,
+    setTimelineOpen,
+    timelineTime,
+    timelinePlaying,
+    timelineLoop,
+    timelineEasing,
+    setTimelineEasing,
+    sceneStats,
     exportResolution,
     setExportResolution,
     exportFormat,
@@ -705,6 +791,11 @@ export function useStudio3DWorkspaceState({
     handleToggleCameraMode,
     handleToggleReelPreview,
     handleApplyDirectorPlan,
+    handleScrubTimeline,
+    handleToggleTimelinePlay,
+    handleToggleTimelineLoop,
+    handleCycleShadingMode,
+    handleAddKeyframeNow,
     actions,
     media,
     vp,

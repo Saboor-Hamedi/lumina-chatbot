@@ -4,6 +4,7 @@ import {
   createEmblemObject,
   createMockupObject,
   createShapeObject,
+  createStudioLightObject,
   createTextObject,
 } from '../data/sceneTemplates';
 import { FINISH_PRESETS } from '../emblems3d';
@@ -92,6 +93,11 @@ export interface UseStudio3DCommandsArgs {
   openInlineTextEditorFor: (objectId: string) => void;
   updateEnv: (patch: Partial<SceneEnvConfig>) => void;
   updateSelected: (patch: Partial<SceneObject3D>, coalesce?: boolean) => void;
+  timelineOpen?: boolean;
+  setTimelineOpen?: React.Dispatch<React.SetStateAction<boolean>>;
+  handleAddKeyframeNow?: () => void;
+  handleToggleTimelinePlay?: () => void;
+  handleCycleShadingMode?: () => void;
 }
 
 export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DCommandItem[] {
@@ -140,6 +146,9 @@ export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DComm
     handleToggleReelPreview,
     updateEnv,
     updateSelected,
+    setTimelineOpen,
+    handleAddKeyframeNow,
+    handleCycleShadingMode,
   } = args;
 
   return useMemo<Studio3DCommandItem[]>(() => {
@@ -219,6 +228,84 @@ export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DComm
         category: 'Lighting',
         keywords: 'bloom glow neon hdr postprocessing',
         run: () => updateEnv({ bloomEnabled: !docRef.current.env.bloomEnabled }),
+      },
+      {
+        id: 'add-point-light',
+        label: 'Add 3D Studio Point Light',
+        category: 'Lighting',
+        keywords: 'light lamp bulb point studio movable 3d',
+        run: () =>
+          handleAddObject(createStudioLightObject('point', docRef.current.objects.length), false, true),
+      },
+      {
+        id: 'add-spot-light',
+        label: 'Add 3D Studio Spot Light',
+        category: 'Lighting',
+        keywords: 'spot beam cone drama stage light movable',
+        run: () =>
+          handleAddObject(createStudioLightObject('spot', docRef.current.objects.length), false, true),
+      },
+      {
+        id: 'add-area-light',
+        label: 'Add 3D Studio Area Softbox Light',
+        category: 'Lighting',
+        keywords: 'softbox area panel studio photography light',
+        run: () =>
+          handleAddObject(createStudioLightObject('area', docRef.current.objects.length), false, true),
+      },
+      {
+        id: 'toggle-timeline',
+        label: 'Toggle Keyframe Animation Timeline',
+        category: 'Animation',
+        keywords: 'timeline keyframe animate motion scrub playback',
+        run: () => setTimelineOpen?.((v) => !v),
+      },
+      {
+        id: 'insert-keyframe',
+        label: 'Record Keyframe at Current Time',
+        category: 'Animation',
+        shortcut: 'K',
+        keywords: 'keyframe record animate timeline',
+        run: () => {
+          setTimelineOpen?.(true);
+          handleAddKeyframeNow?.();
+        },
+      },
+      {
+        id: 'cycle-shading-mode',
+        label: 'Cycle Viewport Shading (Render / Clay / Wire / Normals)',
+        category: 'View',
+        shortcut: 'Z',
+        keywords: 'clay wireframe normals shading viewport inspect topology',
+        run: () => handleCycleShadingMode?.(),
+      },
+      {
+        id: 'toggle-atmosphere-fog',
+        label: 'Toggle Atmosphere Depth Fog',
+        category: 'Stage',
+        keywords: 'fog mist haze atmosphere depth cinema',
+        run: () => updateEnv({ fogEnabled: !docRef.current.env.fogEnabled }),
+      },
+      {
+        id: 'hdri-sunset',
+        label: 'Reflection HDRI: Warm Sunset',
+        category: 'Lighting',
+        keywords: 'hdri reflection environment sunset gold warm',
+        run: () => updateEnv({ envMapPreset: 'sunset' }),
+      },
+      {
+        id: 'hdri-cyber',
+        label: 'Reflection HDRI: Cyber Neon',
+        category: 'Lighting',
+        keywords: 'hdri reflection environment cyber neon magenta cyan',
+        run: () => updateEnv({ envMapPreset: 'cyber' }),
+      },
+      {
+        id: 'hdri-chrome',
+        label: 'Reflection HDRI: Sharp Studio Chrome',
+        category: 'Lighting',
+        keywords: 'hdri reflection environment chrome sharp metallic contrast',
+        run: () => updateEnv({ envMapPreset: 'chrome' }),
       },
       ...(handleSendToChat
         ? [
@@ -593,6 +680,9 @@ export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DComm
     setShowFrameGuide,
     setTemplateDrawerTab,
     setViewCubeOpen,
+    setTimelineOpen,
+    handleAddKeyframeNow,
+    handleCycleShadingMode,
     svgInputRef,
     updateEnv,
     updateSelected,

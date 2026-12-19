@@ -3,17 +3,19 @@ import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLigh
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import type { SceneEnvConfig, SceneObject3D } from '../sceneTypes';
 import { disposeObjectTree } from './engineTextures';
-import { DEG2RAD, LIGHTING_CONFIGS } from './engineTypes';
+import { DEG2RAD, LIGHTING_CONFIGS, type NodeRecord } from './engineTypes';
 
 /**
  * Manages studio lighting rigs, stage floors (shadow/mirror/podium), grid,
- * and live Figma-style drag & smart-snap alignment guide lines.
+ * atmospheric depth fog, dedicated movable 3D light pools, and smart-snap guides.
  */
 export class StudioStage {
   public keyLight: THREE.DirectionalLight;
   public hemiLight: THREE.HemisphereLight;
   public rimLight: THREE.DirectionalLight;
   public lightPool: THREE.PointLight[] = [];
+  public spotPool: THREE.SpotLight[] = [];
+  public areaPool: THREE.RectAreaLight[] = [];
   public softboxA: THREE.RectAreaLight | null = null;
   public softboxB: THREE.RectAreaLight | null = null;
 
@@ -38,6 +40,10 @@ export class StudioStage {
   private shadowCenter = new THREE.Vector3();
   private shadowSize = new THREE.Vector3();
   private lastKeyDir = new THREE.Vector3(5.5, 8.5, 6.5);
+  private tmpLightPos = new THREE.Vector3();
+  private tmpLightQuat = new THREE.Quaternion();
+  private tmpLightDir = new THREE.Vector3();
+  private tmpLightScale = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, isSoftwareGl: boolean) {
     this.scene = scene;
@@ -68,12 +74,19 @@ export class StudioStage {
     this.rimLight.position.set(-5.5, 4.5, -5.5);
     scene.add(this.rimLight);
 
-    // Pre-allocated PointLight pool avoids shader recompilation on light toggles
-    for (let i = 0; i < 3; i++) {
-      const pl = new THREE.PointLight(0xffffff, 0, 12, 1.45);
+    // Pre-allocated PointLight, SpotLight, and AreaLight pools avoid shader recompilation
+    for (let i = 0; i < 4; i++) {
+      const pl = new THREE.PointLight(0xffffff, 0, 14, 1.45);
       pl.castShadow = false;
       scene.add(pl);
       this.lightPool.push(pl);
+    }
+    for (let i = 0; i < 2; i++) {
+      const sl = new THREE.SpotLight(0xffffff, 0, 22, Math.PI / 5, 0.5, 1.4);
+      sl.castShadow = false;
+      scene.add(sl);
+      scene.add(sl.target);
+      this.spotPool.push(sl);
     }
 
     if (!isSoftwareGl) {
@@ -87,6 +100,12 @@ export class StudioStage {
       this.softboxB.position.set(4.8, 3.6, -4.4);
       this.softboxB.lookAt(0, 1.0, 0);
       scene.add(this.softboxB);
+
+      for (let i = 0; i < 2; i++) {
+        const al = new THREE.RectAreaLight(0xffffff, 0, 2.4, 1.5);
+        scene.add(al);
+        this.areaPool.push(al);
+      }
     }
 
     // Architectural grid & shadow floor
@@ -242,7 +261,7 @@ export class StudioStage {
     this.shadowBoundsBox.makeEmpty();
     sceneRoot.updateMatrixWorld(true);
     for (const child of sceneRoot.children) {
-      if (!child.visible) continue;
+      if (!child.visible || child.userData.isHelperHandle) continue;
       this.shadowBoundsBox.expandByObject(child);
     }
     if (this.shadowBoundsBox.isEmpty()) {
@@ -327,20 +346,73 @@ export class StudioStage {
     this.snapLineZ.visible = false;
   }
 
-  public syncLightPool(objects: SceneObject3D[]): void {
-    let slot = 0;
+  public syncLightPool(objects: SceneObject3D[], nodes?: Map<string, NodeRecord>): void {
+    let pointSlot = 0;
+    let spotSlot = 0;
+    let areaSlot = 0;
+
     for (const obj of objects) {
-      if (slot >= this.lightPool.length) break;
-      if (!obj.lightOn || !obj.visible) continue;
-      const pl = this.lightPool[slot++];
-      pl.color.set(obj.color);
-      pl.intensity = Math.max(0.4, Math.min(8, obj.lightIntensity ?? 3.2));
-      pl.distance = Math.max(4, Math.min(24, obj.lightRadius ?? 12));
-      pl.position.set(obj.position[0], obj.position[1], obj.position[2] + 0.42);
+      if (!obj.visible) continue;
+      const isDedicatedLight = obj.kind === 'light';
+      const active = isDedicatedLight ? obj.lightOn !== false : Boolean(obj.lightOn);
+      if (!active) continue;
+
+      const rec = nodes?.get(obj.id);
+      if (rec) {
+        rec.group.updateMatrixWorld(true);
+        rec.group.matrixWorld.decompose(this.tmpLightPos, this.tmpLightQuat, this.tmpLightScale);
+      } else {
+        this.tmpLightPos.set(obj.position[0], obj.position[1], obj.position[2]);
+        this.tmpLightQuat.setFromEuler(
+          new THREE.Euler(
+            obj.rotation[0] * DEG2RAD,
+            obj.rotation[1] * DEG2RAD,
+            obj.rotation[2] * DEG2RAD,
+            'YXZ'
+          )
+        );
+        this.tmpLightScale.set(obj.scale[0], obj.scale[1], obj.scale[2]);
+      }
+
+      const lType = isDedicatedLight ? (obj.studioLightType ?? 'point') : 'point';
+      const intensity = Math.max(0.4, Math.min(12, obj.lightIntensity ?? 3.6));
+      const distance = Math.max(4, Math.min(30, obj.lightRadius ?? 14));
+
+      if (lType === 'spot' && spotSlot < this.spotPool.length) {
+        const sl = this.spotPool[spotSlot++];
+        sl.color.set(obj.color);
+        sl.intensity = intensity * 1.45;
+        sl.distance = distance;
+        sl.angle = THREE.MathUtils.degToRad(Math.max(12, Math.min(80, obj.studioLightAngle ?? 38)));
+        sl.penumbra = Math.max(0, Math.min(1, obj.studioLightPenumbra ?? 0.5));
+        sl.position.copy(this.tmpLightPos);
+        this.tmpLightDir.set(0, 0, -1).applyQuaternion(this.tmpLightQuat).normalize();
+        sl.target.position.copy(this.tmpLightPos).addScaledVector(this.tmpLightDir, 4.5);
+        sl.target.updateMatrixWorld();
+      } else if (lType === 'area' && areaSlot < this.areaPool.length) {
+        const al = this.areaPool[areaSlot++];
+        al.color.set(obj.color);
+        al.intensity = intensity * 0.9;
+        al.width = Math.max(0.6, 2.2 * Math.abs(this.tmpLightScale.x));
+        al.height = Math.max(0.4, 1.4 * Math.abs(this.tmpLightScale.y));
+        al.position.copy(this.tmpLightPos);
+        al.quaternion.copy(this.tmpLightQuat);
+      } else if (pointSlot < this.lightPool.length) {
+        const pl = this.lightPool[pointSlot++];
+        pl.color.set(obj.color);
+        pl.intensity = intensity;
+        pl.distance = distance;
+        pl.position.set(
+          this.tmpLightPos.x,
+          this.tmpLightPos.y,
+          this.tmpLightPos.z + (isDedicatedLight ? 0 : 0.42)
+        );
+      }
     }
-    for (let i = slot; i < this.lightPool.length; i++) {
-      this.lightPool[i].intensity = 0;
-    }
+
+    for (let i = pointSlot; i < this.lightPool.length; i++) this.lightPool[i].intensity = 0;
+    for (let i = spotSlot; i < this.spotPool.length; i++) this.spotPool[i].intensity = 0;
+    for (let i = areaSlot; i < this.areaPool.length; i++) this.areaPool[i].intensity = 0;
   }
 
   public applyEnvironment(env: SceneEnvConfig, isDarkTheme: boolean): boolean {
@@ -348,7 +420,10 @@ export class StudioStage {
     const lightAngle = env.lightAngle ?? 0;
     const shadowSoftness = env.shadowSoftness ?? 1.0;
     const floorReflection = env.floorReflection ?? 0.65;
-    const envKey = `${isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${lightAngle}|${shadowSoftness}|${floorReflection}|${stageStyle}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}|${env.motionPlaying !== false}`;
+    const fogEnabled = Boolean(env.fogEnabled);
+    const fogDensity = env.fogDensity ?? 0.045;
+    const fogColor = env.fogColor ?? '';
+    const envKey = `${isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${lightAngle}|${shadowSoftness}|${floorReflection}|${stageStyle}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}|${env.motionPlaying !== false}|${fogEnabled}|${fogDensity}|${fogColor}`;
     if (envKey === this.lastEnvKey) return false;
     this.lastEnvKey = envKey;
 
@@ -362,9 +437,9 @@ export class StudioStage {
     let isDarkSurface = false;
 
     if (effectiveMode === 'dark') {
-      bgColor = new THREE.Color(0x131620);
-      gridCenter = 0x2d3748;
-      gridLines = 0x1e2536;
+      bgColor = new THREE.Color(0x1c202b);
+      gridCenter = 0x3b4559;
+      gridLines = 0x262d3d;
       shadowOpacity = 0.34;
       isDarkSurface = true;
     } else if (effectiveMode === 'midnight') {
@@ -390,9 +465,17 @@ export class StudioStage {
 
     if (bgColor === null) {
       this.scene.background = null;
+      this.scene.fog = null;
       this.renderer.setClearColor(0x000000, 0);
     } else {
       this.scene.background = bgColor;
+      if (fogEnabled) {
+        const activeFogColor = fogColor ? new THREE.Color(fogColor) : bgColor.clone();
+        const clampedDensity = Math.max(0.01, Math.min(0.18, fogDensity));
+        this.scene.fog = new THREE.FogExp2(activeFogColor.getHex(), clampedDensity);
+      } else {
+        this.scene.fog = null;
+      }
     }
 
     const gridColorKey = `${gridCenter}|${gridLines}`;
@@ -425,7 +508,7 @@ export class StudioStage {
     const mirrorMat = this.mirrorFloor.material as THREE.MeshPhysicalMaterial;
     const mirrorActive = showStageGeometry && stageStyle === 'mirror';
     const hasRealReflector = Boolean(this.reflectorFloor);
-    mirrorMat.color.setHex(isDarkSurface ? 0x141a28 : 0xe8edf5);
+    mirrorMat.color.setHex(isDarkSurface ? 0x1c2230 : 0xe8edf5);
     // When the real GPU Reflector is active underneath, mirrorFloor acts as a subtle tinted specular gloss layer
     mirrorMat.opacity = hasRealReflector
       ? Math.max(0.14, (isDarkSurface ? 0.62 : 0.54) - refl * 0.42)

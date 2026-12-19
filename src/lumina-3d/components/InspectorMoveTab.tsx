@@ -10,12 +10,13 @@ import {
   BringToFront,
   ChevronDown,
   Compass,
+  CopyPlus,
   FlipHorizontal2,
   Globe,
   RotateCcw,
   SendToBack,
 } from 'lucide-react';
-import type { SceneObject3D, TransformToolMode } from '../sceneTypes';
+import type { ObjectClonerMode, SceneObject3D, TransformToolMode } from '../sceneTypes';
 import { miniSegCls, NUM_INPUT_CLS } from '../utils/workspaceHelpers';
 
 export interface InspectorMoveTabProps {
@@ -38,6 +39,7 @@ export interface InspectorMoveTabProps {
   onMirrorX: () => void;
   onAutoLayout: (mode: 'center' | 'stack' | 'row' | 'grid') => void;
   onSpreadZ: (factor: number) => void;
+  onBakeCloner?: () => void;
 }
 
 export const InspectorMoveTab: React.FC<InspectorMoveTabProps> = ({
@@ -60,6 +62,7 @@ export const InspectorMoveTab: React.FC<InspectorMoveTabProps> = ({
   onMirrorX,
   onAutoLayout,
   onSpreadZ,
+  onBakeCloner,
 }) => (
   <div className="space-y-2.5">
     {/* Gizmo Mode + World/Local Space */}
@@ -513,6 +516,228 @@ export const InspectorMoveTab: React.FC<InspectorMoveTabProps> = ({
           >
             Z Wider
           </button>
+        </div>
+      )}
+
+      {selectedCount === 1 && selectedObj.kind !== 'light' && (
+        <div className="space-y-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] inline-flex items-center gap-1">
+              <CopyPlus className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
+              <span>Cloner / Array</span>
+            </span>
+            {selectedObj.cloner && selectedObj.cloner.mode !== 'none' && onBakeCloner && (
+              <button
+                type="button"
+                onClick={onBakeCloner}
+                title="Convert live cloner instances into individual editable 3D objects"
+                className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/12 hover:bg-[#2563EB]/22 text-[#2563EB] dark:text-[#60A5FA] text-[9.5px] font-semibold cursor-pointer"
+              >
+                Bake
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+            {(
+              [
+                { id: 'none', label: 'Off' },
+                { id: 'linear', label: 'Line' },
+                { id: 'radial', label: 'Ring' },
+                { id: 'grid', label: 'Grid' },
+              ] as { id: ObjectClonerMode; label: string }[]
+            ).map((cm) => {
+              const activeMode: ObjectClonerMode = selectedObj.cloner?.mode ?? 'none';
+              return (
+                <button
+                  key={cm.id}
+                  type="button"
+                  onClick={() => {
+                    if (cm.id === 'none') {
+                      onUpdateSelected({ cloner: undefined }, false);
+                    } else {
+                      const prev = selectedObj.cloner;
+                      onUpdateSelected(
+                        {
+                          cloner: {
+                            mode: cm.id,
+                            count: prev?.count ?? (cm.id === 'radial' ? 6 : 3),
+                            countY: prev?.countY ?? 3,
+                            spacing: prev?.spacing ?? 1.45,
+                            radius: prev?.radius ?? 2.1,
+                            twistDeg: prev?.twistDeg ?? 0,
+                            scaleStep: prev?.scaleStep ?? 0,
+                          },
+                        },
+                        false
+                      );
+                    }
+                  }}
+                  className={miniSegCls(activeMode === cm.id)}
+                >
+                  {cm.label}
+                </button>
+              );
+            })}
+          </div>
+          {selectedObj.cloner && selectedObj.cloner.mode !== 'none' && (
+            <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 pt-0.5">
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10px] text-[#64748B]">
+                  <span>{selectedObj.cloner.mode === 'grid' ? 'Cols' : 'Count'}</span>
+                  <span className="font-mono tabular-nums">{selectedObj.cloner.count}</span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={16}
+                  step={1}
+                  value={selectedObj.cloner.count}
+                  onChange={(e) =>
+                    onUpdateSelected({
+                      cloner: { ...selectedObj.cloner!, count: parseInt(e.target.value, 10) },
+                    })
+                  }
+                  className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                />
+              </label>
+              {selectedObj.cloner.mode === 'grid' ? (
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[#64748B]">
+                    <span>Rows</span>
+                    <span className="font-mono tabular-nums">{selectedObj.cloner.countY ?? 3}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={5}
+                    step={1}
+                    value={selectedObj.cloner.countY ?? 3}
+                    onChange={(e) =>
+                      onUpdateSelected({
+                        cloner: { ...selectedObj.cloner!, countY: parseInt(e.target.value, 10) },
+                      })
+                    }
+                    className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                  />
+                </label>
+              ) : selectedObj.cloner.mode === 'radial' ? (
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[#64748B]">
+                    <span>Radius</span>
+                    <span className="font-mono tabular-nums">
+                      {(selectedObj.cloner.radius ?? 2.1).toFixed(1)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={5.5}
+                    step={0.1}
+                    value={selectedObj.cloner.radius ?? 2.1}
+                    onChange={(e) =>
+                      onUpdateSelected({
+                        cloner: { ...selectedObj.cloner!, radius: parseFloat(e.target.value) },
+                      })
+                    }
+                    className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                  />
+                </label>
+              ) : (
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[#64748B]">
+                    <span>Spacing</span>
+                    <span className="font-mono tabular-nums">
+                      {selectedObj.cloner.spacing.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.4}
+                    max={4.5}
+                    step={0.05}
+                    value={selectedObj.cloner.spacing}
+                    onChange={(e) =>
+                      onUpdateSelected({
+                        cloner: { ...selectedObj.cloner!, spacing: parseFloat(e.target.value) },
+                      })
+                    }
+                    className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                  />
+                </label>
+              )}
+              {selectedObj.cloner.mode === 'grid' && (
+                <label className="col-span-2 block space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[#64748B]">
+                    <span>Grid Spacing</span>
+                    <span className="font-mono tabular-nums">
+                      {selectedObj.cloner.spacing.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.4}
+                    max={4.5}
+                    step={0.05}
+                    value={selectedObj.cloner.spacing}
+                    onChange={(e) =>
+                      onUpdateSelected({
+                        cloner: { ...selectedObj.cloner!, spacing: parseFloat(e.target.value) },
+                      })
+                    }
+                    className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                  />
+                </label>
+              )}
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10px] text-[#64748B]">
+                  <span>Twist</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round(selectedObj.cloner.twistDeg ?? 0)}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-60}
+                  max={60}
+                  step={2}
+                  value={selectedObj.cloner.twistDeg ?? 0}
+                  onChange={(e) =>
+                    onUpdateSelected({
+                      cloner: { ...selectedObj.cloner!, twistDeg: parseFloat(e.target.value) },
+                    })
+                  }
+                  onDoubleClick={() =>
+                    onUpdateSelected({ cloner: { ...selectedObj.cloner!, twistDeg: 0 } }, false)
+                  }
+                  className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                />
+              </label>
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10px] text-[#64748B]">
+                  <span>Scale Step</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round((selectedObj.cloner.scaleStep ?? 0) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.25}
+                  max={0.25}
+                  step={0.02}
+                  value={selectedObj.cloner.scaleStep ?? 0}
+                  onChange={(e) =>
+                    onUpdateSelected({
+                      cloner: { ...selectedObj.cloner!, scaleStep: parseFloat(e.target.value) },
+                    })
+                  }
+                  onDoubleClick={() =>
+                    onUpdateSelected({ cloner: { ...selectedObj.cloner!, scaleStep: 0 } }, false)
+                  }
+                  className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                />
+              </label>
+            </div>
+          )}
         </div>
       )}
 

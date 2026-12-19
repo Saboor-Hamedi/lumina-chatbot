@@ -14,6 +14,7 @@ import {
   Scale3d,
   Scan,
   Shapes,
+  SunMedium,
   Type,
 } from 'lucide-react';
 import { DrawColorPicker } from '../../lumina-draw/components/DrawColorPicker';
@@ -35,6 +36,7 @@ export interface StudioToolbarProps {
   onAddBox: () => void;
   onAddSphere: () => void;
   onAddText: () => void;
+  onAddLight: () => void;
   onTriggerPhotoUpload: () => void;
   onTriggerModelUpload: () => void;
   onToggleMenu: (menu: 'shapes' | 'emblems') => void;
@@ -58,6 +60,7 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
   onAddBox,
   onAddSphere,
   onAddText,
+  onAddLight,
   onTriggerPhotoUpload,
   onTriggerModelUpload,
   onToggleMenu,
@@ -206,6 +209,16 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
         className={toolBtnCls(false)}
       >
         <Package className="w-4 h-4" strokeWidth={1.8} />
+      </button>
+
+      <button
+        type="button"
+        onClick={onAddLight}
+        data-lumina-tooltip="Add Movable 3D Studio Light (Point · Spot · Softbox)"
+        aria-label="Add 3D Studio Light"
+        className={toolBtnCls(false)}
+      >
+        <SunMedium className="w-4 h-4 text-amber-500" strokeWidth={1.8} />
       </button>
 
       <button

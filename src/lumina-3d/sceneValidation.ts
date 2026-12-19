@@ -1,10 +1,16 @@
 import { DEFAULT_PHOTO_ADJUSTMENTS } from './photoProcessor';
 import { DEFAULT_SCENE_ENV } from './data/sceneTemplates';
+import { FINISH_PRESETS } from './emblems3d';
 import type {
   BevelProfileId,
   CameraProjectionMode,
+  EnvMapPresetId,
+  KeyframeEasing,
   MaterialFinishId,
   Object3DKind,
+  ObjectClonerConfig,
+  ObjectClonerMode,
+  ObjectKeyframe,
   ObjectMotionId,
   PhotoAdjustments,
   PhotoCropAspect,
@@ -18,10 +24,17 @@ import type {
   Shape3DPrimitive,
   StageFloorStyle,
   Studio3DFontId,
+  StudioLightKind,
   SurfaceTextureId,
+  ViewportShadingMode,
 } from './sceneTypes';
 
-const VALID_KINDS = new Set<Object3DKind>(['text', 'emblem', 'svg', 'shape', 'photo', 'model']);
+const VALID_KINDS = new Set<Object3DKind>(['text', 'emblem', 'svg', 'shape', 'photo', 'model', 'light']);
+const VALID_LIGHT_KINDS = new Set<StudioLightKind>(['point', 'spot', 'area']);
+const VALID_CLONER_MODES = new Set<ObjectClonerMode>(['none', 'linear', 'radial', 'grid']);
+const VALID_EASINGS = new Set<KeyframeEasing>(['linear', 'easeInOut', 'spring']);
+const VALID_ENV_MAP_PRESETS = new Set<EnvMapPresetId>(['studio', 'sunset', 'cyber', 'loft', 'chrome']);
+const VALID_SHADING_MODES = new Set<ViewportShadingMode>(['rendered', 'clay', 'wireframe', 'normals']);
 const VALID_SURFACE_TEXTURES = new Set<SurfaceTextureId>([
   'none',
   'brushed',
@@ -182,6 +195,45 @@ function sanitizePhotoAdjust(raw: unknown): PhotoAdjustments {
   };
 }
 
+function sanitizeCloner(raw: unknown): ObjectClonerConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const c = raw as Partial<ObjectClonerConfig>;
+  const mode: ObjectClonerMode = VALID_CLONER_MODES.has(c.mode as ObjectClonerMode)
+    ? (c.mode as ObjectClonerMode)
+    : 'none';
+  if (mode === 'none') return undefined;
+  return {
+    mode,
+    count: Math.round(finiteNum(c.count, 4, 2, 24)),
+    countY: c.countY !== undefined ? Math.round(finiteNum(c.countY, 2, 1, 6)) : undefined,
+    spacing: finiteNum(c.spacing, 1.5, 0.2, 6),
+    radius: c.radius !== undefined ? finiteNum(c.radius, 2.2, 0.5, 8) : undefined,
+    twistDeg: c.twistDeg !== undefined ? finiteNum(c.twistDeg, 0, -90, 90) : undefined,
+    scaleStep: c.scaleStep !== undefined ? finiteNum(c.scaleStep, 0, -0.15, 0.25) : undefined,
+  };
+}
+
+function sanitizeKeyframes(raw: unknown): ObjectKeyframe[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: ObjectKeyframe[] = [];
+  for (const item of raw.slice(0, 24)) {
+    if (!item || typeof item !== 'object') continue;
+    const kf = item as Partial<ObjectKeyframe>;
+    out.push({
+      time: Number(finiteNum(kf.time, 0, 0, 15).toFixed(2)),
+      position: sanitizeVec3(kf.position, [0, 1, 0], -60, 60),
+      rotation: sanitizeVec3(kf.rotation, [0, 0, 0], -360, 360),
+      scale: sanitizeVec3(kf.scale, [1, 1, 1], 0.08, 12),
+      easing: VALID_EASINGS.has(kf.easing as KeyframeEasing)
+        ? (kf.easing as KeyframeEasing)
+        : 'easeInOut',
+    });
+  }
+  if (out.length === 0) return undefined;
+  out.sort((a, b) => a.time - b.time);
+  return out;
+}
+
 /**
  * Validates and sanitizes an untrusted or legacy .lumina3d.json payload so malformed
  * numbers, missing fields, or duplicate IDs can never crash the 3D engine.
@@ -219,6 +271,7 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
     const finish: MaterialFinishId = VALID_FINISHES.has(o.finish as MaterialFinishId)
       ? (o.finish as MaterialFinishId)
       : 'gloss';
+    const finishPreset = FINISH_PRESETS[finish];
 
     const clean: SceneObject3D = {
       id,
@@ -242,11 +295,17 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
         ? (o.sideFinish as MaterialFinishId)
         : undefined,
       finish,
-      metalness: finiteNum(o.metalness, 0.25, 0, 1),
-      roughness: finiteNum(o.roughness, 0.25, 0.02, 1),
-      clearcoat: finiteNum(o.clearcoat, 0.5, 0, 1),
-      iridescence: o.iridescence !== undefined ? finiteNum(o.iridescence, 0, 0, 1) : undefined,
-      emissiveIntensity: finiteNum(o.emissiveIntensity, 0, 0, 2),
+      metalness: finiteNum(o.metalness, finishPreset.metalness, 0, 1),
+      roughness: finiteNum(o.roughness, finishPreset.roughness, 0.02, 1),
+      clearcoat: finiteNum(o.clearcoat, finishPreset.clearcoat, 0, 1),
+      iridescence:
+        o.iridescence !== undefined
+          ? finiteNum(o.iridescence, finishPreset.iridescence, 0, 1)
+          : finishPreset.iridescence > 0
+            ? finishPreset.iridescence
+            : undefined,
+      opacity: o.opacity !== undefined ? finiteNum(o.opacity, 1, 0.1, 1) : undefined,
+      emissiveIntensity: finiteNum(o.emissiveIntensity, finishPreset.emissiveIntensity, 0, 2),
       brushed: Boolean(o.brushed),
       surfaceTexture: VALID_SURFACE_TEXTURES.has(o.surfaceTexture as SurfaceTextureId)
         ? (o.surfaceTexture as SurfaceTextureId)
@@ -260,8 +319,17 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
           ? o.customTextureSrc
           : undefined,
       lightOn: o.lightOn !== undefined ? Boolean(o.lightOn) : undefined,
-      lightIntensity: o.lightIntensity !== undefined ? finiteNum(o.lightIntensity, 3.2, 0.4, 8) : undefined,
-      lightRadius: o.lightRadius !== undefined ? finiteNum(o.lightRadius, 12, 4, 24) : undefined,
+      lightIntensity: o.lightIntensity !== undefined ? finiteNum(o.lightIntensity, 3.2, 0.4, 12) : undefined,
+      lightRadius: o.lightRadius !== undefined ? finiteNum(o.lightRadius, 12, 4, 30) : undefined,
+      studioLightType: VALID_LIGHT_KINDS.has(o.studioLightType as StudioLightKind)
+        ? (o.studioLightType as StudioLightKind)
+        : undefined,
+      studioLightAngle:
+        o.studioLightAngle !== undefined ? finiteNum(o.studioLightAngle, 38, 12, 80) : undefined,
+      studioLightPenumbra:
+        o.studioLightPenumbra !== undefined ? finiteNum(o.studioLightPenumbra, 0.45, 0, 1) : undefined,
+      cloner: sanitizeCloner(o.cloner),
+      keyframes: sanitizeKeyframes(o.keyframes),
       motion: VALID_MOTIONS.has(o.motion as ObjectMotionId)
         ? (o.motion as ObjectMotionId)
         : undefined,
@@ -331,7 +399,7 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
 
   const rawEnv = (candidate.env && typeof candidate.env === 'object'
     ? candidate.env
-    : {}) as Partial<SceneEnvConfig>;
+    : {}) as Partial<SceneEnvConfig> & { floorStyle?: unknown; turntable?: unknown };
 
   const env: SceneEnvConfig = {
     backdrop: VALID_BACKDROPS.has(rawEnv.backdrop as SceneBackdropMode)
@@ -353,27 +421,39 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       rawEnv.floorReflection !== undefined
         ? finiteNum(rawEnv.floorReflection, 0.65, 0, 1)
         : undefined,
-    stageStyle: VALID_STAGE_STYLES.has(rawEnv.stageStyle as StageFloorStyle)
-      ? (rawEnv.stageStyle as StageFloorStyle)
+    stageStyle: VALID_STAGE_STYLES.has((rawEnv.stageStyle ?? rawEnv.floorStyle) as StageFloorStyle)
+      ? ((rawEnv.stageStyle ?? rawEnv.floorStyle) as StageFloorStyle)
       : undefined,
     showGrid: rawEnv.showGrid !== undefined ? Boolean(rawEnv.showGrid) : DEFAULT_SCENE_ENV.showGrid,
     showFloor: rawEnv.showFloor !== undefined ? Boolean(rawEnv.showFloor) : DEFAULT_SCENE_ENV.showFloor,
     showWireframe: Boolean(rawEnv.showWireframe),
     snapToGrid: Boolean(rawEnv.snapToGrid),
-    autoSpin: Boolean(rawEnv.autoSpin),
+    autoSpin: Boolean(rawEnv.autoSpin ?? rawEnv.turntable),
     motionPlaying: rawEnv.motionPlaying !== undefined ? Boolean(rawEnv.motionPlaying) : true,
     bloomEnabled: rawEnv.bloomEnabled !== undefined ? Boolean(rawEnv.bloomEnabled) : true,
     bloomStrength:
       rawEnv.bloomStrength !== undefined
-        ? finiteNum(rawEnv.bloomStrength, 0.42, 0, 1.8)
-        : 0.42,
+        ? finiteNum(rawEnv.bloomStrength, 0.32, 0, 1.8)
+        : 0.32,
     bloomThreshold:
       rawEnv.bloomThreshold !== undefined
-        ? finiteNum(rawEnv.bloomThreshold, 0.78, 0.1, 1.4)
-        : 0.78,
+        ? finiteNum(rawEnv.bloomThreshold, 1.05, 0.1, 1.4)
+        : 1.05,
     cameraMode: VALID_CAMERA_MODES.has(rawEnv.cameraMode as CameraProjectionMode)
       ? (rawEnv.cameraMode as CameraProjectionMode)
       : 'perspective',
+    cameraFov: rawEnv.cameraFov !== undefined ? finiteNum(rawEnv.cameraFov, 38, 20, 75) : 38,
+    fogEnabled: Boolean(rawEnv.fogEnabled),
+    fogDensity: rawEnv.fogDensity !== undefined ? finiteNum(rawEnv.fogDensity, 0.045, 0.01, 0.18) : 0.045,
+    fogColor: rawEnv.fogColor ? sanitizeHexColor(rawEnv.fogColor, '#1C202B') : undefined,
+    envMapPreset: VALID_ENV_MAP_PRESETS.has(rawEnv.envMapPreset as EnvMapPresetId)
+      ? (rawEnv.envMapPreset as EnvMapPresetId)
+      : 'studio',
+    shadingMode: VALID_SHADING_MODES.has(rawEnv.shadingMode as ViewportShadingMode)
+      ? (rawEnv.shadingMode as ViewportShadingMode)
+      : 'rendered',
+    timelineDuration:
+      rawEnv.timelineDuration !== undefined ? finiteNum(rawEnv.timelineDuration, 5, 2, 15) : 5,
   };
 
   const rawFonts = Array.isArray(candidate.customFonts) ? candidate.customFonts : [];

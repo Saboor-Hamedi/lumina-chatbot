@@ -75,6 +75,7 @@ export interface RightInspectorProps {
   onMirrorX: () => void;
   onAutoLayout: (mode: 'center' | 'stack' | 'row' | 'grid') => void;
   onSpreadZ: (factor: number) => void;
+  onBakeCloner?: () => void;
 }
 
 export const RightInspector: React.FC<RightInspectorProps> = (props) => {
@@ -102,6 +103,8 @@ export const RightInspector: React.FC<RightInspectorProps> = (props) => {
   } = props;
 
   const isSinglePhoto = Boolean(selectedObjects.length === 1 && selectedObj?.kind === 'photo');
+  const isSingleLight = Boolean(selectedObjects.length === 1 && selectedObj?.kind === 'light');
+  const effectiveTab = isSingleLight && inspectorTab === 'edge' ? 'style' : inspectorTab;
 
   return (
     <aside
@@ -182,19 +185,25 @@ export const RightInspector: React.FC<RightInspectorProps> = (props) => {
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
-            {(
-              [
-                { id: 'style', label: isSinglePhoto ? 'Photo' : 'Style' },
-                { id: 'edge', label: isSinglePhoto ? 'Frame' : 'Edge' },
-                { id: 'move', label: 'Move' },
-              ] as const
+          <div
+            className={`grid ${isSingleLight ? 'grid-cols-2' : 'grid-cols-3'} gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]`}
+          >
+            {(isSingleLight
+              ? ([
+                  { id: 'style', label: 'Light' },
+                  { id: 'move', label: 'Move' },
+                ] as const)
+              : ([
+                  { id: 'style', label: isSinglePhoto ? 'Photo' : 'Style' },
+                  { id: 'edge', label: isSinglePhoto ? 'Frame' : 'Edge' },
+                  { id: 'move', label: 'Move' },
+                ] as const)
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => onSetInspectorTab(tab.id)}
-                className={miniSegCls(inspectorTab === tab.id)}
+                className={miniSegCls(effectiveTab === tab.id)}
               >
                 {tab.label}
               </button>
@@ -260,7 +269,7 @@ export const RightInspector: React.FC<RightInspectorProps> = (props) => {
             </div>
           )}
 
-          {inspectorTab === 'style' && !isSinglePhoto && (
+          {effectiveTab === 'style' && !isSinglePhoto && (
             <InspectorStyleTab
               selectedObj={selectedObj}
               selectedCount={selectedObjects.length}
@@ -291,11 +300,11 @@ export const RightInspector: React.FC<RightInspectorProps> = (props) => {
             />
           )}
 
-          {inspectorTab === 'edge' && !isSinglePhoto && (
+          {effectiveTab === 'edge' && !isSinglePhoto && !isSingleLight && (
             <InspectorEdgeTab selectedObj={selectedObj} onUpdateSelected={onUpdateSelected} />
           )}
 
-          {inspectorTab === 'move' && (
+          {effectiveTab === 'move' && (
             <InspectorMoveTab
               selectedObj={selectedObj}
               selectedCount={selectedObjects.length}
@@ -316,6 +325,7 @@ export const RightInspector: React.FC<RightInspectorProps> = (props) => {
               onMirrorX={props.onMirrorX}
               onAutoLayout={props.onAutoLayout}
               onSpreadZ={props.onSpreadZ}
+              onBakeCloner={props.onBakeCloner}
             />
           )}
         </>

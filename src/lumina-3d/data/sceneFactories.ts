@@ -9,6 +9,7 @@ import type {
   SceneEnvConfig,
   SceneObject3D,
   Shape3DPrimitive,
+  StudioLightKind,
 } from '../sceneTypes';
 
 let _uid = 1;
@@ -26,9 +27,15 @@ export const DEFAULT_SCENE_ENV: SceneEnvConfig = {
   snapToGrid: false,
   autoSpin: false,
   bloomEnabled: true,
-  bloomStrength: 0.42,
-  bloomThreshold: 0.78,
+  bloomStrength: 0.32,
+  bloomThreshold: 1.05,
   cameraMode: 'perspective',
+  cameraFov: 38,
+  fogEnabled: false,
+  fogDensity: 0.045,
+  envMapPreset: 'studio',
+  shadingMode: 'rendered',
+  timelineDuration: 5,
 };
 
 export function createObject3D(
@@ -54,6 +61,7 @@ export function createObject3D(
     roughness: partial.roughness ?? preset.roughness,
     clearcoat: partial.clearcoat ?? preset.clearcoat,
     iridescence: partial.iridescence ?? preset.iridescence,
+    opacity: partial.opacity ?? 1,
     emissiveIntensity: partial.emissiveIntensity ?? preset.emissiveIntensity,
     brushed: partial.brushed ?? Boolean(preset.brushed),
     surfaceTexture: partial.surfaceTexture ?? (partial.brushed || preset.brushed ? 'brushed' : 'none'),
@@ -61,6 +69,11 @@ export function createObject3D(
     lightOn: partial.lightOn,
     lightIntensity: partial.lightIntensity,
     lightRadius: partial.lightRadius,
+    studioLightType: partial.studioLightType,
+    studioLightAngle: partial.studioLightAngle,
+    studioLightPenumbra: partial.studioLightPenumbra,
+    cloner: partial.cloner,
+    keyframes: partial.keyframes,
     motion: partial.motion ?? 'none',
     motionSpeed: partial.motionSpeed ?? 1,
     text: partial.text,
@@ -327,5 +340,35 @@ export function createEmblemObject(emblemId: string, label: string): SceneObject
     bevelThickness: 0.045,
     bevelSize: 0.028,
     bevelSegments: 4,
+  });
+}
+
+export function createStudioLightObject(
+  lightType: StudioLightKind = 'point',
+  indexOffset = 0
+): SceneObject3D {
+  const labels: Record<StudioLightKind, string> = {
+    point: 'Point Light',
+    spot: 'Spot Light',
+    area: 'Area Softbox',
+  };
+  const colors = ['#FFE4B5', '#38BDF8', '#F472B6', '#A78BFA', '#FDE047'];
+  const color = colors[indexOffset % colors.length];
+  const xPos = indexOffset % 2 === 0 ? 2.4 : -2.4;
+  return createObject3D({
+    kind: 'light',
+    name: labels[lightType],
+    studioLightType: lightType,
+    color,
+    finish: 'neon',
+    lightOn: true,
+    lightIntensity: lightType === 'area' ? 4.2 : lightType === 'spot' ? 6.5 : 4.8,
+    lightRadius: 16,
+    studioLightAngle: 38,
+    studioLightPenumbra: 0.55,
+    position: [xPos, 2.7, 2.1],
+    rotation: lightType === 'spot' || lightType === 'area' ? [-32, xPos > 0 ? 35 : -35, 0] : [0, 0, 0],
+    scale: [1, 1, 1],
+    emissiveIntensity: 1.2,
   });
 }

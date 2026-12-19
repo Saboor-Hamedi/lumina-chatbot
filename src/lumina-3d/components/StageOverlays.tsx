@@ -1,7 +1,13 @@
 import React from 'react';
 import { Check, ImagePlus, Loader2, RotateCcw, X } from 'lucide-react';
-import type { MarqueeRect } from '../engine/engineTypes';
+import type { MarqueeRect, SceneStats } from '../engine/engineTypes';
 import { FLOATING_CARD_CLS, type InlineTextEditState } from '../utils/workspaceHelpers';
+
+function formatTriCount(tris: number): string {
+  if (tris >= 1_000_000) return `${(tris / 1_000_000).toFixed(1)}M`;
+  if (tris >= 1_000) return `${(tris / 1_000).toFixed(1)}k`;
+  return String(tris);
+}
 
 export interface StageOverlaysProps {
   dragOverCanvas: boolean;
@@ -28,6 +34,8 @@ export interface StageOverlaysProps {
   brandPackLabel: string | null;
   showBeginnerTip: boolean;
   isNarrowStage: boolean;
+  sceneStats?: SceneStats | null;
+  timelineOpen?: boolean;
   onReloadViewport: () => void;
   onChangeInlineDraft: (val: string) => void;
   onToggleInlineMultiline: () => void;
@@ -53,6 +61,8 @@ export const StageOverlays: React.FC<StageOverlaysProps> = ({
   brandPackLabel,
   showBeginnerTip,
   isNarrowStage,
+  sceneStats = null,
+  timelineOpen = false,
   onReloadViewport,
   onChangeInlineDraft,
   onToggleInlineMultiline,
@@ -213,8 +223,24 @@ export const StageOverlays: React.FC<StageOverlaysProps> = ({
       </div>
     )}
 
+    {/* Static Scene Geometry Stats Readout */}
+    {sceneStats && !cleanView && !isNarrowStage && (
+      <div
+        className={`pointer-events-none absolute left-3 ${
+          timelineOpen ? 'bottom-[266px]' : 'bottom-[56px]'
+        } z-10 px-2 py-0.5 rounded-[7px] bg-white/85 dark:bg-[#171B26]/85 border border-black/[0.08] dark:border-white/[0.09] text-[10px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8]`}
+      >
+        {sceneStats.objects} obj · {formatTriCount(sceneStats.triangles)} tris
+      </div>
+    )}
+
     {/* Dismissible Beginner Tip */}
-    {showBeginnerTip && !cleanView && !isNarrowStage && !gizmoHud && !inlineTextEdit && (
+    {showBeginnerTip &&
+      !cleanView &&
+      !isNarrowStage &&
+      !gizmoHud &&
+      !inlineTextEdit &&
+      !timelineOpen && (
       <div
         onPointerDown={(e) => e.stopPropagation()}
         className="absolute bottom-[56px] left-1/2 -translate-x-1/2 z-20"

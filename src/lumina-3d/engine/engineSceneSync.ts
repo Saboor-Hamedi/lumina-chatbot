@@ -173,6 +173,9 @@ export function syncSceneNodes(
       modelSrcLen: obj.modelSrc?.length ?? 0,
       modelSrcHead: obj.modelSrc ? obj.modelSrc.slice(0, 64) : '',
       modelOverrideMaterial: Boolean(obj.modelOverrideMaterial),
+      studioLightType: obj.studioLightType ?? '',
+      studioLightAngle: obj.studioLightAngle ?? 38,
+      cloner: obj.cloner ?? null,
       wire: env.showWireframe,
     });
     const matKey = JSON.stringify({
@@ -186,6 +189,7 @@ export function syncSceneNodes(
       roughness: obj.roughness,
       clearcoat: obj.clearcoat,
       iridescence: obj.iridescence,
+      opacity: obj.opacity ?? 1,
       emissiveIntensity: obj.emissiveIntensity,
       brushed: obj.brushed,
       surfaceTexture: obj.surfaceTexture ?? 'none',
@@ -228,9 +232,11 @@ export function syncSceneNodes(
 
     rec.group.userData.locked = obj.locked;
     rec.group.userData.groupId = obj.groupId ?? null;
+    rec.group.userData.isHelperHandle = obj.kind === 'light';
     rec.group.visible = obj.visible;
     rec.motion = obj.motion ?? 'none';
     rec.motionSpeed = obj.motionSpeed ?? 1;
+    rec.keyframes = obj.keyframes && obj.keyframes.length > 0 ? obj.keyframes : undefined;
 
     const activePhotoTex =
       obj.kind === 'photo' ? ensureNodePhotoTexture(host, rec, obj) : undefined;
@@ -320,7 +326,9 @@ export function syncSceneNodes(
     } else if (rec.geoKey !== geoKey || rec.matKey !== matKey) {
       const isPlate = obj.kind === 'shape' && Boolean(obj.shape?.startsWith('plate-'));
       const isPhoto = obj.kind === 'photo';
+      const isLight = obj.kind === 'light';
       const isStepped = obj.bevelProfile === 'stepped';
+      const hasCloner = Boolean(obj.cloner && obj.cloner.mode !== 'none');
       const primaryMesh = rec.group.children.find(
         (c): c is THREE.Mesh => c instanceof THREE.Mesh && !c.userData.isLightAura
       );
@@ -329,7 +337,9 @@ export function syncSceneNodes(
         rec.matTopoKey === matTopoKey &&
         !isPlate &&
         !isPhoto &&
+        !isLight &&
         !isStepped &&
+        !hasCloner &&
         !obj.sideFinish &&
         Boolean(primaryMesh);
 
@@ -352,7 +362,9 @@ export function syncSceneNodes(
         rec.geoKey === geoKey &&
         !isPlate &&
         !isPhoto &&
+        !isLight &&
         !isStepped &&
+        !hasCloner &&
         Boolean(primaryMesh)
       ) {
         const mesh = primaryMesh!;
@@ -396,7 +408,13 @@ export function syncSceneNodes(
       }
     }
 
-    syncNodeLightAura(rec, obj, host.lightGlowTex);
+    if (obj.kind !== 'light') {
+      syncNodeLightAura(rec, obj, host.lightGlowTex);
+    } else if (rec.glowSprite) {
+      rec.group.remove(rec.glowSprite);
+      rec.glowSprite.material.dispose();
+      rec.glowSprite = undefined;
+    }
 
     const isActivelyDragged = activelyDragging && selectedIds.includes(obj.id);
     if (!isActivelyDragged) {

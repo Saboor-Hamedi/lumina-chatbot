@@ -40,6 +40,19 @@ export interface EngineExportContext {
   requestRender: () => void;
 }
 
+function hideHelperHandles(sceneRoot: THREE.Group): () => void {
+  const hidden: THREE.Object3D[] = [];
+  for (const child of sceneRoot.children) {
+    if (child.visible && child.userData.isHelperHandle) {
+      child.visible = false;
+      hidden.push(child);
+    }
+  }
+  return () => {
+    for (const h of hidden) h.visible = true;
+  };
+}
+
 function buildReelSplines(bookmarks?: SavedCameraBookmark[]) {
   if (!bookmarks || bookmarks.length < 2) return null;
   const posPts = bookmarks.map((b) => new THREE.Vector3(...b.position));
@@ -155,6 +168,7 @@ export function captureThumbnailDataUrl(
   const prevSel = ctx.selectionHelper.visible;
   const prevGizmo = ctx.transformHelper.visible;
   const prevGuide = ctx.stage.dragGuideGroup.visible;
+  const restoreHandles = hideHelperHandles(ctx.sceneRoot);
   try {
     ctx.selectionHelper.visible = false;
     ctx.transformHelper.visible = false;
@@ -169,7 +183,7 @@ export function captureThumbnailDataUrl(
     const c2d = out.getContext('2d');
     if (!c2d) return null;
 
-    c2d.fillStyle = ctx.isDarkTheme() ? '#131620' : '#F4F6FA';
+    c2d.fillStyle = ctx.isDarkTheme() ? '#1C202B' : '#F4F6FA';
     c2d.fillRect(0, 0, width, height);
 
     const srcAspect = src.width / src.height;
@@ -192,6 +206,7 @@ export function captureThumbnailDataUrl(
   } catch {
     return null;
   } finally {
+    restoreHandles();
     ctx.selectionHelper.visible = prevSel;
     ctx.transformHelper.visible = prevGizmo;
     ctx.stage.dragGuideGroup.visible = prevGuide;
@@ -256,10 +271,12 @@ export async function exportStudioImage(
       }
     }
 
-    ctx.selectionHelper.visible = false;
-    ctx.transformHelper.visible = false;
-    ctx.stage.dragGuideGroup.visible = false;
-    ctx.stage.gridHelper.visible = false;
+    const restoreHandles = hideHelperHandles(ctx.sceneRoot);
+    try {
+      ctx.selectionHelper.visible = false;
+      ctx.transformHelper.visible = false;
+      ctx.stage.dragGuideGroup.visible = false;
+      ctx.stage.gridHelper.visible = false;
 
     if (wantAlpha) {
       ctx.scene.background = null;
@@ -288,7 +305,7 @@ export async function exportStudioImage(
         }
       });
     } else if (ctx.scene.background === null) {
-      ctx.scene.background = new THREE.Color(ctx.isDarkTheme() ? 0x131620 : 0xf4f6fa);
+      ctx.scene.background = new THREE.Color(ctx.isDarkTheme() ? 0x1c202b : 0xf4f6fa);
     }
 
     if (!ctx.isSoftwareGl && Math.max(targetW, targetH) >= 2048) {
@@ -381,6 +398,9 @@ export async function exportStudioImage(
     if (!blob && mime === 'image/webp') blob = await encode('image/png');
     if (!blob) throw new Error('Failed to encode high-resolution image.');
     return { blob, width: finalW, height: finalH };
+    } finally {
+      restoreHandles();
+    }
   } finally {
     for (const s of swappedGlassMats) {
       s.mat.transmission = s.transmission;
@@ -581,13 +601,14 @@ export async function exportTurntableVideo(
   const prevRotY = ctx.sceneRoot.rotation.y;
   const prevBg = ctx.scene.background;
 
+  const restoreHandles = hideHelperHandles(ctx.sceneRoot);
   try {
     ctx.selectionHelper.visible = false;
     ctx.transformHelper.visible = false;
     ctx.stage.dragGuideGroup.visible = false;
     ctx.stage.gridHelper.visible = false;
     if (ctx.scene.background === null) {
-      ctx.scene.background = new THREE.Color(ctx.isDarkTheme() ? 0x131620 : 0xf4f6fa);
+      ctx.scene.background = new THREE.Color(ctx.isDarkTheme() ? 0x1c202b : 0xf4f6fa);
     }
 
     const stream = canvas.captureStream(60);
@@ -640,6 +661,7 @@ export async function exportTurntableVideo(
     recorder.stop();
     return await stopped;
   } finally {
+    restoreHandles();
     ctx.sceneRoot.rotation.y = prevRotY;
     cam.position.copy(prevCamPos);
     ctx.controls.target.copy(prevCamTarget);
@@ -693,13 +715,14 @@ export async function exportAnimatedGif(
   const prevRotY = ctx.sceneRoot.rotation.y;
   const prevBg = ctx.scene.background;
 
+  const restoreHandles = hideHelperHandles(ctx.sceneRoot);
   try {
     ctx.selectionHelper.visible = false;
     ctx.transformHelper.visible = false;
     ctx.stage.dragGuideGroup.visible = false;
     ctx.stage.gridHelper.visible = false;
     if (ctx.scene.background === null) {
-      ctx.scene.background = new THREE.Color(ctx.isDarkTheme() ? 0x131620 : 0xf4f6fa);
+      ctx.scene.background = new THREE.Color(ctx.isDarkTheme() ? 0x1c202b : 0xf4f6fa);
     }
 
     const captureCanvas = document.createElement('canvas');
@@ -735,6 +758,7 @@ export async function exportAnimatedGif(
     options?.onProgress?.(100);
     return blob;
   } finally {
+    restoreHandles();
     ctx.sceneRoot.rotation.y = prevRotY;
     cam.position.copy(prevCamPos);
     ctx.controls.target.copy(prevCamTarget);
@@ -752,18 +776,23 @@ export async function exportAnimatedGif(
 
 export function exportGlbBlob(sceneRoot: THREE.Group): Promise<Blob> {
   return new Promise((resolve, reject) => {
+    const restoreHandles = hideHelperHandles(sceneRoot);
     const exporter = new GLTFExporter();
     exporter.parse(
       sceneRoot,
       (result) => {
+        restoreHandles();
         if (result instanceof ArrayBuffer) {
           resolve(new Blob([result], { type: 'model/gltf-binary' }));
         } else {
           resolve(new Blob([JSON.stringify(result)], { type: 'application/json' }));
         }
       },
-      (err) => reject(err instanceof Error ? err : new Error('GLB export failed')),
-      { binary: true }
+      (err) => {
+        restoreHandles();
+        reject(err instanceof Error ? err : new Error('GLB export failed'));
+      },
+      { binary: true, onlyVisible: true }
     );
   });
 }

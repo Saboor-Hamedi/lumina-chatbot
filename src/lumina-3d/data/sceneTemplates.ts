@@ -10,6 +10,7 @@ export {
   createObject3D,
   createPhotoObject,
   createShapeObject,
+  createStudioLightObject,
   createTextObject,
   DEFAULT_SCENE_ENV,
   next3DId,

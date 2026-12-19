@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createObject3D, createTextObject } from '../data/sceneTemplates';
 import { Lumina3DCanvasEngine } from '../engine/canvas3dEngine';
-import type { MarqueeRect } from '../engine/engineTypes';
+import type { MarqueeRect, SceneStats } from '../engine/engineTypes';
 import type { Scene3DDocument, SceneObject3D, TransformToolMode } from '../sceneTypes';
 import type { ContextMenuState, InlineTextEditState } from '../utils/workspaceHelpers';
 
@@ -33,6 +33,8 @@ export interface UseStudio3DViewportArgs {
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   setGizmoHud: React.Dispatch<React.SetStateAction<string | null>>;
   setMarqueeRect: React.Dispatch<React.SetStateAction<MarqueeRect | null>>;
+  setTimelineTime?: React.Dispatch<React.SetStateAction<number>>;
+  setSceneStats?: React.Dispatch<React.SetStateAction<SceneStats | null>>;
   commitDoc: (updater: (prev: Scene3DDocument) => Scene3DDocument, coalesce?: boolean) => void;
   updateObjectsByIds: (ids: string[], patch: Partial<SceneObject3D>, coalesce?: boolean) => void;
   expandGroupIds: (id: string, bypassGroup?: boolean) => string[];
@@ -76,6 +78,8 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
     setSelectedIds,
     setGizmoHud,
     setMarqueeRect,
+    setTimelineTime,
+    setSceneStats,
     commitDoc,
     updateObjectsByIds,
     expandGroupIds,
@@ -268,6 +272,8 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
           additive ? Array.from(new Set([...prev, ...expanded])) : expanded
         );
       },
+      onTimelineTick: (t) => setTimelineTime?.(t),
+      onSceneStatsChange: (stats) => setSceneStats?.(stats),
       onContextLost: () => setContextLost(true),
       onContextRestored: () => setContextLost(false),
     });
@@ -294,7 +300,9 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
     setContextMenu,
     setGizmoHud,
     setMarqueeRect,
+    setSceneStats,
     setSelectedIds,
+    setTimelineTime,
     updateObjectsByIds,
     viewportSeed,
   ]);

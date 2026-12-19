@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { STUDIO3D_EMBLEMS, STUDIO3D_FONTS } from '../emblems3d';
-import type { SceneObject3D } from '../sceneTypes';
+import type { ObjectClonerConfig, ObjectKeyframe, SceneObject3D } from '../sceneTypes';
 import {
   buildBackingPlateGeometryShapes,
   svgStringToShapes,
@@ -18,7 +18,186 @@ import {
   resolveExtrudeBevel,
 } from './engineShapes';
 import { normalizeGeometryUvsToBounds } from './engineTextures';
-import type { NodeRecord } from './engineTypes';
+import { DEG2RAD, type NodeRecord } from './engineTypes';
+
+export interface ClonerInstanceTransform {
+  position: [number, number, number];
+  rotationDeg: [number, number, number];
+  scale: number;
+}
+
+export function computeClonerTransforms(cloner?: ObjectClonerConfig): ClonerInstanceTransform[] {
+  if (!cloner || cloner.mode === 'none') return [];
+  const count = Math.max(2, Math.min(24, Math.round(cloner.count || 4)));
+  const spacing = Math.max(0.2, Math.min(6, cloner.spacing || 1.5));
+  const twistDeg = Math.max(-90, Math.min(90, cloner.twistDeg ?? 0));
+  const scaleStep = Math.max(-0.15, Math.min(0.25, cloner.scaleStep ?? 0));
+  const out: ClonerInstanceTransform[] = [];
+
+  if (cloner.mode === 'linear') {
+    for (let i = 0; i < count; i++) {
+      const s = Math.max(0.15, 1 + i * scaleStep);
+      out.push({
+        position: [Number((i * spacing).toFixed(3)), 0, 0],
+        rotationDeg: [0, Number((i * twistDeg).toFixed(2)), 0],
+        scale: Number(s.toFixed(3)),
+      });
+    }
+    return out;
+  }
+
+  if (cloner.mode === 'radial') {
+    const radius = Math.max(0.5, Math.min(8, cloner.radius ?? 2.2));
+    for (let i = 0; i < count; i++) {
+      const theta = (i / count) * Math.PI * 2;
+      const x = Math.cos(theta) * radius;
+      const z = Math.sin(theta) * radius;
+      const rotY = (-theta * 180) / Math.PI + 90 + i * twistDeg;
+      const s = Math.max(0.15, 1 + i * scaleStep);
+      out.push({
+        position: [Number(x.toFixed(3)), 0, Number(z.toFixed(3))],
+        rotationDeg: [0, Number(rotY.toFixed(2)), 0],
+        scale: Number(s.toFixed(3)),
+      });
+    }
+    return out;
+  }
+
+  // grid (X x Z)
+  const cols = Math.max(2, Math.min(8, count));
+  const rows = Math.max(1, Math.min(6, Math.round(cloner.countY ?? 2)));
+  const cx = ((cols - 1) * spacing) * 0.5;
+  const cz = ((rows - 1) * spacing) * 0.5;
+  let idx = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const s = Math.max(0.15, 1 + idx * scaleStep * 0.35);
+      out.push({
+        position: [Number((c * spacing - cx).toFixed(3)), 0, Number((r * spacing - cz).toFixed(3))],
+        rotationDeg: [0, Number((idx * twistDeg).toFixed(2)), 0],
+        scale: Number(s.toFixed(3)),
+      });
+      idx++;
+    }
+  }
+  return out;
+}
+
+function buildStudioLightHandleMeshes(obj: SceneObject3D): THREE.Object3D[] {
+  const handleRoot = new THREE.Group();
+  handleRoot.userData.isHelperHandle = true;
+  handleRoot.userData.objectId = obj.id;
+  const isOn = obj.lightOn !== false;
+  const lightColor = new THREE.Color(obj.color);
+  const type = obj.studioLightType ?? 'point';
+
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: isOn ? lightColor : new THREE.Color(0x64748b),
+  });
+  const wireMat = new THREE.LineBasicMaterial({
+    color: isOn ? lightColor : new THREE.Color(0x94a3b8),
+    transparent: true,
+    opacity: isOn ? 0.78 : 0.4,
+  });
+
+  if (type === 'spot') {
+    const housingGeo = new THREE.ConeGeometry(0.24, 0.44, 18, 1, false);
+    housingGeo.rotateX(Math.PI / 2);
+    const housing = new THREE.Mesh(
+      housingGeo,
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.65 })
+    );
+    housing.userData.objectId = obj.id;
+    housing.userData.isHelperHandle = true;
+    handleRoot.add(housing);
+
+    const lensGeo = new THREE.CircleGeometry(0.21, 20);
+    const lens = new THREE.Mesh(lensGeo, coreMat);
+    lens.position.z = -0.225;
+    lens.rotation.y = Math.PI;
+    lens.userData.objectId = obj.id;
+    lens.userData.isHelperHandle = true;
+    handleRoot.add(lens);
+
+    const angleRad = THREE.MathUtils.degToRad(Math.max(12, Math.min(80, obj.studioLightAngle ?? 38)));
+    const coneLen = 1.65;
+    const coneRadius = Math.tan(angleRad) * coneLen;
+    const beamGeo = new THREE.ConeGeometry(coneRadius, coneLen, 16, 1, true);
+    beamGeo.translate(0, -coneLen * 0.5, 0);
+    beamGeo.rotateX(Math.PI / 2);
+    const beamLines = new THREE.LineSegments(new THREE.EdgesGeometry(beamGeo, 18), wireMat);
+    beamGeo.dispose();
+    beamLines.position.z = -0.22;
+    beamLines.userData.isHelperHandle = true;
+    handleRoot.add(beamLines);
+  } else if (type === 'area') {
+    const frameGeo = new THREE.BoxGeometry(2.2, 1.4, 0.08);
+    const backMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.6 });
+    const frame = new THREE.Mesh(frameGeo, [backMat, backMat, backMat, backMat, backMat, coreMat]);
+    frame.userData.objectId = obj.id;
+    frame.userData.isHelperHandle = true;
+    handleRoot.add(frame);
+
+    const borderLines = new THREE.LineSegments(new THREE.EdgesGeometry(frameGeo, 15), wireMat);
+    borderLines.userData.isHelperHandle = true;
+    handleRoot.add(borderLines);
+
+    const rayGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, -0.05),
+      new THREE.Vector3(0, 0, -1.2),
+    ]);
+    const rayLine = new THREE.Line(rayGeo, wireMat);
+    rayLine.userData.isHelperHandle = true;
+    handleRoot.add(rayLine);
+  } else {
+    const bulbGeo = new THREE.SphereGeometry(0.2, 18, 14);
+    const bulb = new THREE.Mesh(bulbGeo, coreMat);
+    bulb.userData.objectId = obj.id;
+    bulb.userData.isHelperHandle = true;
+    handleRoot.add(bulb);
+
+    const cageGeo = new THREE.IcosahedronGeometry(0.36, 1);
+    const cage = new THREE.LineSegments(new THREE.EdgesGeometry(cageGeo, 10), wireMat);
+    cageGeo.dispose();
+    cage.userData.isHelperHandle = true;
+    handleRoot.add(cage);
+  }
+
+  return [handleRoot];
+}
+
+export function wrapClonerInstances(
+  baseMeshes: THREE.Object3D[],
+  obj: SceneObject3D
+): THREE.Object3D[] {
+  const transforms = computeClonerTransforms(obj.cloner);
+  if (transforms.length < 2) return baseMeshes;
+
+  const out: THREE.Object3D[] = [];
+  for (let i = 0; i < transforms.length; i++) {
+    const tf = transforms[i];
+    const slotGroup = new THREE.Group();
+    slotGroup.position.set(tf.position[0], tf.position[1], tf.position[2]);
+    slotGroup.rotation.set(
+      tf.rotationDeg[0] * DEG2RAD,
+      tf.rotationDeg[1] * DEG2RAD,
+      tf.rotationDeg[2] * DEG2RAD,
+      'YXZ'
+    );
+    slotGroup.scale.setScalar(tf.scale);
+    slotGroup.userData.objectId = obj.id;
+
+    for (const item of baseMeshes) {
+      const child = i === 0 ? item : item.clone(true);
+      child.traverse((n) => {
+        n.userData.objectId = obj.id;
+      });
+      slotGroup.add(child);
+    }
+    out.push(slotGroup);
+  }
+  return out;
+}
 
 export interface ObjectMeshBuildContext extends PhotoMeshBuildContext {
   materials: EngineMaterialFactory;
@@ -30,6 +209,10 @@ export function buildObjectMeshes(
   showWireframe: boolean,
   photoTexture?: THREE.CanvasTexture
 ): THREE.Object3D[] {
+  if (obj.kind === 'light') {
+    return buildStudioLightHandleMeshes(obj);
+  }
+
   const depth = obj.depth ?? 0.36;
   const bevel = resolveExtrudeBevel(obj);
   const frontMat = ctx.materials.buildMaterial(obj);
@@ -115,7 +298,7 @@ export function buildObjectMeshes(
       Boolean(obj.textOutline)
     );
     buildExtrudedLogoMeshes(traced.shapes, 7);
-    return out;
+    return wrapClonerInstances(out, obj);
   }
 
   if (obj.kind === 'emblem' || obj.kind === 'svg') {
@@ -125,11 +308,11 @@ export function buildObjectMeshes(
         : STUDIO3D_EMBLEMS.find((e) => e.id === obj.emblemId)?.svg ?? STUDIO3D_EMBLEMS[0].svg;
     const traced = svgStringToShapes(svgText, 1.45);
     buildExtrudedLogoMeshes(traced.shapes, 9);
-    return out;
+    return wrapClonerInstances(out, obj);
   }
 
   if (obj.kind === 'photo') {
-    return buildPhotoMeshes(ctx, obj, showWireframe, frontMat, photoTexture);
+    return wrapClonerInstances(buildPhotoMeshes(ctx, obj, showWireframe, frontMat, photoTexture), obj);
   }
 
   const s = obj.shape ?? 'box';
@@ -180,7 +363,7 @@ export function buildObjectMeshes(
             );
         addMesh(rimGeo, rimMat, rimRaise * 0.28);
       }
-      return out;
+      return wrapClonerInstances(out, obj);
     }
   }
 
@@ -271,7 +454,7 @@ export function buildObjectMeshes(
   }
   const finalMat = useDualMat ? [frontMat, ctx.materials.buildSideMaterial(obj)] : frontMat;
   addMesh(geo, finalMat);
-  return out;
+  return wrapClonerInstances(out, obj);
 }
 
 export function syncNodeLightAura(
@@ -313,6 +496,73 @@ export function syncNodeLightAura(
   rec.glowSprite.scale.set(auraSpan, auraSpan, 1);
 }
 
+function evalEasing(u: number, easing?: ObjectKeyframe['easing']): number {
+  const t = Math.max(0, Math.min(1, u));
+  if (easing === 'linear') return t;
+  if (easing === 'spring') {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    return 1 - Math.exp(-6.2 * t) * Math.cos(t * Math.PI * 2.5);
+  }
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+export function applyNodeKeyframesAtTime(
+  nodes: Map<string, NodeRecord>,
+  tSec: number,
+  activeDragIds: Set<string>
+): boolean {
+  let appliedAny = false;
+  for (const [id, rec] of nodes.entries()) {
+    const kfs = rec.keyframes;
+    if (!kfs || kfs.length < 2 || activeDragIds.has(id)) continue;
+    appliedAny = true;
+
+    let a = kfs[0];
+    let b = kfs[kfs.length - 1];
+    if (tSec <= a.time) {
+      rec.group.position.set(a.position[0], a.position[1], a.position[2]);
+      rec.group.rotation.set(a.rotation[0] * DEG2RAD, a.rotation[1] * DEG2RAD, a.rotation[2] * DEG2RAD, 'YXZ');
+      rec.group.scale.set(a.scale[0], a.scale[1], a.scale[2]);
+      continue;
+    }
+    if (tSec >= b.time) {
+      rec.group.position.set(b.position[0], b.position[1], b.position[2]);
+      rec.group.rotation.set(b.rotation[0] * DEG2RAD, b.rotation[1] * DEG2RAD, b.rotation[2] * DEG2RAD, 'YXZ');
+      rec.group.scale.set(b.scale[0], b.scale[1], b.scale[2]);
+      continue;
+    }
+
+    for (let i = 0; i < kfs.length - 1; i++) {
+      if (tSec >= kfs[i].time && tSec <= kfs[i + 1].time) {
+        a = kfs[i];
+        b = kfs[i + 1];
+        break;
+      }
+    }
+
+    const span = Math.max(0.0001, b.time - a.time);
+    const e = evalEasing((tSec - a.time) / span, b.easing ?? a.easing);
+    rec.group.position.set(
+      a.position[0] + (b.position[0] - a.position[0]) * e,
+      a.position[1] + (b.position[1] - a.position[1]) * e,
+      a.position[2] + (b.position[2] - a.position[2]) * e
+    );
+    rec.group.rotation.set(
+      (a.rotation[0] + (b.rotation[0] - a.rotation[0]) * e) * DEG2RAD,
+      (a.rotation[1] + (b.rotation[1] - a.rotation[1]) * e) * DEG2RAD,
+      (a.rotation[2] + (b.rotation[2] - a.rotation[2]) * e) * DEG2RAD,
+      'YXZ'
+    );
+    rec.group.scale.set(
+      Math.max(0.05, a.scale[0] + (b.scale[0] - a.scale[0]) * e),
+      Math.max(0.05, a.scale[1] + (b.scale[1] - a.scale[1]) * e),
+      Math.max(0.05, a.scale[2] + (b.scale[2] - a.scale[2]) * e)
+    );
+  }
+  return appliedAny;
+}
+
 export function applyNodeMotionsAtTime(
   nodes: Map<string, NodeRecord>,
   tSec: number,
@@ -320,6 +570,7 @@ export function applyNodeMotionsAtTime(
 ): void {
   for (const [id, rec] of nodes.entries()) {
     if (rec.motion === 'none' || activeDragIds.has(id)) continue;
+    if (rec.keyframes && rec.keyframes.length >= 2) continue;
     const speed = Math.max(0.25, Math.min(3, rec.motionSpeed || 1));
     const w = tSec * speed * (Math.PI * 0.5);
     rec.group.position.copy(rec.basePos);

@@ -51,6 +51,10 @@ export interface UseStudio3DKeyboardArgs {
   handleRotateDelta: (deltaDeg: [number, number, number]) => void;
   openInlineTextEditorFor: (objectId: string) => void;
   updateEnv: (patch: Partial<SceneEnvConfig>) => void;
+  timelineOpen?: boolean;
+  handleAddKeyframeNow?: () => void;
+  handleToggleTimelinePlay?: () => void;
+  handleCycleShadingMode?: () => void;
 }
 
 export function useStudio3DKeyboard(args: UseStudio3DKeyboardArgs): void {
@@ -90,6 +94,10 @@ export function useStudio3DKeyboard(args: UseStudio3DKeyboardArgs): void {
     handleRotateDelta,
     openInlineTextEditorFor,
     updateEnv,
+    timelineOpen,
+    handleAddKeyframeNow,
+    handleToggleTimelinePlay,
+    handleCycleShadingMode,
   } = args;
 
   useEffect(() => {
@@ -242,6 +250,15 @@ export function useStudio3DKeyboard(args: UseStudio3DKeyboardArgs): void {
       } else if (k === 'w') {
         e.preventDefault();
         updateEnv({ showWireframe: !docRef.current.env.showWireframe });
+      } else if (k === 'z' && handleCycleShadingMode) {
+        e.preventDefault();
+        handleCycleShadingMode();
+      } else if (k === 'k' && handleAddKeyframeNow) {
+        e.preventDefault();
+        handleAddKeyframeNow();
+      } else if (e.code === 'Space' && timelineOpen && handleToggleTimelinePlay) {
+        e.preventDefault();
+        handleToggleTimelinePlay();
       } else if (k === 't') {
         e.preventDefault();
         handleAddObject(createTextObject('YOUR TEXT', 0.9), true);
@@ -315,5 +332,9 @@ export function useStudio3DKeyboard(args: UseStudio3DKeyboardArgs): void {
     setOpenMenu,
     setContextMenu,
     setInlineTextEdit,
+    timelineOpen,
+    handleAddKeyframeNow,
+    handleToggleTimelinePlay,
+    handleCycleShadingMode,
   ]);
 }

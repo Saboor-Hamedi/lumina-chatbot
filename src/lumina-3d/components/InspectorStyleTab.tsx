@@ -6,6 +6,7 @@ import {
   ImagePlus,
   Lightbulb,
   Shuffle,
+  SunMedium,
   X,
 } from 'lucide-react';
 import { DrawColorPicker } from '../../lumina-draw/components/DrawColorPicker';
@@ -16,6 +17,7 @@ import type {
   SceneEnvConfig,
   SceneObject3D,
   Studio3DMaterialPreset,
+  StudioLightKind,
   SurfaceTextureId,
 } from '../sceneTypes';
 import {
@@ -83,7 +85,203 @@ export const InspectorStyleTab: React.FC<InspectorStyleTabProps> = ({
   onSaveMaterialPreset,
   onApplyMaterialPreset,
   onDeleteMaterialPreset,
-}) => (
+}) => {
+  if (selectedObj.kind === 'light') {
+    const lightType: StudioLightKind = selectedObj.studioLightType ?? 'point';
+    const isOn = selectedObj.lightOn !== false;
+    return (
+      <div className="space-y-2.5">
+        <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] inline-flex items-center gap-1">
+              <SunMedium className="w-3 h-3 text-amber-500" />
+              <span>Studio Light</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => onUpdateSelected({ lightOn: !isOn }, false)}
+              className={miniSegCls(isOn)}
+            >
+              {isOn ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+            {(
+              [
+                { id: 'point', label: 'Point' },
+                { id: 'spot', label: 'Spot' },
+                { id: 'area', label: 'Softbox' },
+              ] as { id: StudioLightKind; label: string }[]
+            ).map((lt) => (
+              <button
+                key={lt.id}
+                type="button"
+                onClick={() =>
+                  onUpdateSelected(
+                    {
+                      studioLightType: lt.id,
+                      name:
+                        lt.id === 'spot'
+                          ? 'Spot Light'
+                          : lt.id === 'area'
+                            ? 'Area Softbox'
+                            : 'Point Light',
+                    },
+                    false
+                  )
+                }
+                className={miniSegCls(lightType === lt.id)}
+              >
+                {lt.label}
+              </button>
+            ))}
+          </div>
+          <DrawColorPicker
+            mode="fill"
+            variant="field"
+            value={selectedObj.color}
+            isDark={isDark}
+            swatches={STUDIO3D_SWATCHES}
+            label="Light Color"
+            tooltip="Studio light gel / tint color"
+            closeTriggerKey={primarySelectedId ?? 'none'}
+            onChange={(hex, meta) => {
+              if (hex && hex !== 'transparent') {
+                if (meta?.kind === 'custom') onPreviewColor('color', hex);
+                onUpdateSelected({ color: hex }, meta?.kind === 'custom');
+              }
+            }}
+          />
+        </div>
+
+        <div className="space-y-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+          <label className="block space-y-0.5">
+            <div className="flex justify-between text-[10px] text-[#64748B]">
+              <span>Intensity</span>
+              <span className="font-mono tabular-nums">
+                {(selectedObj.lightIntensity ?? 4.5).toFixed(1)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.4}
+              max={12}
+              step={0.2}
+              value={selectedObj.lightIntensity ?? 4.5}
+              onChange={(e) => onUpdateSelected({ lightIntensity: parseFloat(e.target.value) })}
+              className="w-full h-1.5 accent-amber-500 cursor-pointer"
+            />
+          </label>
+          <label className="block space-y-0.5">
+            <div className="flex justify-between text-[10px] text-[#64748B]">
+              <span>Range</span>
+              <span className="font-mono tabular-nums">
+                {Math.round(selectedObj.lightRadius ?? 16)}m
+              </span>
+            </div>
+            <input
+              type="range"
+              min={4}
+              max={30}
+              step={1}
+              value={selectedObj.lightRadius ?? 16}
+              onChange={(e) => onUpdateSelected({ lightRadius: parseFloat(e.target.value) })}
+              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+            />
+          </label>
+          {lightType === 'spot' && (
+            <>
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10px] text-[#64748B]">
+                  <span>Cone Angle</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round(selectedObj.studioLightAngle ?? 36)}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={12}
+                  max={80}
+                  step={2}
+                  value={selectedObj.studioLightAngle ?? 36}
+                  onChange={(e) =>
+                    onUpdateSelected({ studioLightAngle: parseFloat(e.target.value) })
+                  }
+                  className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                />
+              </label>
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[10px] text-[#64748B]">
+                  <span>Edge Softness</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round((selectedObj.studioLightPenumbra ?? 0.55) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={selectedObj.studioLightPenumbra ?? 0.55}
+                  onChange={(e) =>
+                    onUpdateSelected({ studioLightPenumbra: parseFloat(e.target.value) })
+                  }
+                  className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                />
+              </label>
+            </>
+          )}
+          <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8] leading-snug">
+            Drag to position or rotate on stage. Fixture icon hides automatically in exports.
+          </p>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+              3D Motion
+            </span>
+            {selectedObj.motion && selectedObj.motion !== 'none' && (
+              <span className="text-[10px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
+                {(selectedObj.motionSpeed ?? 1).toFixed(1)}×
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+            {MOTION_OPTIONS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  onUpdateSelected({ motion: m.id }, false);
+                  if (m.id !== 'none' && motionPlaying === false) {
+                    onUpdateEnv({ motionPlaying: true });
+                  }
+                }}
+                className={miniSegCls((selectedObj.motion ?? 'none') === m.id)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {selectedObj.motion && selectedObj.motion !== 'none' && (
+            <input
+              type="range"
+              min={0.3}
+              max={2.5}
+              step={0.1}
+              value={selectedObj.motionSpeed ?? 1}
+              onChange={(e) => onUpdateSelected({ motionSpeed: parseFloat(e.target.value) })}
+              title="Motion speed"
+              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
   <div className="space-y-2">
     <InspectorObjectControls
       selectedObj={selectedObj}
@@ -409,6 +607,44 @@ export const InspectorStyleTab: React.FC<InspectorStyleTabProps> = ({
             className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
           />
         </label>
+        <label className="block space-y-0.5">
+          <div className="flex justify-between text-[10px] text-[#64748B]">
+            <span>Opacity</span>
+            <span className="font-mono tabular-nums">
+              {Math.round((selectedObj.opacity ?? 1) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.1}
+            max={1}
+            step={0.05}
+            value={selectedObj.opacity ?? 1}
+            onChange={(e) => onUpdateSelected({ opacity: parseFloat(e.target.value) })}
+            onDoubleClick={() => onUpdateSelected({ opacity: 1 }, false)}
+            title="Surface opacity (double-click to reset to 100%)"
+            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+          />
+        </label>
+        <label className="block space-y-0.5">
+          <div className="flex justify-between text-[10px] text-[#64748B]">
+            <span>Iridesce</span>
+            <span className="font-mono tabular-nums">
+              {Math.round((selectedObj.iridescence ?? 0) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={selectedObj.iridescence ?? 0}
+            onChange={(e) => onUpdateSelected({ iridescence: parseFloat(e.target.value) })}
+            onDoubleClick={() => onUpdateSelected({ iridescence: 0 }, false)}
+            title="Holographic sheen / iridescence (double-click to reset)"
+            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+          />
+        </label>
       </div>
 
       {/* Procedural Surface Texture & Custom Decal Map */}
@@ -574,4 +810,5 @@ export const InspectorStyleTab: React.FC<InspectorStyleTabProps> = ({
       </div>
     </div>
   </div>
-);
+  );
+};

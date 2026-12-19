@@ -8,12 +8,14 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type {
   CameraProjectionMode,
   CameraViewId,
+  EnvMapPresetId,
   ExportMotionMode,
   ExportResolutionId,
   SavedCameraBookmark,
   SceneEnvConfig,
   SceneObject3D,
   TransformToolMode,
+  ViewportShadingMode,
 } from '../sceneTypes';
 import { clearTextShapeCache } from '../utils/contourShapes';
 import {
@@ -31,7 +33,7 @@ import {
   type StudioCamera,
 } from './engineCamera';
 import {
-  buildRoomEnvironmentTexture,
+  buildStudioEnvironmentTexture,
   createEngineCoreRig,
   createTelemetryEmitState,
   emitViewportTelemetry,
@@ -55,7 +57,7 @@ import {
 } from './engineGizmo';
 import { EngineInteractionController } from './engineInteraction';
 import { EngineMaterialFactory } from './engineMaterials';
-import { applyNodeMotionsAtTime } from './engineMeshBuilder';
+import { applyNodeKeyframesAtTime, applyNodeMotionsAtTime } from './engineMeshBuilder';
 import {
   applyPhotoCompareOriginal,
   syncSceneNodes,
@@ -84,6 +86,7 @@ import {
   type MarqueeRect,
   type NodeRecord,
   type ObjectTransformSnapshot,
+  type SceneStats,
   type StudioExportOptions,
   type StudioExportResult,
 } from './engineTypes';
@@ -93,6 +96,7 @@ export type {
   Canvas3DEngineCallbacks,
   MarqueeRect,
   ObjectTransformSnapshot,
+  SceneStats,
   StudioExportOptions,
   StudioExportResult,
 } from './engineTypes';
@@ -125,6 +129,11 @@ export class Lumina3DCanvasEngine {
   private outputPass: OutputPass | null = null;
 
   private envTexture: THREE.Texture | null = null;
+  private activeEnvPreset: EnvMapPresetId = 'studio';
+  private shadingMode: ViewportShadingMode = 'rendered';
+  private clayOverrideMat: THREE.MeshStandardMaterial;
+  private wireOverrideMat: THREE.MeshBasicMaterial;
+  private normalOverrideMat: THREE.MeshNormalMaterial;
   private brushedBumpTex: THREE.CanvasTexture;
   private lightGlowTex: THREE.CanvasTexture;
   private laptopKeyboardTex: THREE.CanvasTexture;
@@ -138,6 +147,7 @@ export class Lumina3DCanvasEngine {
 
   private sceneRoot: THREE.Group;
   private nodes = new Map<string, NodeRecord>();
+  private lastObjects: SceneObject3D[] = [];
   private selectionHelper: THREE.Box3Helper;
   private multiPivot: THREE.Group;
   private multiDragStart = new Map<string, THREE.Matrix4>();
@@ -159,15 +169,26 @@ export class Lumina3DCanvasEngine {
     autoSpin: false,
     motionPlaying: true,
     bloomEnabled: true,
-    bloomStrength: 0.42,
-    bloomThreshold: 0.78,
+    bloomStrength: 0.32,
+    bloomThreshold: 1.05,
     cameraMode: 'perspective',
+    cameraFov: 38,
+    fogEnabled: false,
+    fogDensity: 0.045,
+    envMapPreset: 'studio',
+    shadingMode: 'rendered',
+    timelineDuration: 5,
   };
 
   private isDraggingGizmo = false;
   private autoSpin = false;
   private motionPlaying = true;
   private motionClockSec = 0;
+  private timelineTimeSec = 0;
+  private timelinePlaying = false;
+  private timelineLoop = true;
+  private timelineDuration = 5;
+  private lastTimelineEmitMs = 0;
   private frameId = 0;
   private resizeRafId = 0;
   private lastViewportW = 0;
@@ -210,12 +231,25 @@ export class Lumina3DCanvasEngine {
     this.transformHelper = rig.transformHelper;
     const canvas = rig.canvas;
 
+    this.clayOverrideMat = new THREE.MeshStandardMaterial({
+      color: 0xd8dce6,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    this.wireOverrideMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      wireframe: true,
+    });
+    this.normalOverrideMat = new THREE.MeshNormalMaterial({
+      flatShading: false,
+    });
+
     this.initPostProcessing(
       Math.max(320, container.clientWidth || 800),
       Math.max(240, container.clientHeight || 520)
     );
 
-    this.rebuildEnvironmentTexture();
+    this.rebuildEnvironmentTexture('studio');
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.brushedBumpTex = createBrushedBumpTexture(maxAniso);
@@ -289,15 +323,29 @@ export class Lumina3DCanvasEngine {
   private initPostProcessing(width: number, height: number): void {
     if (this.isSoftwareGl) return;
     try {
-      const composer = new EffectComposer(this.renderer);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      const rtWidth = Math.max(1, Math.round(width * pixelRatio));
+      const rtHeight = Math.max(1, Math.round(height * pixelRatio));
+      let renderTarget: THREE.WebGLRenderTarget;
+      try {
+        renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
+          type: THREE.HalfFloatType,
+          samples: 4,
+        });
+      } catch {
+        renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
+          type: THREE.HalfFloatType,
+        });
+      }
+      const composer = new EffectComposer(this.renderer, renderTarget);
+      composer.setPixelRatio(pixelRatio);
       composer.setSize(width, height);
       const renderPass = new RenderPass(this.scene, this.activeCamera);
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        this.lastEnv.bloomStrength ?? 0.42,
-        0.55,
-        this.lastEnv.bloomThreshold ?? 0.78
+        this.lastEnv.bloomStrength ?? 0.32,
+        0.48,
+        this.lastEnv.bloomThreshold ?? 1.05
       );
       const outputPass = new OutputPass();
       composer.addPass(renderPass);
@@ -325,23 +373,54 @@ export class Lumina3DCanvasEngine {
   private renderCurrentFrame(allowBloom = true): void {
     const useBloom =
       allowBloom &&
+      this.shadingMode === 'rendered' &&
       !this.isSoftwareGl &&
       Boolean(this.composer) &&
       this.lastEnv.bloomEnabled !== false &&
-      (this.lastEnv.bloomStrength ?? 0.42) > 0.01 &&
+      (this.lastEnv.bloomStrength ?? 0.32) > 0.01 &&
       this.scene.background !== null;
 
-    if (useBloom && this.composer && this.renderPass) {
-      this.renderPass.camera = this.activeCamera;
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.activeCamera);
+    const overrideMat =
+      this.shadingMode === 'clay'
+        ? this.clayOverrideMat
+        : this.shadingMode === 'wireframe'
+          ? this.wireOverrideMat
+          : this.shadingMode === 'normals'
+            ? this.normalOverrideMat
+            : null;
+
+    const savedMats: Array<{ mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }> = [];
+    if (overrideMat) {
+      this.sceneRoot.traverse((obj) => {
+        if (
+          obj instanceof THREE.Mesh &&
+          !obj.userData.isHelperHandle &&
+          !obj.userData.isLightAura
+        ) {
+          savedMats.push({ mesh: obj, mat: obj.material });
+          obj.material = overrideMat;
+        }
+      });
+    }
+
+    try {
+      if (useBloom && this.composer && this.renderPass) {
+        this.renderPass.camera = this.activeCamera;
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.activeCamera);
+      }
+    } finally {
+      for (const entry of savedMats) {
+        entry.mesh.material = entry.mat;
+      }
     }
   }
 
-  private rebuildEnvironmentTexture(): void {
+  private rebuildEnvironmentTexture(preset: EnvMapPresetId = this.activeEnvPreset): void {
+    this.activeEnvPreset = preset;
     this.envTexture?.dispose();
-    this.envTexture = buildRoomEnvironmentTexture(this.renderer);
+    this.envTexture = buildStudioEnvironmentTexture(this.renderer, preset);
     this.scene.environment = this.envTexture;
   }
 
@@ -399,6 +478,7 @@ export class Lumina3DCanvasEngine {
       onSceneGeometryChanged: () => {
         this.stage.fitShadowBounds(this.sceneRoot);
         syncSelectionTransformGizmo(this.getGizmoHost());
+        this.callbacks.onSceneStatsChange?.(this.getSceneStats());
       },
       requestRender: () => this.requestRender(),
     };
@@ -485,6 +565,64 @@ export class Lumina3DCanvasEngine {
 
   public getCameraMode(): CameraProjectionMode {
     return this.cameraMode;
+  }
+
+  public setCameraFov(fovDeg: number): void {
+    const clamped = Math.max(20, Math.min(75, fovDeg));
+    if (Math.abs(this.camera.fov - clamped) < 0.05) return;
+    this.camera.fov = clamped;
+    this.camera.updateProjectionMatrix();
+    this.requestRender();
+  }
+
+  public setTimelineTime(tSec: number): void {
+    const clamped = Math.max(0, Math.min(this.timelineDuration, tSec));
+    this.timelineTimeSec = clamped;
+    this.applyMotionAtTime(clamped, true);
+    if (this.selectedIds.length > 0 && !this.isDraggingGizmo) {
+      updateSelectionBoxHelper(this.getGizmoHost());
+    }
+    this.requestRender();
+  }
+
+  public getTimelineTime(): number {
+    return this.timelineTimeSec;
+  }
+
+  public setTimelinePlaying(playing: boolean): void {
+    this.timelinePlaying = playing;
+    if (playing) {
+      if (this.timelineTimeSec >= this.timelineDuration - 0.02) {
+        this.timelineTimeSec = 0;
+      }
+      this.lastFrameTime = performance.now();
+      this.requestRender();
+    }
+  }
+
+  public setTimelineLoop(loop: boolean): void {
+    this.timelineLoop = loop;
+  }
+
+  public getSceneStats(): SceneStats {
+    let meshes = 0;
+    let triangles = 0;
+    this.sceneRoot.traverse((obj) => {
+      if (
+        obj instanceof THREE.Mesh &&
+        obj.visible &&
+        !obj.userData.isHelperHandle &&
+        !obj.userData.isLightAura
+      ) {
+        meshes += 1;
+        const geo = obj.geometry;
+        if (geo) {
+          if (geo.index) triangles += Math.floor(geo.index.count / 3);
+          else if (geo.attributes.position) triangles += Math.floor(geo.attributes.position.count / 3);
+        }
+      }
+    });
+    return { objects: this.nodes.size, meshes, triangles };
   }
 
   public getCameraState() {
@@ -663,9 +801,24 @@ export class Lumina3DCanvasEngine {
     if (env.cameraMode && env.cameraMode !== this.cameraMode) {
       this.setCameraMode(env.cameraMode);
     }
+    const nextFov = Math.max(20, Math.min(75, env.cameraFov ?? 38));
+    if (Math.abs(this.camera.fov - nextFov) >= 0.05) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+    const nextPreset: EnvMapPresetId = env.envMapPreset ?? 'studio';
+    if (nextPreset !== this.activeEnvPreset) {
+      this.rebuildEnvironmentTexture(nextPreset);
+    }
+    this.shadingMode = env.shadingMode ?? 'rendered';
+    this.timelineDuration = Math.max(2, Math.min(15, env.timelineDuration ?? 5));
+    if (this.timelineTimeSec > this.timelineDuration) {
+      this.timelineTimeSec = this.timelineDuration;
+    }
+
     if (this.bloomPass) {
-      this.bloomPass.strength = env.bloomEnabled === false ? 0 : (env.bloomStrength ?? 0.42);
-      this.bloomPass.threshold = env.bloomThreshold ?? 0.78;
+      this.bloomPass.strength = env.bloomEnabled === false ? 0 : (env.bloomStrength ?? 0.32);
+      this.bloomPass.threshold = env.bloomThreshold ?? 1.05;
     }
     if (!this.stage.applyEnvironment(env, this.isDarkTheme)) return;
     this.autoSpin = env.autoSpin && !this.isSoftwareGl && !this.reducedMotion;
@@ -684,28 +837,49 @@ export class Lumina3DCanvasEngine {
   }
 
   public syncScene(objects: SceneObject3D[], env: SceneEnvConfig): void {
+    this.lastObjects = objects;
     this.applyEnvironment(env);
     syncSceneNodes(this.getSceneSyncHost(), objects, env);
-    this.stage.syncLightPool(objects);
+    if (this.timelinePlaying || this.hasKeyframedObjects()) {
+      this.applyMotionAtTime(this.timelineTimeSec, this.timelinePlaying);
+    } else if (this.motionPlaying) {
+      this.applyMotionAtTime(this.motionClockSec, false);
+    }
+    this.stage.syncLightPool(objects, this.nodes);
     this.stage.fitShadowBounds(this.sceneRoot);
-    if (this.motionPlaying) this.applyMotionAtTime(this.motionClockSec);
     syncSelectionTransformGizmo(this.getGizmoHost());
+    this.callbacks.onSceneStatsChange?.(this.getSceneStats());
     this.requestRender();
   }
 
-  private hasActiveMotion(): boolean {
+  private hasKeyframedObjects(): boolean {
     for (const rec of this.nodes.values()) {
-      if (rec.motion !== 'none' && rec.group.visible) return true;
+      if (rec.group.visible && rec.keyframes && rec.keyframes.length >= 2) return true;
     }
     return false;
   }
 
-  private applyMotionAtTime(tSec: number): void {
+  private hasActiveMotion(): boolean {
+    for (const rec of this.nodes.values()) {
+      if (!rec.group.visible) continue;
+      if (rec.motion !== 'none') return true;
+      if (rec.keyframes && rec.keyframes.length >= 2) return true;
+    }
+    return false;
+  }
+
+  private applyMotionAtTime(tSec: number, evaluateKeyframes = true): void {
     const dragged =
       this.isDraggingGizmo || this.interaction.isActivelyDirectDragging()
         ? new Set(this.selectedIds)
         : new Set<string>();
+    if (evaluateKeyframes) {
+      applyNodeKeyframesAtTime(this.nodes, tSec, dragged);
+    }
     applyNodeMotionsAtTime(this.nodes, tSec, dragged);
+    if (this.lastObjects.length > 0) {
+      this.stage.syncLightPool(this.lastObjects, this.nodes);
+    }
   }
 
   private getExportContext(): EngineExportContext {
@@ -850,9 +1024,32 @@ export class Lumina3DCanvasEngine {
         needsMore = true;
       }
 
-      if (this.motionPlaying && this.hasActiveMotion()) {
+      if (this.timelinePlaying) {
+        this.timelineTimeSec += dt;
+        if (this.timelineTimeSec >= this.timelineDuration) {
+          if (this.timelineLoop) {
+            this.timelineTimeSec = this.timelineTimeSec % this.timelineDuration;
+          } else {
+            this.timelineTimeSec = this.timelineDuration;
+            this.timelinePlaying = false;
+          }
+        }
+        this.applyMotionAtTime(this.timelineTimeSec, true);
+        if (
+          this.selectedIds.length > 0 &&
+          !this.isDraggingGizmo &&
+          !this.interaction.isActivelyDirectDragging()
+        ) {
+          updateSelectionBoxHelper(this.getGizmoHost());
+        }
+        if (now - this.lastTimelineEmitMs >= 32 || !this.timelinePlaying) {
+          this.lastTimelineEmitMs = now;
+          this.callbacks.onTimelineTick?.(Number(this.timelineTimeSec.toFixed(2)));
+        }
+        if (this.timelinePlaying) needsMore = true;
+      } else if (this.motionPlaying && this.hasActiveMotion()) {
         this.motionClockSec += dt;
-        this.applyMotionAtTime(this.motionClockSec);
+        this.applyMotionAtTime(this.motionClockSec, false);
         if (
           this.selectedIds.length > 0 &&
           !this.isDraggingGizmo &&
@@ -861,6 +1058,10 @@ export class Lumina3DCanvasEngine {
           updateSelectionBoxHelper(this.getGizmoHost());
         }
         needsMore = true;
+      }
+
+      if (this.isDraggingGizmo || this.interaction.isActivelyDirectDragging()) {
+        this.stage.syncLightPool(this.lastObjects, this.nodes);
       }
 
       const controlsChanged = this.controls.update();
@@ -921,6 +1122,9 @@ export class Lumina3DCanvasEngine {
     this.composer?.dispose();
     this.stage.dispose();
     this.materials.dispose();
+    this.clayOverrideMat.dispose();
+    this.wireOverrideMat.dispose();
+    this.normalOverrideMat.dispose();
     this.selectionHelper.dispose();
     this.envTexture?.dispose();
     this.brushedBumpTex.dispose();

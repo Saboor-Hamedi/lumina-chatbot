@@ -12,7 +12,35 @@ export type Studio3DFontId =
   | 'luxury'
   | 'retro';
 
-export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape' | 'photo' | 'model';
+export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape' | 'photo' | 'model' | 'light';
+
+export type StudioLightKind = 'point' | 'spot' | 'area';
+
+export type ObjectClonerMode = 'none' | 'linear' | 'radial' | 'grid';
+
+export interface ObjectClonerConfig {
+  mode: ObjectClonerMode;
+  count: number; // 2..24
+  countY?: number; // 1..6 (grid rows)
+  spacing: number; // 0.2..6
+  radius?: number; // 0.5..8 (radial)
+  twistDeg?: number; // -90..90 deg step
+  scaleStep?: number; // -0.15..0.25 per step
+}
+
+export type KeyframeEasing = 'linear' | 'easeInOut' | 'spring';
+
+export interface ObjectKeyframe {
+  time: number; // seconds (0..15)
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  easing?: KeyframeEasing;
+}
+
+export type ViewportShadingMode = 'rendered' | 'clay' | 'wireframe' | 'normals';
+
+export type EnvMapPresetId = 'studio' | 'sunset' | 'cyber' | 'loft' | 'chrome';
 
 export type SurfaceTextureId =
   | 'none'
@@ -163,14 +191,22 @@ export interface SceneObject3D {
   roughness: number;
   clearcoat: number;
   iridescence?: number;
+  opacity?: number; // 0.1 .. 1.0
   emissiveIntensity: number;
   brushed?: boolean;
   surfaceTexture?: SurfaceTextureId;
   customTextureSrc?: string;
-  // Interactive live light emitter (turn light icons/objects ON/OFF to illuminate the 3D scene)
+  // Interactive live light emitter & dedicated 3D Studio Light properties
   lightOn?: boolean;
-  lightIntensity?: number; // 0.5 .. 8
-  lightRadius?: number; // 4 .. 24
+  lightIntensity?: number; // 0.4 .. 12
+  lightRadius?: number; // 4 .. 30
+  studioLightType?: StudioLightKind;
+  studioLightAngle?: number; // 12..80 deg (spot)
+  studioLightPenumbra?: number; // 0..1 (spot)
+  // Non-destructive Cloner / Array modifier
+  cloner?: ObjectClonerConfig;
+  // Keyframe animation track
+  keyframes?: ObjectKeyframe[];
   // Live 3D motion preset (non-destructive runtime animation)
   motion?: ObjectMotionId;
   motionSpeed?: number; // 0.25 .. 3.0
@@ -233,6 +269,13 @@ export interface SceneEnvConfig {
   bloomStrength?: number;
   bloomThreshold?: number;
   cameraMode?: CameraProjectionMode;
+  cameraFov?: number; // 20..75 deg (default 38)
+  fogEnabled?: boolean;
+  fogDensity?: number; // 0.01..0.18
+  fogColor?: string;
+  envMapPreset?: EnvMapPresetId;
+  shadingMode?: ViewportShadingMode;
+  timelineDuration?: number; // 2..15 sec (default 5)
 }
 
 export interface SavedCameraBookmark {

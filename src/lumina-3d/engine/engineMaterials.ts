@@ -209,6 +209,20 @@ export class EngineMaterialFactory {
     mat.iridescenceThicknessRange = isHolo ? [160, 680] : [100, 400];
     mat.emissive.set(isLit ? hex : '#000000');
     mat.emissiveIntensity = effectiveEmissive;
+
+    const isGlass = obj.finish === 'glass' || obj.finish === 'frosted';
+    const userOpacity = Math.max(0.1, Math.min(1, obj.opacity ?? 1));
+    if (!isGlass) {
+      const wantTransparent = userOpacity < 0.99;
+      if (mat.transparent !== wantTransparent) {
+        mat.transparent = wantTransparent;
+        mat.needsUpdate = true;
+      }
+      mat.opacity = userOpacity;
+      mat.depthWrite = userOpacity > 0.88;
+    } else if (this.isSoftwareGl) {
+      mat.opacity = Math.min(userOpacity, obj.finish === 'frosted' ? 0.72 : 0.48);
+    }
   }
 
   public buildMaterial(obj: SceneObject3D, overrideHex?: string): THREE.MeshPhysicalMaterial {
@@ -236,8 +250,14 @@ export class EngineMaterialFactory {
       iridescenceThicknessRange: isHolo ? [160, 680] : [100, 400],
       transmission:
         isGlass && !this.isSoftwareGl ? preset.transmission ?? (isFrosted ? 0.72 : 0.84) : 0,
-      transparent: isGlass && this.isSoftwareGl,
-      opacity: isGlass && this.isSoftwareGl ? (isFrosted ? 0.72 : 0.48) : 1,
+      transparent: (isGlass && this.isSoftwareGl) || (!isGlass && (obj.opacity ?? 1) < 0.99),
+      opacity:
+        isGlass && this.isSoftwareGl
+          ? Math.min(obj.opacity ?? 1, isFrosted ? 0.72 : 0.48)
+          : isGlass
+            ? 1
+            : Math.max(0.1, Math.min(1, obj.opacity ?? 1)),
+      depthWrite: isGlass ? true : (obj.opacity ?? 1) > 0.88,
       ior: isGlass ? (isFrosted ? 1.48 : 1.56) : 1.5,
       thickness: isGlass ? (isFrosted ? 0.95 : 0.68) : 0,
       emissive: isLit ? new THREE.Color(hex) : new THREE.Color(0x000000),

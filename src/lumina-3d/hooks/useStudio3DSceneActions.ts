@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 import {
   createEmblemObject,
   createLabelBadgeCombo,
@@ -14,8 +15,10 @@ import {
 } from '../data/styleLooks';
 import { STUDIO3D_EMBLEMS } from '../emblems3d';
 import type { Lumina3DCanvasEngine } from '../engine/canvas3dEngine';
+import { computeClonerTransforms } from '../engine/engineMeshBuilder';
 import type {
   CameraViewId,
+  KeyframeEasing,
   Scene3DDocument,
   Scene3DTemplate,
   SceneObject3D,
@@ -484,6 +487,136 @@ export function useStudio3DSceneActions(args: UseStudio3DSceneActionsArgs) {
     setSelectedIds([blobBg.id, target.id]);
   }, [commitDoc, docRef, selectedIdsRef, setSelectedIds]);
 
+  const handleBakeCloner = useCallback(() => {
+    const targetId = selectedIdsRef.current[0];
+    const target = docRef.current.objects.find((o) => o.id === targetId);
+    if (!target || !target.cloner || target.cloner.mode === 'none') return;
+
+    const transforms = computeClonerTransforms(target.cloner);
+    if (transforms.length <= 1) return;
+
+    const parentPos = new Vector3(target.position[0], target.position[1], target.position[2]);
+    const parentEuler = new Euler(
+      MathUtils.degToRad(target.rotation[0]),
+      MathUtils.degToRad(target.rotation[1]),
+      MathUtils.degToRad(target.rotation[2]),
+      'XYZ'
+    );
+    const parentQuat = new Quaternion().setFromEuler(parentEuler);
+    const parentScale = new Vector3(target.scale[0], target.scale[1], target.scale[2]);
+
+    const baked: SceneObject3D[] = transforms.map((tf, idx) => {
+      const localOffset = new Vector3(tf.position[0], tf.position[1], tf.position[2])
+        .multiply(parentScale)
+        .applyQuaternion(parentQuat)
+        .add(parentPos);
+      const localEuler = new Euler(
+        MathUtils.degToRad(tf.rotationDeg[0]),
+        MathUtils.degToRad(tf.rotationDeg[1]),
+        MathUtils.degToRad(tf.rotationDeg[2]),
+        'XYZ'
+      );
+      const localQuat = new Quaternion().setFromEuler(localEuler);
+      const finalQuat = parentQuat.clone().multiply(localQuat);
+      const finalEuler = new Euler().setFromQuaternion(finalQuat, 'XYZ');
+      const s = tf.scale;
+      return {
+        ...target,
+        id: idx === 0 ? target.id : next3DId(target.kind),
+        name: `${target.name} ${idx + 1}`,
+        cloner: undefined,
+        position: [
+          Number(localOffset.x.toFixed(2)),
+          Number(localOffset.y.toFixed(2)),
+          Number(localOffset.z.toFixed(2)),
+        ],
+        rotation: [
+          Math.round(MathUtils.radToDeg(finalEuler.x)),
+          Math.round(MathUtils.radToDeg(finalEuler.y)),
+          Math.round(MathUtils.radToDeg(finalEuler.z)),
+        ],
+        scale: [
+          Number((parentScale.x * s).toFixed(2)),
+          Number((parentScale.y * s).toFixed(2)),
+          Number((parentScale.z * s).toFixed(2)),
+        ],
+      };
+    });
+
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        objects: prev.objects.flatMap((o) => (o.id === target.id ? baked : [o])),
+      }),
+      false
+    );
+    setSelectedIds(baked.map((b) => b.id));
+    flashHud(`Baked ${baked.length} objects`);
+  }, [commitDoc, docRef, flashHud, selectedIdsRef, setSelectedIds]);
+
+  const handleAddKeyframe = useCallback(
+    (timeSec: number, easing: KeyframeEasing = 'easeInOut') => {
+      const ids = selectedIdsRef.current;
+      if (ids.length === 0) {
+        onNotify?.('No object selected', 'Select a 3D object or light to record a keyframe.', 'info');
+        return;
+      }
+      const snappedTime = Number((Math.round(Math.max(0, timeSec) * 20) / 20).toFixed(2));
+      const idSet = new Set(ids);
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) => {
+            if (!idSet.has(o.id)) return o;
+            const prevKfs = (o.keyframes ?? []).filter((kf) => Math.abs(kf.time - snappedTime) > 0.04);
+            const nextKf = {
+              time: snappedTime,
+              position: [...o.position] as [number, number, number],
+              rotation: [...o.rotation] as [number, number, number],
+              scale: [...o.scale] as [number, number, number],
+              easing,
+            };
+            const merged = [...prevKfs, nextKf].sort((a, b) => a.time - b.time);
+            return { ...o, keyframes: merged };
+          }),
+        }),
+        false
+      );
+      flashHud(`Keyframe @ ${snappedTime.toFixed(2)}s`);
+    },
+    [commitDoc, flashHud, onNotify, selectedIdsRef]
+  );
+
+  const handleDeleteKeyframe = useCallback(
+    (objectId: string, timeSec: number) => {
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) => {
+            if (o.id !== objectId || !o.keyframes) return o;
+            const filtered = o.keyframes.filter((kf) => Math.abs(kf.time - timeSec) > 0.04);
+            return { ...o, keyframes: filtered.length > 0 ? filtered : undefined };
+          }),
+        }),
+        false
+      );
+    },
+    [commitDoc]
+  );
+
+  const handleClearObjectKeyframes = useCallback(
+    (objectId: string) => {
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) => (o.id === objectId ? { ...o, keyframes: undefined } : o)),
+        }),
+        false
+      );
+    },
+    [commitDoc]
+  );
+
   return {
     ...arrange,
     ...layers,
@@ -500,5 +633,9 @@ export function useStudio3DSceneActions(args: UseStudio3DSceneActionsArgs) {
     handleToggleLight,
     handleTurnBlobIntoIcon,
     handleWrapIconInBlob,
+    handleBakeCloner,
+    handleAddKeyframe,
+    handleDeleteKeyframe,
+    handleClearObjectKeyframes,
   };
 }

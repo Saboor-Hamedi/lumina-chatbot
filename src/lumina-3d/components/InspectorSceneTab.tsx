@@ -2,10 +2,12 @@ import React from 'react';
 import { Sun, X } from 'lucide-react';
 import { DrawColorPicker } from '../../lumina-draw/components/DrawColorPicker';
 import type {
+  EnvMapPresetId,
   SceneBackdropMode,
   SceneEnvConfig,
   SceneLightingMode,
   StageFloorStyle,
+  ViewportShadingMode,
 } from '../sceneTypes';
 import { miniSegCls, STUDIO3D_SWATCHES } from '../utils/workspaceHelpers';
 
@@ -169,6 +171,32 @@ export const InspectorSceneTab: React.FC<InspectorSceneTabProps> = ({
 
     <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
       <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+        Reflection HDRI
+      </div>
+      <div className="grid grid-cols-5 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+        {(
+          [
+            { id: 'studio', label: 'Soft' },
+            { id: 'sunset', label: 'Warm' },
+            { id: 'cyber', label: 'Cyber' },
+            { id: 'loft', label: 'Loft' },
+            { id: 'chrome', label: 'Sharp' },
+          ] as { id: EnvMapPresetId; label: string }[]
+        ).map((hdri) => (
+          <button
+            key={hdri.id}
+            type="button"
+            onClick={() => onUpdateEnv({ envMapPreset: hdri.id })}
+            className={miniSegCls((env.envMapPreset ?? 'studio') === hdri.id)}
+          >
+            {hdri.label}
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
         Stage Floor
       </div>
       <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
@@ -241,7 +269,7 @@ export const InspectorSceneTab: React.FC<InspectorSceneTabProps> = ({
           <div className="flex justify-between text-[10px] text-[#64748B]">
             <span>Glow Intensity</span>
             <span className="font-mono tabular-nums">
-              {Math.round((env.bloomStrength ?? 0.42) * 100)}%
+              {Math.round((env.bloomStrength ?? 0.32) * 100)}%
             </span>
           </div>
           <input
@@ -249,10 +277,64 @@ export const InspectorSceneTab: React.FC<InspectorSceneTabProps> = ({
             min={0.05}
             max={1.4}
             step={0.05}
-            value={env.bloomStrength ?? 0.42}
+            value={env.bloomStrength ?? 0.32}
             onChange={(e) => onUpdateEnv({ bloomStrength: parseFloat(e.target.value) })}
-            onDoubleClick={() => onUpdateEnv({ bloomStrength: 0.42 })}
+            onDoubleClick={() => onUpdateEnv({ bloomStrength: 0.32 })}
             title="Selective HDR glow strength on neon & emissive highlights (double-click to reset)"
+            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+          />
+        </label>
+      )}
+    </div>
+
+    <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+          Atmosphere Fog
+        </span>
+        <div className="flex items-center gap-1.5">
+          {env.fogEnabled && (
+            <DrawColorPicker
+              mode="fill"
+              variant="dot"
+              value={env.fogColor ?? (isDark ? '#1C202B' : '#F4F6FA')}
+              isDark={isDark}
+              swatches={STUDIO3D_SWATCHES}
+              label="Fog"
+              tooltip="Custom atmosphere fog color"
+              onChange={(hex) => {
+                if (hex && hex !== 'transparent') {
+                  onUpdateEnv({ fogColor: hex });
+                }
+              }}
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => onUpdateEnv({ fogEnabled: !env.fogEnabled })}
+            className={miniSegCls(Boolean(env.fogEnabled))}
+          >
+            {env.fogEnabled ? 'On' : 'Off'}
+          </button>
+        </div>
+      </div>
+      {env.fogEnabled && (
+        <label className="block space-y-0.5">
+          <div className="flex justify-between text-[10px] text-[#64748B]">
+            <span>Depth Density</span>
+            <span className="font-mono tabular-nums">
+              {Math.round(((env.fogDensity ?? 0.045) / 0.16) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.01}
+            max={0.16}
+            step={0.005}
+            value={env.fogDensity ?? 0.045}
+            onChange={(e) => onUpdateEnv({ fogDensity: parseFloat(e.target.value) })}
+            onDoubleClick={() => onUpdateEnv({ fogDensity: 0.045, fogColor: undefined })}
+            title="Exponential depth fog density (double-click to reset)"
             className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
           />
         </label>
@@ -279,6 +361,71 @@ export const InspectorSceneTab: React.FC<InspectorSceneTabProps> = ({
           Orthographic
         </button>
       </div>
+      {(env.cameraMode ?? 'perspective') === 'perspective' && (
+        <div className="space-y-1 pt-0.5">
+          <label className="block space-y-0.5">
+            <div className="flex justify-between text-[10px] text-[#64748B]">
+              <span>Field of View</span>
+              <span className="font-mono tabular-nums">{Math.round(env.cameraFov ?? 38)}°</span>
+            </div>
+            <input
+              type="range"
+              min={20}
+              max={75}
+              step={1}
+              value={env.cameraFov ?? 38}
+              onChange={(e) => onUpdateEnv({ cameraFov: parseFloat(e.target.value) })}
+              onDoubleClick={() => onUpdateEnv({ cameraFov: 38 })}
+              title="Camera lens FOV (double-click to reset to 50mm / 38°)"
+              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+            />
+          </label>
+          <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+            {(
+              [
+                { label: '24mm', fov: 62 },
+                { label: '35mm', fov: 48 },
+                { label: '50mm', fov: 38 },
+                { label: '85mm', fov: 24 },
+              ] as const
+            ).map((lens) => (
+              <button
+                key={lens.label}
+                type="button"
+                onClick={() => onUpdateEnv({ cameraFov: lens.fov })}
+                className={miniSegCls(Math.abs((env.cameraFov ?? 38) - lens.fov) <= 2)}
+              >
+                {lens.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+
+    <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+        Viewport Shading
+      </div>
+      <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+        {(
+          [
+            { id: 'rendered', label: 'Render' },
+            { id: 'clay', label: 'Clay' },
+            { id: 'wireframe', label: 'Wire' },
+            { id: 'normals', label: 'Normal' },
+          ] as { id: ViewportShadingMode; label: string }[]
+        ).map((sh) => (
+          <button
+            key={sh.id}
+            type="button"
+            onClick={() => onUpdateEnv({ shadingMode: sh.id })}
+            className={miniSegCls((env.shadingMode ?? 'rendered') === sh.id)}
+          >
+            {sh.label}
+          </button>
+        ))}
+      </div>
     </div>
 
     <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
@@ -294,7 +441,7 @@ export const InspectorSceneTab: React.FC<InspectorSceneTabProps> = ({
         onClick={() => onUpdateEnv({ showWireframe: !env.showWireframe })}
         className={miniSegCls(env.showWireframe)}
       >
-        Wire
+        Overlay
       </button>
       <button
         type="button"
