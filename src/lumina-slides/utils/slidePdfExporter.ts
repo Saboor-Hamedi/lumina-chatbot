@@ -1,5 +1,5 @@
-import { getSlideTemplate } from '../data/slideTemplates';
-import type { SlideDeckDocument, SlideItem, SlideTemplateSpec } from '../slideTypes';
+import { resolveSlideTemplate } from '../data/slideTemplates';
+import type { SlideChartSpec, SlideDeckDocument, SlideItem, SlideTemplateSpec } from '../slideTypes';
 import { buildEditorialSlideVisualUrl } from './slideVisualArt';
 
 const CANVAS_W = 1920;
@@ -326,7 +326,7 @@ async function renderSlideToCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  const tpl = getSlideTemplate(deck.templateId);
+  const tpl = resolveSlideTemplate(deck.templateId, deck.brand);
   drawTemplateBackdrop(ctx, tpl);
 
   // Resolve slide image (explicit image or default editorial visual for 'visual' layout)
@@ -655,6 +655,13 @@ async function renderSlideToCanvas(
         ctx.font = `400 21px ${tpl.bodyFont}`;
         ctx.fillText(slide.quote.role, padX + 76, Math.min(cursorY + 402, afterQuote + 62));
       }
+    } else if (slide.layout === 'chart' && slide.chart && slide.chart.data.length > 0) {
+      drawChartCard(ctx, tpl, slide.chart, padX, cursorY, contentW, Math.min(540, CANVAS_H - cursorY - 140));
+      if (slide.callout) {
+        ctx.fillStyle = tpl.mutedColor;
+        ctx.font = `500 23px ${tpl.bodyFont}`;
+        drawWrappedText(ctx, slide.callout, padX, CANVAS_H - 122, contentW, 30, 1);
+      }
     } else if (hasSplitImage && loadedImg && effectiveImage) {
       const gap = 56;
       const textW = Math.round((contentW - gap) * 0.54);
@@ -701,16 +708,240 @@ async function renderSlideToCanvas(
     }
   }
 
-  // Slide footer (subtle title + tabular page counter)
+  // Optional Brand Kit Logo Watermark (top-right)
+  if (deck.brand?.logoUrl) {
+    const logoImg = await loadImageElement(deck.brand.logoUrl);
+    if (logoImg) {
+      const maxW = 220;
+      const maxH = 64;
+      const lw = logoImg.naturalWidth || 200;
+      const lh = logoImg.naturalHeight || 60;
+      const s = Math.min(maxW / lw, maxH / lh);
+      const dw = lw * s;
+      const dh = lh * s;
+      ctx.save();
+      ctx.globalAlpha = 0.92;
+      ctx.drawImage(logoImg, CANVAS_W - padX - dw, 48, dw, dh);
+      ctx.restore();
+    }
+  }
+
+  // Slide footer (citation or brand footer or deck title + tabular page counter)
+  const footerText =
+    slide.citation || deck.brand?.footerText || deck.brand?.companyName || deck.title;
   ctx.fillStyle = tpl.mutedColor;
   ctx.font = `500 19px ${tpl.bodyFont}`;
-  ctx.fillText(deck.title, padX, CANVAS_H - 64, contentW - 220);
+  ctx.fillText(footerText, padX, CANVAS_H - 64, contentW - 220);
 
   const pageLabel = `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
   const labelW = ctx.measureText(pageLabel).width;
   ctx.fillText(pageLabel, CANVAS_W - padX - labelW, CANVAS_H - 64);
 
   return canvas;
+}
+
+function drawChartCard(
+  ctx: CanvasRenderingContext2D,
+  tpl: SlideTemplateSpec,
+  chart: SlideChartSpec,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  drawRoundedRect(ctx, x, y, w, h, 22);
+  ctx.fillStyle = tpl.surface;
+  ctx.fill();
+  ctx.strokeStyle = tpl.surfaceBorder;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const data = chart.data.slice(0, 8);
+  const maxVal = Math.max(...data.map((d) => Math.max(0, d.value)), 1);
+  const totalVal = Math.max(
+    data.reduce((s, d) => s + Math.max(0, d.value), 0),
+    1
+  );
+  const fmt = (v: number) => {
+    const s = Number.isInteger(v) ? String(v) : v.toFixed(1);
+    if (!chart.unit) return s;
+    if (chart.unit === '$' || chart.unit === '€' || chart.unit === '£') return `${chart.unit}${s}`;
+    return `${s}${chart.unit}`;
+  };
+  const seriesColor = (i: number, explicit?: string) => {
+    if (explicit) return explicit;
+    const palette = [
+      tpl.accent,
+      tpl.accentSecondary,
+      hexToRgba(tpl.accent, 0.72),
+      hexToRgba(tpl.accentSecondary, 0.72),
+      hexToRgba(tpl.titleColor, 0.55),
+    ];
+    return palette[i % palette.length];
+  };
+
+  ctx.fillStyle = tpl.titleColor;
+  ctx.font = `700 26px ${tpl.displayFont}`;
+  ctx.fillText(
+    `${chart.title || 'Data Breakdown'}${chart.unit ? ` (${chart.unit})` : ''}`,
+    x + 40,
+    y + 32,
+    w - 80
+  );
+
+  const plotX = x + 56;
+  const plotY = y + 96;
+  const plotW = w - 112;
+  const plotH = h - 168;
+
+  if (chart.type === 'horizontal-bar') {
+    const rowH = Math.min(72, plotH / Math.max(1, data.length));
+    data.forEach((d, i) => {
+      const ry = plotY + i * rowH;
+      ctx.fillStyle = tpl.textColor;
+      ctx.font = `500 22px ${tpl.bodyFont}`;
+      ctx.fillText(d.label, plotX, ry + 10, 230);
+
+      const trackX = plotX + 250;
+      const trackW = plotW - 390;
+      drawRoundedRect(ctx, trackX, ry + 6, trackW, 34, 10);
+      ctx.fillStyle = hexToRgba(tpl.titleColor, 0.08);
+      ctx.fill();
+
+      const fillW = Math.max(16, (Math.max(0, d.value) / maxVal) * trackW);
+      drawRoundedRect(ctx, trackX, ry + 6, fillW, 34, 10);
+      ctx.fillStyle = seriesColor(i, d.color);
+      ctx.fill();
+
+      ctx.fillStyle = tpl.titleColor;
+      ctx.font = `700 22px ${tpl.bodyFont}`;
+      ctx.fillText(fmt(d.value), trackX + trackW + 22, ry + 10);
+    });
+    return;
+  }
+
+  if (chart.type === 'donut') {
+    const cx = plotX + 260;
+    const cy = plotY + plotH / 2;
+    const radius = Math.min(148, plotH * 0.44);
+    let angle = -Math.PI / 2;
+    data.forEach((d, i) => {
+      const sweep = (Math.max(0, d.value) / totalVal) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, angle, angle + Math.max(0.03, sweep - 0.03));
+      ctx.strokeStyle = seriesColor(i, d.color);
+      ctx.lineWidth = 46;
+      ctx.stroke();
+      angle += sweep;
+    });
+    ctx.fillStyle = tpl.titleColor;
+    ctx.font = `700 38px ${tpl.displayFont}`;
+    const totalLabel = fmt(Number(totalVal.toFixed(1)));
+    const tw = ctx.measureText(totalLabel).width;
+    ctx.fillText(totalLabel, cx - tw / 2, cy - 22);
+
+    const legendX = cx + radius + 96;
+    const rowH = Math.min(58, plotH / Math.max(1, data.length));
+    data.forEach((d, i) => {
+      const ly = plotY + 24 + i * rowH;
+      ctx.fillStyle = seriesColor(i, d.color);
+      drawRoundedRect(ctx, legendX, ly + 6, 18, 18, 4);
+      ctx.fill();
+      ctx.fillStyle = tpl.textColor;
+      ctx.font = `500 23px ${tpl.bodyFont}`;
+      ctx.fillText(d.label, legendX + 32, ly, 360);
+      const pct = Math.round((Math.max(0, d.value) / totalVal) * 100);
+      ctx.fillStyle = tpl.titleColor;
+      ctx.font = `700 23px ${tpl.bodyFont}`;
+      ctx.fillText(`${fmt(d.value)} · ${pct}%`, legendX + 410, ly);
+    });
+    return;
+  }
+
+  if (chart.type === 'line') {
+    const pts = data.map((d, i) => ({
+      x: data.length === 1 ? plotX + plotW / 2 : plotX + 40 + (i / (data.length - 1)) * (plotW - 80),
+      y: plotY + plotH - (Math.max(0, d.value) / maxVal) * (plotH - 44),
+      d,
+    }));
+
+    ctx.strokeStyle = hexToRgba(tpl.titleColor, 0.12);
+    ctx.lineWidth = 1.5;
+    for (let g = 0; g <= 3; g++) {
+      const gy = plotY + plotH - (g / 3) * (plotH - 44);
+      ctx.beginPath();
+      ctx.moveTo(plotX, gy);
+      ctx.lineTo(plotX + plotW, gy);
+      ctx.stroke();
+    }
+
+    const grad = ctx.createLinearGradient(0, plotY, 0, plotY + plotH);
+    grad.addColorStop(0, hexToRgba(tpl.accent, 0.28));
+    grad.addColorStop(1, hexToRgba(tpl.accent, 0));
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.lineTo(pts[pts.length - 1].x, plotY + plotH);
+    ctx.lineTo(pts[0].x, plotY + plotH);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.strokeStyle = tpl.accent;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    pts.forEach((p) => {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = tpl.bg;
+      ctx.fill();
+      ctx.strokeStyle = tpl.accent;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      ctx.fillStyle = tpl.titleColor;
+      ctx.font = `700 22px ${tpl.bodyFont}`;
+      const vTxt = fmt(p.d.value);
+      ctx.fillText(vTxt, p.x - ctx.measureText(vTxt).width / 2, p.y - 36);
+
+      ctx.fillStyle = tpl.mutedColor;
+      ctx.font = `500 22px ${tpl.bodyFont}`;
+      ctx.fillText(p.d.label, p.x - ctx.measureText(p.d.label).width / 2, plotY + plotH + 18);
+    });
+    return;
+  }
+
+  // Default vertical Bar Chart
+  ctx.strokeStyle = hexToRgba(tpl.titleColor, 0.12);
+  ctx.lineWidth = 1.5;
+  for (let g = 0; g <= 4; g++) {
+    const gy = plotY + plotH - (g / 4) * (plotH - 44);
+    ctx.beginPath();
+    ctx.moveTo(plotX, gy);
+    ctx.lineTo(plotX + plotW, gy);
+    ctx.stroke();
+  }
+  const slotW = plotW / data.length;
+  const barW = Math.min(130, Math.max(48, slotW * 0.54));
+  data.forEach((d, i) => {
+    const bx = plotX + i * slotW + (slotW - barW) / 2;
+    const bh = Math.max(10, (Math.max(0, d.value) / maxVal) * (plotH - 44));
+    const by = plotY + plotH - bh;
+    drawRoundedRect(ctx, bx, by, barW, bh, 12);
+    ctx.fillStyle = seriesColor(i, d.color);
+    ctx.fill();
+
+    ctx.fillStyle = tpl.titleColor;
+    ctx.font = `700 23px ${tpl.bodyFont}`;
+    const vTxt = fmt(d.value);
+    ctx.fillText(vTxt, bx + barW / 2 - ctx.measureText(vTxt).width / 2, by - 34);
+
+    ctx.fillStyle = tpl.mutedColor;
+    ctx.font = `500 22px ${tpl.bodyFont}`;
+    ctx.fillText(d.label, bx + barW / 2 - ctx.measureText(d.label).width / 2, plotY + plotH + 18);
+  });
 }
 
 function drawTemplateBackdropOverlayAccent(ctx: CanvasRenderingContext2D, tpl: SlideTemplateSpec) {

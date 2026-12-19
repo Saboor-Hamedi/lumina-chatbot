@@ -10,6 +10,7 @@ import {
   type SlideImagePosition,
   type SlideItem,
   type SlideLayoutId,
+  type SlideReviewReport,
   type SlideTemplateId,
 } from '../lumina-slides/slideTypes.ts';
 import { buildEditorialSlideVisualUrl } from '../lumina-slides/utils/slideVisualArt.ts';
@@ -109,7 +110,8 @@ JSON schema:
   "templateId": "obsidian-executive|swiss-atelier|nordic-frost|editorial-broadsheet|midnight-keynote|emerald-ledger|copper-foundry|cobalt-blueprint|ivory-monograph|carbon-terminal|royal-boardroom|sandstone-studio|monochrome-gallery|aurora-slate|forest-summit|terracotta-press|titanium-pro|velvet-plum|oceanic-strategy|graphite-minimal",
   "slides": [
     {
-      "layout": "title|bullets|visual|two-column|metrics|timeline|comparison|quote|closing",
+      "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|closing",
+      "section": "Optional short chapter name (e.g. Overview, Market, Architecture, Roadmap)",
       "kicker": "Short 2-4 word label",
       "title": "Crisp slide headline (max 9 words)",
       "subtitle": "Optional 1-sentence framing",
@@ -117,6 +119,12 @@ JSON schema:
       "callout": "Optional concise bottom takeaway",
       "imagePrompt": "Optional short editorial visual description for visual/title slides (no text overlays)",
       "imagePosition": "right|left|background|top",
+      "chart": {
+        "type": "bar|horizontal-bar|line|donut",
+        "title": "Short Chart Title",
+        "unit": "%|$|M|K|x",
+        "data": [{ "label": "Q1", "value": 24 }, { "label": "Q2", "value": 46 }, { "label": "Q3", "value": 68 }, { "label": "Q4", "value": 92 }]
+      },
       "metrics": [{ "value": "3.4x", "label": "Metric Name", "detail": "Short context" }],
       "columns": [
         { "heading": "Left Heading", "points": ["Point A", "Point B", "Point C"] },
@@ -129,6 +137,7 @@ JSON schema:
         "rows": [{ "label": "Speed", "left": "Slow", "right": "Instant" }]
       },
       "quote": { "text": "Memorable insight", "author": "Name", "role": "Role" },
+      "citation": "Optional concise source citation when derived from a paper or report",
       "notes": "1-2 sentence speaker note"
     }
   ]
@@ -136,7 +145,7 @@ JSON schema:
 
 DESIGN RULES:
 - Slide 1 MUST use layout "title". Final slide MUST use layout "closing".
-- Include 2-4 "visual" layout slides (with crisp bullets + an "imagePrompt") alongside "metrics", "two-column", "timeline", "comparison", "bullets", and "quote" so the deck is visually varied and editorial.
+- Include 1-2 "chart" layout slides with realistic numeric data and 2-3 "visual" layout slides (with "imagePrompt") alongside "metrics", "two-column", "timeline", "comparison", "bullets", and "quote" for rich visual rhythm.
 - Populate ONLY the structured fields matching each slide's chosen layout.
 - Keep every slide crisp, scannable, and concrete with real domain substance (no generic filler, no walls of text).
 - Generate the EXACT requested number of slides.`;
@@ -146,7 +155,8 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-10 word summary of what changed",
   "slide": {
-    "layout": "title|bullets|visual|two-column|metrics|timeline|comparison|quote|closing",
+    "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|closing",
+    "section": "...",
     "kicker": "...",
     "title": "...",
     "subtitle": "...",
@@ -154,18 +164,20 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "callout": "...",
     "imagePrompt": "Optional visual description ONLY when user asks to add or change an image/visual",
     "imagePosition": "right|left|background|top",
+    "chart": { "type": "bar|horizontal-bar|line|donut", "title": "...", "unit": "...", "data": [{ "label": "...", "value": 42 }] },
     "metrics": [...],
     "columns": [...],
     "timeline": [...],
     "comparison": {...},
     "quote": {...},
+    "citation": "...",
     "notes": "..."
   }
 }
 Populate the fields matching the slide's layout cleanly and concisely.`;
 
 const UPDATE_ALL_SLIDES_PROMPT = `You are a Presentation Director updating an ENTIRE slide deck based on the user's request.
-You may rewrite slides, adjust tone, change layouts, add visuals ("visual" layout + "imagePrompt"), add or remove slides, or update templateId when asked.
+You may rewrite slides, adjust tone, change layouts, add visuals ("visual" + "imagePrompt") or data charts ("chart"), generate speaker notes for every slide, add or remove slides, or update templateId when asked.
 Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-12 word summary of the deck update",
@@ -176,7 +188,7 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "slides": [ ... ]
   }
 }
-Every slide must follow the valid layout schema (title|bullets|visual|two-column|metrics|timeline|comparison|quote|closing) with crisp, scannable content.`;
+Every slide must follow the valid layout schema (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|closing) with crisp, scannable content.`;
 
 async function callOpenAiCompatibleJson(params: {
   url: string;
@@ -1054,3 +1066,187 @@ export async function updateSlideDeckWithAgent(params: {
   );
   return { ...fallback, engine: 'local' };
 }
+
+const REVIEW_DECK_SYSTEM_PROMPT = `You are an executive Presentation Coach reviewing a slide deck for clarity, pacing, narrative arc, and visual punch.
+Return ONLY a valid JSON object (no markdown fences):
+{
+  "overallFeedback": "2-3 crisp sentences evaluating the deck story arc and audience readiness.",
+  "estimatedMinutes": 8,
+  "strengths": ["Concrete strength 1", "Concrete strength 2"],
+  "suggestions": [
+    {
+      "slideIndex": 0,
+      "slideTitle": "Slide title",
+      "issue": "Specific, actionable flaw (e.g. too dense, vague claim, missing data)",
+      "fixInstruction": "Exact 1-sentence instruction that can be sent directly to the Slide Editor to fix it"
+    }
+  ]
+}
+Keep suggestions focused on the 3-6 highest-impact improvements.`;
+
+function buildLocalDeckReview(deck: SlideDeckDocument): SlideReviewReport {
+  const suggestions: SlideReviewReport['suggestions'] = [];
+  const layoutSet = new Set(deck.slides.map((s) => s.layout));
+
+  deck.slides.forEach((s, idx) => {
+    const bulletChars = (s.bullets ?? []).join(' ').length;
+    if ((s.bullets?.length ?? 0) >= 5 || bulletChars > 460) {
+      suggestions.push({
+        slideIndex: idx,
+        slideTitle: s.title,
+        issue: 'High text density may slow down audience comprehension.',
+        fixInstruction: 'Tighten this slide into 3 crisp, executive-ready points under 16 words each.',
+      });
+    } else if (!s.notes || s.notes.trim().length < 12) {
+      suggestions.push({
+        slideIndex: idx,
+        slideTitle: s.title,
+        issue: 'Missing presenter talking points.',
+        fixInstruction: 'Add concise 2-sentence speaker notes to guide delivery on this slide.',
+      });
+    }
+  });
+
+  if (!layoutSet.has('chart') && !layoutSet.has('metrics') && deck.slides.length >= 4) {
+    const targetIdx = Math.min(2, deck.slides.length - 1);
+    suggestions.unshift({
+      slideIndex: targetIdx,
+      slideTitle: deck.slides[targetIdx].title,
+      issue: 'Deck lacks quantitative proof points or a visual data chart.',
+      fixInstruction: 'Convert this slide into a clear data chart or 3 concrete KPI metrics.',
+    });
+  }
+
+  return {
+    overallFeedback: `"${deck.title}" spans ${deck.slides.length} slides across ${layoutSet.size} layout types. Tightening dense copy and anchoring claims with data visuals will sharpen executive impact.`,
+    estimatedMinutes: Math.max(2, Math.round(deck.slides.length * 0.9)),
+    strengths: [
+      `Clear ${deck.slides.length}-slide structure with defined opening and closing beats.`,
+      `${layoutSet.size} distinct visual layouts maintain pacing across the deck.`,
+    ],
+    suggestions: suggestions.slice(0, 6),
+  };
+}
+
+/**
+ * Reviews a slide deck for pacing, narrative flow, and actionable slide-level fixes.
+ */
+export async function reviewSlideDeckWithAgent(params: {
+  deck: SlideDeckDocument;
+  provider?: AIProviderId;
+  model?: string;
+}): Promise<{ report: SlideReviewReport; engine: string }> {
+  const cleanDeck = sanitizeSlideDeck(params.deck);
+  const compactOutline = cleanDeck.slides.map((s, idx) => ({
+    slideIndex: idx,
+    layout: s.layout,
+    title: s.title,
+    subtitle: s.subtitle,
+    bulletCount: s.bullets?.length ?? 0,
+    bulletsPreview: s.bullets?.slice(0, 5),
+    hasImage: Boolean(s.image?.url),
+    hasChart: Boolean(s.chart),
+    hasNotes: Boolean(s.notes?.trim()),
+  }));
+
+  const res = await invokeMultiProviderSlideJson({
+    systemPrompt: REVIEW_DECK_SYSTEM_PROMPT,
+    userPrompt: `Deck Title: ${cleanDeck.title}\nSlides (${cleanDeck.slides.length}):\n${JSON.stringify(compactOutline)}`,
+    maxTokens: 1600,
+    preferredProvider: params.provider,
+    preferredModel: params.model,
+  });
+
+  if (res?.json && typeof res.json.overallFeedback === 'string') {
+    const rawSuggestions = Array.isArray(res.json.suggestions) ? res.json.suggestions : [];
+    const suggestions = rawSuggestions
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .slice(0, 6)
+      .map((item) => {
+        const rawIdx = Math.round(Number(item.slideIndex) || 0);
+        const slideIndex = Math.max(0, Math.min(cleanDeck.slides.length - 1, rawIdx));
+        return {
+          slideIndex,
+          slideTitle:
+            typeof item.slideTitle === 'string' && item.slideTitle.trim()
+              ? item.slideTitle.trim().slice(0, 100)
+              : cleanDeck.slides[slideIndex]?.title || `Slide ${slideIndex + 1}`,
+          issue:
+            typeof item.issue === 'string' && item.issue.trim()
+              ? item.issue.trim().slice(0, 200)
+              : 'Could be tightened for clearer executive impact.',
+          fixInstruction:
+            typeof item.fixInstruction === 'string' && item.fixInstruction.trim()
+              ? item.fixInstruction.trim().slice(0, 220)
+              : 'Make this slide sharper, more scannable, and action-oriented.',
+        };
+      });
+
+    const strengths = Array.isArray(res.json.strengths)
+      ? res.json.strengths
+          .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+          .slice(0, 4)
+      : ['Well-structured deck narrative.'];
+
+    return {
+      report: {
+        overallFeedback: res.json.overallFeedback.trim().slice(0, 500),
+        estimatedMinutes: Math.max(
+          1,
+          Math.min(60, Math.round(Number(res.json.estimatedMinutes) || cleanDeck.slides.length * 0.9))
+        ),
+        strengths,
+        suggestions,
+      },
+      engine: res.engine,
+    };
+  }
+
+  return { report: buildLocalDeckReview(cleanDeck), engine: 'local' };
+}
+
+/**
+ * Converts a research paper, chat thread, or raw notes into a cited presentation deck.
+ */
+export async function generateDeckFromSourceWithAgent(params: {
+  sourceTitle: string;
+  sourceText: string;
+  citationLabel?: string;
+  slideCount?: number;
+  templateId?: SlideTemplateId;
+  provider?: AIProviderId;
+  model?: string;
+}): Promise<{ deck: SlideDeckDocument; engine: string }> {
+  const cleanTitle = params.sourceTitle.trim().slice(0, 140) || 'Research Briefing';
+  const excerpt = params.sourceText.replace(/\s+/g, ' ').trim().slice(0, 9000);
+  const cite = params.citationLabel?.trim().slice(0, 120) || cleanTitle;
+
+  const combinedPrompt = [
+    `Transform the following source material into a clear, cited presentation titled "${cleanTitle}".`,
+    `Place "${cite}" in the "citation" field of content slides grounded in this material.`,
+    `Source Material:\n${excerpt}`,
+  ].join('\n\n');
+
+  const result = await generateSlideDeckWithAgent({
+    prompt: combinedPrompt,
+    slideCount: params.slideCount ?? 10,
+    templateId: params.templateId,
+    provider: params.provider,
+    model: params.model,
+  });
+
+  // Ensure source citation is stamped cleanly on content slides if omitted
+  const citedSlides = result.deck.slides.map((s, idx) =>
+    idx > 0 && !s.citation ? { ...s, citation: `Source: ${cite}` } : s
+  );
+
+  return {
+    deck: {
+      ...result.deck,
+      title: result.deck.title || cleanTitle,
+      slides: citedSlides,
+    },
+    engine: result.engine,
+  };
+}
+

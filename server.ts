@@ -20,10 +20,18 @@ import {
 import { isPublicHttpUrl } from './src/lumina-agent/luminaAgentScraper.ts';
 import { directStudio3DScene } from './src/lumina-agent/luminaAgentStudio3D.ts';
 import {
+  generateDeckFromSourceWithAgent,
   generateSlideDeckWithAgent,
   generateSlideImageWithAgent,
+  reviewSlideDeckWithAgent,
   updateSlideDeckWithAgent,
 } from './src/lumina-agent/luminaAgentSlides.ts';
+import {
+  deleteSlideVaultDeck,
+  getSlideVaultDeck,
+  listSlideVaultDecks,
+  saveSlideVaultDeck,
+} from './src/services/slideVaultStore.ts';
 import type { SlideAgentScope, SlideDeckDocument, SlideTemplateId } from './src/lumina-slides/slideTypes.ts';
 import {
   getAppSettings,
@@ -1715,6 +1723,108 @@ async function startServer() {
     } catch (error) {
       logError('Slide image generation failed:', error);
       res.status(500).json({ error: 'Unable to generate slide visual.' });
+    }
+  });
+
+  app.post('/api/slides/review', async (req, res) => {
+    try {
+      const deck = req.body?.deck as SlideDeckDocument | undefined;
+      if (!deck || !Array.isArray(deck.slides)) {
+        return res.status(400).json({ error: 'Valid slide deck payload is required.' });
+      }
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+      const result = await reviewSlideDeckWithAgent({ deck, provider, model });
+      res.json(result);
+    } catch (error) {
+      logError('Slide deck review failed:', error);
+      res.status(500).json({ error: 'Unable to review slide deck.' });
+    }
+  });
+
+  app.post('/api/slides/from-source', async (req, res) => {
+    try {
+      const sourceText = String(req.body?.sourceText ?? '').trim();
+      if (!sourceText) return res.status(400).json({ error: 'Source text is required.' });
+      const sourceTitle = String(req.body?.sourceTitle ?? 'Presentation Briefing').trim().slice(0, 140);
+      const citationLabel =
+        typeof req.body?.citationLabel === 'string' ? req.body.citationLabel.trim().slice(0, 120) : undefined;
+      const slideCount = Math.max(3, Math.min(25, Math.round(Number(req.body?.slideCount) || 10)));
+      const templateId =
+        typeof req.body?.templateId === 'string'
+          ? (req.body.templateId as SlideTemplateId)
+          : undefined;
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+      const result = await generateDeckFromSourceWithAgent({
+        sourceTitle,
+        sourceText,
+        citationLabel,
+        slideCount,
+        templateId,
+        provider,
+        model,
+      });
+      res.json(result);
+    } catch (error) {
+      logError('Source-to-slides generation failed:', error);
+      res.status(500).json({ error: 'Unable to convert source into presentation.' });
+    }
+  });
+
+  app.get('/api/slides/vault', (_req, res) => {
+    try {
+      res.json({ decks: listSlideVaultDecks() });
+    } catch (error) {
+      logError('Failed to list slide vault:', error);
+      res.status(500).json({ error: 'Unable to load saved presentations.' });
+    }
+  });
+
+  app.get('/api/slides/vault/:id', (req, res) => {
+    try {
+      const record = getSlideVaultDeck(String(req.params.id ?? ''));
+      if (!record) return res.status(404).json({ error: 'Presentation not found.' });
+      res.json(record);
+    } catch (error) {
+      logError('Failed to load slide vault deck:', error);
+      res.status(500).json({ error: 'Unable to load presentation.' });
+    }
+  });
+
+  app.put('/api/slides/vault/:id', (req, res) => {
+    try {
+      const rawDeck = req.body?.deck as SlideDeckDocument | undefined;
+      if (!rawDeck || !Array.isArray(rawDeck.slides)) {
+        return res.status(400).json({ error: 'Valid slide deck payload is required.' });
+      }
+      const id = String(req.params.id ?? rawDeck.id);
+      const saved = saveSlideVaultDeck(
+        { ...rawDeck, id },
+        {
+          createSnapshot: Boolean(req.body?.createSnapshot),
+          snapshotLabel:
+            typeof req.body?.snapshotLabel === 'string' ? req.body.snapshotLabel : undefined,
+        }
+      );
+      res.json(saved);
+    } catch (error) {
+      logError('Failed to save slide vault deck:', error);
+      res.status(500).json({ error: 'Unable to save presentation.' });
+    }
+  });
+
+  app.delete('/api/slides/vault/:id', (req, res) => {
+    try {
+      const deleted = deleteSlideVaultDeck(String(req.params.id ?? ''));
+      res.json({ deleted });
+    } catch (error) {
+      logError('Failed to delete slide vault deck:', error);
+      res.status(500).json({ error: 'Unable to delete presentation.' });
     }
   });
 

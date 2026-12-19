@@ -109,6 +109,7 @@ export function SlideDeckChatCard({ deck, onOpenStudio }: SlideDeckChatCardProps
                 deckAuthor={deck.author}
                 deckUpdatedAt={deck.updatedAt}
                 templateId={deck.templateId}
+                brand={deck.brand}
                 slideIndex={idx}
                 totalSlides={deck.slides.length}
               />

@@ -7,14 +7,16 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { getSlideTemplate } from '../data/slideTemplates';
+import { resolveSlideTemplate } from '../data/slideTemplates';
 import type {
+  SlideBrandKit,
   SlideImagePosition,
   SlideItem,
   SlideTemplateId,
   SlideTemplateSpec,
 } from '../slideTypes';
 import { buildEditorialSlideVisualUrl } from '../utils/slideVisualArt';
+import { SlideChartView } from './SlideChartView';
 
 interface SlideCanvasProps {
   slide: SlideItem;
@@ -22,6 +24,7 @@ interface SlideCanvasProps {
   deckAuthor?: string;
   deckUpdatedAt?: string;
   templateId: SlideTemplateId;
+  brand?: SlideBrandKit;
   slideIndex: number;
   totalSlides: number;
   editable?: boolean;
@@ -328,6 +331,7 @@ export function SlideCanvas({
   deckAuthor,
   deckUpdatedAt,
   templateId,
+  brand,
   slideIndex,
   totalSlides,
   editable = false,
@@ -342,7 +346,7 @@ export function SlideCanvas({
   const [scale, setScale] = useState(1);
   const [dragOver, setDragOver] = useState(false);
   const [bgFailed, setBgFailed] = useState(false);
-  const tpl = getSlideTemplate(templateId);
+  const tpl = resolveSlideTemplate(templateId, brand);
 
   useEffect(() => {
     setBgFailed(false);
@@ -598,6 +602,16 @@ export function SlideCanvas({
         )}
 
         <SlideMotifOverlay tpl={tpl} />
+
+        {/* Optional Brand Kit Logo Watermark (top-right, restrained size) */}
+        {brand?.logoUrl && (
+          <img
+            src={brand.logoUrl}
+            alt={brand.companyName || 'Brand logo'}
+            referrerPolicy="no-referrer"
+            className="absolute top-6 right-12 z-20 max-h-8 max-w-[116px] object-contain opacity-90 pointer-events-none"
+          />
+        )}
 
         {/* Subtle background image quick controls when editing */}
         {editable && hasBgImage && (
@@ -1077,6 +1091,49 @@ export function SlideCanvas({
                       )}
                     </div>
                   </div>
+                ) : slide.layout === 'chart' ? (
+                  <div className="flex flex-col gap-3 h-full max-h-[322px]">
+                    <div className="flex-1 min-h-0">
+                      <SlideChartView
+                        chart={
+                          slide.chart ?? {
+                            type: 'bar',
+                            title: 'Performance Trend',
+                            unit: '%',
+                            data: [
+                              { label: 'Q1', value: 28 },
+                              { label: 'Q2', value: 44 },
+                              { label: 'Q3', value: 63 },
+                              { label: 'Q4', value: 86 },
+                            ],
+                          }
+                        }
+                        tpl={tpl}
+                        editable={editable}
+                        onChangeChart={(chart) => onChangeSlide?.({ chart })}
+                      />
+                    </div>
+                    {(slide.callout || editable) && (
+                      <div>
+                        {editable ? (
+                          <input
+                            type="text"
+                            value={slide.callout ?? ''}
+                            placeholder="Optional chart takeaway"
+                            onChange={(e) => onChangeSlide?.({ callout: e.target.value })}
+                            className={`${inputBase} text-[12px] font-medium`}
+                            style={{ color: tpl.mutedColor }}
+                          />
+                        ) : (
+                          slide.callout && (
+                            <div className="text-[12px] font-medium" style={{ color: tpl.mutedColor }}>
+                              {slide.callout}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
                 ) : hasSplitImage ? (
                   <div
                     className={`flex items-stretch gap-7 h-full max-h-[316px] ${
@@ -1105,7 +1162,9 @@ export function SlideCanvas({
             className="pt-2.5 mt-auto flex items-center justify-between text-[10.5px] font-medium"
             style={{ color: tpl.mutedColor }}
           >
-            <span className="truncate max-w-[680px]">{deckTitle}</span>
+            <span className="truncate max-w-[680px]">
+              {slide.citation || brand?.footerText || brand?.companyName || deckTitle}
+            </span>
             <span className="tabular-nums shrink-0">
               {String(slideIndex + 1).padStart(2, '0')} / {String(totalSlides).padStart(2, '0')}
             </span>

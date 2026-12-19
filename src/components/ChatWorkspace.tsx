@@ -12,7 +12,9 @@ import {
   CornerDownRight,
   Download,
   Layers,
+  Loader2,
   Pencil,
+  Presentation,
   Quote,
   RefreshCw,
   RotateCcw,
@@ -207,6 +209,7 @@ export function ChatWorkspace({
   const [editingMsgId, setEditingMsgId] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [convertingSlideMsgId, setConvertingSlideMsgId] = useState<number | null>(null);
   const [showScrollToLatest, setShowScrollToLatest] = useState(false);
   const [selectionReplyAnchor, setSelectionReplyAnchor] = useState<{
     text: string;
@@ -1050,6 +1053,52 @@ export function ChatWorkspace({
                               <span>
                                 {/```mermaid/i.test(msg.content) ? 'Apply to Whiteboard' : 'To Whiteboard'}
                               </span>
+                            </button>
+                          )}
+
+                          {onOpenSlideStudio && !msg.slideDeck && msg.content.trim().length >= 80 && (
+                            <button
+                              type="button"
+                              disabled={convertingSlideMsgId === msg.id}
+                              onClick={async () => {
+                                if (convertingSlideMsgId != null) return;
+                                setConvertingSlideMsgId(msg.id);
+                                try {
+                                  const resp = await apiJson<{ deck: SlideDeckDocument }>(
+                                    '/api/slides/from-source',
+                                    {
+                                      method: 'POST',
+                                      body: JSON.stringify({
+                                        sourceTitle: prevUser ? prevUser.slice(0, 80) : session?.title || 'Chat Presentation',
+                                        sourceText: msg.content,
+                                        slideCount: 8,
+                                        provider: selectedProvider,
+                                        model: selectedModel,
+                                      }),
+                                    }
+                                  );
+                                  if (resp?.deck) {
+                                    onOpenSlideStudio(resp.deck, msg.id);
+                                  }
+                                } catch (err) {
+                                  onNotify?.(
+                                    'Slide conversion failed',
+                                    err instanceof Error ? err.message : 'Unable to convert response into slides.',
+                                    'error'
+                                  );
+                                } finally {
+                                  setConvertingSlideMsgId(null);
+                                }
+                              }}
+                              title="Turn this response into an editable presentation deck"
+                              className="h-6 px-2 rounded text-[11px] text-[#6B7280] dark:text-[#8E95A5] hover:text-[#2563EB] dark:hover:text-[#60A5FA] hover:bg-[#2563EB]/10 dark:hover:bg-[#60A5FA]/15 inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {convertingSlideMsgId === msg.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Presentation className="w-3 h-3" />
+                              )}
+                              <span>{convertingSlideMsgId === msg.id ? 'Building…' : 'To Slides'}</span>
                             </button>
                           )}
 

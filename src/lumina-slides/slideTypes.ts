@@ -2,6 +2,7 @@ export type SlideLayoutId =
   | 'title'
   | 'bullets'
   | 'visual'
+  | 'chart'
   | 'two-column'
   | 'metrics'
   | 'timeline'
@@ -18,6 +19,30 @@ export interface SlideImageSpec {
   prompt?: string;
   position: SlideImagePosition;
   fit?: 'cover' | 'contain';
+}
+
+export type SlideChartType = 'bar' | 'horizontal-bar' | 'line' | 'donut';
+
+export interface SlideChartDatum {
+  label: string;
+  value: number;
+  color?: string;
+}
+
+export interface SlideChartSpec {
+  type: SlideChartType;
+  title?: string;
+  unit?: string;
+  data: SlideChartDatum[];
+}
+
+export type SlideTransitionId = 'fade' | 'slide' | 'zoom' | 'none';
+
+export interface SlideBrandKit {
+  companyName?: string;
+  logoUrl?: string;
+  accentOverride?: string;
+  footerText?: string;
 }
 
 export type SlideTemplateCategory = 'Executive' | 'Minimal' | 'Editorial' | 'Tech' | 'Creative';
@@ -103,6 +128,8 @@ export interface SlideComparisonRow {
 export interface SlideItem {
   id: string;
   layout: SlideLayoutId;
+  /** Optional chapter / section label displayed on the left rail */
+  section?: string;
   kicker?: string;
   title: string;
   subtitle?: string;
@@ -121,7 +148,10 @@ export interface SlideItem {
     author: string;
     role?: string;
   };
+  chart?: SlideChartSpec;
   image?: SlideImageSpec;
+  /** Optional source citation shown subtly in the slide footer */
+  citation?: string;
   notes?: string;
 }
 
@@ -132,9 +162,43 @@ export interface SlideDeckDocument {
   author?: string;
   templateId: SlideTemplateId;
   aspectRatio: '16:9';
+  transition?: SlideTransitionId;
+  brand?: SlideBrandKit;
   slides: SlideItem[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SlideDeckSnapshot {
+  id: string;
+  label: string;
+  createdAt: string;
+  slideCount: number;
+  deck: SlideDeckDocument;
+}
+
+export interface SlideVaultSummary {
+  id: string;
+  title: string;
+  templateId: SlideTemplateId;
+  slideCount: number;
+  updatedAt: string;
+  snapshotCount: number;
+  coverSlide?: SlideItem;
+}
+
+export interface SlideReviewSuggestion {
+  slideIndex: number;
+  slideTitle: string;
+  issue: string;
+  fixInstruction: string;
+}
+
+export interface SlideReviewReport {
+  overallFeedback: string;
+  estimatedMinutes: number;
+  strengths: string[];
+  suggestions: SlideReviewSuggestion[];
 }
 
 export type SlideAgentScope = 'single' | 'all';
@@ -147,6 +211,7 @@ export const SLIDE_LAYOUT_OPTIONS: Array<{
   { id: 'title', label: 'Cover', description: 'Hero title slide with subtitle & visual' },
   { id: 'bullets', label: 'Key Points', description: 'Structured talking points with takeaway' },
   { id: 'visual', label: 'Image & Copy', description: 'Split narrative paired with a hero image' },
+  { id: 'chart', label: 'Data Chart', description: 'Live bar, line, or donut data visualization' },
   { id: 'two-column', label: 'Two Columns', description: 'Side-by-side themes or architecture split' },
   { id: 'metrics', label: 'KPI Metrics', description: 'Big quantitative figures with context' },
   { id: 'timeline', label: 'Roadmap', description: 'Phased execution timeline & milestones' },
@@ -159,6 +224,7 @@ const VALID_LAYOUTS = new Set<SlideLayoutId>([
   'title',
   'bullets',
   'visual',
+  'chart',
   'two-column',
   'metrics',
   'timeline',
@@ -168,6 +234,8 @@ const VALID_LAYOUTS = new Set<SlideLayoutId>([
 ]);
 
 const VALID_IMAGE_POSITIONS = new Set<SlideImagePosition>(['right', 'left', 'background', 'top']);
+const VALID_CHART_TYPES = new Set<SlideChartType>(['bar', 'horizontal-bar', 'line', 'donut']);
+const VALID_TRANSITIONS = new Set<SlideTransitionId>(['fade', 'slide', 'zoom', 'none']);
 
 const VALID_TEMPLATE_IDS = new Set<SlideTemplateId>([
   'obsidian-executive',
@@ -208,6 +276,22 @@ function cleanOptStr(val: unknown, maxLen = 320): string | undefined {
   return trimmed ? trimmed.slice(0, maxLen) : undefined;
 }
 
+function isSafeImageUrl(url: string): boolean {
+  return (
+    url.startsWith('/api/media/') ||
+    url.startsWith('data:image/') ||
+    url.startsWith('blob:') ||
+    url.startsWith('https://') ||
+    url.startsWith('http://')
+  );
+}
+
+function cleanHexColor(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : undefined;
+}
+
 export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const layout: SlideLayoutId = VALID_LAYOUTS.has(src.layout as SlideLayoutId)
@@ -225,7 +309,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     ? src.bullets
         .map((b) => cleanOptStr(b, 200))
         .filter((b): b is string => Boolean(b))
-        .slice(0, 6)
+        .slice(0, 8)
     : undefined;
 
   const metrics = Array.isArray(src.metrics)
@@ -247,7 +331,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
         ? rec.points
             .map((p) => cleanOptStr(p, 160))
             .filter((p): p is string => Boolean(p))
-            .slice(0, 5)
+            .slice(0, 6)
         : [];
       return {
         heading: cleanStr(rec.heading, fallbackHeading, 72),
@@ -303,17 +387,37 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     }
   }
 
+  let chart: SlideChartSpec | undefined;
+  if (src.chart && typeof src.chart === 'object') {
+    const ch = src.chart as Record<string, unknown>;
+    const chartType: SlideChartType = VALID_CHART_TYPES.has(ch.type as SlideChartType)
+      ? (ch.type as SlideChartType)
+      : 'bar';
+    const data = Array.isArray(ch.data)
+      ? ch.data
+          .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+          .slice(0, 8)
+          .map((d, i) => ({
+            label: cleanStr(d.label, `Item ${i + 1}`, 28),
+            value: Number.isFinite(Number(d.value)) ? Number(d.value) : 0,
+            color: cleanHexColor(d.color),
+          }))
+      : [];
+    if (data.length >= 2) {
+      chart = {
+        type: chartType,
+        title: cleanOptStr(ch.title, 80),
+        unit: cleanOptStr(ch.unit, 16),
+        data,
+      };
+    }
+  }
+
   let image: SlideImageSpec | undefined;
   if (src.image && typeof src.image === 'object') {
     const img = src.image as Record<string, unknown>;
     const rawUrl = typeof img.url === 'string' ? img.url.trim() : '';
-    const isSafeUrl =
-      rawUrl.startsWith('/api/media/') ||
-      rawUrl.startsWith('data:image/') ||
-      rawUrl.startsWith('blob:') ||
-      rawUrl.startsWith('https://') ||
-      rawUrl.startsWith('http://');
-    if (isSafeUrl && rawUrl.length <= 2_500_000) {
+    if (isSafeImageUrl(rawUrl) && rawUrl.length <= 2_500_000) {
       const position: SlideImagePosition = VALID_IMAGE_POSITIONS.has(img.position as SlideImagePosition)
         ? (img.position as SlideImagePosition)
         : 'right';
@@ -332,6 +436,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
   return {
     id,
     layout,
+    section: cleanOptStr(src.section, 42),
     kicker: cleanOptStr(src.kicker, 64),
     title: cleanStr(src.title, `Slide ${index + 1}`, 120),
     subtitle: cleanOptStr(src.subtitle, 220),
@@ -342,8 +447,10 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     timeline: timeline && timeline.length > 0 ? timeline : undefined,
     comparison,
     quote,
+    chart,
     image,
-    notes: cleanOptStr(src.notes, 600),
+    citation: cleanOptStr(src.citation, 140),
+    notes: cleanOptStr(src.notes, 700),
   };
 }
 
@@ -363,6 +470,23 @@ export function sanitizeSlideDeck(
     ? (src.templateId as SlideTemplateId)
     : 'obsidian-executive';
 
+  const transition: SlideTransitionId = VALID_TRANSITIONS.has(src.transition as SlideTransitionId)
+    ? (src.transition as SlideTransitionId)
+    : 'fade';
+
+  let brand: SlideBrandKit | undefined;
+  if (src.brand && typeof src.brand === 'object') {
+    const b = src.brand as Record<string, unknown>;
+    const rawLogo = typeof b.logoUrl === 'string' ? b.logoUrl.trim() : '';
+    const logoUrl = rawLogo && isSafeImageUrl(rawLogo) && rawLogo.length <= 1_200_000 ? rawLogo : undefined;
+    const companyName = cleanOptStr(b.companyName, 64);
+    const accentOverride = cleanHexColor(b.accentOverride);
+    const footerText = cleanOptStr(b.footerText, 100);
+    if (logoUrl || companyName || accentOverride || footerText) {
+      brand = { companyName, logoUrl, accentOverride, footerText };
+    }
+  }
+
   return {
     id:
       typeof src.id === 'string' && src.id.trim()
@@ -373,6 +497,8 @@ export function sanitizeSlideDeck(
     author: cleanOptStr(src.author, 80),
     templateId,
     aspectRatio: '16:9',
+    transition,
+    brand,
     slides,
     createdAt: typeof src.createdAt === 'string' ? src.createdAt : now,
     updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : now,
@@ -386,6 +512,7 @@ export function createSlideForLayout(layout: SlideLayoutId, index: number): Slid
       return {
         id,
         layout,
+        section: 'Overview',
         kicker: 'Presentation Deck',
         title: 'Strategic Overview',
         subtitle: 'Clear narrative, measurable outcomes, and execution roadmap.',
@@ -405,6 +532,27 @@ export function createSlideForLayout(layout: SlideLayoutId, index: number): Slid
         ],
         callout: 'Click the visual frame to upload, reposition, or generate with AI.',
         notes: 'Let the visual carry the story while highlighting the three supporting points.',
+      };
+    case 'chart':
+      return {
+        id,
+        layout,
+        kicker: 'Performance Trend',
+        title: 'Quarterly Growth Trajectory',
+        subtitle: 'Sustained momentum across core adoption and efficiency benchmarks.',
+        chart: {
+          type: 'bar',
+          title: 'Quarterly Adoption Index',
+          unit: '%',
+          data: [
+            { label: 'Q1', value: 28 },
+            { label: 'Q2', value: 44 },
+            { label: 'Q3', value: 63 },
+            { label: 'Q4', value: 86 },
+          ],
+        },
+        callout: 'Click the chart to switch between Bar, Line, or Donut and edit values inline.',
+        notes: 'Point to the acceleration between Q2 and Q4 driven by workflow automation.',
       };
     case 'two-column':
       return {
@@ -520,7 +668,7 @@ export function createSlideForLayout(layout: SlideLayoutId, index: number): Slid
           'Support every strategic claim with concrete evidence and scoped timelines.',
           'Keep visual hierarchy restrained so key numbers stand out effortlessly.',
         ],
-        callout: 'Use the AI Slide Agent below to rewrite or expand this slide anytime.',
+        callout: 'Use the AI bar below to rewrite or expand this slide anytime.',
         notes: 'Elaborate briefly on each bullet without reading verbatim.',
       };
   }
@@ -538,20 +686,22 @@ export function createStarterSlideDeck(
     author: 'Lumina Workspace',
     templateId,
     aspectRatio: '16:9',
+    transition: 'fade',
     createdAt: now,
     updatedAt: now,
     slides: [
       {
         id: makeSlideId('s1'),
         layout: 'title',
+        section: 'Overview',
         kicker: 'Strategic Briefing · 2026',
         title,
         subtitle: 'A structured narrative covering vision, measurable impact, and execution milestones.',
         notes: 'Open with the core thesis and frame the three decisions needed today.',
       },
       createSlideForLayout('visual', 1),
-      createSlideForLayout('metrics', 2),
-      createSlideForLayout('two-column', 3),
+      createSlideForLayout('chart', 2),
+      createSlideForLayout('metrics', 3),
       createSlideForLayout('timeline', 4),
       createSlideForLayout('closing', 5),
     ],

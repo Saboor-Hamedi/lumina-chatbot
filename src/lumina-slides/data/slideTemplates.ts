@@ -429,3 +429,19 @@ export const SLIDE_TEMPLATE_CATEGORIES: Array<'All' | SlideTemplateCategory> = [
 export function getSlideTemplate(id: SlideTemplateId | string): SlideTemplateSpec {
   return SLIDE_TEMPLATES.find((t) => t.id === id) ?? SLIDE_TEMPLATES[0];
 }
+
+export function resolveSlideTemplate(
+  id: SlideTemplateId | string,
+  brand?: { accentOverride?: string }
+): SlideTemplateSpec {
+  const base = getSlideTemplate(id);
+  const override = brand?.accentOverride?.trim();
+  if (!override || !/^#[0-9a-fA-F]{6}$/.test(override)) {
+    return base;
+  }
+  return {
+    ...base,
+    accent: override,
+  };
+}
+
