@@ -1,5 +1,5 @@
 import { DEFAULT_PHOTO_ADJUSTMENTS } from './photoProcessor';
-import { DEFAULT_SCENE_ENV } from './sceneTemplates';
+import { DEFAULT_SCENE_ENV } from './data/sceneTemplates';
 import type {
   BevelProfileId,
   MaterialFinishId,
@@ -353,6 +353,31 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       dataUrl: f.dataUrl,
     }));
 
+  const rawBookmarks: unknown[] = Array.isArray(candidate.cameraBookmarks)
+    ? candidate.cameraBookmarks
+    : [];
+  const cameraBookmarks = rawBookmarks
+    .filter(
+      (b): b is { id: string; name: string; position: unknown[]; target: unknown[] } => {
+        if (!b || typeof b !== 'object') return false;
+        const rec = b as Record<string, unknown>;
+        return (
+          typeof rec.id === 'string' &&
+          typeof rec.name === 'string' &&
+          rec.name.trim().length > 0 &&
+          Array.isArray(rec.position) &&
+          Array.isArray(rec.target)
+        );
+      }
+    )
+    .slice(0, 6)
+    .map((b) => ({
+      id: b.id.trim().slice(0, 48),
+      name: b.name.trim().slice(0, 28),
+      position: sanitizeVec3(b.position, [2.5, 2.3, 6.8], -40, 40),
+      target: sanitizeVec3(b.target, [0, 1.0, 0], -20, 20),
+    }));
+
   const thumbnail =
     typeof candidate.thumbnail === 'string' &&
     candidate.thumbnail.startsWith('data:image/') &&
@@ -368,6 +393,7 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
     objects,
     env,
     customFonts: customFonts.length > 0 ? customFonts : undefined,
+    cameraBookmarks: cameraBookmarks.length > 0 ? cameraBookmarks : undefined,
     thumbnail,
   };
 }

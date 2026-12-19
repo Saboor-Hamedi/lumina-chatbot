@@ -213,11 +213,37 @@ export interface SceneEnvConfig {
   motionPlaying?: boolean;
 }
 
+export interface SavedCameraBookmark {
+  id: string;
+  name: string;
+  position: [number, number, number];
+  target: [number, number, number];
+}
+
+export interface Studio3DMaterialPreset {
+  id: string;
+  name: string;
+  color: string;
+  gradientColor?: string;
+  gradientAngle?: number;
+  sideColor?: string;
+  sideFinish?: MaterialFinishId;
+  bevelProfile?: BevelProfileId;
+  finish: MaterialFinishId;
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  iridescence?: number;
+  emissiveIntensity: number;
+  brushed?: boolean;
+}
+
 export interface Scene3DDocument {
   name: string;
   objects: SceneObject3D[];
   env: SceneEnvConfig;
   customFonts?: CustomFontAsset[];
+  cameraBookmarks?: SavedCameraBookmark[];
   thumbnail?: string;
 }
 

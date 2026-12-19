@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Check, Clipboard, Crop, Download, Film, Video } from 'lucide-react';
-import type { ExportFormatId, ExportResolutionId } from './sceneTypes';
+import { Box, Check, Clipboard, Crop, Download, Film, Package, Video } from 'lucide-react';
+import type { ExportFormatId, ExportResolutionId } from '../sceneTypes';
 
 const STUDIO_SIZE_OPTIONS: { id: ExportResolutionId; label: string; hint: string }[] = [
   { id: 'hd', label: '1080p', hint: '1920 × 1080 · Full HD' },
@@ -37,6 +37,8 @@ export interface ExportStudioPopoverProps {
   pixelDimensions: { width: number; height: number };
   exportBusy: string | null;
   videoProgress?: number;
+  brandPackLabel?: string | null;
+  bookmarkCount?: number;
   copiedOk: boolean;
   motionMode?: 'turntable' | 'motion';
   hasSceneMotion?: boolean;
@@ -48,6 +50,7 @@ export interface ExportStudioPopoverProps {
   onToggleFrameGuide?: (show: boolean) => void;
   onSaveImage: () => void;
   onCopyImage: () => void;
+  onExportBrandPack?: () => void;
   onExportVideo: () => void;
   onExportGif: () => void;
   onExportGlb: () => void;
@@ -62,6 +65,8 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   pixelDimensions,
   exportBusy,
   videoProgress = 0,
+  brandPackLabel = null,
+  bookmarkCount = 0,
   copiedOk,
   motionMode = 'turntable',
   hasSceneMotion = false,
@@ -73,6 +78,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   onToggleFrameGuide,
   onSaveImage,
   onCopyImage,
+  onExportBrandPack,
   onExportVideo,
   onExportGif,
   onExportGlb,
@@ -172,7 +178,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
         </div>
       </div>
 
-      {/* Format & Transparency — compact clean controls */}
+      {/* Format & Transparency */}
       <div className="space-y-1.5 pt-1 border-t border-black/[0.055] dark:border-white/[0.07]">
         <div className="flex items-center gap-1.5">
           <div className="flex-1 grid grid-cols-3 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
@@ -270,6 +276,37 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
           <span>{copiedOk ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
+
+      {/* 1-Click Brand Pack (.ZIP) — 4 angles + transparent cutout */}
+      {onExportBrandPack && (
+        <button
+          type="button"
+          disabled={exportBusy !== null}
+          onClick={onExportBrandPack}
+          title={
+            bookmarkCount > 0
+              ? `Render ${Math.min(3, bookmarkCount)} saved views + transparent cutout into one .zip`
+              : 'Render Hero, Front, Iso + transparent cutout PNGs into one .zip'
+          }
+          className="w-full h-8 px-2.5 rounded-[9px] border border-indigo-500/25 bg-indigo-500/[0.07] hover:bg-indigo-500/[0.13] text-[#1E3A8A] dark:text-[#BFDBFE] text-[11px] font-semibold inline-flex items-center justify-between gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+            <Package className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400 shrink-0" />
+            <span className="truncate">
+              {exportBusy === 'brand-pack'
+                ? brandPackLabel || `Packing ${videoProgress}%`
+                : 'Brand Pack (4 Shots .ZIP)'}
+            </span>
+          </span>
+          <span className="text-[10px] font-mono tabular-nums opacity-75 shrink-0">
+            {exportBusy === 'brand-pack'
+              ? `${videoProgress}%`
+              : bookmarkCount > 0
+                ? `${Math.min(3, bookmarkCount)}+Cut`
+                : '4 PNG'}
+          </span>
+        </button>
+      )}
 
       {/* Motion & 3D Model Export Strip */}
       <div className="space-y-1.5 pt-2 border-t border-black/[0.055] dark:border-white/[0.07]">

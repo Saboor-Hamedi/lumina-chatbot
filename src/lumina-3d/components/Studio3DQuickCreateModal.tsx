@@ -14,19 +14,19 @@ import {
   GRADIENT_PAIR_PRESETS,
   STUDIO3D_EMBLEMS,
   STUDIO3D_FONTS,
-} from './emblems3d';
+} from '../emblems3d';
 import {
   createMockupObject,
   createObject3D,
   DEFAULT_SCENE_ENV,
-} from './sceneTemplates';
+} from '../data/sceneTemplates';
 import type {
   MaterialFinishId,
   ObjectMotionId,
   Scene3DDocument,
   SceneObject3D,
   Studio3DFontId,
-} from './sceneTypes';
+} from '../sceneTypes';
 
 type QuickMode = 'logo' | 'text' | 'mockup' | 'icon' | 'blob';
 type QuickMockupKind = 'laptop' | 'device' | 'tablet' | 'mug' | 'poster';

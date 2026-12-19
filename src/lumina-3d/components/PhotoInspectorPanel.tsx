@@ -11,20 +11,20 @@ import {
 import {
   DrawColorPicker,
   type DrawColorSwatch,
-} from '../lumina-draw/components/DrawColorPicker';
-import { FINISH_PRESETS } from './emblems3d';
+} from '../../lumina-draw/components/DrawColorPicker';
+import { FINISH_PRESETS } from '../emblems3d';
 import {
   DEFAULT_PHOTO_ADJUSTMENTS,
   PHOTO_CROP_OPTIONS,
   PHOTO_FILTER_PRESETS,
   PHOTO_FRAME_OPTIONS,
-} from './photoProcessor';
+} from '../photoProcessor';
 import type {
   MaterialFinishId,
   PhotoAdjustments,
   PhotoFilterId,
   SceneObject3D,
-} from './sceneTypes';
+} from '../sceneTypes';
 
 const FRAME_FINISH_IDS: MaterialFinishId[] = [
   'matte',

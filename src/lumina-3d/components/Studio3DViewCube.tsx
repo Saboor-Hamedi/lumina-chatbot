@@ -1,5 +1,5 @@
 import React from 'react';
-import type { CameraViewId } from './sceneTypes';
+import type { CameraViewId } from '../sceneTypes';
 
 interface Studio3DViewCubeProps {
   yawDeg: number;

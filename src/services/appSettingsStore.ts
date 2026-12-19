@@ -36,6 +36,24 @@ export interface Studio3DPreferences {
   templateInsertMode: 'add' | 'replace';
 }
 
+export interface StoredStudio3DMaterialPreset {
+  id: string;
+  name: string;
+  color: string;
+  gradientColor?: string;
+  gradientAngle?: number;
+  sideColor?: string;
+  sideFinish?: string;
+  bevelProfile?: string;
+  finish: string;
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  iridescence?: number;
+  emissiveIntensity: number;
+  brushed?: boolean;
+}
+
 export interface AppSettingsPayload {
   theme: ThemeMode;
   uiDensity: UiDensity;
@@ -56,6 +74,7 @@ export interface AppSettingsPayload {
   recentDrawings?: RecentDrawingRecord[];
   drawStylePresets?: StoredDrawStylePreset[];
   studio3dPrefs?: Studio3DPreferences;
+  studio3dMaterialPresets?: StoredStudio3DMaterialPreset[];
   apiKeys: Record<CloudProviderKeyId, string>;
 }
 
@@ -86,6 +105,7 @@ interface StoredSettingsFile {
   recentDrawings?: RecentDrawingRecord[];
   drawStylePresets?: StoredDrawStylePreset[];
   studio3dPrefs?: Partial<Studio3DPreferences>;
+  studio3dMaterialPresets?: StoredStudio3DMaterialPreset[];
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
 }
 
@@ -230,6 +250,59 @@ function sanitizeStudio3DPrefs(
   };
 }
 
+function sanitizeStudio3DMaterialPresets(
+  raw?: unknown
+): StoredStudio3DMaterialPreset[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StoredStudio3DMaterialPreset[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.color !== 'string') {
+      continue;
+    }
+    const cleanName = r.name.trim().slice(0, 32);
+    if (!cleanName) continue;
+    out.push({
+      id: r.id.slice(0, 48),
+      name: cleanName,
+      color: r.color.slice(0, 24),
+      gradientColor: typeof r.gradientColor === 'string' ? r.gradientColor.slice(0, 24) : undefined,
+      gradientAngle:
+        typeof r.gradientAngle === 'number' && Number.isFinite(r.gradientAngle)
+          ? Math.max(0, Math.min(360, Math.round(r.gradientAngle)))
+          : undefined,
+      sideColor: typeof r.sideColor === 'string' ? r.sideColor.slice(0, 24) : undefined,
+      sideFinish: typeof r.sideFinish === 'string' ? r.sideFinish.slice(0, 24) : undefined,
+      bevelProfile: typeof r.bevelProfile === 'string' ? r.bevelProfile.slice(0, 24) : undefined,
+      finish: typeof r.finish === 'string' ? r.finish.slice(0, 24) : 'gloss',
+      metalness:
+        typeof r.metalness === 'number' && Number.isFinite(r.metalness)
+          ? Math.max(0, Math.min(1, r.metalness))
+          : 0.1,
+      roughness:
+        typeof r.roughness === 'number' && Number.isFinite(r.roughness)
+          ? Math.max(0, Math.min(1, r.roughness))
+          : 0.3,
+      clearcoat:
+        typeof r.clearcoat === 'number' && Number.isFinite(r.clearcoat)
+          ? Math.max(0, Math.min(1, r.clearcoat))
+          : 0.2,
+      iridescence:
+        typeof r.iridescence === 'number' && Number.isFinite(r.iridescence)
+          ? Math.max(0, Math.min(1, r.iridescence))
+          : undefined,
+      emissiveIntensity:
+        typeof r.emissiveIntensity === 'number' && Number.isFinite(r.emissiveIntensity)
+          ? Math.max(0, Math.min(3, r.emissiveIntensity))
+          : 0,
+      brushed: typeof r.brushed === 'boolean' ? r.brushed : undefined,
+    });
+    if (out.length >= 24) break;
+  }
+  return out;
+}
+
 const DEFAULT_STORED: StoredSettingsFile = {
   version: 1,
   theme: 'system',
@@ -345,6 +418,7 @@ export function getAppSettings(): AppSettingsPayload {
           .slice(0, 24)
       : [],
     studio3dPrefs: sanitizeStudio3DPrefs(raw.studio3dPrefs),
+    studio3dMaterialPresets: sanitizeStudio3DMaterialPresets(raw.studio3dMaterialPresets),
     apiKeys,
   };
 }
@@ -479,6 +553,9 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   if (patch.studio3dPrefs && typeof patch.studio3dPrefs === 'object') {
     const currentPrefs = sanitizeStudio3DPrefs(raw.studio3dPrefs);
     raw.studio3dPrefs = sanitizeStudio3DPrefs(patch.studio3dPrefs, currentPrefs);
+  }
+  if (patch.studio3dMaterialPresets !== undefined) {
+    raw.studio3dMaterialPresets = sanitizeStudio3DMaterialPresets(patch.studio3dMaterialPresets);
   }
   if (patch.apiKeys) {
     for (const provider of Object.keys(ENV_KEY_MAP) as CloudProviderKeyId[]) {

@@ -1,6 +1,6 @@
 import React from 'react';
-import type { Scene3DTemplate } from './sceneTypes';
-import type { StyleThumbnailVariant } from './styleLooks';
+import type { Scene3DTemplate } from '../sceneTypes';
+import type { StyleThumbnailVariant } from '../data/styleLooks';
 
 /**
  * Ultra-lightweight pure-SVG 3D Style Thumbnails (< 1KB each, zero WebGL, instant render).
