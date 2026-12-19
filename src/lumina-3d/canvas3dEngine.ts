@@ -12,8 +12,17 @@ import {
   type BackingPlateKind,
 } from './contourTracer';
 import { FINISH_PRESETS, STUDIO3D_EMBLEMS, STUDIO3D_FONTS } from './emblems3d';
+import {
+  DEFAULT_PHOTO_ADJUSTMENTS,
+  loadPhotoImage,
+  renderGradedPhotoCanvas,
+  resolvePhotoDisplayAspect,
+} from './photoProcessor';
 import type {
   CameraViewId,
+  ExportFormatId,
+  ExportResolutionId,
+  PhotoAdjustments,
   SceneEnvConfig,
   SceneObject3D,
   Shape3DPrimitive,
@@ -22,6 +31,7 @@ import type {
 
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
 const _pointerNdc = new THREE.Vector2();
 const _selBox = new THREE.Box3();
@@ -34,7 +44,16 @@ const _childWorldMat = new THREE.Matrix4();
 const _decompPos = new THREE.Vector3();
 const _decompQuat = new THREE.Quaternion();
 const _decompScale = new THREE.Vector3();
-const _decompEuler = new THREE.Euler();
+const _decompEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _dragPlane = new THREE.Plane();
+const _dragNormal = new THREE.Vector3();
+const _dragHit = new THREE.Vector3();
+const _dragDelta = new THREE.Vector3();
+const _othersBox = new THREE.Box3();
+const _localForward = new THREE.Vector3();
+const _pivotMat = new THREE.Matrix4();
+const _rotQuat = new THREE.Quaternion();
+const _rotEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
@@ -230,6 +249,66 @@ function buildArchShape(innerRatio = 0.61): THREE.Shape {
   return s;
 }
 
+function buildRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const cr = Math.max(0.005, Math.min(r, hw * 0.96, hh * 0.96));
+  const s = new THREE.Shape();
+  s.moveTo(-hw + cr, -hh);
+  s.lineTo(hw - cr, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + cr);
+  s.lineTo(hw, hh - cr);
+  s.quadraticCurveTo(hw, hh, hw - cr, hh);
+  s.lineTo(-hw + cr, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - cr);
+  s.lineTo(-hw, -hh + cr);
+  s.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
+  return s;
+}
+
+function buildRoundedPhotoPlaneGeo(
+  w: number,
+  h: number,
+  cornerRadius: number,
+  isCircle: boolean,
+  curveArc: number
+): THREE.BufferGeometry {
+  if (Math.abs(curveArc) >= 0.008 && !isCircle) {
+    // Subdivided curved plane so photos bend smoothly like an IMAX cinema display
+    const geo = new THREE.PlaneGeometry(w, h, 36, 4);
+    applySculptDeform(geo, curveArc, 0);
+    return geo;
+  }
+
+  let geo: THREE.BufferGeometry;
+  if (isCircle) {
+    const r = Math.min(w, h) * 0.5;
+    geo = new THREE.CircleGeometry(r, 56);
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i, pos.getX(i) / (r * 2) + 0.5, pos.getY(i) / (r * 2) + 0.5);
+    }
+    uv.needsUpdate = true;
+    return geo;
+  }
+
+  if (cornerRadius <= 0.008) {
+    return new THREE.PlaneGeometry(w, h, 1, 1);
+  }
+
+  const shape = buildRoundedRectShape(w, h, cornerRadius);
+  geo = new THREE.ShapeGeometry(shape, 12);
+  const pos = geo.attributes.position;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uvs[i * 2] = (pos.getX(i) + w * 0.5) / w;
+    uvs[i * 2 + 1] = (pos.getY(i) + h * 0.5) / h;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return geo;
+}
+
 function disposeObjectTree(root: THREE.Object3D): void {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
@@ -254,6 +333,25 @@ interface NodeRecord {
   geoKey: string;
   matKey: string;
   matTopoKey: string;
+  photoSrc?: string;
+  photoAdjKey?: string;
+  photoCanvas?: HTMLCanvasElement;
+  photoTexture?: THREE.CanvasTexture;
+  photoImg?: HTMLImageElement;
+  photoAdjust?: PhotoAdjustments;
+}
+
+export interface StudioExportOptions {
+  resolution: ExportResolutionId;
+  format: ExportFormatId;
+  transparent: boolean;
+  quality?: number; // 0.8 .. 1.0 for jpeg/webp
+}
+
+export interface StudioExportResult {
+  blob: Blob;
+  width: number;
+  height: number;
 }
 
 export interface ObjectTransformSnapshot {
@@ -283,6 +381,8 @@ export interface Canvas3DEngineCallbacks {
   onSelectionScreenChange?: (
     anchor: { x: number; y: number; visible: boolean } | null
   ) => void;
+  onGizmoHudChange?: (label: string | null) => void;
+  onWheelDepthNudge?: (deltaZ: number) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
 }
@@ -318,11 +418,14 @@ export class Lumina3DCanvasEngine {
 
   private selectedIds: string[] = [];
   private toolMode: TransformToolMode = 'select';
+  private gizmoSpace: 'world' | 'local' = 'world';
   private isDarkTheme = false;
   private lastEnvKey = '';
+  private lastGridColorsKey = '';
   private lastEnv: SceneEnvConfig = {
     backdrop: 'auto',
     lighting: 'studio',
+    exposure: 1,
     showGrid: true,
     showFloor: true,
     showWireframe: false,
@@ -331,12 +434,29 @@ export class Lumina3DCanvasEngine {
   };
 
   private pointerDownPos = { x: 0, y: 0 };
+  private pointerDownOnGizmo = false;
+  private suppressNextClick = false;
   private isDraggingGizmo = false;
+  private directDrag: {
+    moved: boolean;
+    mode: 'translate' | 'rotate' | 'scale';
+    startClientX: number;
+    startClientY: number;
+    startHitWorld: THREE.Vector3;
+    pivotStartPos: THREE.Vector3;
+    pivotStartRot: THREE.Euler;
+    pivotStartScale: THREE.Vector3;
+    singleId: string | null;
+    isMulti: boolean;
+  } | null = null;
   private cameraTransitionActive = false;
   private autoSpin = false;
   private frameId = 0;
   private renderBusy = false;
   private renderDirty = false;
+  private contextLost = false;
+  private isExporting = false;
+  private compareOriginalId: string | null = null;
   private disposed = false;
   private lastFrameTime = performance.now();
   private lastAnchorEmit = { x: -9999, y: -9999, visible: false };
@@ -404,17 +524,21 @@ export class Lumina3DCanvasEngine {
 
     // 3D TransformControls gizmo (Three.js r187 uses .getHelper())
     this.transformControls = new TransformControls(this.camera, canvas);
-    this.transformControls.setSize(0.7);
+    this.transformControls.setSize(0.92);
+    this.transformControls.setSpace(this.gizmoSpace);
     this.transformHelper = this.transformControls.getHelper();
     this.transformHelper.visible = false;
     this.scene.add(this.transformHelper);
 
     this.multiPivot = new THREE.Group();
+    this.multiPivot.rotation.order = 'YXZ';
     this.scene.add(this.multiPivot);
 
     this.transformControls.addEventListener('dragging-changed', (event) => {
       const dragging = Boolean((event as { value?: unknown }).value);
       this.isDraggingGizmo = dragging;
+      if (dragging) this.suppressNextClick = true;
+      else this.callbacks.onGizmoHudChange?.(null);
       this.controls.enabled = !dragging;
 
       if (dragging && this.isMultiPivotActive) {
@@ -495,10 +619,33 @@ export class Lumina3DCanvasEngine {
           if (!rec) continue;
           _childWorldMat.multiplyMatrices(this.multiPivot.matrixWorld, relMat);
           _childWorldMat.decompose(_decompPos, _decompQuat, _decompScale);
-          _decompEuler.setFromQuaternion(_decompQuat);
+          _decompEuler.setFromQuaternion(_decompQuat, 'YXZ');
           rec.group.position.copy(_decompPos);
           rec.group.rotation.copy(_decompEuler);
           rec.group.scale.copy(_decompScale);
+        }
+      }
+      if (this.isDraggingGizmo) {
+        const target = this.isMultiPivotActive
+          ? this.multiPivot
+          : this.selectedIds[0]
+            ? this.nodes.get(this.selectedIds[0])?.group ?? null
+            : null;
+        if (target) {
+          const mode = this.transformControls.getMode();
+          if (mode === 'rotate') {
+            const rx = Math.round(target.rotation.x * RAD2DEG);
+            const ry = Math.round(target.rotation.y * RAD2DEG);
+            const rz = Math.round(target.rotation.z * RAD2DEG);
+            this.callbacks.onGizmoHudChange?.(`Turn ${ry}° · Tilt ${rx}° · Roll ${rz}°`);
+          } else if (mode === 'scale') {
+            this.callbacks.onGizmoHudChange?.(`Size ${Math.round(target.scale.x * 100)}%`);
+          } else {
+            const z = target.position.z;
+            this.callbacks.onGizmoHudChange?.(
+              `X ${target.position.x.toFixed(2)} · Y ${target.position.y.toFixed(2)} · Z ${z >= 0 ? '+' : ''}${z.toFixed(2)}`
+            );
+          }
         }
       }
       this.updateSelectionHelper();
@@ -561,9 +708,10 @@ export class Lumina3DCanvasEngine {
     this.selectionHelper.visible = false;
     this.scene.add(this.selectionHelper);
 
-    // Pointer listeners
-    canvas.addEventListener('pointerdown', this.handlePointerDown);
+    // Pointer & wheel listeners (capture phase for direct-drag & Alt+Wheel depth push)
+    canvas.addEventListener('pointerdown', this.handlePointerDown, true);
     canvas.addEventListener('pointerup', this.handlePointerUp);
+    canvas.addEventListener('wheel', this.handleWheel, { capture: true, passive: false });
     canvas.addEventListener('dblclick', this.handleDoubleClick);
     canvas.addEventListener('contextmenu', this.handleContextMenu);
     canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
@@ -577,15 +725,67 @@ export class Lumina3DCanvasEngine {
 
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
+    this.contextLost = true;
+    this.renderBusy = false;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.callbacks.onContextLost?.();
   };
 
   private handleContextRestored = (): void => {
+    this.contextLost = false;
+    try {
+      this.envTexture?.dispose();
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const room = new RoomEnvironment();
+      this.envTexture = pmrem.fromScene(room, 0.04).texture;
+      this.scene.environment = this.envTexture;
+      room.dispose();
+      pmrem.dispose();
+    } catch {
+      // Safe fallback if PMREM fails during early restore
+    }
+    this.brushedBumpTex.needsUpdate = true;
+    for (const rec of this.nodes.values()) {
+      rec.geoKey = '';
+      rec.matKey = '';
+      if (rec.photoTexture) {
+        rec.photoTexture.needsUpdate = true;
+      }
+    }
+    this.lastEnvKey = '';
+    this.lastGridColorsKey = '';
     this.callbacks.onContextRestored?.();
     this.requestRender();
   };
+
+  /**
+   * Temporarily shows the ungraded original photo on a 3D photo node (for Hold-to-Compare).
+   */
+  public setPhotoCompareOriginal(id: string | null): void {
+    const prevId = this.compareOriginalId;
+    if (prevId === id) return;
+    this.compareOriginalId = id;
+    const touched = new Set<string>();
+    if (prevId) touched.add(prevId);
+    if (id) touched.add(id);
+    for (const nodeId of touched) {
+      const rec = this.nodes.get(nodeId);
+      if (rec?.photoImg && rec.photoCanvas && rec.photoTexture) {
+        const useRaw = nodeId === id;
+        const rawAdj: PhotoAdjustments = {
+          ...DEFAULT_PHOTO_ADJUSTMENTS,
+          flipX: Boolean(rec.photoAdjust?.flipX),
+          flipY: Boolean(rec.photoAdjust?.flipY),
+          rotate90: rec.photoAdjust?.rotate90 ?? 0,
+          cropAspect: rec.photoAdjust?.cropAspect ?? 'original',
+        };
+        renderGradedPhotoCanvas(rec.photoImg, useRaw ? rawAdj : rec.photoAdjust, rec.photoCanvas, 1280);
+        rec.photoTexture.needsUpdate = true;
+      }
+    }
+    this.requestRender();
+  }
 
   private raycastObjectId(clientX: number, clientY: number): string | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -606,14 +806,274 @@ export class Lumina3DCanvasEngine {
     return (cur?.userData.objectId as string | undefined) ?? null;
   }
 
+  private raycastCameraPlane(clientX: number, clientY: number, out: THREE.Vector3): boolean {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    _raycaster.setFromCamera(_pointerNdc, this.camera);
+    return _raycaster.ray.intersectPlane(_dragPlane, out) !== null;
+  }
+
+  private handleWheel = (e: WheelEvent): void => {
+    if (!e.altKey || this.selectedIds.length === 0) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const dir = e.deltaY > 0 ? 1 : -1;
+    const step = e.shiftKey ? 0.35 : 0.14;
+    this.callbacks.onWheelDepthNudge?.(dir * step);
+  };
+
   private handlePointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.pointerDownOnGizmo = this.transformControls.axis !== null;
+    if (this.pointerDownOnGizmo) return;
+
+    // Direct on-canvas drag on an already-selected unlocked object (move / Alt=depth / rotate / scale)
+    if (this.toolMode !== 'orbit' && !e.shiftKey && this.selectedIds.length > 0) {
+      const hitId = this.raycastObjectId(e.clientX, e.clientY);
+      if (hitId && this.selectedIds.includes(hitId)) {
+        const isMulti = this.selectedIds.length > 1;
+        const movableIds = this.selectedIds.filter((id) => {
+          const r = this.nodes.get(id);
+          return r && r.group.visible && !r.group.userData.locked;
+        });
+        if (movableIds.length === 0) return;
+
+        const target = isMulti ? this.multiPivot : this.nodes.get(movableIds[0])?.group ?? null;
+        if (!target) return;
+
+        if (isMulti) {
+          this.updateSelectionHelper();
+          _selBox.getCenter(_tmpVec);
+          this.multiPivot.position.copy(_tmpVec);
+          this.multiPivot.rotation.set(0, 0, 0, 'YXZ');
+          this.multiPivot.scale.set(1, 1, 1);
+          this.multiPivot.updateMatrixWorld(true);
+          _pivotInv.copy(this.multiPivot.matrixWorld).invert();
+          this.multiDragStart.clear();
+          for (const id of movableIds) {
+            const rec = this.nodes.get(id);
+            if (!rec) continue;
+            rec.group.updateMatrixWorld(true);
+            this.multiDragStart.set(
+              id,
+              new THREE.Matrix4().multiplyMatrices(_pivotInv, rec.group.matrixWorld)
+            );
+          }
+          this.isMultiPivotActive = true;
+        }
+
+        // Prevent OrbitControls from orbiting while dragging directly on the selected object
+        e.stopImmediatePropagation();
+        this.controls.enabled = false;
+
+        this.camera.getWorldDirection(_dragNormal);
+        _dragPlane.setFromNormalAndCoplanarPoint(_dragNormal, target.position);
+        const startHit = new THREE.Vector3();
+        if (!this.raycastCameraPlane(e.clientX, e.clientY, startHit)) {
+          startHit.copy(target.position);
+        }
+
+        const mode: 'translate' | 'rotate' | 'scale' =
+          this.toolMode === 'rotate'
+            ? 'rotate'
+            : this.toolMode === 'scale'
+              ? 'scale'
+              : 'translate';
+
+        this.directDrag = {
+          moved: false,
+          mode,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startHitWorld: startHit,
+          pivotStartPos: target.position.clone(),
+          pivotStartRot: target.rotation.clone(),
+          pivotStartScale: target.scale.clone(),
+          singleId: isMulti ? null : movableIds[0],
+          isMulti,
+        };
+
+        window.addEventListener('pointermove', this.handleWindowPointerMove);
+        window.addEventListener('pointerup', this.handleWindowPointerUp);
+      }
+    }
+  };
+
+  private handleWindowPointerMove = (e: PointerEvent): void => {
+    const drag = this.directDrag;
+    if (!drag) return;
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    this.isDraggingGizmo = true;
+    this.suppressNextClick = true;
+
+    const target = drag.isMulti
+      ? this.multiPivot
+      : drag.singleId
+        ? this.nodes.get(drag.singleId)?.group ?? null
+        : null;
+    if (!target) return;
+
+    const snap = e.shiftKey || this.lastEnv.snapToGrid;
+
+    if (drag.mode === 'rotate') {
+      let rxDeg = drag.pivotStartRot.x * RAD2DEG;
+      let ryDeg = drag.pivotStartRot.y * RAD2DEG;
+      let rzDeg = drag.pivotStartRot.z * RAD2DEG;
+      if (e.altKey) {
+        rzDeg -= dx * 0.55;
+        if (snap) rzDeg = Math.round(rzDeg / 15) * 15;
+      } else {
+        ryDeg += dx * 0.65;
+        rxDeg += dy * 0.55;
+        if (snap) {
+          ryDeg = Math.round(ryDeg / 15) * 15;
+          rxDeg = Math.round(rxDeg / 15) * 15;
+        }
+      }
+      target.rotation.set(rxDeg * DEG2RAD, ryDeg * DEG2RAD, rzDeg * DEG2RAD, 'YXZ');
+      this.callbacks.onGizmoHudChange?.(
+        e.altKey
+          ? `Roll ${Math.round(rzDeg)}°`
+          : `Turn ${Math.round(ryDeg)}° · Tilt ${Math.round(rxDeg)}°`
+      );
+    } else if (drag.mode === 'scale') {
+      let factor = Math.max(0.15, Math.min(4.5, 1 + (dx - dy) * 0.006));
+      if (snap) factor = Math.max(0.2, Math.round(factor * 10) / 10);
+      target.scale.set(
+        drag.pivotStartScale.x * factor,
+        drag.pivotStartScale.y * factor,
+        drag.pivotStartScale.z * factor
+      );
+      this.callbacks.onGizmoHudChange?.(`Size ${Math.round(target.scale.x * 100)}%`);
+    } else if (e.altKey) {
+      // Alt + Drag vertically pushes object cleanly Forward (+Z) or Back (-Z)
+      let depthDelta = dy * 0.016;
+      if (snap) depthDelta = Math.round(depthDelta * 10) / 10;
+      if (this.gizmoSpace === 'local' && !drag.isMulti) {
+        _localForward.set(0, 0, 1).applyEuler(drag.pivotStartRot).normalize();
+        target.position.copy(drag.pivotStartPos).addScaledVector(_localForward, depthDelta);
+      } else {
+        target.position.set(
+          drag.pivotStartPos.x,
+          drag.pivotStartPos.y,
+          drag.pivotStartPos.z + depthDelta
+        );
+      }
+      const z = target.position.z;
+      this.callbacks.onGizmoHudChange?.(`Depth Z ${z >= 0 ? '+' : ''}${z.toFixed(2)}`);
+    } else {
+      if (this.raycastCameraPlane(e.clientX, e.clientY, _dragHit)) {
+        _dragDelta.subVectors(_dragHit, drag.startHitWorld);
+        let nx = drag.pivotStartPos.x + _dragDelta.x;
+        let ny = drag.pivotStartPos.y + _dragDelta.y;
+        let nz = drag.pivotStartPos.z + _dragDelta.z;
+        if (snap) {
+          nx = Math.round(nx * 4) / 4;
+          ny = Math.round(ny * 4) / 4;
+          nz = Math.round(nz * 4) / 4;
+        }
+        target.position.set(nx, ny, nz);
+        this.callbacks.onGizmoHudChange?.(
+          `X ${nx.toFixed(2)} · Y ${ny.toFixed(2)} · Z ${nz >= 0 ? '+' : ''}${nz.toFixed(2)}`
+        );
+      }
+    }
+
+    if (drag.isMulti && this.multiDragStart.size > 0) {
+      this.multiPivot.updateMatrixWorld(true);
+      for (const [id, relMat] of this.multiDragStart.entries()) {
+        const rec = this.nodes.get(id);
+        if (!rec) continue;
+        _childWorldMat.multiplyMatrices(this.multiPivot.matrixWorld, relMat);
+        _childWorldMat.decompose(_decompPos, _decompQuat, _decompScale);
+        _decompEuler.setFromQuaternion(_decompQuat, 'YXZ');
+        rec.group.position.copy(_decompPos);
+        rec.group.rotation.copy(_decompEuler);
+        rec.group.scale.copy(_decompScale);
+      }
+    }
+
+    this.updateSelectionHelper();
+    this.requestRender();
+  };
+
+  private handleWindowPointerUp = (): void => {
+    window.removeEventListener('pointermove', this.handleWindowPointerMove);
+    window.removeEventListener('pointerup', this.handleWindowPointerUp);
+    const drag = this.directDrag;
+    this.directDrag = null;
+    this.isDraggingGizmo = false;
+    this.controls.enabled = true;
+    this.callbacks.onGizmoHudChange?.(null);
+
+    if (!drag || !drag.moved) return;
+
+    if (drag.isMulti && this.multiDragStart.size > 0) {
+      const updates: ObjectTransformSnapshot[] = [];
+      for (const id of this.multiDragStart.keys()) {
+        const rec = this.nodes.get(id);
+        if (!rec) continue;
+        updates.push({
+          id,
+          position: [
+            Number(rec.group.position.x.toFixed(2)),
+            Number(rec.group.position.y.toFixed(2)),
+            Number(rec.group.position.z.toFixed(2)),
+          ],
+          rotation: [
+            Math.round(rec.group.rotation.x * RAD2DEG),
+            Math.round(rec.group.rotation.y * RAD2DEG),
+            Math.round(rec.group.rotation.z * RAD2DEG),
+          ],
+          scale: [
+            Number(rec.group.scale.x.toFixed(2)),
+            Number(rec.group.scale.y.toFixed(2)),
+            Number(rec.group.scale.z.toFixed(2)),
+          ],
+        });
+      }
+      this.multiDragStart.clear();
+      this.updateSelectionHelper();
+      if (updates.length > 0) this.callbacks.onMultiTransformCommit?.(updates);
+    } else if (drag.singleId) {
+      const rec = this.nodes.get(drag.singleId);
+      if (rec) {
+        this.updateSelectionHelper();
+        this.callbacks.onTransformCommit?.(drag.singleId, {
+          position: [
+            Number(rec.group.position.x.toFixed(2)),
+            Number(rec.group.position.y.toFixed(2)),
+            Number(rec.group.position.z.toFixed(2)),
+          ],
+          rotation: [
+            Math.round(rec.group.rotation.x * RAD2DEG),
+            Math.round(rec.group.rotation.y * RAD2DEG),
+            Math.round(rec.group.rotation.z * RAD2DEG),
+          ],
+          scale: [
+            Number(rec.group.scale.x.toFixed(2)),
+            Number(rec.group.scale.y.toFixed(2)),
+            Number(rec.group.scale.z.toFixed(2)),
+          ],
+        });
+      }
+    }
+    this.requestRender();
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
     if (e.button !== 0) return;
-    if (this.isDraggingGizmo || this.toolMode === 'orbit') return;
+    if (this.pointerDownOnGizmo || this.suppressNextClick || this.isDraggingGizmo) {
+      this.pointerDownOnGizmo = false;
+      this.suppressNextClick = false;
+      return;
+    }
+    if (this.toolMode === 'orbit') return;
     const dx = e.clientX - this.pointerDownPos.x;
     const dy = e.clientY - this.pointerDownPos.y;
     if (Math.hypot(dx, dy) > 5) return;
@@ -723,6 +1183,189 @@ export class Lumina3DCanvasEngine {
     return Number((rec.group.position.y + deltaY).toFixed(2));
   }
 
+  /**
+   * Smart depth stacking: slides selected object(s) cleanly in front of or behind
+   * all other visible objects in the scene using exact 3D bounding-box clearance.
+   */
+  public computeDepthStackZ(
+    ids: string[],
+    direction: 'front' | 'back'
+  ): ObjectTransformSnapshot[] {
+    if (ids.length === 0) return [];
+    const idSet = new Set(ids);
+    _selBox.makeEmpty();
+    _othersBox.makeEmpty();
+    this.nodes.forEach((rec, id) => {
+      if (!rec.group.visible) return;
+      rec.group.updateMatrixWorld(true);
+      _tmpBox.setFromObject(rec.group);
+      if (_tmpBox.isEmpty()) return;
+      if (idSet.has(id)) _selBox.union(_tmpBox);
+      else _othersBox.union(_tmpBox);
+    });
+    if (_selBox.isEmpty()) return [];
+
+    let deltaZ = direction === 'front' ? 0.35 : -0.35;
+    if (!_othersBox.isEmpty()) {
+      deltaZ =
+        direction === 'front'
+          ? _othersBox.max.z - _selBox.min.z + 0.04
+          : _othersBox.min.z - _selBox.max.z - 0.04;
+      // If already in front/behind, give a gentle extra nudge so repeated clicks still respond
+      if (direction === 'front' && deltaZ < 0.01) deltaZ = 0.18;
+      if (direction === 'back' && deltaZ > -0.01) deltaZ = -0.18;
+    }
+
+    const out: ObjectTransformSnapshot[] = [];
+    for (const id of ids) {
+      const rec = this.nodes.get(id);
+      if (!rec || rec.group.userData.locked) continue;
+      out.push({
+        id,
+        position: [
+          Number(rec.group.position.x.toFixed(2)),
+          Number(rec.group.position.y.toFixed(2)),
+          Number((rec.group.position.z + deltaZ).toFixed(2)),
+        ],
+        rotation: [
+          Math.round(rec.group.rotation.x * RAD2DEG),
+          Math.round(rec.group.rotation.y * RAD2DEG),
+          Math.round(rec.group.rotation.z * RAD2DEG),
+        ],
+        scale: [
+          Number(rec.group.scale.x.toFixed(2)),
+          Number(rec.group.scale.y.toFixed(2)),
+          Number(rec.group.scale.z.toFixed(2)),
+        ],
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Push selected object(s) forward (+delta) or back (-delta) along World Z or Local facing vector.
+   */
+  public computeNudgeDepth(
+    ids: string[],
+    delta: number,
+    useLocalForward = false
+  ): ObjectTransformSnapshot[] {
+    const out: ObjectTransformSnapshot[] = [];
+    for (const id of ids) {
+      const rec = this.nodes.get(id);
+      if (!rec || rec.group.userData.locked) continue;
+      _localForward.set(0, 0, 1);
+      if (useLocalForward) {
+        _localForward.applyEuler(rec.group.rotation).normalize();
+      }
+      out.push({
+        id,
+        position: [
+          Number((rec.group.position.x + _localForward.x * delta).toFixed(2)),
+          Number((rec.group.position.y + _localForward.y * delta).toFixed(2)),
+          Number((rec.group.position.z + _localForward.z * delta).toFixed(2)),
+        ],
+        rotation: [
+          Math.round(rec.group.rotation.x * RAD2DEG),
+          Math.round(rec.group.rotation.y * RAD2DEG),
+          Math.round(rec.group.rotation.z * RAD2DEG),
+        ],
+        scale: [
+          Number(rec.group.scale.x.toFixed(2)),
+          Number(rec.group.scale.y.toFixed(2)),
+          Number(rec.group.scale.z.toFixed(2)),
+        ],
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Rotate single or multi-selected objects cleanly around their shared bounding-box center!
+   */
+  public computeRotateSelection(
+    ids: string[],
+    deltaDeg: [number, number, number]
+  ): ObjectTransformSnapshot[] {
+    const valid = ids
+      .map((id) => ({ id, rec: this.nodes.get(id) }))
+      .filter((x): x is { id: string; rec: NodeRecord } =>
+        Boolean(x.rec && !x.rec.group.userData.locked)
+      );
+    if (valid.length === 0) return [];
+
+    if (valid.length === 1) {
+      const { id, rec } = valid[0];
+      const wrap = (deg: number) => {
+        let v = Math.round(deg) % 360;
+        if (v > 180) v -= 360;
+        if (v < -180) v += 360;
+        return v;
+      };
+      return [
+        {
+          id,
+          position: [
+            Number(rec.group.position.x.toFixed(2)),
+            Number(rec.group.position.y.toFixed(2)),
+            Number(rec.group.position.z.toFixed(2)),
+          ],
+          rotation: [
+            wrap(rec.group.rotation.x * RAD2DEG + deltaDeg[0]),
+            wrap(rec.group.rotation.y * RAD2DEG + deltaDeg[1]),
+            wrap(rec.group.rotation.z * RAD2DEG + deltaDeg[2]),
+          ],
+          scale: [
+            Number(rec.group.scale.x.toFixed(2)),
+            Number(rec.group.scale.y.toFixed(2)),
+            Number(rec.group.scale.z.toFixed(2)),
+          ],
+        },
+      ];
+    }
+
+    _selBox.makeEmpty();
+    for (const { rec } of valid) {
+      rec.group.updateMatrixWorld(true);
+      _tmpBox.setFromObject(rec.group);
+      if (!_tmpBox.isEmpty()) _selBox.union(_tmpBox);
+    }
+    _selBox.getCenter(_tmpVec);
+
+    _rotEuler.set(deltaDeg[0] * DEG2RAD, deltaDeg[1] * DEG2RAD, deltaDeg[2] * DEG2RAD, 'YXZ');
+    _rotQuat.setFromEuler(_rotEuler);
+    _pivotMat.compose(_tmpVec, _rotQuat, _tmpSize.set(1, 1, 1));
+    _pivotInv.makeTranslation(-_tmpVec.x, -_tmpVec.y, -_tmpVec.z);
+
+    const out: ObjectTransformSnapshot[] = [];
+    for (const { id, rec } of valid) {
+      rec.group.updateMatrixWorld(true);
+      _childWorldMat.multiplyMatrices(_pivotInv, rec.group.matrixWorld);
+      _childWorldMat.premultiply(_pivotMat);
+      _childWorldMat.decompose(_decompPos, _decompQuat, _decompScale);
+      _decompEuler.setFromQuaternion(_decompQuat, 'YXZ');
+      out.push({
+        id,
+        position: [
+          Number(_decompPos.x.toFixed(2)),
+          Number(_decompPos.y.toFixed(2)),
+          Number(_decompPos.z.toFixed(2)),
+        ],
+        rotation: [
+          Math.round(_decompEuler.x * RAD2DEG),
+          Math.round(_decompEuler.y * RAD2DEG),
+          Math.round(_decompEuler.z * RAD2DEG),
+        ],
+        scale: [
+          Number(_decompScale.x.toFixed(2)),
+          Number(_decompScale.y.toFixed(2)),
+          Number(_decompScale.z.toFixed(2)),
+        ],
+      });
+    }
+    return out;
+  }
+
   public focusObjects(ids: string[]): void {
     if (ids.length === 0) {
       this.focusObject(null);
@@ -748,10 +1391,10 @@ export class Lumina3DCanvasEngine {
     _tmpBox.getSize(_tmpSize);
     const radius = Math.max(1.1, Math.hypot(_tmpSize.x, _tmpSize.y, _tmpSize.z) * 0.5);
     const dist = Math.min(20, Math.max(4.0, radius * 2.75));
-    const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
-    if (dir.lengthSq() < 0.01) dir.set(0.35, 0.3, 1);
-    dir.normalize();
-    _camGoalPos.copy(_camGoalTarget).addScaledVector(dir, dist);
+    _camDir.subVectors(this.camera.position, this.controls.target);
+    if (_camDir.lengthSq() < 0.01) _camDir.set(0.35, 0.3, 1);
+    _camDir.normalize();
+    _camGoalPos.copy(_camGoalTarget).addScaledVector(_camDir, dist);
     if (this.isSoftwareGl || this.reducedMotion) {
       this.camera.position.copy(_camGoalPos);
       this.controls.target.copy(_camGoalTarget);
@@ -775,10 +1418,10 @@ export class Lumina3DCanvasEngine {
     _tmpBox.getSize(_tmpSize);
     const radius = Math.max(0.9, Math.hypot(_tmpSize.x, _tmpSize.y, _tmpSize.z) * 0.5);
     const dist = Math.min(18, Math.max(3.2, radius * 2.8));
-    const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
-    if (dir.lengthSq() < 0.01) dir.set(0.35, 0.3, 1);
-    dir.normalize();
-    _camGoalPos.copy(_camGoalTarget).addScaledVector(dir, dist);
+    _camDir.subVectors(this.camera.position, this.controls.target);
+    if (_camDir.lengthSq() < 0.01) _camDir.set(0.35, 0.3, 1);
+    _camDir.normalize();
+    _camGoalPos.copy(_camGoalTarget).addScaledVector(_camDir, dist);
     if (this.isSoftwareGl || this.reducedMotion) {
       this.camera.position.copy(_camGoalPos);
       this.controls.target.copy(_camGoalTarget);
@@ -798,7 +1441,14 @@ export class Lumina3DCanvasEngine {
 
   public setToolMode(mode: TransformToolMode): void {
     this.toolMode = mode;
+    this.transformControls.setSize(mode === 'rotate' ? 1.05 : 0.92);
     this.syncSelectionGizmo();
+    this.requestRender();
+  }
+
+  public setGizmoSpace(space: 'world' | 'local'): void {
+    this.gizmoSpace = space;
+    this.transformControls.setSpace(space);
     this.requestRender();
   }
 
@@ -913,7 +1563,7 @@ export class Lumina3DCanvasEngine {
 
   private applyEnvironment(env: SceneEnvConfig): void {
     this.lastEnv = env;
-    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.lighting}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}`;
+    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}`;
     if (envKey === this.lastEnvKey) return;
     this.lastEnvKey = envKey;
 
@@ -927,46 +1577,57 @@ export class Lumina3DCanvasEngine {
     const effectiveMode =
       env.backdrop === 'auto' ? (this.isDarkTheme ? 'dark' : 'light') : env.backdrop;
 
-    let bgHex: number | null = 0xf4f6fa;
+    let bgColor: THREE.Color | null = new THREE.Color(0xf4f6fa);
     let gridCenter = 0xcbd5e1;
     let gridLines = 0xe2e8f0;
     let shadowOpacity = 0.13;
 
     if (effectiveMode === 'dark') {
-      bgHex = 0x131620;
+      bgColor = new THREE.Color(0x131620);
       gridCenter = 0x2d3748;
       gridLines = 0x1e2536;
       shadowOpacity = 0.34;
     } else if (effectiveMode === 'midnight') {
-      bgHex = 0x0b1120;
+      bgColor = new THREE.Color(0x0b1120);
       gridCenter = 0x1e3a5f;
       gridLines = 0x13223a;
       shadowOpacity = 0.38;
     } else if (effectiveMode === 'transparent') {
-      bgHex = null;
+      bgColor = null;
       gridCenter = this.isDarkTheme ? 0x334155 : 0xcbd5e1;
       gridLines = this.isDarkTheme ? 0x1e293b : 0xe2e8f0;
       shadowOpacity = 0.12;
+    } else if (effectiveMode === 'custom') {
+      bgColor = new THREE.Color(env.customBackdropColor || '#1E293B');
+      const luma = bgColor.r * 0.299 + bgColor.g * 0.587 + bgColor.b * 0.114;
+      gridCenter = luma < 0.45 ? 0x334155 : 0xcbd5e1;
+      gridLines = luma < 0.45 ? 0x1e293b : 0xe2e8f0;
+      shadowOpacity = luma < 0.45 ? 0.32 : 0.14;
     }
 
-    if (bgHex === null) {
+    if (bgColor === null) {
       this.scene.background = null;
       this.renderer.setClearColor(0x000000, 0);
     } else {
-      this.scene.background = new THREE.Color(bgHex);
+      this.scene.background = bgColor;
     }
 
-    this.scene.remove(this.gridHelper);
-    this.gridHelper.geometry.dispose();
-    if (Array.isArray(this.gridHelper.material)) {
-      this.gridHelper.material.forEach((m) => m.dispose());
-    } else {
-      this.gridHelper.material.dispose();
+    // Only rebuild GridHelper when its color scheme actually changes (huge perf win!)
+    const gridColorKey = `${gridCenter}|${gridLines}`;
+    if (gridColorKey !== this.lastGridColorsKey) {
+      this.lastGridColorsKey = gridColorKey;
+      this.scene.remove(this.gridHelper);
+      this.gridHelper.geometry.dispose();
+      if (Array.isArray(this.gridHelper.material)) {
+        this.gridHelper.material.forEach((m) => m.dispose());
+      } else {
+        this.gridHelper.material.dispose();
+      }
+      this.gridHelper = new THREE.GridHelper(24, 24, gridCenter, gridLines);
+      this.gridHelper.position.y = 0.002;
+      this.scene.add(this.gridHelper);
     }
-    this.gridHelper = new THREE.GridHelper(24, 24, gridCenter, gridLines);
-    this.gridHelper.position.y = 0.002;
     this.gridHelper.visible = env.showGrid && effectiveMode !== 'transparent';
-    this.scene.add(this.gridHelper);
 
     (this.shadowFloor.material as THREE.ShadowMaterial).opacity = shadowOpacity;
     this.shadowFloor.visible = env.showFloor && effectiveMode !== 'transparent';
@@ -983,7 +1644,7 @@ export class Lumina3DCanvasEngine {
     this.rimLight.position.set(...rig.rimPos);
     if (this.softboxA) this.softboxA.color.setHex(rig.softA);
     if (this.softboxB) this.softboxB.color.setHex(rig.softB);
-    this.renderer.toneMappingExposure = rig.exposure;
+    this.renderer.toneMappingExposure = rig.exposure * (env.exposure ?? 1);
   }
 
   private patchMaterialInPlace(
@@ -1190,6 +1851,10 @@ export class Lumina3DCanvasEngine {
       return out;
     }
 
+    if (obj.kind === 'photo') {
+      return this.buildPhotoMeshes(obj, showWireframe, frontMat);
+    }
+
     const s = obj.shape ?? 'box';
 
     // Dual-material Logo Backing Plates (Solid Core + Parametric Metallic Outer Bezel Rim!)
@@ -1317,6 +1982,279 @@ export class Lumina3DCanvasEngine {
     return out;
   }
 
+  private ensurePhotoTexture(rec: NodeRecord, obj: SceneObject3D): THREE.CanvasTexture {
+    if (!rec.photoCanvas) {
+      rec.photoCanvas = document.createElement('canvas');
+      rec.photoCanvas.width = 512;
+      rec.photoCanvas.height = 512;
+      const ctx = rec.photoCanvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(0, 0, 512, 512);
+      }
+    }
+    if (!rec.photoTexture) {
+      const tex = new THREE.CanvasTexture(rec.photoCanvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      rec.photoTexture = tex;
+    }
+
+    const src = obj.photoSrc ?? '';
+    const adj = obj.photoAdjust ?? DEFAULT_PHOTO_ADJUSTMENTS;
+    const adjKey = JSON.stringify(adj);
+    rec.photoAdjust = adj;
+
+    if (src && (rec.photoSrc !== src || !rec.photoImg)) {
+      rec.photoSrc = src;
+      rec.photoAdjKey = adjKey;
+      void loadPhotoImage(src)
+        .then((img) => {
+          if (this.disposed || rec.photoSrc !== src) return;
+          rec.photoImg = img;
+          if (rec.photoCanvas && rec.photoTexture) {
+            renderGradedPhotoCanvas(img, rec.photoAdjust, rec.photoCanvas, 1280);
+            rec.photoTexture.needsUpdate = true;
+            this.requestRender();
+          }
+        })
+        .catch(() => {
+          // Keep clean dark backing if image cannot be decoded
+        });
+    } else if (rec.photoImg && rec.photoAdjKey !== adjKey) {
+      rec.photoAdjKey = adjKey;
+      renderGradedPhotoCanvas(rec.photoImg, adj, rec.photoCanvas, 1280);
+      rec.photoTexture.needsUpdate = true;
+    }
+
+    return rec.photoTexture;
+  }
+
+  private buildPhotoMeshes(
+    obj: SceneObject3D,
+    showWireframe: boolean,
+    frameMat: THREE.MeshPhysicalMaterial,
+    photoTexture?: THREE.CanvasTexture
+  ): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    const frameStyle = obj.photoFrame ?? 'card';
+    const aspect = resolvePhotoDisplayAspect(obj.photoAspect ?? 1.33, obj.photoAdjust);
+    const curveArc = obj.curveArc ?? 0;
+
+    // Fit nicely inside ~2.2 world units max span
+    let photoW: number;
+    let photoH: number;
+    if (frameStyle === 'circle') {
+      photoW = 2.0;
+      photoH = 2.0;
+    } else if (aspect >= 1) {
+      photoW = 2.4;
+      photoH = Math.max(0.85, 2.4 / aspect);
+    } else {
+      photoH = 2.25;
+      photoW = Math.max(0.85, 2.25 * aspect);
+    }
+
+    const thickness = Math.max(0.03, Math.min(0.6, obj.depth ?? 0.12));
+    const border = Math.max(0.04, Math.min(0.42, obj.photoBorder ?? 0.14));
+    const radius = Math.max(0, Math.min(0.45, obj.cornerRadius ?? 0.12));
+    const gloss = Math.max(0, Math.min(1, obj.photoGloss ?? 0.35));
+
+    const addPart = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material | THREE.Material[],
+      x = 0,
+      y = 0,
+      z = 0
+    ) => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = !this.isSoftwareGl;
+      mesh.receiveShadow = !this.isSoftwareGl;
+      mesh.userData.objectId = obj.id;
+      out.push(mesh);
+      if (showWireframe) {
+        const lines = new THREE.LineSegments(
+          new THREE.EdgesGeometry(geo, 22),
+          new THREE.LineBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.65 })
+        );
+        lines.position.set(x, y, z);
+        out.push(lines);
+      }
+    };
+
+    // Backing / Frame geometry
+    const sideMat = obj.sideColor || obj.sideFinish ? this.buildSideMaterial(obj) : frameMat;
+    let photoOffsetY = 0;
+    let photoZ = thickness * 0.5 + 0.008;
+
+    if (frameStyle === 'circle') {
+      const r = photoW * 0.5;
+      const outerR = r + border * 0.72;
+      const bodyShape = new THREE.Shape();
+      bodyShape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
+      const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
+        depth: thickness,
+        bevelEnabled: true,
+        bevelThickness: Math.min(0.03, thickness * 0.25),
+        bevelSize: 0.02,
+        bevelSegments: 3,
+        curveSegments: 48,
+      });
+      bodyGeo.center();
+      addPart(bodyGeo, frameMat);
+
+      // Raised outer metallic ring rim
+      const rimShape = new THREE.Shape();
+      rimShape.absarc(0, 0, outerR + 0.02, 0, Math.PI * 2, false);
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, r - 0.01, 0, Math.PI * 2, true);
+      rimShape.holes.push(hole);
+      const rimGeo = new THREE.ExtrudeGeometry(rimShape, {
+        depth: thickness + 0.045,
+        bevelEnabled: true,
+        bevelThickness: 0.014,
+        bevelSize: 0.012,
+        bevelSegments: 2,
+        curveSegments: 48,
+      });
+      rimGeo.center();
+      addPart(rimGeo, sideMat, 0, 0, 0.018);
+      photoZ = thickness * 0.5 + 0.026;
+    } else if (Math.abs(curveArc) >= 0.008) {
+      // Curved cinema slab backing
+      const padX = frameStyle === 'frameless' ? 0 : border;
+      const padTop = frameStyle === 'frameless' ? 0 : border;
+      const padBot = frameStyle === 'polaroid' ? border * 2.8 : padTop;
+      const backW = photoW + padX * 2;
+      const backH = photoH + padTop + padBot;
+      photoOffsetY = (padBot - padTop) * 0.5;
+
+      const backGeo = new THREE.BoxGeometry(backW, backH, thickness, 36, 4, 1);
+      applySculptDeform(backGeo, curveArc, 0);
+      addPart(backGeo, frameMat);
+      photoZ = thickness * 0.5 + 0.008;
+    } else {
+      const padX =
+        frameStyle === 'frameless'
+          ? 0.01
+          : frameStyle === 'device'
+            ? Math.max(0.09, border * 0.72)
+            : border;
+      const padTop =
+        frameStyle === 'frameless'
+          ? 0.01
+          : frameStyle === 'device'
+            ? Math.max(0.18, border * 1.15)
+            : border;
+      const padBot =
+        frameStyle === 'polaroid'
+          ? Math.max(0.42, border * 2.95)
+          : frameStyle === 'device'
+            ? Math.max(0.18, border * 1.15)
+            : padTop;
+
+      const frameW = photoW + padX * 2;
+      const frameH = photoH + padTop + padBot;
+      const outerRadius =
+        frameStyle === 'device'
+          ? Math.max(0.16, radius + 0.08)
+          : frameStyle === 'polaroid' || frameStyle === 'gallery'
+            ? Math.min(0.08, radius * 0.5)
+            : radius;
+      photoOffsetY = (padBot - padTop) * 0.5;
+
+      const bevelT = frameStyle === 'frameless' ? 0.012 : Math.min(0.028, thickness * 0.24);
+      const bodyShape = buildRoundedRectShape(frameW, frameH, Math.max(0.01, outerRadius));
+      const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
+        depth: thickness,
+        bevelEnabled: true,
+        bevelThickness: bevelT,
+        bevelSize: bevelT * 0.75,
+        bevelSegments: 3,
+        curveSegments: 16,
+      });
+      bodyGeo.center();
+      addPart(bodyGeo, [frameMat, sideMat]);
+      photoZ = thickness * 0.5 + bevelT + 0.006;
+
+      // Gallery museum raised perimeter lip OR sleek Device frame accents
+      if (frameStyle === 'gallery') {
+        const outerLip = buildRoundedRectShape(frameW + 0.03, frameH + 0.03, Math.max(0.02, outerRadius));
+        const innerCut = buildRoundedRectShape(photoW - 0.01, photoH - 0.01, 0.01);
+        const holePts = innerCut.getPoints(16);
+        if (THREE.ShapeUtils.area(holePts) > 0) holePts.reverse();
+        outerLip.holes.push(new THREE.Path(holePts));
+        const lipGeo = new THREE.ExtrudeGeometry(outerLip, {
+          depth: thickness + 0.075,
+          bevelEnabled: true,
+          bevelThickness: 0.018,
+          bevelSize: 0.014,
+          bevelSegments: 2,
+          curveSegments: 14,
+        });
+        lipGeo.center();
+        addPart(lipGeo, sideMat, 0, 0, 0.034);
+      } else if (frameStyle === 'device') {
+        // Subtle pill speaker/camera island on top bezel
+        const pillGeo = new RoundedBoxGeometry(
+          Math.min(0.46, photoW * 0.24),
+          0.065,
+          0.02,
+          2,
+          0.025
+        );
+        const pillMat = new THREE.MeshPhysicalMaterial({
+          color: 0x090d16,
+          metalness: 0.5,
+          roughness: 0.2,
+          clearcoat: 1,
+        });
+        addPart(pillGeo, pillMat, 0, frameH * 0.5 - padTop * 0.5, photoZ + 0.002);
+      }
+    }
+
+    // Crisp Photo Front Mesh (sRGB texture + optional clearcoat glass glaze)
+    const innerRadius =
+      frameStyle === 'card' || frameStyle === 'device'
+        ? Math.max(0.02, radius * 0.72)
+        : frameStyle === 'frameless'
+          ? radius * 0.65
+          : 0.005;
+
+    const photoGeo = buildRoundedPhotoPlaneGeo(
+      photoW,
+      photoH,
+      innerRadius,
+      frameStyle === 'circle',
+      curveArc
+    );
+    const photoMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: photoTexture ?? null,
+      roughness: Math.max(0.08, 0.58 - gloss * 0.48),
+      metalness: 0.02,
+      clearcoat: gloss,
+      clearcoatRoughness: 0.07,
+      envMapIntensity: 0.42 + gloss * 0.45,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const photoMesh = new THREE.Mesh(photoGeo, photoMat);
+    photoMesh.position.set(0, photoOffsetY, photoZ);
+    photoMesh.castShadow = false;
+    photoMesh.receiveShadow = !this.isSoftwareGl;
+    photoMesh.userData.objectId = obj.id;
+    photoMesh.userData.isPhotoFace = true;
+    out.push(photoMesh);
+
+    return out;
+  }
+
   public syncScene(objects: SceneObject3D[], env: SceneEnvConfig): void {
     this.applyEnvironment(env);
 
@@ -1330,11 +2268,13 @@ export class Lumina3DCanvasEngine {
         }
         this.sceneRoot.remove(rec.group);
         disposeObjectTree(rec.group);
+        rec.photoTexture?.dispose();
         this.nodes.delete(id);
       }
     }
 
     for (const obj of objects) {
+      const photoRot = (((obj.photoAdjust?.rotate90 ?? 0) % 360) + 360) % 360;
       const geoKey = JSON.stringify({
         kind: obj.kind,
         text: obj.text,
@@ -1358,6 +2298,11 @@ export class Lumina3DCanvasEngine {
         radialSegments: obj.radialSegments,
         starPoints: obj.starPoints,
         innerRadius: obj.innerRadius,
+        photoAspect: obj.photoAspect,
+        photoFrame: obj.photoFrame,
+        photoBorder: obj.photoBorder,
+        photoRotSwapped: photoRot === 90 || photoRot === 270,
+        photoCropAspect: obj.photoAdjust?.cropAspect ?? 'original',
         wire: env.showWireframe,
       });
       const matKey = JSON.stringify({
@@ -1371,6 +2316,7 @@ export class Lumina3DCanvasEngine {
         iridescence: obj.iridescence,
         emissiveIntensity: obj.emissiveIntensity,
         brushed: obj.brushed,
+        photoGloss: obj.photoGloss,
       });
 
       const matTopoKey = JSON.stringify({
@@ -1383,6 +2329,7 @@ export class Lumina3DCanvasEngine {
       let rec = this.nodes.get(obj.id);
       if (!rec) {
         const group = new THREE.Group();
+        group.rotation.order = 'YXZ';
         group.userData.objectId = obj.id;
         this.sceneRoot.add(group);
         rec = { group, geoKey: '', matKey: '', matTopoKey: '' };
@@ -1392,14 +2339,22 @@ export class Lumina3DCanvasEngine {
       rec.group.userData.locked = obj.locked;
       rec.group.visible = obj.visible;
 
+      // Update graded photo texture IN-PLACE without rebuilding geometry (60fps sliders!)
+      let activePhotoTex: THREE.CanvasTexture | undefined;
+      if (obj.kind === 'photo') {
+        activePhotoTex = this.ensurePhotoTexture(rec, obj);
+      }
+
       if (rec.geoKey !== geoKey || rec.matKey !== matKey) {
         const isPlate = obj.kind === 'shape' && Boolean(obj.shape?.startsWith('plate-'));
+        const isPhoto = obj.kind === 'photo';
         const isStepped = obj.bevelProfile === 'stepped';
         const firstChild = rec.group.children[0];
         const canPatchInPlace =
           rec.geoKey === geoKey &&
           rec.matTopoKey === matTopoKey &&
           !isPlate &&
+          !isPhoto &&
           !isStepped &&
           !obj.sideFinish &&
           firstChild instanceof THREE.Mesh;
@@ -1420,6 +2375,7 @@ export class Lumina3DCanvasEngine {
         } else if (
           rec.geoKey === geoKey &&
           !isPlate &&
+          !isPhoto &&
           !isStepped &&
           firstChild instanceof THREE.Mesh
         ) {
@@ -1440,7 +2396,20 @@ export class Lumina3DCanvasEngine {
         } else {
           disposeObjectTree(rec.group);
           rec.group.clear();
-          const meshes = this.buildObjectMeshes(obj, env.showWireframe);
+          let meshes: THREE.Object3D[];
+          try {
+            meshes = isPhoto
+              ? this.buildPhotoMeshes(obj, env.showWireframe, this.buildMaterial(obj), activePhotoTex)
+              : this.buildObjectMeshes(obj, env.showWireframe);
+          } catch {
+            // Safe fallback mesh if malformed SVG or degenerate geometry parameters occur
+            const fallback = new THREE.Mesh(
+              new RoundedBoxGeometry(1.1, 1.1, 0.35, 3, 0.08),
+              this.buildMaterial(obj)
+            );
+            fallback.userData.objectId = obj.id;
+            meshes = [fallback];
+          }
           for (const m of meshes) rec.group.add(m);
           rec.geoKey = geoKey;
           rec.matKey = matKey;
@@ -1453,7 +2422,8 @@ export class Lumina3DCanvasEngine {
         rec.group.rotation.set(
           obj.rotation[0] * DEG2RAD,
           obj.rotation[1] * DEG2RAD,
-          obj.rotation[2] * DEG2RAD
+          obj.rotation[2] * DEG2RAD,
+          'YXZ'
         );
         rec.group.scale.set(obj.scale[0], obj.scale[1], obj.scale[2]);
       }
@@ -1463,98 +2433,236 @@ export class Lumina3DCanvasEngine {
     this.requestRender();
   }
 
-  public async capturePngBlob(options: { transparent: boolean; scale?: number }): Promise<Blob> {
+  public getExportDimensions(resolution: ExportResolutionId): { width: number; height: number } {
+    const vw = Math.max(320, this.container.clientWidth || 1280);
+    const vh = Math.max(240, this.container.clientHeight || 720);
+    let w = 1920;
+    let h = 1080;
+
+    switch (resolution) {
+      case 'hd':
+        w = 1920;
+        h = 1080;
+        break;
+      case '2k':
+        w = 2560;
+        h = 1440;
+        break;
+      case '4k':
+        w = 3840;
+        h = 2160;
+        break;
+      case '4k-square':
+        w = 4096;
+        h = 4096;
+        break;
+      case '4k-portrait':
+        w = 2160;
+        h = 3840;
+        break;
+      case 'viewport-3x':
+      default: {
+        const factor = 3;
+        w = Math.round(vw * factor);
+        h = Math.round(vh * factor);
+        break;
+      }
+    }
+
+    // Respect GPU max renderbuffer / viewport limits safely
+    const gl = this.renderer.getContext();
+    const maxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096);
+    const maxVp = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | number[] | null;
+    const hardCap = Math.min(
+      this.isSoftwareGl ? 2560 : 4096,
+      maxRb,
+      maxVp ? Math.min(maxVp[0] || 4096, maxVp[1] || 4096) : 4096
+    );
+    if (Math.max(w, h) > hardCap) {
+      const s = hardCap / Math.max(w, h);
+      w = Math.max(256, Math.round(w * s));
+      h = Math.max(256, Math.round(h * s));
+    }
+    return { width: w, height: h };
+  }
+
+  /**
+   * Studio Ultra High-Resolution Exporter (up to 4K / 4096×4096 px, PNG / JPG / WebP).
+   * Promotes all 3D photo textures to 2048px+ before capture and cleanly restores viewport state.
+   */
+  public async exportStudioImage(options: StudioExportOptions): Promise<StudioExportResult> {
+    if (this.disposed || this.contextLost) {
+      throw new Error('3D viewport is currently unavailable. Please wait a moment and try again.');
+    }
+
+    this.isExporting = true;
     const prevBg = this.scene.background;
+    const prevClearColor = this.renderer.getClearColor(new THREE.Color());
+    const prevClearAlpha = this.renderer.getClearAlpha();
     const prevGrid = this.gridHelper.visible;
     const prevFloor = this.shadowFloor.visible;
     const prevSel = this.selectionHelper.visible;
     const prevGizmo = this.transformHelper.visible;
     const prevDpr = this.renderer.getPixelRatio();
+    const prevAspect = this.camera.aspect;
+    const prevW = Math.max(100, this.container.clientWidth);
+    const prevH = Math.max(100, this.container.clientHeight);
+    const prevShadowW = this.keyLight.shadow.mapSize.width;
+    const prevShadowH = this.keyLight.shadow.mapSize.height;
 
-    this.selectionHelper.visible = false;
-    this.transformHelper.visible = false;
-    if (options.transparent) {
-      this.scene.background = null;
+    const wantAlpha = options.transparent && options.format !== 'jpeg';
+    const { width: targetW, height: targetH } = this.getExportDimensions(options.resolution);
+    const promotedRecs: NodeRecord[] = [];
+
+    try {
+      // Ensure every photo node finishes decoding and promotes to 2048px for razor-sharp 4K output
+      for (const rec of this.nodes.values()) {
+        if (rec.photoSrc && !rec.photoImg) {
+          try {
+            rec.photoImg = await loadPhotoImage(rec.photoSrc);
+          } catch {
+            // Keep fallback texture if source is invalid
+          }
+        }
+        if (rec.photoImg && rec.photoCanvas && rec.photoTexture) {
+          renderGradedPhotoCanvas(rec.photoImg, rec.photoAdjust, rec.photoCanvas, 2048);
+          rec.photoTexture.needsUpdate = true;
+          promotedRecs.push(rec);
+        }
+      }
+
+      this.selectionHelper.visible = false;
+      this.transformHelper.visible = false;
       this.gridHelper.visible = false;
-      this.shadowFloor.visible = false;
-      this.renderer.setClearColor(0x000000, 0);
-    }
 
-    if (options.scale && !this.isSoftwareGl) {
-      this.renderer.setPixelRatio(Math.min(2.5, options.scale));
-      this.renderer.setSize(
-        Math.max(100, this.container.clientWidth),
-        Math.max(100, this.container.clientHeight),
-        false
-      );
-    }
+      if (wantAlpha) {
+        this.scene.background = null;
+        this.shadowFloor.visible = false;
+        this.renderer.setClearColor(0x000000, 0);
+      } else if (this.scene.background === null) {
+        this.scene.background = new THREE.Color(this.isDarkTheme ? 0x131620 : 0xf4f6fa);
+      }
 
-    this.renderer.render(this.scene, this.camera);
-    const src = this.renderer.domElement;
-    let outCanvas: HTMLCanvasElement = src;
+      // Upgrade shadow map crisply for 4K exports on hardware GPUs
+      if (!this.isSoftwareGl && Math.max(targetW, targetH) >= 2048) {
+        this.keyLight.shadow.mapSize.set(2048, 2048);
+        this.keyLight.shadow.map?.dispose();
+        this.keyLight.shadow.map = null;
+      }
 
-    if (options.transparent) {
-      const crop = document.createElement('canvas');
-      crop.width = src.width;
-      crop.height = src.height;
-      const ctx = crop.getContext('2d', { willReadFrequently: true });
-      if (ctx) {
-        ctx.drawImage(src, 0, 0);
-        const data = ctx.getImageData(0, 0, src.width, src.height).data;
-        let minX = src.width;
-        let minY = src.height;
-        let maxX = 0;
-        let maxY = 0;
-        for (let y = 0; y < src.height; y += 2) {
-          for (let x = 0; x < src.width; x += 2) {
-            if (data[(y * src.width + x) * 4 + 3] > 10) {
-              if (x < minX) minX = x;
-              if (y < minY) minY = y;
-              if (x > maxX) maxX = x;
-              if (y > maxY) maxY = y;
+      this.camera.aspect = targetW / targetH;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(targetW, targetH, false);
+      this.renderer.render(this.scene, this.camera);
+
+      const src = this.renderer.domElement;
+      let outCanvas: HTMLCanvasElement = src;
+
+      if (wantAlpha) {
+        const crop = document.createElement('canvas');
+        crop.width = src.width;
+        crop.height = src.height;
+        const ctx = crop.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          ctx.drawImage(src, 0, 0);
+          const data = ctx.getImageData(0, 0, src.width, src.height).data;
+          let minX = src.width;
+          let minY = src.height;
+          let maxX = 0;
+          let maxY = 0;
+          const stride = src.width > 2400 ? 4 : 2;
+          for (let y = 0; y < src.height; y += stride) {
+            for (let x = 0; x < src.width; x += stride) {
+              if (data[(y * src.width + x) * 4 + 3] > 8) {
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+          if (maxX > minX && maxY > minY) {
+            const pad = Math.round(Math.min(src.width, src.height) * 0.045);
+            const sx = Math.max(0, minX - pad);
+            const sy = Math.max(0, minY - pad);
+            const sw = Math.min(src.width - sx, maxX - minX + pad * 2);
+            const sh = Math.min(src.height - sy, maxY - minY + pad * 2);
+            const trimmed = document.createElement('canvas');
+            trimmed.width = sw;
+            trimmed.height = sh;
+            const tCtx = trimmed.getContext('2d');
+            if (tCtx) {
+              tCtx.drawImage(crop, sx, sy, sw, sh, 0, 0, sw, sh);
+              outCanvas = trimmed;
             }
           }
         }
-        if (maxX > minX && maxY > minY) {
-          const pad = Math.round(Math.min(src.width, src.height) * 0.045);
-          const sx = Math.max(0, minX - pad);
-          const sy = Math.max(0, minY - pad);
-          const sw = Math.min(src.width - sx, maxX - minX + pad * 2);
-          const sh = Math.min(src.height - sy, maxY - minY + pad * 2);
-          const trimmed = document.createElement('canvas');
-          trimmed.width = sw;
-          trimmed.height = sh;
-          const tCtx = trimmed.getContext('2d');
-          if (tCtx) {
-            tCtx.drawImage(crop, sx, sy, sw, sh, 0, 0, sw, sh);
-            outCanvas = trimmed;
-          }
+      }
+
+      const mime =
+        options.format === 'jpeg'
+          ? 'image/jpeg'
+          : options.format === 'webp'
+            ? 'image/webp'
+            : 'image/png';
+      const quality =
+        options.format === 'png'
+          ? undefined
+          : Math.max(0.75, Math.min(1, options.quality ?? 0.98));
+
+      const finalW = outCanvas.width;
+      const finalH = outCanvas.height;
+      const encode = (targetMime: string, q?: number) =>
+        new Promise<Blob | null>((resolve) => {
+          outCanvas.toBlob((b) => resolve(b), targetMime, q);
+        });
+
+      let blob = await encode(mime, quality);
+      // Graceful fallback to lossless PNG if WebView lacks WebP encoder
+      if (!blob && mime === 'image/webp') {
+        blob = await encode('image/png');
+      }
+      if (!blob) {
+        throw new Error('Failed to encode high-resolution image.');
+      }
+
+      return { blob, width: finalW, height: finalH };
+    } finally {
+      // Restore preview photo resolution, shadow map, clear color, renderer size & helpers
+      for (const rec of promotedRecs) {
+        if (rec.photoImg && rec.photoCanvas && rec.photoTexture) {
+          renderGradedPhotoCanvas(rec.photoImg, rec.photoAdjust, rec.photoCanvas, 1280);
+          rec.photoTexture.needsUpdate = true;
         }
       }
-    }
-
-    if (options.scale && !this.isSoftwareGl) {
+      if (this.keyLight.shadow.mapSize.width !== prevShadowW) {
+        this.keyLight.shadow.mapSize.set(prevShadowW, prevShadowH);
+        this.keyLight.shadow.map?.dispose();
+        this.keyLight.shadow.map = null;
+      }
+      this.camera.aspect = prevAspect;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setClearColor(prevClearColor, prevClearAlpha);
       this.renderer.setPixelRatio(prevDpr);
-      this.renderer.setSize(
-        Math.max(100, this.container.clientWidth),
-        Math.max(100, this.container.clientHeight),
-        false
-      );
+      this.renderer.setSize(prevW, prevH, false);
+      this.scene.background = prevBg;
+      this.gridHelper.visible = prevGrid;
+      this.shadowFloor.visible = prevFloor;
+      this.selectionHelper.visible = prevSel;
+      this.transformHelper.visible = prevGizmo;
+      this.isExporting = false;
+      this.requestRender();
     }
+  }
 
-    this.scene.background = prevBg;
-    this.gridHelper.visible = prevGrid;
-    this.shadowFloor.visible = prevFloor;
-    this.selectionHelper.visible = prevSel;
-    this.transformHelper.visible = prevGizmo;
-    this.requestRender();
-
-    return new Promise<Blob>((resolve, reject) => {
-      outCanvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('Failed to render 3D PNG'));
-      }, 'image/png');
+  public async capturePngBlob(options: { transparent: boolean; scale?: number }): Promise<Blob> {
+    const res = await this.exportStudioImage({
+      resolution: options.scale && options.scale >= 2 ? '2k' : 'hd',
+      format: 'png',
+      transparent: options.transparent,
     });
+    return res.blob;
   }
 
   public exportGlbBlob(): Promise<Blob> {
@@ -1576,7 +2684,7 @@ export class Lumina3DCanvasEngine {
   }
 
   private handleResize(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.isExporting) return;
     const width = Math.max(100, this.container.clientWidth);
     const height = Math.max(100, this.container.clientHeight);
     this.camera.aspect = width / height;
@@ -1610,14 +2718,17 @@ export class Lumina3DCanvasEngine {
   }
 
   public requestRender(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost || this.isExporting) return;
     if (this.renderBusy) {
       this.renderDirty = true;
       return;
     }
     this.renderBusy = true;
     this.frameId = requestAnimationFrame(() => {
-      if (this.disposed) return;
+      if (this.disposed || this.contextLost || this.isExporting) {
+        this.renderBusy = false;
+        return;
+      }
       this.renderDirty = false;
       const now = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
@@ -1695,17 +2806,28 @@ export class Lumina3DCanvasEngine {
     this.transformControls.dispose();
     this.controls.dispose();
 
+    window.removeEventListener('pointermove', this.handleWindowPointerMove);
+    window.removeEventListener('pointerup', this.handleWindowPointerUp);
     const canvas = this.renderer.domElement;
-    canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    canvas.removeEventListener('pointerdown', this.handlePointerDown, true);
     canvas.removeEventListener('pointerup', this.handlePointerUp);
+    canvas.removeEventListener('wheel', this.handleWheel, { capture: true });
     canvas.removeEventListener('dblclick', this.handleDoubleClick);
     canvas.removeEventListener('contextmenu', this.handleContextMenu);
     canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
-    this.nodes.forEach((rec) => disposeObjectTree(rec.group));
+    this.nodes.forEach((rec) => {
+      disposeObjectTree(rec.group);
+      rec.photoTexture?.dispose();
+    });
     this.nodes.clear();
     this.gridHelper.geometry.dispose();
+    if (Array.isArray(this.gridHelper.material)) {
+      this.gridHelper.material.forEach((m) => m.dispose());
+    } else {
+      this.gridHelper.material.dispose();
+    }
     this.shadowFloor.geometry.dispose();
     (this.shadowFloor.material as THREE.Material).dispose();
     this.selectionHelper.dispose();

@@ -513,6 +513,8 @@ export function textLinesToShapes(
   return result;
 }
 
+const svgShapeCache = new Map<string, { shapes: THREE.Shape[]; width: number; height: number }>();
+
 /**
  * Parses inline SVG strings (20 built-in vector emblems or uploaded .svg logos) into normalized THREE.Shape[].
  */
@@ -520,6 +522,10 @@ export function svgStringToShapes(
   svgString: string,
   targetSize = 1.6
 ): { shapes: THREE.Shape[]; width: number; height: number } {
+  const cacheKey = `${svgString.length}|${svgString.slice(0, 64)}|${svgString.slice(-48)}|${targetSize.toFixed(2)}`;
+  const cached = svgShapeCache.get(cacheKey);
+  if (cached) return cached;
+
   try {
     const loader = new SVGLoader();
     const parsed = loader.parse(svgString);
@@ -569,7 +575,13 @@ export function svgStringToShapes(
       normalized.push(next);
     }
 
-    return { shapes: normalized, width: spanX * scale, height: spanY * scale };
+    const result = { shapes: normalized, width: spanX * scale, height: spanY * scale };
+    if (svgShapeCache.size > 48) {
+      const firstKey = svgShapeCache.keys().next().value;
+      if (firstKey) svgShapeCache.delete(firstKey);
+    }
+    svgShapeCache.set(cacheKey, result);
+    return result;
   } catch {
     return { shapes: [], width: 0, height: 0 };
   }

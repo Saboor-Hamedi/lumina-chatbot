@@ -1,6 +1,8 @@
 import { FINISH_PRESETS } from './emblems3d';
+import { DEFAULT_PHOTO_ADJUSTMENTS, getStudioSamplePhotoUrl } from './photoProcessor';
 import type {
   MaterialFinishId,
+  PhotoFrameStyle,
   Scene3DDocument,
   Scene3DTemplate,
   SceneEnvConfig,
@@ -60,7 +62,51 @@ export function createObject3D(
     bevelThickness: partial.bevelThickness ?? 0.045,
     bevelSize: partial.bevelSize ?? 0.03,
     bevelSegments: partial.bevelSegments ?? 4,
+    cornerRadius: partial.cornerRadius,
+    rimWidth: partial.rimWidth,
+    rimRaise: partial.rimRaise,
+    tubeThickness: partial.tubeThickness,
+    radialSegments: partial.radialSegments,
+    starPoints: partial.starPoints,
+    innerRadius: partial.innerRadius,
+    photoSrc: partial.photoSrc,
+    photoAspect: partial.photoAspect,
+    photoFrame: partial.photoFrame,
+    photoBorder: partial.photoBorder,
+    photoGloss: partial.photoGloss,
+    photoAdjust: partial.photoAdjust
+      ? { ...DEFAULT_PHOTO_ADJUSTMENTS, ...partial.photoAdjust }
+      : undefined,
   };
+}
+
+export function createPhotoObject(options: {
+  src: string;
+  name?: string;
+  aspect?: number;
+  frame?: PhotoFrameStyle;
+  position?: [number, number, number];
+}): SceneObject3D {
+  const aspect = Math.max(0.35, Math.min(3.2, options.aspect ?? 1.33));
+  return createObject3D({
+    kind: 'photo',
+    name: options.name || '3D Photo',
+    photoSrc: options.src,
+    photoAspect: Number(aspect.toFixed(3)),
+    photoFrame: options.frame ?? 'card',
+    photoBorder: 0.14,
+    photoGloss: 0.35,
+    photoAdjust: { ...DEFAULT_PHOTO_ADJUSTMENTS },
+    color: '#F8FAFC',
+    sideColor: '#E2E8F0',
+    finish: 'ceramic',
+    position: options.position ?? [0, 1.35, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    depth: 0.12,
+    cornerRadius: 0.12,
+    curveArc: 0,
+  });
 }
 
 export function createShapeObject(shape: Shape3DPrimitive, indexOffset = 0): SceneObject3D {
@@ -716,6 +762,89 @@ export const SCENE_3D_TEMPLATES: Scene3DTemplate[] = [
           finish: 'ceramic',
           position: [0, 0.16, 0],
           scale: [1, 1, 1],
+        }),
+      ],
+    }),
+  },
+  {
+    id: 'photo-polaroid-3d',
+    name: '3D Polaroid Card',
+    category: 'Photo',
+    subtitle: 'Floating instant photo frame + 3D title overlay',
+    accent: '#F59E0B',
+    secondary: '#1E293B',
+    emblemId: 'mountain',
+    camera: 'hero',
+    build: () => ({
+      name: '3D Polaroid Card',
+      env: { ...DEFAULT_SCENE_ENV, lighting: 'warm' },
+      objects: [
+        createPhotoObject({
+          src: getStudioSamplePhotoUrl(),
+          name: 'Hero Photo',
+          aspect: 4 / 3,
+          frame: 'polaroid',
+          position: [0, 1.48, -0.05],
+        }),
+        createObject3D({
+          kind: 'text',
+          name: 'Caption Text',
+          text: 'GOLDEN HOUR',
+          uppercase: true,
+          fontId: 'geometric',
+          color: '#F8FAFC',
+          sideColor: '#F59E0B',
+          finish: 'gloss',
+          position: [0, 0.56, 0.24],
+          scale: [0.34, 0.34, 0.65],
+          depth: 0.2,
+          letterSpacing: 0.1,
+        }),
+      ],
+    }),
+  },
+  {
+    id: 'photo-gallery-frame',
+    name: 'Gallery Poster 3D',
+    category: 'Photo',
+    subtitle: 'Gold museum frame + floating glass title',
+    accent: '#E5B84B',
+    secondary: '#0F172A',
+    emblemId: 'crown',
+    camera: 'hero',
+    build: () => ({
+      name: 'Gallery Poster 3D',
+      env: { ...DEFAULT_SCENE_ENV, lighting: 'studio' },
+      objects: [
+        {
+          ...createPhotoObject({
+            src: getStudioSamplePhotoUrl(),
+            name: 'Gallery Photo',
+            aspect: 4 / 3,
+            frame: 'gallery',
+            position: [0, 1.55, -0.08],
+          }),
+          color: '#0F172A',
+          sideColor: '#E5B84B',
+          finish: 'gold',
+          metalness: 0.92,
+          roughness: 0.2,
+          photoBorder: 0.18,
+          depth: 0.18,
+        },
+        createObject3D({
+          kind: 'text',
+          name: 'Title Overlay',
+          text: 'EXHIBITION',
+          uppercase: true,
+          fontId: 'editorial',
+          color: '#E5B84B',
+          sideColor: '#1E293B',
+          finish: 'gold',
+          position: [0, 0.45, 0.28],
+          scale: [0.46, 0.46, 0.7],
+          depth: 0.24,
+          letterSpacing: 0.12,
         }),
       ],
     }),

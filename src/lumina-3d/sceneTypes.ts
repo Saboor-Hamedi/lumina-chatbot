@@ -8,7 +8,50 @@ export type Studio3DFontId =
   | 'italic-sport'
   | 'architectural';
 
-export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape';
+export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape' | 'photo';
+
+export type PhotoFilterId =
+  | 'none'
+  | 'vivid'
+  | 'studio'
+  | 'warm'
+  | 'bw'
+  | 'noir'
+  | 'cinema'
+  | 'retro';
+
+export type PhotoFrameStyle =
+  | 'frameless'
+  | 'card'
+  | 'polaroid'
+  | 'gallery'
+  | 'device'
+  | 'circle';
+
+export type PhotoCropAspect = 'original' | '1:1' | '4:3' | '16:9' | '9:16';
+
+export interface PhotoAdjustments {
+  filter: PhotoFilterId;
+  exposure: number; // -0.5 .. +0.5
+  contrast: number; // -0.5 .. +0.5
+  saturation: number; // -1 .. +1
+  warmth: number; // -0.5 .. +0.5
+  vignette: number; // 0 .. 1
+  flipX: boolean;
+  flipY: boolean;
+  rotate90: number; // 0 | 90 | 180 | 270
+  cropAspect?: PhotoCropAspect;
+}
+
+export type ExportResolutionId =
+  | 'hd'
+  | '2k'
+  | '4k'
+  | '4k-square'
+  | '4k-portrait'
+  | 'viewport-3x';
+
+export type ExportFormatId = 'png' | 'jpeg' | 'webp';
 
 export type Shape3DPrimitive =
   | 'box'
@@ -48,7 +91,7 @@ export type TransformToolMode = 'select' | 'orbit' | 'translate' | 'rotate' | 's
 
 export type CameraViewId = 'hero' | 'front' | 'top' | 'side' | 'iso';
 
-export type SceneBackdropMode = 'auto' | 'light' | 'dark' | 'midnight' | 'transparent';
+export type SceneBackdropMode = 'auto' | 'light' | 'dark' | 'midnight' | 'transparent' | 'custom';
 
 export type SceneLightingMode = 'studio' | 'warm' | 'cool' | 'dramatic' | 'sunset';
 
@@ -96,11 +139,20 @@ export interface SceneObject3D {
   radialSegments?: number;
   starPoints?: number;
   innerRadius?: number;
+  // 3D Photo object properties
+  photoSrc?: string;
+  photoAspect?: number;
+  photoFrame?: PhotoFrameStyle;
+  photoBorder?: number;
+  photoGloss?: number;
+  photoAdjust?: PhotoAdjustments;
 }
 
 export interface SceneEnvConfig {
   backdrop: SceneBackdropMode;
+  customBackdropColor?: string;
   lighting: SceneLightingMode;
+  exposure?: number;
   showGrid: boolean;
   showFloor: boolean;
   showWireframe: boolean;
@@ -114,7 +166,7 @@ export interface Scene3DDocument {
   env: SceneEnvConfig;
 }
 
-export type TemplateCategory = 'All' | 'Logos' | 'Tech' | 'Gaming' | 'Badges' | 'Abstract';
+export type TemplateCategory = 'All' | 'Logos' | 'Tech' | 'Gaming' | 'Badges' | 'Abstract' | 'Photo';
 
 export interface Scene3DTemplate {
   id: string;
