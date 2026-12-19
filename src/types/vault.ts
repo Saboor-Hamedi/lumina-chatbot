@@ -37,6 +37,7 @@ export interface VaultFileEntry {
   elementCount?: number;
   frameCount?: number;
   preview?: VaultScenePreview;
+  thumbnail?: string;
 }
 
 export interface VaultRecentEntry {

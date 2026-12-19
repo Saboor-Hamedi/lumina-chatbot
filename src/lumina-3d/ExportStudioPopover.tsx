@@ -11,6 +11,14 @@ const RESOLUTION_OPTIONS: { id: ExportResolutionId; label: string; hint: string 
   { id: 'viewport-3x', label: 'View 3×', hint: 'Match screen 3×' },
 ];
 
+const SOCIAL_SIZE_OPTIONS: { id: ExportResolutionId; label: string; hint: string }[] = [
+  { id: 'social-avatar', label: '1:1 Avatar', hint: '1080 × 1080 · Profile / Square' },
+  { id: 'social-banner', label: '16:9 Banner', hint: '2560 × 1440 · YouTube / Cover' },
+  { id: 'social-reel', label: '9:16 Reel', hint: '1080 × 1920 · Story / Shorts' },
+  { id: 'social-post', label: '4:5 Post', hint: '1440 × 1800 · Portrait Feed' },
+  { id: 'app-icon', label: 'App Icon', hint: '1024 × 1024 · Rounded iOS/macOS Icon' },
+];
+
 const FORMAT_OPTIONS: { id: ExportFormatId; label: string; note: string }[] = [
   { id: 'png', label: 'PNG', note: 'Lossless' },
   { id: 'jpeg', label: 'JPG', note: '98% quality' },
@@ -22,6 +30,7 @@ export interface ExportStudioPopoverProps {
   format: ExportFormatId;
   transparent: boolean;
   trimAlpha: boolean;
+  showFrameGuide?: boolean;
   pixelDimensions: { width: number; height: number };
   exportBusy: string | null;
   videoProgress?: number;
@@ -33,6 +42,7 @@ export interface ExportStudioPopoverProps {
   onChangeFormat: (fmt: ExportFormatId) => void;
   onChangeTransparent: (transparent: boolean) => void;
   onChangeTrimAlpha: (trim: boolean) => void;
+  onToggleFrameGuide?: (show: boolean) => void;
   onSaveImage: () => void;
   onCopyImage: () => void;
   onExportVideo: () => void;
@@ -45,6 +55,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   format,
   transparent,
   trimAlpha,
+  showFrameGuide = false,
   pixelDimensions,
   exportBusy,
   videoProgress = 0,
@@ -56,6 +67,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   onChangeFormat,
   onChangeTransparent,
   onChangeTrimAlpha,
+  onToggleFrameGuide,
   onSaveImage,
   onCopyImage,
   onExportVideo,
@@ -99,6 +111,45 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
             {opt.label}
           </button>
         ))}
+      </div>
+
+      {/* 1-Click Social & App Icon Sizes + Live Crop Frame Guide */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between px-0.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+            Social &amp; Icon Sizes
+          </span>
+          {onToggleFrameGuide && (
+            <button
+              type="button"
+              onClick={() => onToggleFrameGuide(!showFrameGuide)}
+              title="Overlay live export crop frame on the 3D viewport"
+              className={`text-[10px] font-medium cursor-pointer transition-colors ${
+                showFrameGuide
+                  ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                  : 'text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4]'
+              }`}
+            >
+              {showFrameGuide ? 'Frame Guide ON' : 'Frame Guide'}
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
+          {SOCIAL_SIZE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              title={opt.hint}
+              onClick={() => {
+                onChangeResolution(opt.id);
+                onToggleFrameGuide?.(true);
+              }}
+              className={segCls(resolution === opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Background Mode: Stage BG vs Transparent (No Background) */}

@@ -423,14 +423,23 @@ export const Sidebar = memo(function Sidebar({
           />
         ) : (
           <>
-            <Box
-              className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                isActive
-                  ? 'text-[#2563EB] dark:text-[#60A5FA]'
-                  : 'text-[#8D95A5] dark:text-[#636C7E] group-hover:text-[#525A69] dark:group-hover:text-[#9CA3B4]'
-              }`}
-              strokeWidth={1.75}
-            />
+            {file.thumbnail ? (
+              <img
+                src={file.thumbnail}
+                alt=""
+                loading="lazy"
+                className="w-[24px] h-[17px] rounded-[4px] object-cover shrink-0 border border-black/[0.1] dark:border-white/[0.12] bg-black/[0.04] dark:bg-white/[0.06]"
+              />
+            ) : (
+              <Box
+                className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                  isActive
+                    ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                    : 'text-[#8D95A5] dark:text-[#636C7E] group-hover:text-[#525A69] dark:group-hover:text-[#9CA3B4]'
+                }`}
+                strokeWidth={1.75}
+              />
+            )}
             <span className="text-[12.5px] leading-none truncate flex-1">{file.displayName}</span>
             {typeof file.elementCount === 'number' && file.elementCount > 0 && (
               <span className="text-[10px] font-mono tabular-nums text-[#949CAE] dark:text-[#646D80] group-hover:opacity-0 transition-opacity shrink-0">

@@ -112,8 +112,10 @@ const VALID_BACKDROPS = new Set<SceneBackdropMode>([
 ]);
 const VALID_LIGHTING = new Set<SceneLightingMode>([
   'studio',
+  'product',
   'warm',
   'cool',
+  'rim',
   'dramatic',
   'sunset',
 ]);
@@ -210,6 +212,10 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       id,
       name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 48) : `Object ${i + 1}`,
       kind,
+      groupId:
+        typeof o.groupId === 'string' && o.groupId.trim()
+          ? o.groupId.trim().slice(0, 48)
+          : undefined,
       visible: o.visible !== false,
       locked: Boolean(o.locked),
       position: sanitizeVec3(o.position, [0, 1, 0], -60, 60),
@@ -241,10 +247,15 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       text: typeof o.text === 'string' ? o.text.slice(0, 80) : undefined,
       uppercase: o.uppercase !== undefined ? Boolean(o.uppercase) : undefined,
       fontId: VALID_FONTS.has(o.fontId as Studio3DFontId) ? (o.fontId as Studio3DFontId) : undefined,
+      customFontFamily:
+        typeof o.customFontFamily === 'string' && o.customFontFamily.trim()
+          ? o.customFontFamily.trim().slice(0, 64)
+          : undefined,
       letterSpacing: o.letterSpacing !== undefined ? finiteNum(o.letterSpacing, 0, -0.05, 0.4) : undefined,
       textOutline: o.textOutline !== undefined ? Boolean(o.textOutline) : undefined,
       curveArc: o.curveArc !== undefined ? finiteNum(o.curveArc, 0, -0.8, 0.8) : undefined,
       verticalArch: o.verticalArch !== undefined ? finiteNum(o.verticalArch, 0, -0.6, 0.6) : undefined,
+      textWave: o.textWave !== undefined ? finiteNum(o.textWave, 0, -1, 1) : undefined,
       emblemId: typeof o.emblemId === 'string' ? o.emblemId.slice(0, 40) : undefined,
       customSvg:
         typeof o.customSvg === 'string' && o.customSvg.includes('<svg') && o.customSvg.length <= 500_000
@@ -300,6 +311,14 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       : DEFAULT_SCENE_ENV.lighting,
     exposure: finiteNum(rawEnv.exposure, 1.0, 0.6, 1.55),
     lightAngle: finiteNum(rawEnv.lightAngle, 0, 0, 360),
+    shadowSoftness:
+      rawEnv.shadowSoftness !== undefined
+        ? finiteNum(rawEnv.shadowSoftness, 1.0, 0.2, 2.0)
+        : undefined,
+    floorReflection:
+      rawEnv.floorReflection !== undefined
+        ? finiteNum(rawEnv.floorReflection, 0.65, 0, 1)
+        : undefined,
     stageStyle: VALID_STAGE_STYLES.has(rawEnv.stageStyle as StageFloorStyle)
       ? (rawEnv.stageStyle as StageFloorStyle)
       : undefined,
@@ -311,6 +330,36 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
     motionPlaying: rawEnv.motionPlaying !== undefined ? Boolean(rawEnv.motionPlaying) : true,
   };
 
+  const rawFonts = Array.isArray(candidate.customFonts) ? candidate.customFonts : [];
+  const customFonts = rawFonts
+    .filter(
+      (f): f is { family: string; name: string; dataUrl: string } =>
+        Boolean(
+          f &&
+            typeof f === 'object' &&
+            typeof f.family === 'string' &&
+            f.family.trim().length > 0 &&
+            typeof f.name === 'string' &&
+            f.name.trim().length > 0 &&
+            typeof f.dataUrl === 'string' &&
+            f.dataUrl.startsWith('data:') &&
+            f.dataUrl.length <= 3_500_000
+        )
+    )
+    .slice(0, 6)
+    .map((f) => ({
+      family: f.family.trim().slice(0, 64),
+      name: f.name.trim().slice(0, 48),
+      dataUrl: f.dataUrl,
+    }));
+
+  const thumbnail =
+    typeof candidate.thumbnail === 'string' &&
+    candidate.thumbnail.startsWith('data:image/') &&
+    candidate.thumbnail.length <= 120_000
+      ? candidate.thumbnail
+      : undefined;
+
   return {
     name:
       typeof candidate.name === 'string' && candidate.name.trim()
@@ -318,5 +367,7 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
         : fallbackName,
     objects,
     env,
+    customFonts: customFonts.length > 0 ? customFonts : undefined,
+    thumbnail,
   };
 }

@@ -7,6 +7,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import {
   buildBackingPlateGeometryShapes,
+  clearTextShapeCache,
   svgStringToShapes,
   textLinesToShapes,
   type BackingPlateKind,
@@ -87,6 +88,20 @@ const LIGHTING_CONFIGS = {
     softB: 0xdbeafe,
     exposure: 1.08,
   },
+  product: {
+    keyColor: 0xffffff,
+    keyInt: 2.05,
+    keyPos: [3.2, 9.2, 6.8] as [number, number, number],
+    hemiSky: 0xffffff,
+    hemiGround: 0xe2e8f0,
+    hemiInt: 1.28,
+    rimColor: 0xf8fafc,
+    rimInt: 1.15,
+    rimPos: [-4.5, 5.5, -4.5] as [number, number, number],
+    softA: 0xffffff,
+    softB: 0xf1f5f9,
+    exposure: 1.12,
+  },
   warm: {
     keyColor: 0xfff1dc,
     keyInt: 2.45,
@@ -114,6 +129,20 @@ const LIGHTING_CONFIGS = {
     softA: 0xe0f2fe,
     softB: 0xc7d2fe,
     exposure: 1.1,
+  },
+  rim: {
+    keyColor: 0xe2e8f0,
+    keyInt: 1.65,
+    keyPos: [4.2, 6.5, 5.2] as [number, number, number],
+    hemiSky: 0x94a3b8,
+    hemiGround: 0x0f172a,
+    hemiInt: 0.52,
+    rimColor: 0x22d3ee,
+    rimInt: 2.65,
+    rimPos: [-6.2, 4.2, -5.2] as [number, number, number],
+    softA: 0x38bdf8,
+    softB: 0xe879f9,
+    exposure: 1.16,
   },
   dramatic: {
     keyColor: 0xffffff,
@@ -301,9 +330,16 @@ function createLaptopKeyboardTexture(maxAniso = 4): THREE.CanvasTexture {
 function applySculptDeform(
   geo: THREE.BufferGeometry,
   arcStrength: number,
-  verticalArch: number
+  verticalArch: number,
+  waveStrength = 0
 ): void {
-  if (Math.abs(arcStrength) < 0.004 && Math.abs(verticalArch) < 0.004) return;
+  if (
+    Math.abs(arcStrength) < 0.004 &&
+    Math.abs(verticalArch) < 0.004 &&
+    Math.abs(waveStrength) < 0.004
+  ) {
+    return;
+  }
   const pos = geo.attributes.position;
   if (!pos) return;
   for (let i = 0; i < pos.count; i++) {
@@ -313,6 +349,10 @@ function applySculptDeform(
 
     if (Math.abs(verticalArch) >= 0.004) {
       y += verticalArch * (1 - Math.min(1.5, x * x * 0.16)) * 0.85;
+    }
+    if (Math.abs(waveStrength) >= 0.004) {
+      y += Math.sin(x * 1.45) * waveStrength * 0.38;
+      z += Math.cos(x * 1.45) * waveStrength * 0.14;
     }
     if (Math.abs(arcStrength) >= 0.004) {
       const angle = x * arcStrength * 0.35;
@@ -2044,7 +2084,9 @@ export class Lumina3DCanvasEngine {
     this.lastEnv = env;
     const stageStyle = env.stageStyle ?? (env.showFloor ? 'shadow' : 'none');
     const lightAngle = env.lightAngle ?? 0;
-    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${lightAngle}|${stageStyle}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}|${env.motionPlaying !== false}`;
+    const shadowSoftness = env.shadowSoftness ?? 1.0;
+    const floorReflection = env.floorReflection ?? 0.65;
+    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${lightAngle}|${shadowSoftness}|${floorReflection}|${stageStyle}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}|${env.motionPlaying !== false}`;
     if (envKey === this.lastEnvKey) return;
     this.lastEnvKey = envKey;
 
@@ -2117,12 +2159,24 @@ export class Lumina3DCanvasEngine {
     this.gridHelper.visible = env.showGrid && effectiveMode !== 'transparent';
 
     const showStageGeometry = effectiveMode !== 'transparent';
-    (this.shadowFloor.material as THREE.ShadowMaterial).opacity = shadowOpacity;
+    const softnessFactor = Math.max(0.2, Math.min(2.0, shadowSoftness));
+    this.keyLight.shadow.radius = 1.5 + softnessFactor * 4.5;
+    (this.shadowFloor.material as THREE.ShadowMaterial).opacity = Math.min(
+      0.55,
+      shadowOpacity * (1.28 - softnessFactor * 0.24)
+    );
     this.shadowFloor.visible = showStageGeometry && (stageStyle === 'shadow' || stageStyle === 'mirror');
 
+    const refl = Math.max(0, Math.min(1, floorReflection));
     const mirrorMat = this.mirrorFloor.material as THREE.MeshPhysicalMaterial;
     mirrorMat.color.setHex(isDarkSurface ? 0x181f2e : 0xe8edf5);
-    mirrorMat.opacity = isDarkSurface ? 0.72 : 0.56;
+    mirrorMat.opacity = (isDarkSurface ? 0.45 : 0.32) + refl * 0.42;
+    mirrorMat.roughness = Math.max(0.03, 0.38 - refl * 0.34);
+    mirrorMat.metalness = 0.15 + refl * 0.65;
+    mirrorMat.clearcoat = 0.4 + refl * 0.6;
+    mirrorMat.clearcoatRoughness = Math.max(0.02, 0.22 - refl * 0.18);
+    mirrorMat.envMapIntensity = 0.9 + refl * 1.4;
+    mirrorMat.needsUpdate = true;
     this.mirrorFloor.visible = showStageGeometry && stageStyle === 'mirror';
 
     const podiumDeck = this.podiumGroup.children[0] as THREE.Mesh | undefined;
@@ -2130,9 +2184,17 @@ export class Lumina3DCanvasEngine {
     const podiumBase = this.podiumGroup.children[2] as THREE.Mesh | undefined;
     if (podiumDeck?.material instanceof THREE.MeshPhysicalMaterial) {
       podiumDeck.material.color.setHex(isDarkSurface ? 0x1e2536 : 0xf1f5f9);
+      podiumDeck.material.roughness = Math.max(0.08, 0.36 - refl * 0.24);
+      podiumDeck.material.clearcoat = 0.25 + refl * 0.65;
     }
     if (podiumTrim?.material instanceof THREE.MeshPhysicalMaterial) {
-      podiumTrim.material.color.setHex(env.lighting === 'warm' || env.lighting === 'sunset' ? 0xf59e0b : 0x3b82f6);
+      podiumTrim.material.color.setHex(
+        env.lighting === 'warm' || env.lighting === 'sunset'
+          ? 0xf59e0b
+          : env.lighting === 'rim'
+            ? 0x22d3ee
+            : 0x3b82f6
+      );
     }
     if (podiumBase?.material instanceof THREE.MeshPhysicalMaterial) {
       podiumBase.material.color.setHex(isDarkSurface ? 0x111622 : 0xcbd5e1);
@@ -2382,7 +2444,7 @@ export class Lumina3DCanvasEngine {
             })
           : new RoundedBoxGeometry(1.4, 0.8, depth, 4, 0.08);
       geo.center();
-      applySculptDeform(geo, obj.curveArc ?? 0, obj.verticalArch ?? 0);
+      applySculptDeform(geo, obj.curveArc ?? 0, obj.verticalArch ?? 0, obj.textWave ?? 0);
       normalizeGeometryUvsToBounds(geo);
       const meshMat = hasSideOverride ? [frontMat, this.buildSideMaterial(obj)] : frontMat;
       addMesh(geo, meshMat);
@@ -2398,7 +2460,7 @@ export class Lumina3DCanvasEngine {
           curveSegments,
         });
         stepGeo.center();
-        applySculptDeform(stepGeo, obj.curveArc ?? 0, obj.verticalArch ?? 0);
+        applySculptDeform(stepGeo, obj.curveArc ?? 0, obj.verticalArch ?? 0, obj.textWave ?? 0);
         normalizeGeometryUvsToBounds(stepGeo);
         addMesh(stepGeo, frontMat, depth * 0.44 + bevel.bevelThickness * 0.55);
       }
@@ -2406,6 +2468,9 @@ export class Lumina3DCanvasEngine {
 
     if (obj.kind === 'text') {
       const font = STUDIO3D_FONTS.find((f) => f.id === obj.fontId) ?? STUDIO3D_FONTS[0];
+      const fontSpec = obj.customFontFamily
+        ? { id: `custom:${obj.customFontFamily}`, canvasFont: `700 180px "${obj.customFontFamily}", sans-serif` }
+        : { id: font.id, canvasFont: font.canvasFont };
       const rawText = (obj.text ?? '').replace(/\r/g, '');
       const processed = obj.uppercase ? rawText.toUpperCase() : rawText;
       const lines = processed
@@ -2415,7 +2480,7 @@ export class Lumina3DCanvasEngine {
       const effectiveLines = lines.length > 0 ? lines.slice(0, 3) : ['3D'];
       const traced = textLinesToShapes(
         effectiveLines,
-        { id: font.id, canvasFont: font.canvasFont },
+        fontSpec,
         obj.letterSpacing ?? 0.04,
         1.02,
         Boolean(obj.textOutline)
@@ -3122,6 +3187,18 @@ export class Lumina3DCanvasEngine {
     }
   }
 
+  /**
+   * Invalidates cached 3D text geometry so freshly loaded custom FontFace assets rebuild cleanly.
+   */
+  public invalidateTextGeometries(): void {
+    clearTextShapeCache();
+    for (const rec of this.nodes.values()) {
+      if (rec.geoKey.includes('"kind":"text"')) {
+        rec.geoKey = '';
+      }
+    }
+  }
+
   public syncScene(objects: SceneObject3D[], env: SceneEnvConfig): void {
     this.applyEnvironment(env);
 
@@ -3147,9 +3224,11 @@ export class Lumina3DCanvasEngine {
         text: obj.text,
         uppercase: obj.uppercase,
         fontId: obj.fontId,
+        customFontFamily: obj.customFontFamily ?? '',
         letterSpacing: obj.letterSpacing,
         curveArc: obj.curveArc,
         verticalArch: obj.verticalArch,
+        textWave: obj.textWave ?? 0,
         textOutline: Boolean(obj.textOutline),
         emblemId: obj.emblemId,
         customSvgLen: obj.customSvg?.length ?? 0,
@@ -3432,6 +3511,26 @@ export class Lumina3DCanvasEngine {
         w = 2160;
         h = 3840;
         break;
+      case 'social-avatar':
+        w = 1080;
+        h = 1080;
+        break;
+      case 'social-banner':
+        w = 2560;
+        h = 1440;
+        break;
+      case 'social-reel':
+        w = 1080;
+        h = 1920;
+        break;
+      case 'social-post':
+        w = 1440;
+        h = 1800;
+        break;
+      case 'app-icon':
+        w = 1024;
+        h = 1024;
+        break;
       case 'viewport-3x':
       default: {
         const factor = 3;
@@ -3456,6 +3555,59 @@ export class Lumina3DCanvasEngine {
       h = Math.max(256, Math.round(h * s));
     }
     return { width: w, height: h };
+  }
+
+  /**
+   * Ultra-fast (<2ms) micro thumbnail capture for local vault sidebar previews.
+   * Temporarily hides gizmo & selection helper for 1 clean frame and restores immediately.
+   */
+  public captureThumbnailDataUrl(width = 160, height = 100): string | null {
+    if (this.disposed || this.contextLost || this.isExporting) return null;
+    const prevSel = this.selectionHelper.visible;
+    const prevGizmo = this.transformHelper.visible;
+    const prevGuide = this.dragGuideGroup.visible;
+    try {
+      this.selectionHelper.visible = false;
+      this.transformHelper.visible = false;
+      this.dragGuideGroup.visible = false;
+      this.renderer.render(this.scene, this.camera);
+
+      const src = this.renderer.domElement;
+      if (!src || src.width < 8 || src.height < 8) return null;
+      const out = document.createElement('canvas');
+      out.width = width;
+      out.height = height;
+      const ctx = out.getContext('2d');
+      if (!ctx) return null;
+
+      ctx.fillStyle = this.isDarkTheme ? '#131620' : '#F4F6FA';
+      ctx.fillRect(0, 0, width, height);
+
+      const srcAspect = src.width / src.height;
+      const dstAspect = width / height;
+      let sx = 0;
+      let sy = 0;
+      let sw = src.width;
+      let sh = src.height;
+      if (srcAspect > dstAspect) {
+        sw = src.height * dstAspect;
+        sx = (src.width - sw) * 0.5;
+      } else {
+        sh = src.width / dstAspect;
+        sy = (src.height - sh) * 0.5;
+      }
+      ctx.drawImage(src, sx, sy, sw, sh, 0, 0, width, height);
+      const webp = out.toDataURL('image/webp', 0.74);
+      if (webp.startsWith('data:image/webp') && webp.length < 24_000) return webp;
+      return out.toDataURL('image/jpeg', 0.72);
+    } catch {
+      return null;
+    } finally {
+      this.selectionHelper.visible = prevSel;
+      this.transformHelper.visible = prevGizmo;
+      this.dragGuideGroup.visible = prevGuide;
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   /**

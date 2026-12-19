@@ -43,6 +43,7 @@ export interface VaultFileEntry {
   elementCount?: number;
   frameCount?: number;
   preview?: VaultScenePreview;
+  thumbnail?: string;
 }
 
 export interface VaultRecentEntry {
@@ -136,6 +137,7 @@ interface PreviewCacheEntry {
   elementCount?: number;
   frameCount?: number;
   preview?: VaultScenePreview;
+  thumbnail?: string;
 }
 
 interface VaultIndex {
@@ -454,6 +456,7 @@ function extractMetaFromParsed(
   elementCount?: number;
   frameCount?: number;
   preview?: VaultScenePreview;
+  thumbnail?: string;
 } {
   const format = detectFormat(fileName, parsed);
   if (format === 'lumina3d') {
@@ -462,9 +465,20 @@ function extractMetaFromParsed(
         ? (parsed.scene as Record<string, unknown>)
         : parsed;
     const objects = Array.isArray(sceneObj?.objects) ? sceneObj.objects : null;
+    const rawThumb =
+      typeof sceneObj?.thumbnail === 'string'
+        ? sceneObj.thumbnail
+        : typeof parsed?.thumbnail === 'string'
+          ? parsed.thumbnail
+          : undefined;
+    const thumbnail =
+      rawThumb && rawThumb.startsWith('data:image/') && rawThumb.length <= 120_000
+        ? rawThumb
+        : undefined;
     return {
       format,
       elementCount: objects ? objects.length : undefined,
+      thumbnail,
     };
   }
   const elements = Array.isArray(parsed?.elements)
@@ -500,6 +514,7 @@ function hydrateFileMeta(entry: VaultFileEntry, includePreview: boolean): VaultF
       entry.elementCount = cached.elementCount;
       entry.frameCount = cached.frameCount;
       entry.preview = cached.preview;
+      entry.thumbnail = cached.thumbnail;
     }
     return entry;
   }
@@ -510,6 +525,7 @@ function hydrateFileMeta(entry: VaultFileEntry, includePreview: boolean): VaultF
     entry.elementCount = cached.elementCount;
     entry.frameCount = cached.frameCount;
     entry.preview = cached.preview;
+    entry.thumbnail = cached.thumbnail;
     return entry;
   }
 
@@ -528,11 +544,13 @@ function hydrateFileMeta(entry: VaultFileEntry, includePreview: boolean): VaultF
       elementCount: meta.elementCount,
       frameCount: meta.frameCount,
       preview: meta.preview,
+      thumbnail: meta.thumbnail,
     });
     entry.format = meta.format;
     entry.elementCount = meta.elementCount;
     entry.frameCount = meta.frameCount;
     entry.preview = meta.preview;
+    entry.thumbnail = meta.thumbnail;
   } catch {
     // Keep lightweight file metadata if file cannot be parsed
   }
@@ -1084,6 +1102,7 @@ export function readVaultFile(params: { relativePath?: string; absPath?: string 
     elementCount: meta.elementCount,
     frameCount: meta.frameCount,
     preview: meta.preview,
+    thumbnail: meta.thumbnail,
   });
   recordRecentDrawing(targetPath, meta.format);
 
@@ -1105,6 +1124,7 @@ export function readVaultFile(params: { relativePath?: string; absPath?: string 
     elementCount: meta.elementCount,
     frameCount: meta.frameCount,
     preview: meta.preview,
+    thumbnail: meta.thumbnail,
   };
 
   if (inVault && activeIndex && activeIndex.vaultRoot === vaultRoot) {
@@ -1195,6 +1215,7 @@ export function saveVaultFile(params: {
     elementCount: meta.elementCount,
     frameCount: meta.frameCount,
     preview: meta.preview,
+    thumbnail: meta.thumbnail,
   });
   recordRecentDrawing(targetPath, meta.format);
 
@@ -1214,6 +1235,7 @@ export function saveVaultFile(params: {
     elementCount: meta.elementCount,
     frameCount: meta.frameCount,
     preview: meta.preview,
+    thumbnail: meta.thumbnail,
   };
 
   // O(1) incremental index update — NEVER rescans 1,000,000 files on save!

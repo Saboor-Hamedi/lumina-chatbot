@@ -28,6 +28,7 @@ import {
   FolderOpen,
   Globe,
   Grid,
+  Group,
   Hand,
   HelpCircle,
   Hexagon,
@@ -68,6 +69,7 @@ import {
   Triangle,
   Type,
   Undo2,
+  Ungroup,
   Upload,
   X,
 } from 'lucide-react';
@@ -121,6 +123,7 @@ import { Studio3DViewCube } from './Studio3DViewCube';
 import type {
   BevelProfileId,
   CameraViewId,
+  CustomFontAsset,
   ExportFormatId,
   ExportResolutionId,
   MaterialFinishId,
@@ -468,6 +471,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const [exportFormat, setExportFormat] = useState<ExportFormatId>('png');
   const [exportTransparent, setExportTransparent] = useState<boolean>(false);
   const [exportTrimAlpha, setExportTrimAlpha] = useState<boolean>(true);
+  const [showFrameGuide, setShowFrameGuide] = useState<boolean>(false);
   const [emblemCategory, setEmblemCategory] = useState<
     'all' | 'light' | 'brand' | 'media' | 'organic'
   >('all');
@@ -520,9 +524,20 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const replacePhotoTargetIdRef = useRef<string | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
+  const fontInputRef = useRef<HTMLInputElement | null>(null);
+  const altKeyDownRef = useRef<boolean>(false);
+  const loadedFontFamiliesRef = useRef<Set<string>>(new Set());
 
   const serializeScenePayload = useCallback((scene: Scene3DDocument): string => {
-    return JSON.stringify({ format: 'lumina-3d-canvas', version: 3, scene }, null, 2);
+    const liveThumb = engineRef.current?.captureThumbnailDataUrl(160, 100);
+    const sceneWithThumb: Scene3DDocument = liveThumb
+      ? { ...scene, thumbnail: liveThumb }
+      : scene;
+    return JSON.stringify(
+      { format: 'lumina-3d-canvas', version: 3, scene: sceneWithThumb },
+      null,
+      2
+    );
   }, []);
 
   const flushVaultSaveNow = useCallback(async () => {
@@ -674,6 +689,55 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     () => doc.objects.filter((o) => selectedIds.includes(o.id)),
     [doc.objects, selectedIds]
   );
+  const hasGroupedSelection = useMemo(
+    () => selectedObjects.some((o) => Boolean(o.groupId)),
+    [selectedObjects]
+  );
+  const isSingleCompleteGroup = useMemo(() => {
+    if (selectedObjects.length < 2) return false;
+    const gid = selectedObjects[0]?.groupId;
+    if (!gid) return false;
+    return selectedObjects.every((o) => o.groupId === gid);
+  }, [selectedObjects]);
+  const canGroupSelection = selectedObjects.length >= 2 && !isSingleCompleteGroup;
+  const exportFrameMeta = useMemo(() => {
+    const labels: Record<ExportResolutionId, string> = {
+      hd: '1080p HD',
+      '2k': '2K Studio',
+      '4k': '4K Ultra',
+      '4k-square': '4K Square',
+      '4k-portrait': '4K Portrait',
+      'viewport-3x': '3× Viewport',
+      'social-avatar': '1:1 Avatar',
+      'social-banner': '16:9 Banner',
+      'social-reel': '9:16 Reel',
+      'social-post': '4:5 Post',
+      'app-icon': 'App Icon',
+    };
+    const dims = engineRef.current?.getExportDimensions(exportResolution) ?? {
+      width: 3840,
+      height: 2160,
+    };
+    const aspect = Math.max(0.2, dims.width / Math.max(1, dims.height));
+    const padX = Math.min(72, stageSize.width * 0.08);
+    const padY = Math.min(88, stageSize.height * 0.14);
+    const availW = Math.max(120, stageSize.width - padX * 2);
+    const availH = Math.max(120, stageSize.height - padY * 2);
+    let boxW = availW;
+    let boxH = boxW / aspect;
+    if (boxH > availH) {
+      boxH = availH;
+      boxW = boxH * aspect;
+    }
+    return {
+      label: labels[exportResolution] ?? exportResolution,
+      width: dims.width,
+      height: dims.height,
+      boxW: Math.round(boxW),
+      boxH: Math.round(boxH),
+      isAppIcon: exportResolution === 'app-icon',
+    };
+  }, [exportResolution, stageSize.height, stageSize.width]);
   const inlineEditingObj = useMemo(
     () => (inlineTextEdit ? doc.objects.find((o) => o.id === inlineTextEdit.objectId) ?? null : null),
     [doc.objects, inlineTextEdit]
@@ -1007,6 +1071,160 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     setSelectedIds([]);
     setInlineTextEdit(null);
   }, [commitDoc]);
+
+  const expandGroupIds = useCallback((id: string, bypassGroup = false): string[] => {
+    const objs = docRef.current.objects;
+    const clicked = objs.find((o) => o.id === id);
+    if (!clicked || !clicked.groupId || bypassGroup) return [id];
+    const members = objs
+      .filter((o) => o.visible && !o.locked && o.groupId === clicked.groupId)
+      .map((o) => o.id);
+    return members.length > 0 ? members : [id];
+  }, []);
+
+  const handleGroupSelection = useCallback(() => {
+    const ids = selectedIdsRef.current;
+    if (ids.length < 2) return;
+    const idSet = new Set(ids);
+    const gid = `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        objects: prev.objects.map((o) => (idSet.has(o.id) ? { ...o, groupId: gid } : o)),
+      }),
+      false
+    );
+    onNotify?.('Grouped', `${ids.length} objects linked. Alt+Click to pick a single part.`, 'info');
+  }, [commitDoc, onNotify]);
+
+  const handleUngroupSelection = useCallback(() => {
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const targetGroups = new Set<string>();
+    for (const o of docRef.current.objects) {
+      if (idSet.has(o.id) && o.groupId) targetGroups.add(o.groupId);
+    }
+    if (targetGroups.size === 0) return;
+    commitDoc(
+      (prev) => ({
+        ...prev,
+        objects: prev.objects.map((o) =>
+          o.groupId && targetGroups.has(o.groupId) ? { ...o, groupId: undefined } : o
+        ),
+      }),
+      false
+    );
+    onNotify?.('Ungrouped', 'Objects can now be selected individually.', 'info');
+  }, [commitDoc, onNotify]);
+
+  // Track Alt key globally so Alt+Click selects an individual member inside a group
+  useEffect(() => {
+    if (!isActive) return;
+    const onDown = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') altKeyDownRef.current = true;
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') altKeyDownRef.current = false;
+    };
+    const onBlur = () => {
+      altKeyDownRef.current = false;
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [isActive]);
+
+  // Hydrate embedded custom fonts into browser document.fonts whenever a project loads or adds fonts
+  useEffect(() => {
+    const fonts = doc.customFonts;
+    if (!fonts || fonts.length === 0 || typeof FontFace === 'undefined') return;
+    let cancelled = false;
+    const pending = fonts.filter((f) => !loadedFontFamiliesRef.current.has(f.family));
+    if (pending.length === 0) return;
+
+    void (async () => {
+      let loadedAny = false;
+      for (const f of pending) {
+        try {
+          const face = new FontFace(f.family, `url(${f.dataUrl})`);
+          await face.load();
+          if (cancelled) return;
+          document.fonts.add(face);
+          loadedFontFamiliesRef.current.add(f.family);
+          loadedAny = true;
+        } catch {
+          // Ignore malformed font gracefully
+        }
+      }
+      if (loadedAny && !cancelled && engineRef.current) {
+        engineRef.current.invalidateTextGeometries();
+        engineRef.current.syncScene(docRef.current.objects, docRef.current.env);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [doc.customFonts]);
+
+  const handleUploadCustomFont = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      if (!/\.(ttf|otf|woff2?|TTF|OTF|WOFF2?)$/.test(file.name)) {
+        onNotify?.('Unsupported font', 'Upload a .ttf, .otf, .woff, or .woff2 font file.', 'error');
+        return;
+      }
+      if (file.size > 2_500_000) {
+        onNotify?.('Font too large', 'Keep custom font files under 2.5 MB.', 'error');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl.startsWith('data:')) return;
+        const cleanLabel =
+          file.name
+            .replace(/\.(ttf|otf|woff2?)$/i, '')
+            .replace(/[_-]+/g, ' ')
+            .trim()
+            .slice(0, 22) || 'Custom Font';
+        const familySlug = cleanLabel.replace(/[^a-zA-Z0-9]/g, '').slice(0, 14) || 'Font';
+        const family = `LuminaFont_${familySlug}_${Date.now().toString(36).slice(-4)}`;
+        try {
+          if (typeof FontFace !== 'undefined') {
+            const face = new FontFace(family, `url(${dataUrl})`);
+            await face.load();
+            document.fonts.add(face);
+            loadedFontFamiliesRef.current.add(family);
+          }
+          const newFont: CustomFontAsset = { family, name: cleanLabel, dataUrl };
+          const activeSel = new Set(selectedIdsRef.current);
+          commitDoc((prev) => {
+            const existing = (prev.customFonts ?? []).filter((f) => f.name !== cleanLabel);
+            const customFonts = [...existing, newFont].slice(-6);
+            const objects = prev.objects.map((o) =>
+              activeSel.has(o.id) && o.kind === 'text' ? { ...o, customFontFamily: family } : o
+            );
+            return { ...prev, customFonts, objects };
+          }, false);
+          engineRef.current?.invalidateTextGeometries();
+          onNotify?.('Custom Font Loaded', `"${cleanLabel}" applied to 3D text.`, 'info');
+        } catch {
+          onNotify?.('Invalid font file', 'Browser could not parse this font file.', 'error');
+        }
+      };
+      reader.readAsDataURL(file);
+    },
+    [commitDoc, onNotify]
+  );
 
   const handleSitOnFloor = useCallback(
     (ids: string[]) => {
@@ -1522,9 +1740,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
           if (!additive) setSelectedIds([]);
           return;
         }
+        const targetIds = expandGroupIds(id, altKeyDownRef.current);
         setSelectedIds((prev) => {
-          if (!additive) return [id];
-          return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+          if (!additive) return targetIds;
+          const allSelected = targetIds.every((tid) => prev.includes(tid));
+          if (allSelected) {
+            const removeSet = new Set(targetIds);
+            return prev.filter((x) => !removeSet.has(x));
+          }
+          const merged = new Set([...prev, ...targetIds]);
+          return Array.from(merged);
         });
       },
       onDoubleClickObject: (id, screenPos) => {
@@ -1547,7 +1772,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         setOpenMenu(null);
         setInlineTextEdit(null);
         if (id && !selectedIdsRef.current.includes(id)) {
-          setSelectedIds([id]);
+          setSelectedIds(expandGroupIds(id, altKeyDownRef.current));
         }
         setContextMenu({ objectId: id, clientX, clientY });
       },
@@ -1746,6 +1971,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         handleDuplicateSelected();
         return;
       }
+      if (mod && k === 'g' && !e.shiftKey && selectedIdsRef.current.length >= 2) {
+        e.preventDefault();
+        handleGroupSelection();
+        return;
+      }
+      if (mod && e.shiftKey && k === 'g' && selectedIdsRef.current.length > 0) {
+        e.preventDefault();
+        handleUngroupSelection();
+        return;
+      }
       if (e.altKey && k === 'c') {
         e.preventDefault();
         handleCopyStyle();
@@ -1883,6 +2118,8 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     handleRedo,
     handleDuplicateSelected,
     handleDeleteSelected,
+    handleGroupSelection,
+    handleUngroupSelection,
     handleCopyStyle,
     handlePasteStyle,
     handleAddObject,
@@ -2362,6 +2599,36 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         run: () => svgInputRef.current?.click(),
       },
       {
+        id: 'upload-font',
+        label: 'Upload Custom Font (.ttf / .otf / .woff)',
+        category: 'Create',
+        keywords: 'typography font file custom ttf otf woff',
+        run: () => fontInputRef.current?.click(),
+      },
+      {
+        id: 'group-selection',
+        label: 'Group Selected Objects',
+        category: 'Arrange',
+        shortcut: 'Ctrl+G',
+        keywords: 'combine link multi-part group',
+        run: handleGroupSelection,
+      },
+      {
+        id: 'ungroup-selection',
+        label: 'Ungroup Selected Objects',
+        category: 'Arrange',
+        shortcut: 'Ctrl+Shift+G',
+        keywords: 'separate unlink split group',
+        run: handleUngroupSelection,
+      },
+      {
+        id: 'toggle-export-frame',
+        label: 'Toggle Social Export Crop Frame Guide',
+        category: 'Export',
+        keywords: 'avatar banner reel post icon crop aspect frame',
+        run: () => setShowFrameGuide((v) => !v),
+      },
+      {
         id: 'stage-podium',
         label: 'Stage Floor: Studio Podium',
         category: 'Stage',
@@ -2388,10 +2655,24 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         run: () => updateEnv({ lighting: 'studio' }),
       },
       {
+        id: 'light-product',
+        label: 'Lighting: Soft Product Box',
+        category: 'Lighting',
+        keywords: 'softbox ecommerce clean product light',
+        run: () => updateEnv({ lighting: 'product' }),
+      },
+      {
         id: 'light-gold',
         label: 'Lighting: Warm Gold',
         category: 'Lighting',
         run: () => updateEnv({ lighting: 'warm' }),
+      },
+      {
+        id: 'light-rim',
+        label: 'Lighting: Neon Rim Glow',
+        category: 'Lighting',
+        keywords: 'cyber neon edge backlight rim',
+        run: () => updateEnv({ lighting: 'rim' }),
       },
       {
         id: 'light-dramatic',
@@ -2547,9 +2828,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     handleExportGif,
     handleExportGlb,
     handleExportVideo,
+    handleGroupSelection,
     handleSaveStudioImage,
     handleSaveToVaultNow,
     handleToggleLight,
+    handleUngroupSelection,
     isCompactStage,
     onCreateVault3DScene,
     updateEnv,
@@ -2638,6 +2921,13 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         type="file"
         accept=".json,.lumina3d.json,application/json"
         onChange={handleLoadProject}
+        className="hidden"
+      />
+      <input
+        ref={fontInputRef}
+        type="file"
+        accept=".ttf,.otf,.woff,.woff2"
+        onChange={handleUploadCustomFont}
         className="hidden"
       />
 
@@ -3122,6 +3412,28 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                   <span className="px-1 text-[10px] font-semibold text-[#2563EB] dark:text-[#60A5FA] tabular-nums whitespace-nowrap">
                     {selectedObjects.length}
                   </span>
+                  {canGroupSelection && (
+                    <button
+                      type="button"
+                      onClick={handleGroupSelection}
+                      title="Group selected objects (Ctrl+G)"
+                      className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Group className="w-3 h-3" />
+                      <span>Group</span>
+                    </button>
+                  )}
+                  {hasGroupedSelection && (
+                    <button
+                      type="button"
+                      onClick={handleUngroupSelection}
+                      title="Ungroup objects (Ctrl+Shift+G)"
+                      className="h-5 px-1.5 rounded-[5px] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#475569] dark:text-[#CBD5E1] text-[10px] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Ungroup className="w-3 h-3" />
+                      <span>Ungroup</span>
+                    </button>
+                  )}
                   <div className="w-px h-3.5 bg-black/[0.08] dark:bg-white/[0.1] mx-0.5" />
                 </>
               )}
@@ -3719,6 +4031,30 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
 
             {leftDrawer === 'layers' && (
               <div className="flex-1 overflow-y-auto island-scroll p-2 space-y-1">
+                {(canGroupSelection || hasGroupedSelection) && (
+                  <div className="flex items-center gap-1 pb-1.5 mb-1 border-b border-black/[0.06] dark:border-white/[0.07]">
+                    {canGroupSelection && (
+                      <button
+                        type="button"
+                        onClick={handleGroupSelection}
+                        className="flex-1 h-6 px-2 rounded-[6px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Group className="w-3 h-3" />
+                        <span>Group ({selectedObjects.length})</span>
+                      </button>
+                    )}
+                    {hasGroupedSelection && (
+                      <button
+                        type="button"
+                        onClick={handleUngroupSelection}
+                        className="flex-1 h-6 px-2 rounded-[6px] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] text-[#475569] dark:text-[#CBD5E1] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Ungroup className="w-3 h-3" />
+                        <span>Ungroup</span>
+                      </button>
+                    )}
+                  </div>
+                )}
                 {doc.objects.length === 0 ? (
                   <p className="text-[11px] text-[#64748B] text-center py-6">No objects on canvas</p>
                 ) : (
@@ -3740,22 +4076,33 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={(e) => {
-                            setSelectedIds((prev) =>
-                              e.shiftKey
-                                ? prev.includes(obj.id)
-                                  ? prev.filter((x) => x !== obj.id)
-                                  : [...prev, obj.id]
-                                : [obj.id]
-                            );
+                            const targetIds = expandGroupIds(obj.id, e.altKey);
+                            setSelectedIds((prev) => {
+                              if (!e.shiftKey) return targetIds;
+                              const allIn = targetIds.every((id) => prev.includes(id));
+                              if (allIn) {
+                                const rm = new Set(targetIds);
+                                return prev.filter((x) => !rm.has(x));
+                              }
+                              return Array.from(new Set([...prev, ...targetIds]));
+                            });
                             setInspectorOpen(true);
                           }}
                           onDoubleClick={() => {
                             if (obj.kind === 'text') openInlineTextEditorFor(obj.id);
                             else engineRef.current?.focusObject(obj.id);
                           }}
-                          className="flex-1 min-w-0 text-left truncate font-medium text-[11.5px] cursor-pointer"
+                          className="flex-1 min-w-0 text-left truncate font-medium text-[11.5px] cursor-pointer inline-flex items-center gap-1"
                         >
-                          {obj.name}
+                          <span className="truncate">{obj.name}</span>
+                          {obj.groupId && (
+                            <span
+                              title="Grouped object (Alt+Click to select individually)"
+                              className="shrink-0 px-1 py-px rounded bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] text-[8.5px] font-semibold uppercase"
+                            >
+                              Grp
+                            </span>
+                          )}
                         </button>
                         <button
                           type="button"
@@ -4038,17 +4385,53 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                             <button
                               key={f.id}
                               type="button"
-                              onClick={() => updateSelected({ fontId: f.id }, false)}
-                              className={miniSegCls(selectedObj.fontId === f.id)}
+                              onClick={() =>
+                                updateSelected({ fontId: f.id, customFontFamily: undefined }, false)
+                              }
+                              className={miniSegCls(
+                                !selectedObj.customFontFamily && selectedObj.fontId === f.id
+                              )}
                             >
                               {f.label}
                             </button>
                           ))}
                         </div>
-                        {/* Direct Curved & Arched 3D Text Sliders */}
-                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        {/* Custom Font Upload (.ttf / .otf / .woff / .woff2) */}
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => fontInputRef.current?.click()}
+                            title="Upload local .ttf, .otf, .woff, or .woff2 font"
+                            className="h-[22px] px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Upload className="w-2.5 h-2.5" />
+                            <span>+ Font</span>
+                          </button>
+                          {(doc.customFonts ?? []).map((cf) => {
+                            const activeCustom = selectedObj.customFontFamily === cf.family;
+                            return (
+                              <button
+                                key={cf.family}
+                                type="button"
+                                onClick={() =>
+                                  updateSelected({ customFontFamily: cf.family }, false)
+                                }
+                                title={`Use custom font "${cf.name}"`}
+                                className={`h-[22px] px-1.5 rounded-[5px] text-[10px] font-medium max-w-[96px] truncate cursor-pointer transition-colors ${
+                                  activeCustom
+                                    ? 'bg-[#2563EB] text-white'
+                                    : 'bg-black/[0.05] dark:bg-white/[0.07] text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
+                                }`}
+                              >
+                                {cf.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {/* Direct Curved, Arched & Wave 3D Text Sliders */}
+                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
                           <label className="block space-y-0.5">
-                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <div className="flex justify-between text-[9.5px] text-[#64748B]">
                               <span>Curve</span>
                               <span className="font-mono tabular-nums">
                                 {(selectedObj.curveArc ?? 0).toFixed(2)}
@@ -4069,7 +4452,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                             />
                           </label>
                           <label className="block space-y-0.5">
-                            <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <div className="flex justify-between text-[9.5px] text-[#64748B]">
                               <span>Arch</span>
                               <span className="font-mono tabular-nums">
                                 {(selectedObj.verticalArch ?? 0).toFixed(2)}
@@ -4086,6 +4469,27 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                               }
                               onDoubleClick={() => updateSelected({ verticalArch: 0 }, false)}
                               title="Vertical bridge arch (double-click to flatten)"
+                              className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                            />
+                          </label>
+                          <label className="block space-y-0.5">
+                            <div className="flex justify-between text-[9.5px] text-[#64748B]">
+                              <span>Wave</span>
+                              <span className="font-mono tabular-nums">
+                                {(selectedObj.textWave ?? 0).toFixed(2)}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-1}
+                              max={1}
+                              step={0.05}
+                              value={selectedObj.textWave ?? 0}
+                              onChange={(e) =>
+                                updateSelected({ textWave: parseFloat(e.target.value) })
+                              }
+                              onDoubleClick={() => updateSelected({ textWave: 0 }, false)}
+                              title="Sinusoidal wave bend (double-click to flatten)"
                               className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
                             />
                           </label>
@@ -4856,6 +5260,27 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                             onChange={(e) =>
                               updateSelected({ verticalArch: parseFloat(e.target.value) })
                             }
+                            onDoubleClick={() => updateSelected({ verticalArch: 0 }, false)}
+                            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                          />
+                        </label>
+                        <label className="block space-y-0.5 col-span-2">
+                          <div className="flex justify-between text-[10px] text-[#64748B]">
+                            <span>Wave Bend</span>
+                            <span className="font-mono tabular-nums">
+                              {(selectedObj.textWave ?? 0).toFixed(2)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-1}
+                            max={1}
+                            step={0.05}
+                            value={selectedObj.textWave ?? 0}
+                            onChange={(e) =>
+                              updateSelected({ textWave: parseFloat(e.target.value) })
+                            }
+                            onDoubleClick={() => updateSelected({ textWave: 0 }, false)}
                             className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
                           />
                         </label>
@@ -5868,8 +6293,10 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                     {(
                       [
                         { id: 'studio', label: 'Studio' },
+                        { id: 'product', label: 'Product' },
                         { id: 'warm', label: 'Gold' },
                         { id: 'cool', label: 'Cool' },
+                        { id: 'rim', label: 'Neon Rim' },
                         { id: 'dramatic', label: 'Drama' },
                         { id: 'sunset', label: 'Sunset' },
                       ] as { id: SceneLightingMode; label: string }[]
@@ -5922,9 +6349,28 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
                     />
                   </label>
+                  <label className="block space-y-0.5 pt-0.5">
+                    <div className="flex justify-between text-[10px] text-[#64748B]">
+                      <span>Shadow Softness</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((doc.env.shadowSoftness ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={2}
+                      step={0.1}
+                      value={doc.env.shadowSoftness ?? 1}
+                      onChange={(e) => updateEnv({ shadowSoftness: parseFloat(e.target.value) })}
+                      onDoubleClick={() => updateEnv({ shadowSoftness: 1 })}
+                      title="Adjust key-light shadow blur (double-click to reset)"
+                      className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                    />
+                  </label>
                 </div>
 
-                {/* Pro Stage Floor / Pedestal Selector */}
+                {/* Pro Stage Floor / Pedestal Selector + Reflection Slider */}
                 <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                     Stage Floor
@@ -5954,6 +6400,35 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       );
                     })}
                   </div>
+                  <label className="block space-y-0.5 pt-0.5">
+                    <div className="flex justify-between text-[10px] text-[#64748B]">
+                      <span>Floor Reflection</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((doc.env.floorReflection ?? 0.45) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={doc.env.floorReflection ?? 0.45}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        const curStage =
+                          doc.env.stageStyle ?? (doc.env.showFloor ? 'shadow' : 'none');
+                        updateEnv({
+                          floorReflection: val,
+                          ...(curStage !== 'mirror' && curStage !== 'podium' && val > 0.05
+                            ? { stageStyle: 'mirror', showFloor: true }
+                            : {}),
+                        });
+                      }}
+                      onDoubleClick={() => updateEnv({ floorReflection: 0.45 })}
+                      title="Tune studio floor reflectivity (double-click to reset)"
+                      className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                    />
+                  </label>
                 </div>
 
                 <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
@@ -5982,6 +6457,41 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               </>
             )}
           </aside>
+        )}
+
+        {/* Live Social / Export Aspect Crop Frame Guide */}
+        {showFrameGuide && !cleanView && (
+          <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center overflow-hidden">
+            <div
+              style={{
+                width: exportFrameMeta.boxW,
+                height: exportFrameMeta.boxH,
+                boxShadow: '0 0 0 9999px rgba(10, 14, 24, 0.34)',
+                borderRadius: exportFrameMeta.isAppIcon
+                  ? Math.round(exportFrameMeta.boxW * 0.22)
+                  : 4,
+              }}
+              className="relative border border-[#3B82F6]/85 ring-1 ring-white/50"
+            >
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="pointer-events-auto absolute -top-7 left-1/2 -translate-x-1/2 h-6 px-2 rounded-full bg-[#151923] border border-white/15 text-[10.5px] font-medium text-white shadow-md flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <span className="text-[#60A5FA] font-semibold">{exportFrameMeta.label}</span>
+                <span className="font-mono text-white/75 tabular-nums">
+                  {exportFrameMeta.width}×{exportFrameMeta.height}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowFrameGuide(false)}
+                  title="Hide export crop guide"
+                  className="ml-0.5 text-white/70 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Live Video / GIF Recording Indicator */}
@@ -6346,6 +6856,32 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       <Copy className="w-3.5 h-3.5 text-[#64748B]" />
                       <span>Duplicate</span>
                     </button>
+                    {canGroupSelection && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          handleGroupSelection();
+                        }}
+                        className={menuItemCls}
+                      >
+                        <Group className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>Group Selection</span>
+                      </button>
+                    )}
+                    {hasGroupedSelection && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          handleUngroupSelection();
+                        }}
+                        className={menuItemCls}
+                      >
+                        <Ungroup className="w-3.5 h-3.5 text-[#64748B]" />
+                        <span>Ungroup</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -6644,6 +7180,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                 format={exportFormat}
                 transparent={exportTransparent}
                 trimAlpha={exportTrimAlpha}
+                showFrameGuide={showFrameGuide}
                 pixelDimensions={
                   engineRef.current?.getExportDimensions(exportResolution) ?? {
                     width: 3840,
@@ -6656,10 +7193,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                 motionMode={exportMotionMode}
                 hasSceneMotion={hasSceneMotion}
                 onChangeMotionMode={setExportMotionMode}
-                onChangeResolution={setExportResolution}
+                onChangeResolution={(res) => {
+                  setExportResolution(res);
+                  if (res.startsWith('social-') || res === 'app-icon') {
+                    setShowFrameGuide(true);
+                  }
+                }}
                 onChangeFormat={setExportFormat}
                 onChangeTransparent={setExportTransparent}
                 onChangeTrimAlpha={setExportTrimAlpha}
+                onToggleFrameGuide={() => setShowFrameGuide((v) => !v)}
                 onSaveImage={() => void handleSaveStudioImage()}
                 onCopyImage={() => void handleCopyStudioImage()}
                 onExportVideo={() => void handleExportVideo()}

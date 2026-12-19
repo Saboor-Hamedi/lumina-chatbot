@@ -434,7 +434,8 @@ export function useDrawingVault(onError?: (msg: string) => void) {
                 prev.displayName === res.file.displayName &&
                 prev.sizeBytes === res.file.sizeBytes &&
                 prev.elementCount === res.file.elementCount &&
-                prev.updatedAt === res.file.updatedAt
+                prev.updatedAt === res.file.updatedAt &&
+                prev.thumbnail === res.file.thumbnail
               ) {
                 return prev;
               }

@@ -59,7 +59,18 @@ export type ExportResolutionId =
   | '4k'
   | '4k-square'
   | '4k-portrait'
-  | 'viewport-3x';
+  | 'viewport-3x'
+  | 'social-avatar'
+  | 'social-banner'
+  | 'social-reel'
+  | 'social-post'
+  | 'app-icon';
+
+export interface CustomFontAsset {
+  family: string;
+  name: string;
+  dataUrl: string;
+}
 
 export type ExportFormatId = 'png' | 'jpeg' | 'webp';
 
@@ -106,7 +117,14 @@ export type CameraViewId = 'hero' | 'front' | 'back' | 'top' | 'side' | 'left' |
 
 export type SceneBackdropMode = 'auto' | 'light' | 'dark' | 'midnight' | 'transparent' | 'custom';
 
-export type SceneLightingMode = 'studio' | 'warm' | 'cool' | 'dramatic' | 'sunset';
+export type SceneLightingMode =
+  | 'studio'
+  | 'product'
+  | 'warm'
+  | 'cool'
+  | 'rim'
+  | 'dramatic'
+  | 'sunset';
 
 export type StageFloorStyle = 'shadow' | 'mirror' | 'podium' | 'none';
 
@@ -114,6 +132,7 @@ export interface SceneObject3D {
   id: string;
   name: string;
   kind: Object3DKind;
+  groupId?: string;
   visible: boolean;
   locked: boolean;
   // Transform (world units; rotation in degrees)
@@ -144,10 +163,12 @@ export interface SceneObject3D {
   text?: string;
   uppercase?: boolean;
   fontId?: Studio3DFontId;
+  customFontFamily?: string;
   letterSpacing?: number;
   textOutline?: boolean; // Hollow neon outline tube style for 3D text
   curveArc?: number;
   verticalArch?: number;
+  textWave?: number; // -1 .. +1 sinusoidal ribbon wave bend
   emblemId?: string;
   customSvg?: string;
   shape?: Shape3DPrimitive;
@@ -181,6 +202,8 @@ export interface SceneEnvConfig {
   lighting: SceneLightingMode;
   exposure?: number;
   lightAngle?: number; // 0..360 deg orbit of key/rim studio lights
+  shadowSoftness?: number; // 0.2 .. 2.0 directional shadow blur & opacity balance
+  floorReflection?: number; // 0 .. 1 glossy mirror floor intensity
   stageStyle?: StageFloorStyle;
   showGrid: boolean;
   showFloor: boolean;
@@ -194,6 +217,8 @@ export interface Scene3DDocument {
   name: string;
   objects: SceneObject3D[];
   env: SceneEnvConfig;
+  customFonts?: CustomFontAsset[];
+  thumbnail?: string;
 }
 
 export type TemplateCategory = 'All' | 'Logos' | 'Tech' | 'Gaming' | 'Badges' | 'Abstract' | 'Photo';

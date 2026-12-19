@@ -21,6 +21,7 @@ const TOOL_AND_CREATE_SHORTCUTS: { label: string; keys: string }[] = [
   { label: 'Edit 3D Text inline', keys: 'Double-click / Enter' },
   { label: 'Paste Photo from clipboard', keys: 'Ctrl + V' },
   { label: 'Multi-select parts', keys: 'Shift + Click' },
+  { label: 'Select item inside group', keys: 'Alt + Click' },
   { label: 'Context menu', keys: 'Right-click' },
 ];
 
@@ -39,6 +40,7 @@ const PRECISION_AND_STUDIO_SHORTCUTS: { label: string; keys: string }[] = [
   { label: 'Clean View (Hide UI)', keys: 'U' },
   { label: 'Toggle Wireframe overlay', keys: 'W' },
   { label: 'Copy / Paste material style', keys: 'Alt + C / V' },
+  { label: 'Group / Ungroup selection', keys: 'Ctrl + G / Ctrl + Shift + G' },
   { label: 'Duplicate / Select All', keys: 'Ctrl + D / Ctrl + A' },
   { label: 'Save 3D Project to Vault', keys: 'Ctrl + S' },
   { label: 'Undo / Redo', keys: 'Ctrl + Z / Ctrl + Y' },

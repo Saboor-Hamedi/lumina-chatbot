@@ -25,6 +25,11 @@ const ISO_THRESHOLD = 124;
 // Lightweight LRU cache so tweaking depth/bevel/material/lighting never re-traces unchanged glyphs
 const textShapeCache = new Map<string, { shapes: THREE.Shape[]; width: number; height: number }>();
 
+/** Clears cached text contours (used right after a custom FontFace finishes loading). */
+export function clearTextShapeCache(): void {
+  textShapeCache.clear();
+}
+
 function signedPolygonArea(pts: Pt2[]): number {
   let area = 0;
   for (let i = 0; i < pts.length; i++) {
