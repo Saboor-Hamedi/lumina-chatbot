@@ -22,6 +22,20 @@ export interface StoredDrawStylePreset {
   createdAt: number;
 }
 
+export interface Studio3DPreferences {
+  inspectorOpen: boolean;
+  viewCubeOpen: boolean;
+  gizmoSpace: 'world' | 'local';
+  showBeginnerTip: boolean;
+  snapToGrid: boolean;
+  exportResolution: string;
+  exportFormat: 'png' | 'jpeg' | 'webp';
+  exportTransparent: boolean;
+  exportTrimAlpha: boolean;
+  showFrameGuide: boolean;
+  templateInsertMode: 'add' | 'replace';
+}
+
 export interface AppSettingsPayload {
   theme: ThemeMode;
   uiDensity: UiDensity;
@@ -41,6 +55,7 @@ export interface AppSettingsPayload {
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
   drawStylePresets?: StoredDrawStylePreset[];
+  studio3dPrefs?: Studio3DPreferences;
   apiKeys: Record<CloudProviderKeyId, string>;
 }
 
@@ -70,6 +85,7 @@ interface StoredSettingsFile {
   recentVaults?: string[];
   recentDrawings?: RecentDrawingRecord[];
   drawStylePresets?: StoredDrawStylePreset[];
+  studio3dPrefs?: Partial<Studio3DPreferences>;
   encryptedKeys: Partial<Record<CloudProviderKeyId, StoredEncryptedBlob>>;
 }
 
@@ -154,6 +170,66 @@ function decryptSecret(blob?: StoredEncryptedBlob): string {
   }
 }
 
+const DEFAULT_STUDIO3D_PREFS: Studio3DPreferences = {
+  inspectorOpen: true,
+  viewCubeOpen: true,
+  gizmoSpace: 'world',
+  showBeginnerTip: true,
+  snapToGrid: false,
+  exportResolution: '4k',
+  exportFormat: 'png',
+  exportTransparent: false,
+  exportTrimAlpha: true,
+  showFrameGuide: false,
+  templateInsertMode: 'add',
+};
+
+const VALID_EXPORT_RES = new Set([
+  'hd',
+  '2k',
+  '4k',
+  '4k-square',
+  '4k-portrait',
+  'viewport-3x',
+  'social-avatar',
+  'social-banner',
+  'social-reel',
+  'social-post',
+  'app-icon',
+]);
+
+function sanitizeStudio3DPrefs(
+  raw?: Partial<Studio3DPreferences> | null,
+  base: Studio3DPreferences = DEFAULT_STUDIO3D_PREFS
+): Studio3DPreferences {
+  if (!raw || typeof raw !== 'object') return { ...base };
+  return {
+    inspectorOpen: typeof raw.inspectorOpen === 'boolean' ? raw.inspectorOpen : base.inspectorOpen,
+    viewCubeOpen: typeof raw.viewCubeOpen === 'boolean' ? raw.viewCubeOpen : base.viewCubeOpen,
+    gizmoSpace: raw.gizmoSpace === 'local' || raw.gizmoSpace === 'world' ? raw.gizmoSpace : base.gizmoSpace,
+    showBeginnerTip: typeof raw.showBeginnerTip === 'boolean' ? raw.showBeginnerTip : base.showBeginnerTip,
+    snapToGrid: typeof raw.snapToGrid === 'boolean' ? raw.snapToGrid : base.snapToGrid,
+    exportResolution:
+      typeof raw.exportResolution === 'string' && VALID_EXPORT_RES.has(raw.exportResolution)
+        ? raw.exportResolution
+        : base.exportResolution,
+    exportFormat:
+      raw.exportFormat === 'png' || raw.exportFormat === 'jpeg' || raw.exportFormat === 'webp'
+        ? raw.exportFormat
+        : base.exportFormat,
+    exportTransparent:
+      typeof raw.exportTransparent === 'boolean' ? raw.exportTransparent : base.exportTransparent,
+    exportTrimAlpha:
+      typeof raw.exportTrimAlpha === 'boolean' ? raw.exportTrimAlpha : base.exportTrimAlpha,
+    showFrameGuide:
+      typeof raw.showFrameGuide === 'boolean' ? raw.showFrameGuide : base.showFrameGuide,
+    templateInsertMode:
+      raw.templateInsertMode === 'add' || raw.templateInsertMode === 'replace'
+        ? raw.templateInsertMode
+        : base.templateInsertMode,
+  };
+}
+
 const DEFAULT_STORED: StoredSettingsFile = {
   version: 1,
   theme: 'system',
@@ -170,6 +246,7 @@ const DEFAULT_STORED: StoredSettingsFile = {
   judgeMode: 'ai',
   drawGridMode: 'dots',
   shortcuts: {},
+  studio3dPrefs: { ...DEFAULT_STUDIO3D_PREFS },
   encryptedKeys: {},
 };
 
@@ -267,6 +344,7 @@ export function getAppSettings(): AppSettingsPayload {
           )
           .slice(0, 24)
       : [],
+    studio3dPrefs: sanitizeStudio3DPrefs(raw.studio3dPrefs),
     apiKeys,
   };
 }
@@ -397,6 +475,10 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
         style: p.style,
         createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
       }));
+  }
+  if (patch.studio3dPrefs && typeof patch.studio3dPrefs === 'object') {
+    const currentPrefs = sanitizeStudio3DPrefs(raw.studio3dPrefs);
+    raw.studio3dPrefs = sanitizeStudio3DPrefs(patch.studio3dPrefs, currentPrefs);
   }
   if (patch.apiKeys) {
     for (const provider of Object.keys(ENV_KEY_MAP) as CloudProviderKeyId[]) {

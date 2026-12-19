@@ -30,6 +30,7 @@ const PRECISION_AND_STUDIO_SHORTCUTS: { label: string; keys: string }[] = [
   { label: 'Push Back / Forward (Depth)', keys: '[ / ]' },
   { label: 'Send Behind / Bring in Front', keys: 'Shift + [ / ]' },
   { label: 'Push Depth while dragging', keys: 'Alt + Drag / Wheel' },
+  { label: 'Slide flat on floor (XZ)', keys: 'Ctrl + Drag' },
   { label: 'Roll while rotating', keys: 'Alt + Drag (Rotate)' },
   { label: 'Nudge X / Z (Y with Shift)', keys: 'Arrow Keys' },
   { label: 'Toggle World / Local axes', keys: 'L' },
@@ -66,7 +67,7 @@ export function Studio3DShortcutsModal({ open, onClose }: Studio3DShortcutsModal
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-black/50 p-4"
+      className="lumina-backdrop-enter fixed inset-0 z-[75] flex items-center justify-center bg-black/50 p-4"
       onClick={onClose}
       role="presentation"
     >
@@ -75,7 +76,7 @@ export function Studio3DShortcutsModal({ open, onClose }: Studio3DShortcutsModal
         aria-modal="true"
         aria-label="3D Studio shortcuts"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-2xl bg-white dark:bg-[#171A21] border border-black/[0.1] dark:border-white/[0.12] shadow-2xl overflow-hidden"
+        className="lumina-modal-enter w-full max-w-2xl rounded-2xl bg-white dark:bg-[#171A21] border border-black/[0.1] dark:border-white/[0.12] shadow-2xl overflow-hidden"
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/[0.07] dark:border-white/[0.08]">
           <h3 className="font-display font-semibold text-sm text-[#181B20] dark:text-[#ECEFF4]">

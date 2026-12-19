@@ -85,7 +85,7 @@ export const Studio3DCommandPalette: React.FC<Studio3DCommandPaletteProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[76] flex items-start justify-center pt-[12vh] bg-black/45 p-4"
+      className="lumina-backdrop-enter fixed inset-0 z-[76] flex items-start justify-center pt-[12vh] bg-black/45 p-4"
       onClick={onClose}
       role="presentation"
     >
@@ -94,7 +94,7 @@ export const Studio3DCommandPalette: React.FC<Studio3DCommandPaletteProps> = ({
         aria-modal="true"
         aria-label="3D Studio Command Palette"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#171A21] border border-black/[0.1] dark:border-white/[0.12] shadow-2xl overflow-hidden"
+        className="lumina-modal-enter w-full max-w-lg rounded-2xl bg-white dark:bg-[#171A21] border border-black/[0.1] dark:border-white/[0.12] shadow-2xl overflow-hidden"
       >
         <div className="flex items-center gap-2.5 px-4 py-3 border-b border-black/[0.07] dark:border-white/[0.08]">
           <Search className="w-4 h-4 text-[#64748B] shrink-0" />

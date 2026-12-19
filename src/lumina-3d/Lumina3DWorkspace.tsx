@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlignCenterHorizontal,
@@ -74,6 +74,7 @@ import {
   X,
 } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
+import { apiJson } from '../lib/apiClient';
 import {
   DrawColorPicker,
   type DrawColorSwatch,
@@ -445,7 +446,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const [openMenu, setOpenMenu] = useState<
     null | 'canvas' | 'export' | 'shapes' | 'emblems'
   >(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [renamingScene, setRenamingScene] = useState<boolean>(false);
   const [sceneNameDraft, setSceneNameDraft] = useState<string>('');
   const [inlineTextEdit, setInlineTextEdit] = useState<InlineTextEditState | null>(null);
@@ -527,6 +528,113 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const fontInputRef = useRef<HTMLInputElement | null>(null);
   const altKeyDownRef = useRef<boolean>(false);
   const loadedFontFamiliesRef = useRef<Set<string>>(new Set());
+  const prefsHydratedRef = useRef<boolean>(false);
+  const prefsSaveTimerRef = useRef<number | null>(null);
+
+  // Hydrate persistent 3D Studio preferences from local OS app-data (/api/settings)
+  useEffect(() => {
+    let cancelled = false;
+    void apiJson<{
+      settings?: {
+        studio3dPrefs?: {
+          inspectorOpen?: boolean;
+          viewCubeOpen?: boolean;
+          gizmoSpace?: 'world' | 'local';
+          showBeginnerTip?: boolean;
+          snapToGrid?: boolean;
+          exportResolution?: ExportResolutionId;
+          exportFormat?: ExportFormatId;
+          exportTransparent?: boolean;
+          exportTrimAlpha?: boolean;
+          showFrameGuide?: boolean;
+          templateInsertMode?: 'add' | 'replace';
+        };
+      };
+    }>('/api/settings')
+      .then((res) => {
+        if (cancelled) return;
+        const p = res.settings?.studio3dPrefs;
+        if (p) {
+          if (typeof p.inspectorOpen === 'boolean') setInspectorOpen(p.inspectorOpen);
+          if (typeof p.viewCubeOpen === 'boolean') setViewCubeOpen(p.viewCubeOpen);
+          if (p.gizmoSpace === 'world' || p.gizmoSpace === 'local') setGizmoSpace(p.gizmoSpace);
+          if (typeof p.showBeginnerTip === 'boolean') setShowBeginnerTip(p.showBeginnerTip);
+          if (typeof p.exportResolution === 'string') setExportResolution(p.exportResolution);
+          if (p.exportFormat === 'png' || p.exportFormat === 'jpeg' || p.exportFormat === 'webp') {
+            setExportFormat(p.exportFormat);
+          }
+          if (typeof p.exportTransparent === 'boolean') setExportTransparent(p.exportTransparent);
+          if (typeof p.exportTrimAlpha === 'boolean') setExportTrimAlpha(p.exportTrimAlpha);
+          if (typeof p.showFrameGuide === 'boolean') setShowFrameGuide(p.showFrameGuide);
+          if (p.templateInsertMode === 'add' || p.templateInsertMode === 'replace') {
+            setTemplateInsertMode(p.templateInsertMode);
+          }
+          if (typeof p.snapToGrid === 'boolean' && docRef.current.env.snapToGrid !== p.snapToGrid) {
+            const nextDoc = {
+              ...docRef.current,
+              env: { ...docRef.current.env, snapToGrid: p.snapToGrid },
+            };
+            docRef.current = nextDoc;
+            setDoc(nextDoc);
+          }
+        }
+        prefsHydratedRef.current = true;
+      })
+      .catch(() => {
+        prefsHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced persist of 3D Studio preferences to OS app-data (/api/settings)
+  useEffect(() => {
+    if (!prefsHydratedRef.current) return;
+    if (prefsSaveTimerRef.current !== null) {
+      window.clearTimeout(prefsSaveTimerRef.current);
+    }
+    prefsSaveTimerRef.current = window.setTimeout(() => {
+      prefsSaveTimerRef.current = null;
+      void apiJson('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          studio3dPrefs: {
+            inspectorOpen,
+            viewCubeOpen,
+            gizmoSpace,
+            showBeginnerTip,
+            snapToGrid: doc.env.snapToGrid,
+            exportResolution,
+            exportFormat,
+            exportTransparent,
+            exportTrimAlpha,
+            showFrameGuide,
+            templateInsertMode,
+          },
+        }),
+      }).catch(() => {
+        // Non-fatal if server temporarily unavailable
+      });
+    }, 350);
+    return () => {
+      if (prefsSaveTimerRef.current !== null) {
+        window.clearTimeout(prefsSaveTimerRef.current);
+      }
+    };
+  }, [
+    doc.env.snapToGrid,
+    exportFormat,
+    exportResolution,
+    exportTransparent,
+    exportTrimAlpha,
+    gizmoSpace,
+    inspectorOpen,
+    showBeginnerTip,
+    showFrameGuide,
+    templateInsertMode,
+    viewCubeOpen,
+  ]);
 
   const serializeScenePayload = useCallback((scene: Scene3DDocument): string => {
     const liveThumb = engineRef.current?.captureThumbnailDataUrl(160, 100);
@@ -1588,6 +1696,77 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     [commitDoc]
   );
 
+  const handleScaleDelta = useCallback(
+    (factor: number) => {
+      const ids = selectedIdsRef.current;
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) =>
+            idSet.has(o.id)
+              ? {
+                  ...o,
+                  scale: [
+                    Number(Math.max(0.15, Math.min(6, o.scale[0] * factor)).toFixed(2)),
+                    Number(Math.max(0.15, Math.min(6, o.scale[1] * factor)).toFixed(2)),
+                    Number(Math.max(0.15, Math.min(6, o.scale[2] * factor)).toFixed(2)),
+                  ],
+                }
+              : o
+          ),
+        }),
+        false
+      );
+    },
+    [commitDoc]
+  );
+
+  const computeMenuPosition = useCallback(
+    (menu: 'canvas' | 'export' | 'shapes' | 'emblems') => {
+      const anchor =
+        menu === 'canvas'
+          ? menuBtnRef.current
+          : menu === 'export'
+            ? exportBtnRef.current
+            : menu === 'shapes'
+              ? shapesBtnRef.current
+              : emblemsBtnRef.current;
+      if (!anchor) return null;
+      const rect = anchor.getBoundingClientRect();
+      const popW =
+        menu === 'emblems' ? 284 : menu === 'shapes' ? 262 : menu === 'export' ? 268 : 228;
+      const desiredLeft =
+        menu === 'export'
+          ? rect.right - popW
+          : menu === 'canvas'
+            ? rect.left
+            : rect.left + rect.width / 2 - popW / 2;
+      return {
+        top: Math.max(8, Math.round(rect.bottom + 8)),
+        left: Math.round(Math.max(8, Math.min(window.innerWidth - popW - 8, desiredLeft))),
+      };
+    },
+    []
+  );
+
+  const togglePopoverMenu = useCallback(
+    (menu: 'canvas' | 'export' | 'shapes' | 'emblems') => {
+      setContextMenu(null);
+      setOpenMenu((prev) => {
+        if (prev === menu) {
+          setMenuPos(null);
+          return null;
+        }
+        const pos = computeMenuPosition(menu);
+        setMenuPos(pos);
+        return menu;
+      });
+    },
+    [computeMenuPosition]
+  );
+
   const handleRotateDelta = useCallback(
     (deltaDeg: [number, number, number]) => {
       const updates =
@@ -1865,42 +2044,21 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     engineRef.current?.setSelectedObjects(selectedIds);
   }, [selectedIds, isActive]);
 
+  // Keep open popover aligned on viewport resize (without first-paint jump)
+  useLayoutEffect(() => {
+    if (!openMenu) return;
+    const syncPos = () => {
+      const pos = computeMenuPosition(openMenu);
+      if (pos) setMenuPos(pos);
+    };
+    syncPos();
+    window.addEventListener('resize', syncPos);
+    return () => window.removeEventListener('resize', syncPos);
+  }, [openMenu, computeMenuPosition]);
+
   // Close popovers & context menu on outside pointerdown or Escape
   useEffect(() => {
     if (!openMenu && !contextMenu) return;
-
-    if (openMenu) {
-      const anchor =
-        openMenu === 'canvas'
-          ? menuBtnRef.current
-          : openMenu === 'export'
-            ? exportBtnRef.current
-            : openMenu === 'shapes'
-              ? shapesBtnRef.current
-              : emblemsBtnRef.current;
-
-      if (anchor) {
-        const rect = anchor.getBoundingClientRect();
-        const popW =
-          openMenu === 'emblems'
-            ? 284
-            : openMenu === 'shapes'
-              ? 262
-              : openMenu === 'export'
-                ? 264
-                : 228;
-        const desiredLeft =
-          openMenu === 'export'
-            ? rect.right - popW
-            : openMenu === 'canvas'
-              ? rect.left
-              : rect.left + rect.width / 2 - popW / 2;
-        setMenuPos({
-          top: rect.bottom + 8,
-          left: Math.max(8, Math.min(window.innerWidth - popW - 8, desiredLeft)),
-        });
-      }
-    }
 
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
@@ -2937,7 +3095,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
           <button
             ref={menuBtnRef}
             type="button"
-            onClick={() => setOpenMenu((m) => (m === 'canvas' ? null : 'canvas'))}
+            onClick={() => togglePopoverMenu('canvas')}
             data-lumina-tooltip="3D Canvas menu (open, save, grid, wireframe, clear)"
             aria-label="3D Canvas menu"
             className={`${iconOnlyBtnCls} ${
@@ -3117,7 +3275,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
           <button
             ref={exportBtnRef}
             type="button"
-            onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))}
+            onClick={() => togglePopoverMenu('export')}
             disabled={exportBusy !== null}
             data-lumina-tooltip="Save high-resolution PNG, No Background (Transparent), JPG, WebP, GIF or Video"
             className={`${headerBtnCls} ${
@@ -3690,7 +3848,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             <button
               ref={shapesBtnRef}
               type="button"
-              onClick={() => setOpenMenu((m) => (m === 'shapes' ? null : 'shapes'))}
+              onClick={() => togglePopoverMenu('shapes')}
               data-lumina-tooltip="More 3D Shapes, Organic Blob & Badges"
               aria-label="More 3D shapes"
               className={`h-8 px-1.5 shrink-0 rounded-lg flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
@@ -3733,7 +3891,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             <button
               ref={emblemsBtnRef}
               type="button"
-              onClick={() => setOpenMenu((m) => (m === 'emblems' ? null : 'emblems'))}
+              onClick={() => togglePopoverMenu('emblems')}
               data-lumina-tooltip="3D Icons, Lights, Blobs & Upload SVG"
               aria-label="3D Icons, Lights, Blobs & SVG"
               className={`h-8 px-2 shrink-0 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer ${
@@ -6007,12 +6165,43 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       )}
                     </div>
 
-                    {/* Uniform Size + Quick Align */}
+                    {/* Uniform Size + Quick Scale Steps & Align */}
                     <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                          Size
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleScaleDelta(0.9)}
+                            title="Scale down 10%"
+                            className="h-5 px-1.5 rounded-[5px] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-[#2563EB]/15 text-[10px] font-mono cursor-pointer"
+                          >
+                            -10%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleScaleDelta(1.1)}
+                            title="Scale up 10%"
+                            className="h-5 px-1.5 rounded-[5px] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-[#2563EB]/15 text-[10px] font-mono cursor-pointer"
+                          >
+                            +10%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateSelected({ scale: [1, 1, 1] }, false)}
+                            title="Reset Size to 100%"
+                            className="h-5 px-1 rounded-[5px] text-[10px] text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
+                          >
+                            100%
+                          </button>
+                        </div>
+                      </div>
                       {selectedObjects.length === 1 && (
                         <label className="block space-y-0.5">
                           <div className="flex justify-between text-[10px] text-[#64748B]">
-                            <span>Size</span>
+                            <span>Uniform Scale</span>
                             <span className="font-mono tabular-nums">
                               {Math.round(selectedObj.scale[0] * 100)}%
                             </span>
@@ -6738,7 +6927,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               zIndex: 9999,
               width: 200,
             }}
-            className={`rounded-[12px] p-1.5 space-y-0.5 ${floatingCardCls}`}
+            className={`lumina-popover-enter rounded-[12px] p-1.5 space-y-0.5 ${floatingCardCls}`}
           >
             {contextMenu.objectId ? (
               (() => {
@@ -7025,9 +7214,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
 
       {/* Toolbar & Header Portal Flyout Popovers */}
       {openMenu &&
+        menuPos &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            key={openMenu}
             ref={popoverRef}
             onPointerDown={(e) => e.stopPropagation()}
             style={{
@@ -7042,12 +7233,12 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                   : openMenu === 'shapes'
                     ? 262
                     : openMenu === 'export'
-                      ? 264
+                      ? 268
                       : 228
               ),
-              maxHeight: 'calc(100vh - 76px)',
+              maxHeight: Math.max(220, (typeof window !== 'undefined' ? window.innerHeight : 760) - menuPos.top - 12),
             }}
-            className={`rounded-[12px] p-1.5 overflow-y-auto island-scroll ${floatingCardCls}`}
+            className={`lumina-popover-enter rounded-[12px] p-1.5 overflow-y-auto island-scroll ${floatingCardCls}`}
           >
             {openMenu === 'canvas' && (
               <div className="space-y-0.5">

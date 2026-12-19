@@ -54,6 +54,14 @@ const _dragHit = new THREE.Vector3();
 const _dragDelta = new THREE.Vector3();
 const _othersBox = new THREE.Box3();
 const _localForward = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
+const _camRight = new THREE.Vector3();
+const _qStart = new THREE.Quaternion();
+const _qYaw = new THREE.Quaternion();
+const _qPitch = new THREE.Quaternion();
+const _qRoll = new THREE.Quaternion();
+const _floorDragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _floorDragHit = new THREE.Vector3();
 const _pivotMat = new THREE.Matrix4();
 const _rotQuat = new THREE.Quaternion();
 const _rotEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -661,6 +669,7 @@ export class Lumina3DCanvasEngine {
     startClientX: number;
     startClientY: number;
     startHitWorld: THREE.Vector3;
+    startFloorHit: THREE.Vector3;
     pivotStartPos: THREE.Vector3;
     pivotStartRot: THREE.Euler;
     pivotStartScale: THREE.Vector3;
@@ -736,10 +745,13 @@ export class Lumina3DCanvasEngine {
     this.lightGlowTex = createLightGlowTexture();
     this.laptopKeyboardTex = createLaptopKeyboardTexture(maxAniso);
 
-    // OrbitControls
+    // OrbitControls — silky inertia & balanced desktop responsiveness
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = !this.isSoftwareGl;
-    this.controls.dampingFactor = 0.08;
+    this.controls.dampingFactor = 0.07;
+    this.controls.rotateSpeed = 0.85;
+    this.controls.zoomSpeed = 0.9;
+    this.controls.panSpeed = 0.85;
     this.controls.minDistance = 1.8;
     this.controls.maxDistance = 30;
     this.controls.maxPolarAngle = Math.PI * 0.85;
@@ -868,7 +880,18 @@ export class Lumina3DCanvasEngine {
             this.callbacks.onGizmoHudChange?.(`Turn ${ry}° · Tilt ${rx}° · Roll ${rz}°`);
             this.hideDragGuides();
           } else if (mode === 'scale') {
-            this.callbacks.onGizmoHudChange?.(`Size ${Math.round(target.scale.x * 100)}%`);
+            // Clamp scale >= 0.08 so dragging past zero never inverts geometry inside-out
+            target.scale.set(
+              Math.max(0.08, Math.min(8, target.scale.x)),
+              Math.max(0.08, Math.min(8, target.scale.y)),
+              Math.max(0.08, Math.min(8, target.scale.z))
+            );
+            const sx = Math.round(target.scale.x * 100);
+            const sy = Math.round(target.scale.y * 100);
+            const sz = Math.round(target.scale.z * 100);
+            this.callbacks.onGizmoHudChange?.(
+              sx === sy && sy === sz ? `Size ${sx}%` : `Scale X ${sx}% · Y ${sy}% · Z ${sz}%`
+            );
             this.hideDragGuides();
           } else {
             const axisTag =
@@ -1113,14 +1136,25 @@ export class Lumina3DCanvasEngine {
       return;
     }
     if (this.transformControls.axis !== null) {
-      this.renderer.domElement.style.cursor = 'move';
+      this.renderer.domElement.style.cursor =
+        this.toolMode === 'scale' ? 'nesw-resize' : 'move';
       return;
     }
     const now = performance.now();
-    if (now - this.lastHoverCheck < 55) return;
+    if (now - this.lastHoverCheck < 45) return;
     this.lastHoverCheck = now;
     const hitId = this.raycastObjectId(e.clientX, e.clientY);
-    this.renderer.domElement.style.cursor = hitId ? 'grab' : 'default';
+    if (!hitId) {
+      this.renderer.domElement.style.cursor = 'default';
+      return;
+    }
+    const rec = this.nodes.get(hitId);
+    if (rec?.group.userData.locked) {
+      this.renderer.domElement.style.cursor = 'not-allowed';
+      return;
+    }
+    this.renderer.domElement.style.cursor =
+      this.toolMode === 'scale' ? 'nesw-resize' : 'grab';
   };
 
   private handleContextLost = (e: Event): void => {
@@ -1241,9 +1275,24 @@ export class Lumina3DCanvasEngine {
 
         let activeIds = this.selectedIds;
         if (!this.selectedIds.includes(hitId)) {
-          // Immediately select the clicked shape so the user can drag it in a single fluid motion
-          this.selectedIds = [hitId];
-          activeIds = [hitId];
+          // Immediately select the clicked shape (or its whole group unless Alt is held) for 1-motion dragging
+          const clickedGroupId = hitRec.group.userData.groupId as string | null | undefined;
+          let expandedIds = [hitId];
+          if (clickedGroupId && !e.altKey) {
+            const members: string[] = [];
+            this.nodes.forEach((rec, id) => {
+              if (
+                rec.group.visible &&
+                !rec.group.userData.locked &&
+                rec.group.userData.groupId === clickedGroupId
+              ) {
+                members.push(id);
+              }
+            });
+            if (members.length > 0) expandedIds = members;
+          }
+          this.selectedIds = expandedIds;
+          activeIds = expandedIds;
           this.syncSelectionGizmo();
           this.callbacks.onSelectObject?.(hitId, false);
         }
@@ -1290,6 +1339,17 @@ export class Lumina3DCanvasEngine {
           startHit.copy(target.position);
         }
 
+        // Prepare horizontal floor-slide plane at target's Y height (for Ctrl+Drag flat floor slide)
+        _floorDragPlane.setFromNormalAndCoplanarPoint(_worldUp, target.position);
+        const startFloorHit = new THREE.Vector3();
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        _raycaster.setFromCamera(_pointerNdc, this.camera);
+        if (!_raycaster.ray.intersectPlane(_floorDragPlane, startFloorHit)) {
+          startFloorHit.copy(target.position);
+        }
+
         const mode: 'translate' | 'rotate' | 'scale' =
           this.toolMode === 'rotate'
             ? 'rotate'
@@ -1303,6 +1363,7 @@ export class Lumina3DCanvasEngine {
           startClientX: e.clientX,
           startClientY: e.clientY,
           startHitWorld: startHit,
+          startFloorHit,
           pivotStartPos: target.position.clone(),
           pivotStartRot: target.rotation.clone(),
           pivotStartScale: target.scale.clone(),
@@ -1312,6 +1373,7 @@ export class Lumina3DCanvasEngine {
 
         window.addEventListener('pointermove', this.handleWindowPointerMove);
         window.addEventListener('pointerup', this.handleWindowPointerUp);
+        window.addEventListener('pointercancel', this.handleWindowPointerUp);
       }
     }
   };
@@ -1325,7 +1387,8 @@ export class Lumina3DCanvasEngine {
     drag.moved = true;
     this.isDraggingGizmo = true;
     this.suppressNextClick = true;
-    this.renderer.domElement.style.cursor = 'grabbing';
+    this.renderer.domElement.style.cursor =
+      drag.mode === 'scale' ? 'nesw-resize' : 'grabbing';
 
     const target = drag.isMulti
       ? this.multiPivot
@@ -1337,41 +1400,61 @@ export class Lumina3DCanvasEngine {
     const snap = e.shiftKey || this.lastEnv.snapToGrid;
 
     if (drag.mode === 'rotate') {
-      let rxDeg = drag.pivotStartRot.x * RAD2DEG;
-      let ryDeg = drag.pivotStartRot.y * RAD2DEG;
-      let rzDeg = drag.pivotStartRot.z * RAD2DEG;
+      // Silky camera-relative quaternion arcball rotation (zero gimbal confusion from any angle!)
+      _qStart.setFromEuler(drag.pivotStartRot);
+      this.camera.getWorldDirection(_localForward);
+      _camRight.crossVectors(_localForward, _worldUp).normalize();
+      if (_camRight.lengthSq() < 0.01) _camRight.set(1, 0, 0);
+
       if (e.altKey) {
-        rzDeg -= dx * 0.55;
-        if (snap) rzDeg = Math.round(rzDeg / 15) * 15;
+        let rollDeg = -dx * 0.55;
+        if (snap) rollDeg = Math.round(rollDeg / 15) * 15;
+        _qRoll.setFromAxisAngle(_localForward, rollDeg * DEG2RAD);
+        _rotQuat.multiplyQuaternions(_qRoll, _qStart);
+        _rotEuler.setFromQuaternion(_rotQuat, 'YXZ');
+        target.rotation.copy(_rotEuler);
+        this.callbacks.onGizmoHudChange?.(
+          `Roll ${Math.round(_rotEuler.z * RAD2DEG)}°${snap ? ' · 15° Snap' : ''}`
+        );
       } else {
-        ryDeg += dx * 0.65;
-        rxDeg += dy * 0.55;
+        let yawDeg = dx * 0.6;
+        let pitchDeg = dy * 0.52;
         if (snap) {
-          ryDeg = Math.round(ryDeg / 15) * 15;
-          rxDeg = Math.round(rxDeg / 15) * 15;
+          yawDeg = Math.round(yawDeg / 15) * 15;
+          pitchDeg = Math.round(pitchDeg / 15) * 15;
         }
+        _qYaw.setFromAxisAngle(_worldUp, yawDeg * DEG2RAD);
+        _qPitch.setFromAxisAngle(_camRight, pitchDeg * DEG2RAD);
+        _rotQuat.multiplyQuaternions(_qYaw, _qPitch).multiply(_qStart);
+        _rotEuler.setFromQuaternion(_rotQuat, 'YXZ');
+        if (snap) {
+          _rotEuler.x = Math.round((_rotEuler.x * RAD2DEG) / 15) * 15 * DEG2RAD;
+          _rotEuler.y = Math.round((_rotEuler.y * RAD2DEG) / 15) * 15 * DEG2RAD;
+          _rotEuler.z = Math.round((_rotEuler.z * RAD2DEG) / 15) * 15 * DEG2RAD;
+        }
+        target.rotation.copy(_rotEuler);
+        this.callbacks.onGizmoHudChange?.(
+          `Turn ${Math.round(_rotEuler.y * RAD2DEG)}° · Tilt ${Math.round(_rotEuler.x * RAD2DEG)}°${snap ? ' · 15° Snap' : ''}`
+        );
       }
-      target.rotation.set(rxDeg * DEG2RAD, ryDeg * DEG2RAD, rzDeg * DEG2RAD, 'YXZ');
-      this.callbacks.onGizmoHudChange?.(
-        e.altKey
-          ? `Roll ${Math.round(rzDeg)}°`
-          : `Turn ${Math.round(ryDeg)}° · Tilt ${Math.round(rxDeg)}°`
-      );
       this.hideDragGuides();
     } else if (drag.mode === 'scale') {
-      let factor = Math.max(0.15, Math.min(4.5, 1 + (dx - dy) * 0.006));
+      // Smooth symmetric exponential scaling (feels equally fluid shrinking or enlarging!)
+      let factor = Math.max(0.15, Math.min(5.0, Math.exp((dx - dy) * 0.0052)));
       if (snap) factor = Math.max(0.2, Math.round(factor * 10) / 10);
       target.scale.set(
-        drag.pivotStartScale.x * factor,
-        drag.pivotStartScale.y * factor,
-        drag.pivotStartScale.z * factor
+        Math.max(0.08, drag.pivotStartScale.x * factor),
+        Math.max(0.08, drag.pivotStartScale.y * factor),
+        Math.max(0.08, drag.pivotStartScale.z * factor)
       );
-      this.callbacks.onGizmoHudChange?.(`Size ${Math.round(target.scale.x * 100)}%`);
+      this.callbacks.onGizmoHudChange?.(
+        `Size ${Math.round(target.scale.x * 100)}%${snap ? ' · Snap' : ''}`
+      );
       this.hideDragGuides();
     } else if (e.altKey) {
       // Alt + Drag pushes object smoothly toward/away from camera (Front / Back)
       let depthDelta = dy * 0.018;
-      if (snap) depthDelta = Math.round(depthDelta * 10) / 10;
+      if (snap) depthDelta = Math.round(depthDelta * 4) / 4;
       this.camera.getWorldDirection(_localForward);
       _localForward.y = 0;
       if (_localForward.lengthSq() < 0.01) _localForward.set(0, 0, -1);
@@ -1381,6 +1464,30 @@ export class Lumina3DCanvasEngine {
       const z = target.position.z;
       this.callbacks.onGizmoHudChange?.(`Push Front / Back · Z ${z >= 0 ? '+' : ''}${z.toFixed(2)}`);
       this.updateDragGuides(target.position);
+    } else if (e.ctrlKey || e.metaKey) {
+      // Ctrl/Cmd + Drag slides smoothly flat along the floor plane (XZ locked Y)
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      _raycaster.setFromCamera(_pointerNdc, this.camera);
+      if (_raycaster.ray.intersectPlane(_floorDragPlane, _floorDragHit)) {
+        _dragDelta.subVectors(_floorDragHit, drag.startFloorHit);
+        let nx = Math.max(-14, Math.min(14, drag.pivotStartPos.x + _dragDelta.x));
+        const ny = drag.pivotStartPos.y;
+        let nz = Math.max(-14, Math.min(14, drag.pivotStartPos.z + _dragDelta.z));
+        if (snap) {
+          nx = Math.round(nx * 4) / 4;
+          nz = Math.round(nz * 4) / 4;
+        } else {
+          if (Math.abs(nx) < 0.07) nx = 0;
+          if (Math.abs(nz) < 0.07) nz = 0;
+        }
+        target.position.set(nx, ny, nz);
+        this.callbacks.onGizmoHudChange?.(
+          `Floor Slide · X ${nx.toFixed(2)} · Z ${nz >= 0 ? '+' : ''}${nz.toFixed(2)}`
+        );
+        this.updateDragGuides(target.position);
+      }
     } else {
       if (this.raycastCameraPlane(e.clientX, e.clientY, _dragHit)) {
         _dragDelta.subVectors(_dragHit, drag.startHitWorld);
@@ -1391,7 +1498,7 @@ export class Lumina3DCanvasEngine {
           nx = Math.round(nx * 4) / 4;
           ny = Math.round(ny * 4) / 4;
           nz = Math.round(nz * 4) / 4;
-        } else if (!e.ctrlKey) {
+        } else {
           // Soft magnetic snap to world center axes X=0 / Z=0 for effortless alignment
           if (Math.abs(nx) < 0.07) nx = 0;
           if (Math.abs(nz) < 0.07) nz = 0;
@@ -1425,6 +1532,7 @@ export class Lumina3DCanvasEngine {
   private handleWindowPointerUp = (): void => {
     window.removeEventListener('pointermove', this.handleWindowPointerMove);
     window.removeEventListener('pointerup', this.handleWindowPointerUp);
+    window.removeEventListener('pointercancel', this.handleWindowPointerUp);
     const drag = this.directDrag;
     this.directDrag = null;
     this.isDraggingGizmo = false;
@@ -3303,6 +3411,7 @@ export class Lumina3DCanvasEngine {
       }
 
       rec.group.userData.locked = obj.locked;
+      rec.group.userData.groupId = obj.groupId ?? null;
       rec.group.visible = obj.visible;
       rec.motion = obj.motion ?? 'none';
       rec.motionSpeed = obj.motionSpeed ?? 1;
@@ -4220,6 +4329,7 @@ export class Lumina3DCanvasEngine {
 
     window.removeEventListener('pointermove', this.handleWindowPointerMove);
     window.removeEventListener('pointerup', this.handleWindowPointerUp);
+    window.removeEventListener('pointercancel', this.handleWindowPointerUp);
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.handlePointerDown, true);
     canvas.removeEventListener('pointermove', this.handleCanvasHoverMove);
