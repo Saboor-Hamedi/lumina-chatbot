@@ -1,0 +1,740 @@
+import { useEffect, useRef, useState } from 'react';
+import { getSlideTemplate } from '../data/slideTemplates';
+import type { SlideItem, SlideTemplateId, SlideTemplateSpec } from '../slideTypes';
+
+interface SlideCanvasProps {
+  slide: SlideItem;
+  deckTitle: string;
+  deckAuthor?: string;
+  deckUpdatedAt?: string;
+  templateId: SlideTemplateId;
+  slideIndex: number;
+  totalSlides: number;
+  editable?: boolean;
+  onChangeSlide?: (patch: Partial<SlideItem>) => void;
+  className?: string;
+}
+
+const LOGICAL_W = 960;
+const LOGICAL_H = 540;
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  if (!Number.isFinite(num)) return `rgba(59,130,246,${alpha})`;
+  return `rgba(${(num >> 16) & 255},${(num >> 8) & 255},${num & 255},${alpha})`;
+}
+
+function SlideMotifOverlay({ tpl }: { tpl: SlideTemplateSpec }) {
+  switch (tpl.motif) {
+    case 'architectural-grid':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          {Array.from({ length: 15 }, (_, i) => (
+            <line
+              key={`vx-${i}`}
+              x1={(i + 1) * 60}
+              y1="0"
+              x2={(i + 1) * 60}
+              y2="540"
+              stroke={hexToRgba(tpl.accent, tpl.isDark ? 0.08 : 0.06)}
+              strokeWidth="1"
+            />
+          ))}
+          {Array.from({ length: 8 }, (_, i) => (
+            <line
+              key={`hy-${i}`}
+              x1="0"
+              y1={(i + 1) * 60}
+              x2="960"
+              y2={(i + 1) * 60}
+              stroke={hexToRgba(tpl.accent, tpl.isDark ? 0.08 : 0.06)}
+              strokeWidth="1"
+            />
+          ))}
+          <rect x="0" y="0" width="960" height="4" fill={tpl.accent} />
+        </svg>
+      );
+    case 'split-rail':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <rect x="0" y="0" width="13" height="540" fill={hexToRgba(tpl.accent, tpl.isDark ? 0.16 : 0.1)} />
+          <rect x="0" y="0" width="4" height="540" fill={tpl.accent} />
+        </svg>
+      );
+    case 'editorial-rule':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <line x1="48" y1="34" x2="912" y2="34" stroke={hexToRgba(tpl.titleColor, 0.16)} strokeWidth="1" />
+          <line x1="48" y1="497" x2="912" y2="497" stroke={hexToRgba(tpl.titleColor, 0.16)} strokeWidth="1" />
+          <rect x="48" y="33" width="56" height="3" fill={tpl.accent} />
+        </svg>
+      );
+    case 'swiss-blocks':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <rect x="48" y="0" width="6" height="43" fill={tpl.accent} />
+          <rect x="830" y="0" width="130" height="540" fill={hexToRgba(tpl.accentSecondary, 0.05)} />
+        </svg>
+      );
+    case 'corner-frame':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <rect
+            x="24"
+            y="24"
+            width="912"
+            height="492"
+            fill="none"
+            stroke={hexToRgba(tpl.accent, 0.36)}
+            strokeWidth="1"
+          />
+          <rect x="24" y="24" width="36" height="2.5" fill={tpl.accent} />
+          <rect x="24" y="24" width="2.5" height="36" fill={tpl.accent} />
+          <rect x="900" y="513.5" width="36" height="2.5" fill={tpl.accent} />
+          <rect x="933.5" y="480" width="2.5" height="36" fill={tpl.accent} />
+        </svg>
+      );
+    case 'subtle-orb':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <defs>
+            <radialGradient id={`orbA-${tpl.id}`} cx="85%" cy="16%" r="48%">
+              <stop offset="0%" stopColor={tpl.accent} stopOpacity="0.24" />
+              <stop offset="100%" stopColor={tpl.accent} stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id={`orbB-${tpl.id}`} cx="14%" cy="88%" r="42%">
+              <stop offset="0%" stopColor={tpl.accentSecondary} stopOpacity="0.16" />
+              <stop offset="100%" stopColor={tpl.accentSecondary} stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="960" height="540" fill={`url(#orbA-${tpl.id})`} />
+          <rect width="960" height="540" fill={`url(#orbB-${tpl.id})`} />
+        </svg>
+      );
+    case 'diagonal-band':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <polygon
+            points="750,0 960,0 960,540 850,540"
+            fill={hexToRgba(tpl.accent, tpl.isDark ? 0.12 : 0.08)}
+          />
+        </svg>
+      );
+    case 'dot-matrix':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <defs>
+            <pattern id={`dots-${tpl.id}`} width="32" height="32" patternUnits="userSpaceOnUse">
+              <circle cx="16" cy="16" r="1" fill={hexToRgba(tpl.accent, 0.22)} />
+            </pattern>
+          </defs>
+          <rect width="960" height="540" fill={`url(#dots-${tpl.id})`} />
+        </svg>
+      );
+    case 'monolith-bar':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <rect x="48" y="42" width="34" height="4" fill={tpl.accent} />
+          <rect x="0" y="492" width="960" height="48" fill={hexToRgba(tpl.accent, 0.08)} />
+        </svg>
+      );
+    case 'blueprint':
+      return (
+        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+          <defs>
+            <pattern id={`bp-${tpl.id}`} width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke={hexToRgba(tpl.accent, 0.15)} strokeWidth="0.7" />
+            </pattern>
+          </defs>
+          <rect width="960" height="540" fill={`url(#bp-${tpl.id})`} />
+          <rect x="28" y="28" width="904" height="484" fill="none" stroke={hexToRgba(tpl.accent, 0.35)} strokeWidth="1" />
+        </svg>
+      );
+  }
+}
+
+/**
+ * Exact 16:9 responsive presentation slide canvas scaled smoothly via ResizeObserver
+ * from a fixed 960x540 logical frame so thumbnails, main stage, and fullscreen present
+ * mode render with identical typographic proportions and zero overflow.
+ */
+export function SlideCanvas({
+  slide,
+  deckTitle,
+  deckAuthor,
+  deckUpdatedAt,
+  templateId,
+  slideIndex,
+  totalSlides,
+  editable = false,
+  onChangeSlide,
+  className = '',
+}: SlideCanvasProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const tpl = getSlideTemplate(templateId);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) {
+        setScale(rect.width / LOGICAL_W);
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const inputBase =
+    'bg-transparent border border-transparent hover:border-current/20 focus:border-current/45 focus:outline-none rounded px-1 -mx-1 transition-colors w-full resize-none';
+
+  const dateLabel = deckUpdatedAt
+    ? new Date(deckUpdatedAt).toLocaleDateString()
+    : new Date().toLocaleDateString();
+
+  return (
+    <div
+      ref={hostRef}
+      className={`relative w-full aspect-video overflow-hidden select-none ${className}`}
+      style={{
+        background: `linear-gradient(135deg, ${tpl.bg} 0%, ${tpl.bgSecondary} 100%)`,
+      }}
+    >
+      <div
+        className="absolute top-0 left-0 origin-top-left"
+        style={{
+          width: LOGICAL_W,
+          height: LOGICAL_H,
+          transform: `scale(${scale})`,
+          fontFamily: tpl.bodyFont,
+          color: tpl.textColor,
+        }}
+      >
+        <SlideMotifOverlay tpl={tpl} />
+
+        <div className="relative z-10 w-full h-full flex flex-col px-14 pt-12 pb-8">
+          {slide.layout === 'title' ? (
+            <div className="flex-1 flex flex-col justify-center max-w-[820px]">
+              {(slide.kicker || editable) && (
+                <div className="mb-3">
+                  {editable ? (
+                    <input
+                      type="text"
+                      value={slide.kicker ?? ''}
+                      placeholder="Add kicker label"
+                      onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
+                      className={`${inputBase} text-[13px] font-semibold tracking-wide`}
+                      style={{ color: tpl.accent }}
+                    />
+                  ) : (
+                    <div className="text-[13px] font-semibold tracking-wide" style={{ color: tpl.accent }}>
+                      {slide.kicker}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {editable ? (
+                <textarea
+                  rows={2}
+                  value={slide.title}
+                  onChange={(e) => onChangeSlide?.({ title: e.target.value })}
+                  className={`${inputBase} text-[44px] leading-[1.12] font-bold tracking-tight`}
+                  style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                />
+              ) : (
+                <h1
+                  className="text-[44px] leading-[1.12] font-bold tracking-tight"
+                  style={{
+                    color: tpl.titleColor,
+                    fontFamily: tpl.displayFont,
+                    textWrap: 'balance',
+                  }}
+                >
+                  {slide.title}
+                </h1>
+              )}
+
+              <div className="w-14 h-[3px] my-5" style={{ backgroundColor: tpl.accent }} />
+
+              {(slide.subtitle || editable) &&
+                (editable ? (
+                  <textarea
+                    rows={2}
+                    value={slide.subtitle ?? ''}
+                    placeholder="Add subtitle framing..."
+                    onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
+                    className={`${inputBase} text-[17px] leading-relaxed max-w-[700px]`}
+                    style={{ color: tpl.textColor }}
+                  />
+                ) : (
+                  <p className="text-[17px] leading-relaxed max-w-[700px]" style={{ color: tpl.textColor }}>
+                    {slide.subtitle}
+                  </p>
+                ))}
+
+              <div className="mt-10 text-[12px] font-medium" style={{ color: tpl.mutedColor }}>
+                {deckAuthor || 'Lumina Workspace'} · {dateLabel}
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col min-h-0">
+              {/* Slide Header */}
+              <div className="mb-5">
+                {(slide.kicker || editable) &&
+                  (editable ? (
+                    <input
+                      type="text"
+                      value={slide.kicker ?? ''}
+                      placeholder="Section label"
+                      onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
+                      className={`${inputBase} text-[11px] font-semibold tracking-wide mb-1`}
+                      style={{ color: tpl.accent }}
+                    />
+                  ) : (
+                    <div
+                      className="text-[11px] font-semibold tracking-wide mb-1"
+                      style={{ color: tpl.accent }}
+                    >
+                      {slide.kicker}
+                    </div>
+                  ))}
+
+                {editable ? (
+                  <input
+                    type="text"
+                    value={slide.title}
+                    onChange={(e) => onChangeSlide?.({ title: e.target.value })}
+                    className={`${inputBase} text-[28px] leading-tight font-bold tracking-tight`}
+                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                  />
+                ) : (
+                  <h2
+                    className="text-[28px] leading-tight font-bold tracking-tight"
+                    style={{
+                      color: tpl.titleColor,
+                      fontFamily: tpl.displayFont,
+                      textWrap: 'balance',
+                    }}
+                  >
+                    {slide.title}
+                  </h2>
+                )}
+
+                {(slide.subtitle || editable) &&
+                  (editable ? (
+                    <input
+                      type="text"
+                      value={slide.subtitle ?? ''}
+                      placeholder="Optional subtitle..."
+                      onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
+                      className={`${inputBase} text-[13.5px] mt-1`}
+                      style={{ color: tpl.mutedColor }}
+                    />
+                  ) : (
+                    <p className="text-[13.5px] mt-1 line-clamp-2" style={{ color: tpl.mutedColor }}>
+                      {slide.subtitle}
+                    </p>
+                  ))}
+              </div>
+
+              {/* Layout Body */}
+              <div className="flex-1 min-h-0 flex flex-col justify-center">
+                {slide.layout === 'metrics' && slide.metrics && slide.metrics.length > 0 ? (
+                  <div className="space-y-5">
+                    <div
+                      className="grid gap-4"
+                      style={{
+                        gridTemplateColumns: `repeat(${Math.min(4, slide.metrics.length)}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {slide.metrics.map((m, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl p-5 flex flex-col justify-between min-h-[176px]"
+                          style={{
+                            backgroundColor: tpl.surface,
+                            border: `1px solid ${tpl.surfaceBorder}`,
+                          }}
+                        >
+                          <div>
+                            <div className="w-7 h-[3px] mb-3.5" style={{ backgroundColor: tpl.accent }} />
+                            {editable ? (
+                              <input
+                                type="text"
+                                value={m.value}
+                                onChange={(e) => {
+                                  const next = slide.metrics!.map((item, idx) =>
+                                    idx === i ? { ...item, value: e.target.value } : item
+                                  );
+                                  onChangeSlide?.({ metrics: next });
+                                }}
+                                className={`${inputBase} text-[36px] font-bold leading-none tabular-nums`}
+                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                              />
+                            ) : (
+                              <div
+                                className="text-[36px] font-bold leading-none tabular-nums"
+                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                              >
+                                {m.value}
+                              </div>
+                            )}
+                          </div>
+                          <div className="mt-4">
+                            {editable ? (
+                              <input
+                                type="text"
+                                value={m.label}
+                                onChange={(e) => {
+                                  const next = slide.metrics!.map((item, idx) =>
+                                    idx === i ? { ...item, label: e.target.value } : item
+                                  );
+                                  onChangeSlide?.({ metrics: next });
+                                }}
+                                className={`${inputBase} text-[13.5px] font-semibold`}
+                                style={{ color: tpl.textColor }}
+                              />
+                            ) : (
+                              <div className="text-[13.5px] font-semibold" style={{ color: tpl.textColor }}>
+                                {m.label}
+                              </div>
+                            )}
+                            {(m.detail || editable) &&
+                              (editable ? (
+                                <input
+                                  type="text"
+                                  value={m.detail ?? ''}
+                                  placeholder="Context"
+                                  onChange={(e) => {
+                                    const next = slide.metrics!.map((item, idx) =>
+                                      idx === i ? { ...item, detail: e.target.value } : item
+                                    );
+                                    onChangeSlide?.({ metrics: next });
+                                  }}
+                                  className={`${inputBase} text-[11.5px] mt-1`}
+                                  style={{ color: tpl.mutedColor }}
+                                />
+                              ) : (
+                                <div className="text-[11.5px] mt-1" style={{ color: tpl.mutedColor }}>
+                                  {m.detail}
+                                </div>
+                              ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {slide.callout && (
+                      <div className="text-[12.5px] font-medium" style={{ color: tpl.mutedColor }}>
+                        {slide.callout}
+                      </div>
+                    )}
+                  </div>
+                ) : slide.layout === 'two-column' && slide.columns ? (
+                  <div className="grid grid-cols-2 gap-5 h-full max-h-[290px]">
+                    {slide.columns.map((col, ci) => (
+                      <div
+                        key={ci}
+                        className="rounded-xl p-5 flex flex-col"
+                        style={{
+                          backgroundColor: tpl.surface,
+                          border: `1px solid ${tpl.surfaceBorder}`,
+                        }}
+                      >
+                        {editable ? (
+                          <input
+                            type="text"
+                            value={col.heading}
+                            onChange={(e) => {
+                              const next: [typeof col, typeof col] = [
+                                ci === 0 ? { ...col, heading: e.target.value } : slide.columns![0],
+                                ci === 1 ? { ...col, heading: e.target.value } : slide.columns![1],
+                              ];
+                              onChangeSlide?.({ columns: next });
+                            }}
+                            className={`${inputBase} text-[15px] font-bold pb-2.5 mb-3`}
+                            style={{
+                              color: ci === 0 ? tpl.mutedColor : tpl.accent,
+                              fontFamily: tpl.displayFont,
+                              borderBottom: `1px solid ${tpl.surfaceBorder}`,
+                            }}
+                          />
+                        ) : (
+                          <div
+                            className="text-[15px] font-bold pb-2.5 mb-3"
+                            style={{
+                              color: ci === 0 ? tpl.mutedColor : tpl.accent,
+                              fontFamily: tpl.displayFont,
+                              borderBottom: `1px solid ${tpl.surfaceBorder}`,
+                            }}
+                          >
+                            {col.heading}
+                          </div>
+                        )}
+                        <ul className="space-y-2.5 flex-1">
+                          {col.points.map((pt, pi) => (
+                            <li key={pi} className="flex items-start gap-2.5 text-[13px] leading-snug">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full mt-[6px] shrink-0"
+                                style={{ backgroundColor: ci === 0 ? tpl.mutedColor : tpl.accent }}
+                              />
+                              {editable ? (
+                                <input
+                                  type="text"
+                                  value={pt}
+                                  onChange={(e) => {
+                                    const pts = col.points.map((x, idx) => (idx === pi ? e.target.value : x));
+                                    const next: [typeof col, typeof col] = [
+                                      ci === 0 ? { ...col, points: pts } : slide.columns![0],
+                                      ci === 1 ? { ...col, points: pts } : slide.columns![1],
+                                    ];
+                                    onChangeSlide?.({ columns: next });
+                                  }}
+                                  className={`${inputBase} text-[13px]`}
+                                  style={{ color: tpl.textColor }}
+                                />
+                              ) : (
+                                <span>{pt}</span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                ) : slide.layout === 'timeline' && slide.timeline && slide.timeline.length > 0 ? (
+                  <div className="relative pt-1">
+                    <div
+                      className="absolute left-3 right-3 top-[31px] h-[2px]"
+                      style={{ backgroundColor: hexToRgba(tpl.accent, 0.32) }}
+                    />
+                    <div
+                      className="grid gap-3.5 relative z-10"
+                      style={{
+                        gridTemplateColumns: `repeat(${Math.min(5, slide.timeline.length)}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {slide.timeline.map((step, i) => (
+                        <div key={i} className="flex flex-col">
+                          <div className="text-[11.5px] font-bold mb-2 tabular-nums" style={{ color: tpl.accent }}>
+                            {step.phase}
+                          </div>
+                          <div
+                            className="w-3.5 h-3.5 rounded-full mb-4"
+                            style={{ backgroundColor: tpl.accent }}
+                          />
+                          <div
+                            className="rounded-xl p-4 flex-1 min-h-[168px]"
+                            style={{
+                              backgroundColor: tpl.surface,
+                              border: `1px solid ${tpl.surfaceBorder}`,
+                            }}
+                          >
+                            {editable ? (
+                              <input
+                                type="text"
+                                value={step.title}
+                                onChange={(e) => {
+                                  const next = slide.timeline!.map((s, idx) =>
+                                    idx === i ? { ...s, title: e.target.value } : s
+                                  );
+                                  onChangeSlide?.({ timeline: next });
+                                }}
+                                className={`${inputBase} text-[13.5px] font-bold mb-1.5`}
+                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                              />
+                            ) : (
+                              <div
+                                className="text-[13.5px] font-bold mb-1.5"
+                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                              >
+                                {step.title}
+                              </div>
+                            )}
+                            {editable ? (
+                              <textarea
+                                rows={4}
+                                value={step.detail}
+                                onChange={(e) => {
+                                  const next = slide.timeline!.map((s, idx) =>
+                                    idx === i ? { ...s, detail: e.target.value } : s
+                                  );
+                                  onChangeSlide?.({ timeline: next });
+                                }}
+                                className={`${inputBase} text-[12px] leading-snug`}
+                                style={{ color: tpl.textColor }}
+                              />
+                            ) : (
+                              <p className="text-[12px] leading-snug" style={{ color: tpl.textColor }}>
+                                {step.detail}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : slide.layout === 'comparison' && slide.comparison ? (
+                  <div
+                    className="rounded-xl overflow-hidden"
+                    style={{
+                      backgroundColor: tpl.surface,
+                      border: `1px solid ${tpl.surfaceBorder}`,
+                    }}
+                  >
+                    <div
+                      className="grid grid-cols-[26%_37%_37%] px-5 py-3 text-[12.5px] font-bold"
+                      style={{ backgroundColor: hexToRgba(tpl.accent, tpl.isDark ? 0.14 : 0.08) }}
+                    >
+                      <span style={{ color: tpl.mutedColor }}>Dimension</span>
+                      <span style={{ color: tpl.titleColor }}>{slide.comparison.leftHeader}</span>
+                      <span style={{ color: tpl.accent }}>{slide.comparison.rightHeader}</span>
+                    </div>
+                    <div>
+                      {slide.comparison.rows.map((row, ri) => (
+                        <div
+                          key={ri}
+                          className="grid grid-cols-[26%_37%_37%] px-5 py-3 text-[12.5px] items-center"
+                          style={{
+                            borderTop: `1px solid ${tpl.surfaceBorder}`,
+                          }}
+                        >
+                          <span className="font-semibold pr-3" style={{ color: tpl.titleColor }}>
+                            {row.label}
+                          </span>
+                          <span className="pr-3" style={{ color: tpl.mutedColor }}>
+                            {row.left}
+                          </span>
+                          <span className="font-medium" style={{ color: tpl.textColor }}>
+                            {row.right}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : slide.layout === 'quote' && slide.quote ? (
+                  <div
+                    className="rounded-2xl px-10 py-8 flex flex-col justify-center"
+                    style={{
+                      backgroundColor: tpl.surface,
+                      border: `1px solid ${tpl.surfaceBorder}`,
+                    }}
+                  >
+                    <div
+                      className="text-[48px] leading-none font-bold mb-2"
+                      style={{ color: tpl.accent, fontFamily: tpl.displayFont }}
+                    >
+                      “
+                    </div>
+                    {editable ? (
+                      <textarea
+                        rows={3}
+                        value={slide.quote.text}
+                        onChange={(e) =>
+                          onChangeSlide?.({ quote: { ...slide.quote!, text: e.target.value } })
+                        }
+                        className={`${inputBase} text-[21px] leading-snug font-medium`}
+                        style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                      />
+                    ) : (
+                      <blockquote
+                        className="text-[21px] leading-snug font-medium"
+                        style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                      >
+                        {slide.quote.text}
+                      </blockquote>
+                    )}
+                    <div className="mt-5">
+                      <div className="text-[13px] font-bold" style={{ color: tpl.accent }}>
+                        {slide.quote.author}
+                      </div>
+                      {slide.quote.role && (
+                        <div className="text-[11.5px]" style={{ color: tpl.mutedColor }}>
+                          {slide.quote.role}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  /* Bullets or Closing */
+                  <div className="flex flex-col justify-between h-full py-1">
+                    <ul className="space-y-3.5">
+                      {(slide.bullets ?? []).map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-4">
+                          <span
+                            className="text-[12px] font-bold tabular-nums pt-[3px] shrink-0 w-5"
+                            style={{ color: tpl.accent }}
+                          >
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          {editable ? (
+                            <input
+                              type="text"
+                              value={item}
+                              onChange={(e) => {
+                                const next = (slide.bullets ?? []).map((b, bi) =>
+                                  bi === idx ? e.target.value : b
+                                );
+                                onChangeSlide?.({ bullets: next });
+                              }}
+                              className={`${inputBase} text-[15.5px] leading-snug`}
+                              style={{ color: tpl.textColor }}
+                            />
+                          ) : (
+                            <span className="text-[15.5px] leading-snug">{item}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+
+                    {(slide.callout || editable) && (
+                      <div
+                        className="mt-5 rounded-xl px-5 py-3.5"
+                        style={{
+                          backgroundColor: hexToRgba(tpl.accent, tpl.isDark ? 0.14 : 0.08),
+                          border: `1px solid ${hexToRgba(tpl.accent, 0.3)}`,
+                        }}
+                      >
+                        {editable ? (
+                          <input
+                            type="text"
+                            value={slide.callout ?? ''}
+                            placeholder="Optional bottom takeaway..."
+                            onChange={(e) => onChangeSlide?.({ callout: e.target.value })}
+                            className={`${inputBase} text-[13px] font-semibold`}
+                            style={{ color: tpl.titleColor }}
+                          />
+                        ) : (
+                          <div className="text-[13px] font-semibold" style={{ color: tpl.titleColor }}>
+                            {slide.callout}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Subtle Footer */}
+          <div
+            className="pt-3 mt-auto flex items-center justify-between text-[10.5px] font-medium"
+            style={{ color: tpl.mutedColor }}
+          >
+            <span className="truncate max-w-[680px]">{deckTitle}</span>
+            <span className="tabular-nums shrink-0">
+              {String(slideIndex + 1).padStart(2, '0')} / {String(totalSlides).padStart(2, '0')}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

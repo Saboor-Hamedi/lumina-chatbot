@@ -1,3 +1,5 @@
+import type { SlideDeckDocument } from '../lumina-slides/slideTypes';
+
 export type SearchAlgorithm = 'hybrid' | 'semantic' | 'bm25' | 'keyword' | 'rrf';
 
 export type AIProviderId = 'gemini' | 'openai' | 'openrouter' | 'deepseek' | 'anthropic' | 'local';
@@ -257,6 +259,7 @@ export interface ChatMessageRecord {
   judgeVerdict?: JudgeVerdict | null;
   scrapedPages?: ScrapedPageMeta[];
   generatedMedia?: GeneratedMediaItem[];
+  slideDeck?: SlideDeckDocument;
   quotedText?: string;
   createdAt: string;
 }

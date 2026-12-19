@@ -14,6 +14,7 @@ import {
   PanelLeft,
   PenTool,
   Plus,
+  Presentation,
   Search,
   Settings2,
   Sparkles,
@@ -31,7 +32,7 @@ export interface PaletteVaultFileItem {
   folder: string;
 }
 
-export type WorkspaceTabId = 'chat' | 'library' | 'database' | 'search' | 'draw' | 'studio3d';
+export type WorkspaceTabId = 'chat' | 'library' | 'database' | 'search' | 'draw' | 'studio3d' | 'slides';
 
 interface PaletteItem {
   id: string;
@@ -291,6 +292,16 @@ export function GlobalCommandPalette({
         keywords: '3d logo text studio badge emblem glb templates render',
         icon: <Box className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
         onSelect: run(() => onSelectTab('studio3d')),
+      },
+      {
+        id: 'tab-slides',
+        group: 'Workspaces',
+        title: 'Slides & PDF Studio',
+        subtitle: activeTab === 'slides' ? 'Active tab' : 'AI presentations, 20 templates, live slide editor, and PDF export',
+        shortcut: getShortcutLabel('switchTabSlides'),
+        keywords: 'slides pdf powerpoint presentation deck pitch templates export',
+        icon: <Presentation className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
+        onSelect: run(() => onSelectTab('slides')),
       },
     ];
 

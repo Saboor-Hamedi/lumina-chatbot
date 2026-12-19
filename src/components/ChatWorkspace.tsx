@@ -27,6 +27,7 @@ import { useIslandResize } from '../hooks/useIslandResize';
 import type { LuminaSelectOption } from './LuminaSelect';
 import { ChatComposer } from './ChatComposer';
 import { GeneratedMediaGallery } from './GeneratedMediaGallery';
+import { SlideDeckChatCard, type SlideDeckDocument } from '../lumina-slides';
 import { RightSidebar } from './rightsidebar/RightSidebar';
 import { RichMarkdown } from './RichMarkdown';
 import { ScrapedPagesBar } from './ScrapedPagesBar';
@@ -57,6 +58,7 @@ interface ChatWorkspaceProps {
   streamingJudgeVerdict: JudgeVerdict | null;
   streamingScrapedPages?: ScrapedPageMeta[];
   streamingMedia?: GeneratedMediaItem[];
+  streamingSlideDeck?: SlideDeckDocument | null;
   memoryBadge?: { action: 'saved' | 'updated' | 'deleted'; summary: string } | null;
   isStreaming: boolean;
   selectedProvider: AIProviderId;
@@ -84,6 +86,7 @@ interface ChatWorkspaceProps {
   onRegenerateMessage?: (assistantMessageId: number, prompt: string, quotedText?: string) => void;
   onStopStreaming: () => void;
   onOpenCitationPaper: (arxivId: string) => void;
+  onOpenSlideStudio?: (deck: SlideDeckDocument, messageId?: number) => void;
   onScrapedPageSaved?: (messageId: number | undefined, url: string, paperId: number) => void;
   onNotify?: (
     title: string,
@@ -170,6 +173,7 @@ export function ChatWorkspace({
   streamingJudgeVerdict,
   streamingScrapedPages = [],
   streamingMedia = [],
+  streamingSlideDeck = null,
   memoryBadge = null,
   isStreaming,
   selectedProvider,
@@ -191,6 +195,7 @@ export function ChatWorkspace({
   onRegenerateMessage,
   onStopStreaming,
   onOpenCitationPaper,
+  onOpenSlideStudio,
   onScrapedPageSaved,
   onNotify,
   showAnalytics: controlledShowAnalytics,
@@ -977,6 +982,13 @@ export function ChatWorkspace({
                         />
                       )}
 
+                      {msg.slideDeck && (
+                        <SlideDeckChatCard
+                          deck={msg.slideDeck}
+                          onOpenStudio={(deck) => onOpenSlideStudio?.(deck, msg.id)}
+                        />
+                      )}
+
                       <RichMarkdown content={msg.content} />
 
                       {msg.scrapedPages && msg.scrapedPages.length > 0 && (
@@ -1130,6 +1142,13 @@ export function ChatWorkspace({
                         items={streamingMedia}
                         activeProvider={selectedProvider}
                         activeModel={selectedModel}
+                      />
+                    )}
+
+                    {streamingSlideDeck && (
+                      <SlideDeckChatCard
+                        deck={streamingSlideDeck}
+                        onOpenStudio={(deck) => onOpenSlideStudio?.(deck)}
                       />
                     )}
 

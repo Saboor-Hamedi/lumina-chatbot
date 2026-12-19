@@ -14,6 +14,7 @@ export type ShortcutCommandId =
   | 'switchTabSearch'
   | 'switchTabDraw'
   | 'switchTabStudio3d'
+  | 'switchTabSlides'
   | 'cycleTheme'
   | 'toggleVoiceInput'
   | 'stopGeneration'
@@ -165,6 +166,14 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     description: 'Open the standalone 3D Logo & Text Studio workspace tab.',
     category: 'Navigation',
     defaultBinding: 'Mod+6',
+    allowInInputs: true,
+  },
+  {
+    id: 'switchTabSlides',
+    label: 'Switch to Slides Studio',
+    description: 'Open the PowerPoint-style AI Slide & PDF Presentation Studio.',
+    category: 'Navigation',
+    defaultBinding: 'Mod+7',
     allowInInputs: true,
   },
   {

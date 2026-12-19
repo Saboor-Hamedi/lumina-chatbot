@@ -24,6 +24,7 @@ const TAB_LABELS: Record<WorkspaceTab, string> = {
   database: 'Database',
   draw: 'Whiteboard',
   studio3d: '3D Studio',
+  slides: 'Slides Studio',
 };
 
 interface StatusbarProps {
@@ -201,7 +202,7 @@ export const Statusbar = memo(function Statusbar({
           </>
         )}
 
-        {developMode && activeTab !== 'draw' && activeTab !== 'studio3d' && (
+        {developMode && activeTab !== 'draw' && activeTab !== 'studio3d' && activeTab !== 'slides' && (
           <span className="hidden lg:inline whitespace-nowrap opacity-70">{searchAlgorithm}</span>
         )}
 

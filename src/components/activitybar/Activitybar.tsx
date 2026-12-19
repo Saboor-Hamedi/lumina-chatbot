@@ -11,6 +11,7 @@ import {
   Monitor,
   Moon,
   PenTool,
+  Presentation,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -20,7 +21,7 @@ import { useUpdater } from '../../contexts/UpdaterContext';
 import type { ShortcutCommandId } from '../../shortcuts/shortcutRegistry';
 import type { ThemeMode } from '../../types/lumina';
 
-export type WorkspaceTab = 'chat' | 'search' | 'library' | 'database' | 'draw' | 'studio3d';
+export type WorkspaceTab = 'chat' | 'search' | 'library' | 'database' | 'draw' | 'studio3d' | 'slides';
 
 interface ActivitybarProps {
   activeTab: WorkspaceTab;
@@ -40,6 +41,7 @@ const NAV_ITEMS: { id: WorkspaceTab; label: string; shortcutId: ShortcutCommandI
   { id: 'database', label: 'Database Explorer', shortcutId: 'switchTabDatabase', icon: <Database className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
   { id: 'draw', label: 'Whiteboard', shortcutId: 'switchTabDraw', icon: <PenTool className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
   { id: 'studio3d', label: '3D Studio', shortcutId: 'switchTabStudio3d', icon: <Box className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
+  { id: 'slides', label: 'Slides Studio', shortcutId: 'switchTabSlides', icon: <Presentation className="w-[17px] h-[17px]" strokeWidth={1.75} /> },
 ];
 
 const THEME_CHOICES: { id: ThemeMode; label: string; icon: ReactNode }[] = [

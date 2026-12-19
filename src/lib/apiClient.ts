@@ -11,6 +11,7 @@ import type {
   ScrapedPageMeta,
   SearchAlgorithm,
 } from '../types/lumina';
+import type { SlideDeckDocument } from '../lumina-slides/slideTypes';
 
 /**
  * API base URL. In the desktop (Tauri) app the frontend is served from
@@ -80,6 +81,7 @@ export interface StreamChatCallbacks {
   onStatus?: (label: string) => void;
   onScraped?: (pages: ScrapedPageMeta[]) => void;
   onMedia?: (item: GeneratedMediaItem) => void;
+  onSlideDeck?: (deck: SlideDeckDocument) => void;
   onJudge?: (verdict: JudgeVerdict) => void;
   onMemory?: (event: { action: 'saved' | 'updated' | 'deleted'; summary: string }) => void;
   onUsage?: (usage: { promptTokens: number; completionTokens: number; totalTokens: number }) => void;
@@ -202,6 +204,7 @@ export async function streamChatMessage(
         else if (evt.type === 'status') callbacks.onStatus?.(evt.label);
         else if (evt.type === 'scraped') callbacks.onScraped?.(evt.pages ?? []);
         else if (evt.type === 'media' && evt.item) callbacks.onMedia?.(evt.item as GeneratedMediaItem);
+        else if (evt.type === 'slideDeck' && evt.deck) callbacks.onSlideDeck?.(evt.deck as SlideDeckDocument);
         else if (evt.type === 'judge') callbacks.onJudge?.(evt.verdict);
         else if (evt.type === 'memory') callbacks.onMemory?.({ action: evt.action, summary: evt.summary });
         else if (evt.type === 'usage') callbacks.onUsage?.(evt);

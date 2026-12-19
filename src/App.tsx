@@ -11,6 +11,10 @@ import { LuminaDrawWorkspace } from './lumina-draw';
 import { SettingContainer, type SettingsSectionId } from './components/settings/SettingContainer';
 
 const Lumina3DWorkspace = lazy(() => import('./lumina-3d/Lumina3DWorkspace'));
+const LuminaSlidesWorkspace = lazy(() =>
+  import('./lumina-slides').then((m) => ({ default: m.LuminaSlidesWorkspace }))
+);
+import type { SlideDeckDocument } from './lumina-slides';
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Statusbar } from './components/statusbar/Statusbar';
@@ -209,6 +213,10 @@ function LuminaWorkspace() {
   const [streamingJudgeVerdict, setStreamingJudgeVerdict] = useState<JudgeVerdict | null>(null);
   const [streamingScrapedPages, setStreamingScrapedPages] = useState<ScrapedPageMeta[]>([]);
   const [streamingMedia, setStreamingMedia] = useState<GeneratedMediaItem[]>([]);
+  const [streamingSlideDeck, setStreamingSlideDeck] = useState<SlideDeckDocument | null>(null);
+  const [activeSlideDeck, setActiveSlideDeck] = useState<SlideDeckDocument | null>(null);
+  const [slideDeckSourceMsgId, setSlideDeckSourceMsgId] = useState<number | null>(null);
+  const [slideOverlayOpen, setSlideOverlayOpen] = useState(false);
   const [memoryBadge, setMemoryBadge] = useState<{
     action: 'saved' | 'updated' | 'deleted';
     summary: string;
@@ -893,6 +901,7 @@ function LuminaWorkspace() {
     setStreamingJudgeVerdict(null);
     setStreamingScrapedPages([]);
     setStreamingMedia([]);
+    setStreamingSlideDeck(null);
     setMemoryBadge(null);
 
     const controller = new AbortController();
@@ -905,6 +914,7 @@ function LuminaWorkspace() {
     let accJudge: JudgeVerdict | null = null;
     let accScraped: ScrapedPageMeta[] = [];
     const accMedia: GeneratedMediaItem[] = [];
+    let accSlideDeck: SlideDeckDocument | null = null;
     let accTokens = 0;
     let accLatency = 0;
     const clientHistory = baseMessages.slice(-15).map((m) => ({
@@ -961,6 +971,11 @@ function LuminaWorkspace() {
             accMedia.push(item);
             setStreamingMedia((prev) => [...prev, item]);
           },
+          onSlideDeck: (deck) => {
+            accSlideDeck = deck;
+            setStreamingSlideDeck(deck);
+            setActiveSlideDeck(deck);
+          },
           onDelta: (delta) => {
             accText += delta;
             setStreamingText((prev) => prev + delta);
@@ -1012,7 +1027,13 @@ function LuminaWorkspace() {
           setActiveDatabaseName(sessionsResp.activeDatabase);
         }
         await loadSessionMessages(resolvedSessionId);
-      } else if (accText.trim() || accCitations.length > 0 || accScraped.length > 0 || accMedia.length > 0) {
+      } else if (
+        accText.trim() ||
+        accCitations.length > 0 ||
+        accScraped.length > 0 ||
+        accMedia.length > 0 ||
+        accSlideDeck
+      ) {
         const localAssistantMsg: ChatMessageRecord = {
           id: Date.now() + 1,
           sessionId: 0,
@@ -1028,6 +1049,7 @@ function LuminaWorkspace() {
           judgeVerdict: accJudge,
           scrapedPages: accScraped.length > 0 ? accScraped : undefined,
           generatedMedia: accMedia.length > 0 ? accMedia : undefined,
+          slideDeck: accSlideDeck ?? undefined,
           createdAt: new Date().toISOString(),
         };
         setMessages((prev) => [...prev, localAssistantMsg]);
@@ -1050,6 +1072,7 @@ function LuminaWorkspace() {
       setStreamingJudgeVerdict(null);
       setStreamingScrapedPages([]);
       setStreamingMedia([]);
+      setStreamingSlideDeck(null);
       abortRef.current = null;
     }
   };
@@ -1174,6 +1197,11 @@ function LuminaWorkspace() {
       setShowSettings(false);
       selectTab('studio3d');
     },
+    switchTabSlides: () => {
+      setShowSettings(false);
+      setSlideOverlayOpen(false);
+      selectTab('slides');
+    },
     cycleTheme: () => {
       const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
       setTheme(next);
@@ -1270,6 +1298,7 @@ function LuminaWorkspace() {
     database: 'Database Explorer',
     draw: 'Whiteboard',
     studio3d: '3D Logo Studio',
+    slides: 'Slides & PDF Studio',
   };
 
   // Island window shell: unified atmospheric gradient canvas behind
@@ -1402,6 +1431,7 @@ function LuminaWorkspace() {
               streamingJudgeVerdict={streamingJudgeVerdict}
               streamingScrapedPages={streamingScrapedPages}
               streamingMedia={streamingMedia}
+              streamingSlideDeck={streamingSlideDeck}
               memoryBadge={memoryBadge}
               isStreaming={isStreaming}
               selectedProvider={selectedProvider}
@@ -1424,6 +1454,11 @@ function LuminaWorkspace() {
               onRegenerateMessage={handleRegenerateMessage}
               onStopStreaming={handleStopStreaming}
               onOpenCitationPaper={handleOpenPaperPdf}
+              onOpenSlideStudio={(deck, messageId) => {
+                setActiveSlideDeck(deck);
+                setSlideDeckSourceMsgId(messageId ?? null);
+                setSlideOverlayOpen(true);
+              }}
               onScrapedPageSaved={handleScrapedPageSaved}
               onNotify={notify}
               showAnalytics={showRightSidebar}
@@ -1702,8 +1737,76 @@ function LuminaWorkspace() {
               </Suspense>
             </div>
           )}
+
+          {visitedTabs.has('slides') && (
+            <div
+              className={
+                activeTab === 'slides'
+                  ? zenMode
+                    ? 'flex-1 min-w-0 h-full flex overflow-hidden'
+                    : 'lumina-island flex-1 min-w-0 h-full flex overflow-hidden'
+                  : 'hidden'
+              }
+            >
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center bg-[#F4F6FA] dark:bg-[#131620] text-xs text-[#64748B] dark:text-[#94A3B8]">
+                    Loading Slides Studio…
+                  </div>
+                }
+              >
+                <LuminaSlidesWorkspace
+                  deck={activeSlideDeck}
+                  onDeckChange={(updated) => {
+                    setActiveSlideDeck(updated);
+                    if (slideDeckSourceMsgId != null) {
+                      setMessages((prev) =>
+                        prev.map((m) => (m.id === slideDeckSourceMsgId ? { ...m, slideDeck: updated } : m))
+                      );
+                    }
+                  }}
+                  activeProvider={selectedProvider}
+                  activeModel={selectedModel}
+                  onNotify={notify}
+                />
+              </Suspense>
+            </div>
+          )}
         </main>
       </div>
+
+      {slideOverlayOpen && (
+        <div
+          className="fixed inset-0 z-[110] bg-[#0F131B] flex flex-col overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Lumina Slide & PDF Studio"
+        >
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center bg-[#F4F6FA] dark:bg-[#131620] text-xs text-[#64748B] dark:text-[#94A3B8]">
+                Loading Slides Studio…
+              </div>
+            }
+          >
+            <LuminaSlidesWorkspace
+              deck={activeSlideDeck}
+              onDeckChange={(updated) => {
+                setActiveSlideDeck(updated);
+                if (slideDeckSourceMsgId != null) {
+                  setMessages((prev) =>
+                    prev.map((m) => (m.id === slideDeckSourceMsgId ? { ...m, slideDeck: updated } : m))
+                  );
+                }
+              }}
+              onClose={() => setSlideOverlayOpen(false)}
+              activeProvider={selectedProvider}
+              activeModel={selectedModel}
+              onNotify={notify}
+            />
+          </Suspense>
+        </div>
+      )}
 
       {!zenMode && (
         <Statusbar

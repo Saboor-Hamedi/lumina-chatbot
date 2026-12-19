@@ -18,6 +18,8 @@ import {
   type ResolvedVisionImage,
 } from './luminaAgentMedia.ts';
 import { executeHybridSearch } from '../services/hybridSearch.ts';
+import { detectSlideDeckIntent, generateSlideDeckWithAgent } from './luminaAgentSlides.ts';
+import type { SlideDeckDocument } from '../lumina-slides/slideTypes.ts';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
@@ -71,6 +73,7 @@ export type StreamEvent =
   | { type: 'status'; label: string }
   | { type: 'scraped'; pages: ScrapedPageMeta[] }
   | { type: 'media'; item: GeneratedMediaItem }
+  | { type: 'slideDeck'; deck: SlideDeckDocument }
   | { type: 'judge'; verdict: JudgeVerdict }
   | { type: 'memory'; action: 'saved' | 'updated' | 'deleted'; summary: string }
   | { type: 'usage'; promptTokens: number; completionTokens: number; totalTokens: number }
@@ -775,6 +778,7 @@ export class LuminaAgent {
           '- When analyzing images, screenshots, charts, Mermaid graphs, or numeric tables present in the conversation, read every label, trend, node/edge relationship, and data point accurately.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
           '- Creative Visual & Cinema Studio (Images, Multi-Image Galleries, Animated GIFs & Borderless Videos): you CAN generate single or multiple Images (PNG), Animated Looping GIFs (real binary GIF89a export), and Cinema Videos (borderless player with WebM & GIF export) directly inside the response UI. Users can ask naturally or type `/image`, `/gif`, or `/video`. NEVER tell the user you cannot create images, GIFs, or videos.\n' +
+          '- Presentation & PDF Slide Studio: you CAN create complete 3-to-25-slide presentation decks and downloadable 16:9 PDFs with 20 curated visual templates, live slide-by-slide editing, and single-slide or whole-deck AI updates inside Lumina Slide Studio. Users can ask naturally (e.g., "create a 10-slide PDF presentation on...") or use `/slides` or `/pdf`. NEVER tell the user you cannot create PDFs or PowerPoint presentations.\n' +
           '- Visual & Graph Comprehension: you can inspect and reason over generated images, pasted/dropped screenshots or charts, Mermaid diagrams, and tabular results.\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
           '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract clean structured Markdown, headings, links, code blocks, metadata, and HTML tables (plus the user can save scraped pages in 1 click). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
@@ -965,6 +969,7 @@ export class LuminaAgent {
     judgeVerdict: JudgeVerdict | null;
     scrapedPages: ScrapedPageMeta[];
     generatedMedia: GeneratedMediaItem[];
+    slideDeck: SlideDeckDocument | null;
     tokenCount: number;
     latencyMs: number;
   }> {
@@ -977,6 +982,7 @@ export class LuminaAgent {
     let accuracySummary: AlgorithmAccuracySummary | null = null;
     let judgeVerdict: JudgeVerdict | null = null;
     const generatedMedia: GeneratedMediaItem[] = [];
+    let slideDeck: SlideDeckDocument | null = null;
 
     // In Clean (Non-Develop) Mode, skip DB retrieval on casual greetings ("hello", "thanks", etc.)
     // so the assistant responds naturally like Gemini/ChatGPT without bluffing or dumping DB passages.
@@ -1036,6 +1042,7 @@ export class LuminaAgent {
         judgeVerdict: null,
         scrapedPages: [],
         generatedMedia: [],
+        slideDeck: null,
         tokenCount,
         latencyMs,
       };
@@ -1158,7 +1165,39 @@ export class LuminaAgent {
       }
     }
 
-    const mediaPromptBlock = formatGeneratedMediaForPrompt(generatedMedia);
+    // Interactive PDF & Presentation Deck Studio generation (3..25 slides, 20 templates)
+    const detectedSlideIntent = !activeMediaReq ? detectSlideDeckIntent(lastUserMessage) : null;
+    let slideDeckPromptBlock = '';
+    if (detectedSlideIntent) {
+      emit({
+        type: 'status',
+        label: `Designing ${detectedSlideIntent.slideCount}-slide PDF presentation…`,
+      });
+      try {
+        const created = await generateSlideDeckWithAgent({
+          prompt: detectedSlideIntent.topic,
+          slideCount: detectedSlideIntent.slideCount,
+          templateId: detectedSlideIntent.templateId,
+          provider: req.provider,
+          model: req.model,
+        });
+        slideDeck = created.deck;
+        emit({ type: 'slideDeck', deck: slideDeck });
+        const outline = slideDeck.slides.map((s, i) => `${i + 1}. ${s.title}`).join('; ');
+        slideDeckPromptBlock =
+          `PRESENTATION DECK CREATED:\n` +
+          `You just generated an interactive ${slideDeck.slides.length}-slide PDF presentation titled "${slideDeck.title}" (template: ${slideDeck.templateId}).\n` +
+          `Slide outline: ${outline}.\n` +
+          `An interactive PDF & Slide Studio card is ALREADY rendered above your reply with buttons to "Open Slide Studio" (to edit slides, switch across 20 templates, or update any slide with AI) and "Download PDF".\n` +
+          `Write a concise 2-4 sentence summary highlighting the deck structure and invite the user to open it in Slide Studio or export the PDF directly. Do NOT repeat all slide bullets verbatim in Markdown.`;
+      } catch (err) {
+        console.warn('Slide deck generation warning:', err instanceof Error ? err.message : err);
+      }
+    }
+
+    const mediaPromptBlock = [formatGeneratedMediaForPrompt(generatedMedia), slideDeckPromptBlock]
+      .filter(Boolean)
+      .join('\n\n');
 
     // Visual, image & graph/chart understanding across ALL providers (including text-only DeepSeek!)
     const graphAndHistorySummary = buildGraphAndVisualHistorySummary({ messages: req.messages });
@@ -1191,8 +1230,8 @@ export class LuminaAgent {
     // Token efficiency: when media was just generated without a separate complex question,
     // keep the accompanying chat text crisp and cap output tokens tightly.
     const effectiveOutputMaxTokens =
-      generatedMedia.length > 0 && lastUserMessage.length < 240
-        ? Math.min(outputMaxTokens, 380)
+      (generatedMedia.length > 0 || slideDeck) && lastUserMessage.length < 240
+        ? Math.min(outputMaxTokens, 420)
         : outputMaxTokens;
 
     const systemInstruction = this.buildSystemInstruction(
@@ -1368,6 +1407,7 @@ export class LuminaAgent {
       judgeVerdict,
       scrapedPages,
       generatedMedia,
+      slideDeck,
       tokenCount: totalTokens,
       latencyMs,
     };

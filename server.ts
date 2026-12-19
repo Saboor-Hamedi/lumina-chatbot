@@ -20,6 +20,11 @@ import {
 import { isPublicHttpUrl } from './src/lumina-agent/luminaAgentScraper.ts';
 import { directStudio3DScene } from './src/lumina-agent/luminaAgentStudio3D.ts';
 import {
+  generateSlideDeckWithAgent,
+  updateSlideDeckWithAgent,
+} from './src/lumina-agent/luminaAgentSlides.ts';
+import type { SlideAgentScope, SlideDeckDocument, SlideTemplateId } from './src/lumina-slides/slideTypes.ts';
+import {
   getAppSettings,
   hydrateEnvFromAppSettings,
   saveProviderApiKey,
@@ -130,15 +135,16 @@ interface PersistedMessageMeta {
   judgeVerdict?: JudgeVerdict | null;
   scrapedPages?: ScrapedPageMeta[];
   generatedMedia?: GeneratedMediaItem[];
+  slideDeck?: SlideDeckDocument | null;
   quotedText?: string;
 }
 
 function parsePersistedMessageMeta(raw: string | null): PersistedMessageMeta {
-  if (!raw) return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [] };
+  if (!raw) return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [], slideDeck: null };
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return { citations: parsed as ChatCitation[], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [] };
+      return { citations: parsed as ChatCitation[], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [], slideDeck: null };
     }
     return {
       citations: Array.isArray(parsed?.citations) ? (parsed.citations as ChatCitation[]) : [],
@@ -146,10 +152,14 @@ function parsePersistedMessageMeta(raw: string | null): PersistedMessageMeta {
       judgeVerdict: (parsed?.judgeVerdict as JudgeVerdict | null) ?? null,
       scrapedPages: Array.isArray(parsed?.scrapedPages) ? (parsed.scrapedPages as ScrapedPageMeta[]) : [],
       generatedMedia: Array.isArray(parsed?.generatedMedia) ? (parsed.generatedMedia as GeneratedMediaItem[]) : [],
+      slideDeck:
+        parsed?.slideDeck && typeof parsed.slideDeck === 'object'
+          ? (parsed.slideDeck as SlideDeckDocument)
+          : null,
       quotedText: typeof parsed?.quotedText === 'string' ? parsed.quotedText : undefined,
     };
   } catch {
-    return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [] };
+    return { citations: [], accuracySummary: null, judgeVerdict: null, scrapedPages: [], generatedMedia: [], slideDeck: null };
   }
 }
 
@@ -704,6 +714,7 @@ async function startServer() {
             judgeVerdict: meta.judgeVerdict ?? null,
             scrapedPages: meta.scrapedPages ?? [],
             generatedMedia: meta.generatedMedia ?? [],
+            slideDeck: meta.slideDeck ?? undefined,
             quotedText: meta.quotedText,
             createdAt: m.createdAt.toISOString(),
           };
@@ -989,6 +1000,7 @@ async function startServer() {
             judgeVerdict: result.judgeVerdict,
             scrapedPages: result.scrapedPages.length > 0 ? result.scrapedPages : undefined,
             generatedMedia: result.generatedMedia.length > 0 ? result.generatedMedia : undefined,
+            slideDeck: result.slideDeck ?? undefined,
           };
           await db.insert(chatMessages).values({
             sessionId,
@@ -1618,6 +1630,65 @@ async function startServer() {
     } catch (error) {
       logError('Studio 3D director failed:', error);
       res.json({ rawPlan: null, engine: 'local' });
+    }
+  });
+
+  // Slide & PDF Presentation Studio AI routes (DB-free, multi-provider with offline fallback)
+  app.post('/api/slides/generate', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt ?? '').trim().slice(0, 1200);
+      if (!prompt) return res.status(400).json({ error: 'Presentation topic prompt is required.' });
+      const slideCount = Math.max(3, Math.min(25, Math.round(Number(req.body?.slideCount) || 10)));
+      const templateId =
+        typeof req.body?.templateId === 'string'
+          ? (req.body.templateId as SlideTemplateId)
+          : undefined;
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+      const result = await generateSlideDeckWithAgent({
+        prompt,
+        slideCount,
+        templateId,
+        provider,
+        model,
+      });
+      res.json(result);
+    } catch (error) {
+      logError('Slide deck generation failed:', error);
+      res.status(500).json({ error: 'Unable to generate presentation deck.' });
+    }
+  });
+
+  app.post('/api/slides/update', async (req, res) => {
+    try {
+      const deck = req.body?.deck as SlideDeckDocument | undefined;
+      const instruction = String(req.body?.instruction ?? '').trim().slice(0, 1200);
+      if (!deck || !Array.isArray(deck.slides)) {
+        return res.status(400).json({ error: 'Valid slide deck payload is required.' });
+      }
+      if (!instruction) {
+        return res.status(400).json({ error: 'Update instruction cannot be empty.' });
+      }
+      const scope: SlideAgentScope = req.body?.scope === 'all' ? 'all' : 'single';
+      const activeSlideIndex = Math.max(0, Math.round(Number(req.body?.activeSlideIndex) || 0));
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+      const result = await updateSlideDeckWithAgent({
+        deck,
+        instruction,
+        scope,
+        activeSlideIndex,
+        provider,
+        model,
+      });
+      res.json(result);
+    } catch (error) {
+      logError('Slide deck update failed:', error);
+      res.status(500).json({ error: 'Unable to update slide deck.' });
     }
   });
 
