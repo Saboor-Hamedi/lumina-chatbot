@@ -1182,6 +1182,7 @@ export class LuminaAgent {
       try {
         const created = await generateSlideDeckWithAgent({
           prompt: detectedSlideIntent.topic,
+          originalPrompt: detectedSlideIntent.originalPrompt,
           slideCount: detectedSlideIntent.slideCount,
           templateId: detectedSlideIntent.templateId,
           provider: req.provider,

@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { getServerGeminiClient } from '../services/embeddings.ts';
 import { getAppSettings } from '../services/appSettingsStore.ts';
 import type { AIProviderId } from '../types/lumina.ts';
 import {
@@ -16,31 +16,242 @@ import {
 import { buildEditorialSlideVisualUrl } from '../lumina-slides/utils/slideVisualArt.ts';
 import { orchestrateMediaGeneration } from './luminaAgentMedia.ts';
 
+export type SlideDeckGenre = 'lesson' | 'academic' | 'pitch' | 'technical' | 'general';
+
 export interface DetectedSlideDeckIntent {
   topic: string;
+  originalPrompt: string;
+  genre: SlideDeckGenre;
   slideCount: number;
   templateId?: SlideTemplateId;
 }
 
 const SLIDE_CREATION_VERB_RE =
-  /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft|give\s+me|need|want|export|turn\s+.+\s+into|convert\s+.+\s+to)\b/i;
+  /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft|give\s+me|need|want|export|turn\s+.+\s+into|convert\s+.+\s+to|teach|explain|show)\b/i;
 const SLIDE_NOUN_RE =
-  /\b(pdf|pdfs|slide|slides|slide\s*deck|deck|presentation|pitch\s*deck|keynote|powerpoint|pptx|pdf\s+report|pdf\s+document)\b/i;
+  /\b(pdf|pdfs|slide|slides|slids|slide\s*deck|deck|presentation|presentations|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont|pptx|pdf\s+report|pdf\s+document)\b/i;
 const NON_CREATION_PDF_RE =
   /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+pdf|open\s+(this|the|my)\s+pdf|in\s+python|in\s+node|code\s+to\s+(parse|read|extract)|from\s+(this|the|my)\s+pdf)\b/i;
 
-function pickTemplateFromPrompt(prompt: string): SlideTemplateId | undefined {
+const KNOWN_ACRONYMS = new Set([
+  'AI', 'ML', 'NLP', 'LLM', 'LLMS', 'RAG', 'SQL', 'API', 'APIS', 'HTML', 'CSS', 'JS', 'TS',
+  'UI', 'UX', 'PDF', 'PPTX', 'ESL', 'EFL', 'IELTS', 'TOEFL', 'CEFR', 'USA', 'UK', 'EU', 'UN',
+  'CEO', 'CTO', 'CFO', 'KPI', 'KPIS', 'ROI', 'B2B', 'B2C', 'SAAS', 'STEM', 'DNA', 'RNA',
+  'NASA', 'HTTP', 'HTTPS', 'CPU', 'GPU', 'RAM', 'AWS', 'GCP', 'IOT', 'VR', 'AR', '3D', '2D',
+  'Q1', 'Q2', 'Q3', 'Q4', 'FAQ', 'CV', 'HR',
+]);
+
+const MINOR_TITLE_WORDS = new Set([
+  'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'or',
+  'per', 'the', 'to', 'vs', 'with',
+]);
+
+const COMMON_TYPO_MAP: Record<string, string> = {
+  englsh: 'English',
+  engish: 'English',
+  englsih: 'English',
+  englis: 'English',
+  inglish: 'English',
+  introdction: 'Introduction',
+  introducton: 'Introduction',
+  introdcution: 'Introduction',
+  introdution: 'Introduction',
+  introductin: 'Introduction',
+  presentaion: 'presentation',
+  presntation: 'presentation',
+  prezentation: 'presentation',
+  presentaton: 'presentation',
+  grammer: 'grammar',
+  gramar: 'grammar',
+  vocabularly: 'vocabulary',
+  vocabulry: 'vocabulary',
+  pronounciation: 'pronunciation',
+  pronuciation: 'pronunciation',
+  conversaton: 'conversation',
+  begginer: 'beginner',
+  beginer: 'beginner',
+  begginers: 'beginners',
+  beginers: 'beginners',
+  leson: 'lesson',
+  lession: 'lesson',
+  tuorial: 'tutorial',
+  tutorail: 'tutorial',
+  bussiness: 'business',
+  busines: 'business',
+  histroy: 'history',
+  scince: 'science',
+  biologoy: 'biology',
+  physic: 'physics',
+  mathmatics: 'mathematics',
+  mathemtics: 'mathematics',
+  programing: 'programming',
+  pyhton: 'Python',
+  javasript: 'JavaScript',
+  javascirpt: 'JavaScript',
+  typescipt: 'TypeScript',
+  algoritm: 'algorithm',
+  machne: 'machine',
+  learing: 'learning',
+  artifical: 'artificial',
+  inteligence: 'intelligence',
+  economcs: 'economics',
+  markting: 'marketing',
+  stratgy: 'strategy',
+};
+
+/**
+ * Fixes erratic casing typos (e.g. "ENglish" -> "English", "iNtroduction" -> "Introduction")
+ * and common spelling mistakes while keeping genuine acronyms intact.
+ */
+function normalizeWordAndFixTypos(word: string, isFirstOrLast: boolean): string {
+  const match = word.match(/^([^A-Za-z0-9]*)([A-Za-z0-9'-]+)([^A-Za-z0-9]*)$/);
+  if (!match) return word;
+  const [, pre, core, post] = match;
+  const lower = core.toLowerCase();
+  const upper = core.toUpperCase();
+
+  if (KNOWN_ACRONYMS.has(upper)) {
+    return `${pre}${upper}${post}`;
+  }
+  if (COMMON_TYPO_MAP[lower]) {
+    const fixed = COMMON_TYPO_MAP[lower];
+    const styled =
+      fixed[0] === fixed[0].toUpperCase()
+        ? fixed
+        : isFirstOrLast || !MINOR_TITLE_WORDS.has(fixed.toLowerCase())
+          ? fixed[0].toUpperCase() + fixed.slice(1)
+          : fixed.toLowerCase();
+    return `${pre}${styled}${post}`;
+  }
+
+  // Fix awkward double-caps like "ENglish" or "INtroduction" -> lowercase first, then Title Case
+  const hasWeirdCaps =
+    /^[A-Z]{2,}[a-z]+$/.test(core) ||
+    /^[a-z][A-Z][a-z]+$/.test(core) ||
+    /[a-z][A-Z]/.test(core);
+
+  const normalized = hasWeirdCaps ? lower : core;
+  if (!isFirstOrLast && MINOR_TITLE_WORDS.has(lower)) {
+    return `${pre}${lower}${post}`;
+  }
+  return `${pre}${normalized[0].toUpperCase()}${normalized.slice(1).toLowerCase()}${post}`;
+}
+
+export function cleanSlideTopic(raw: string): string {
+  let s = raw
+    .replace(/^\/(slides|slide|deck|pdf)\b\s*/i, '')
+    .replace(/\b\d{1,2}\s*[-–]?\s*(slides?|pages?|cards?)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Iteratively peel off conversational lead-ins ("go", "hey", "can you", "please", "i want you to", "make a presentation about", etc.)
+  const leadPatterns = [
+    /^(hey|hi|hello|ok|okay|yo|well|now|please|pls|plz)\b[\s,!]*/i,
+    /^(go(\s+ahead)?(\s+and)?|let'?s|let\s+us|just|quickly)\s+/i,
+    /^(can|could|would|will)\s+you\s+(please\s+)?/i,
+    /^(i\s+(want|need|would\s+like)\s+(you\s+to\s+)?)/i,
+    /^(help\s+me\s+(to\s+)?)/i,
+    /^(create|make|build|generate|design|draft|prepare|produce|write|craft|give|put\s+together|teach\s+me|explain)\s+(me\s+)?/i,
+    /^(a|an|the|some|one|my|our|new|good|great|nice|clean|simple|short|full|complete)\s+/i,
+    /^(pdf\s+report|pdf\s+document|pdf|slide\s*deck|slides|slids|deck|presentation|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont|pptx)\b\s*/i,
+    /^(about|on|for|regarding|covering|explaining|teaching|titled|called|of)\s+/i,
+  ];
+
+  for (let pass = 0; pass < 8; pass++) {
+    const before = s;
+    for (const re of leadPatterns) {
+      s = s.replace(re, '').trim();
+    }
+    if (s === before) break;
+  }
+
+  // Strip trailing filler like "please", "for me", "as a pdf", "in 10 slides"
+  s = s
+    .replace(/\b(as\s+a\s+)?(pdf|pptx|powerpoint|presentation|slide\s*deck|slides)\s*$/i, '')
+    .replace(/\b(for\s+me|please|pls|thanks|thank\s+you)\s*[.!?]*$/i, '')
+    .replace(/[.!?,;:\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!s) return 'Presentation Overview';
+
+  // Smart phrasing polish: "english introduction" -> "Introduction to English"
+  const words = s.split(' ').filter(Boolean);
+  const fixedWords = words.map((w, i) =>
+    normalizeWordAndFixTypos(w, i === 0 || i === words.length - 1)
+  );
+  let title = fixedWords.join(' ');
+
+  const introSuffixMatch = title.match(/^([A-Za-z0-9+#&.\s]{2,36})\s+Introduction$/i);
+  if (introSuffixMatch && !/^(an?|the|my|our|self)\b/i.test(introSuffixMatch[1].trim())) {
+    const subj = introSuffixMatch[1].trim();
+    title = `Introduction to ${subj}`;
+  }
+
+  return title;
+}
+
+export function classifyDeckGenre(prompt: string): SlideDeckGenre {
+  const p = prompt.toLowerCase();
+
+  // Educational / Lesson / Language / Course / Introduction / Beginner topics
+  if (
+    /\b(lesson|class|course|tutorial|beginner|beginners|basics|basic|fundamentals|introduction|intro\s+to|learn|learning|teach|teaching|study|guide|workshop|lecture|chapter|syllabus|grammar|vocabulary|pronunciation|speaking|reading|writing|english|spanish|french|arabic|german|chinese|japanese|language|esl|ielts|toefl|alphabet|tenses|phrases|greetings|math|mathematics|algebra|calculus|geometry|physics|chemistry|biology|history|geography|anatomy|kids|students|school|classroom|101|how\s+to)\b/i.test(
+      p
+    )
+  ) {
+    return 'lesson';
+  }
+
+  // Academic / Research Paper / Thesis
+  if (
+    /\b(research|paper|thesis|dissertation|literature\s+review|methodology|experiment|hypothesis|empirical|ablation|dataset|arxiv|journal|peer\s+review|citation|findings|study\s+results)\b/i.test(
+      p
+    )
+  ) {
+    return 'academic';
+  }
+
+  // Business / Startup / Executive Pitch / Strategy
+  if (
+    /\b(pitch|startup|investor|series\s+[a-d]|seed\s+round|fundraising|revenue|arr|mrr|kpi|quarterly|q[1-4]|boardroom|executive|business\s+plan|go.?to.?market|gtm|sales|marketing|roi|budget|roadmap|okr|enterprise|saas|pricing|market\s+size|tam|sam|som)\b/i.test(
+      p
+    )
+  ) {
+    return 'pitch';
+  }
+
+  // Technical / Software / Engineering / Architecture
+  if (
+    /\b(architecture|system\s+design|microservice|kubernetes|docker|cloud|devops|backend|frontend|database|postgres|api|graphql|distributed|security|infrastructure|pipeline|llm|rag|vector|neural|transformer|deployment)\b/i.test(
+      p
+    )
+  ) {
+    return 'technical';
+  }
+
+  return 'general';
+}
+
+function pickTemplateFromPrompt(prompt: string, genre?: SlideDeckGenre): SlideTemplateId | undefined {
   const p = prompt.toLowerCase();
   if (/\b(swiss|minimal|clean|white)\b/.test(p)) return 'swiss-atelier';
   if (/\b(nordic|frost|scandinavian)\b/.test(p)) return 'nordic-frost';
   if (/\b(editorial|magazine|serif|paper|academic|research|thesis)\b/.test(p)) return 'editorial-broadsheet';
-  if (/\b(keynote|ai|startup|saas|tech|software|product)\b/.test(p)) return 'midnight-keynote';
+  if (/\b(keynote|startup|saas)\b/.test(p)) return 'midnight-keynote';
   if (/\b(blueprint|architecture|engineering|system)\b/.test(p)) return 'cobalt-blueprint';
   if (/\b(finance|investor|bank|wealth|revenue|ledger|q[1-4]|quarterly)\b/.test(p)) return 'emerald-ledger';
   if (/\b(luxury|gold|boardroom|royal|executive)\b/.test(p)) return 'royal-boardroom';
   if (/\b(creative|design|brand|agency|copper|warm)\b/.test(p)) return 'copper-foundry';
   if (/\b(code|developer|cli|terminal|devops)\b/.test(p)) return 'carbon-terminal';
   if (/\b(climate|green|nature|sustainability|energy)\b/.test(p)) return 'forest-summit';
+
+  // Smart genre-matched defaults so lessons look bright, warm, and classroom-ready!
+  if (genre === 'lesson') return 'nordic-frost';
+  if (genre === 'academic') return 'editorial-broadsheet';
+  if (genre === 'technical') return 'cobalt-blueprint';
+  if (genre === 'pitch') return 'obsidian-executive';
+  if (genre === 'general') return 'sandstone-studio';
   return undefined;
 }
 
@@ -52,11 +263,9 @@ export function detectSlideDeckIntent(prompt: string): DetectedSlideDeckIntent |
   if (!trimmed) return null;
 
   const slashMatch = trimmed.match(/^\/(slides|slide|deck|pdf)\b\s*([\s\S]*)$/i);
-  let body = trimmed;
+  const body = slashMatch ? slashMatch[2]?.trim() || 'Presentation Overview' : trimmed;
 
-  if (slashMatch) {
-    body = slashMatch[2]?.trim() || 'Executive Presentation';
-  } else {
+  if (!slashMatch) {
     if (NON_CREATION_PDF_RE.test(trimmed)) return null;
     if (!SLIDE_CREATION_VERB_RE.test(trimmed) || !SLIDE_NOUN_RE.test(trimmed)) return null;
   }
@@ -65,92 +274,136 @@ export function detectSlideDeckIntent(prompt: string): DetectedSlideDeckIntent |
   const parsedCount = countMatch ? parseInt(countMatch[1], 10) : 10;
   const slideCount = Math.max(3, Math.min(25, Number.isFinite(parsedCount) ? parsedCount : 10));
 
-  const topic = body
-    .replace(/\b\d{1,2}\s*[-–]?\s*(slides?|pages?|cards?)\b/gi, '')
-    .replace(
-      /^(please\s+)?(can\s+you\s+)?(create|make|build|generate|design|draft|prepare|produce|write|craft|give\s+me)\s+(me\s+)?(a\s+|an\s+)?/i,
-      ''
-    )
-    .replace(/\b(pdf\s+report|pdf\s+document|pdf|slide\s*deck|slides|deck|presentation|pitch\s*deck|keynote|powerpoint|pptx)\b/gi, '')
-    .replace(/^\s*(about|on|for|regarding|covering)\s+/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const cleanedTopic = cleanSlideTopic(body);
+  const genre = classifyDeckGenre(`${cleanedTopic} ${trimmed}`);
 
   return {
-    topic: topic || trimmed.slice(0, 140),
+    topic: cleanedTopic,
+    originalPrompt: trimmed,
+    genre,
     slideCount,
-    templateId: pickTemplateFromPrompt(trimmed),
+    templateId: pickTemplateFromPrompt(trimmed, genre),
   };
 }
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
+  // Strip <think>...</think> blocks produced by reasoning models (DeepSeek R1, Qwen, etc.)
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : withoutThink;
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
   if (start === -1 || end <= start) return null;
+  const slice = candidate.slice(start, end + 1);
   try {
-    const parsed = JSON.parse(candidate.slice(start, end + 1));
+    const parsed = JSON.parse(slice);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;
   } catch {
-    return null;
+    // Attempt light cleanup of trailing commas before } or ]
+    try {
+      const repaired = slice.replace(/,\s*([}\]])/g, '$1');
+      const parsed = JSON.parse(repaired);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
   }
 }
 
-const GENERATE_DECK_SYSTEM_PROMPT = `You are a world-class Presentation Designer and Strategy Director.
-Generate a complete, executive-ready slide deck strictly as a single valid JSON object (no markdown fences, no commentary outside JSON).
+function buildGenerateDeckSystemPrompt(genre: SlideDeckGenre): string {
+  const personaByGenre: Record<SlideDeckGenre, string> = {
+    lesson: `You are a Master Educator, Curriculum Designer, and Subject-Matter Expert creating an engaging, crystal-clear LESSON presentation.
+PEDAGOGICAL STYLE RULES:
+- Make it look, read, and feel like a REAL classroom / self-study lesson — warm, clear, approachable, and genuinely educational. NEVER use corporate buzzwords like "ROI", "Throughput", "Legacy Bottlenecks", "Stakeholders", or "Phased Q1-Q4 Rollout".
+- Teach REAL concrete content for the subject! For example:
+  * If teaching English / a language: include real greetings & self-introduction dialogues, core grammar/sentence-building examples, everyday polite phrases, Common Mistakes vs. Correct Usage (using "comparison" layout), verb tense or fluency steps (using "timeline"), pronunciation or culture tips, and a short interactive practice/quiz on the closing slide.
+  * If teaching science/math/coding/history: include clear definitions, real formulas/code snippets/dates, worked examples, misconceptions vs. facts, and practice review questions.
+- Choose a bright, clean, student-friendly templateId (such as "nordic-frost", "sandstone-studio", "editorial-broadsheet", "ivory-monograph", or "oceanic-strategy") unless the user asks for dark mode.
+- Only include a "chart" slide if real educational data fits naturally (e.g., global speakers, skill balance, study time split); NEVER invent fake corporate KPIs.`,
+
+    academic: `You are an Academic Research Presenter creating a rigorous, clear conference or seminar presentation.
+ACADEMIC STYLE RULES:
+- Structure around Research Question & Context, Background / Related Work, Methodology, Empirical Results (with realistic "chart" or "metrics" when quantitative), Discussion & Limitations, and Conclusions.
+- Prefer scholarly, crisp templates such as "editorial-broadsheet", "ivory-monograph", or "nordic-frost".`,
+
+    technical: `You are a Principal Systems Architect creating a clear technical design & engineering presentation.
+TECHNICAL STYLE RULES:
+- Structure around Architecture Goals, Core System Components, Data & Control Flow, Trade-offs ("comparison"), Performance Benchmarks ("chart"/"metrics"), and Implementation Plan ("timeline").
+- Prefer crisp engineering templates such as "cobalt-blueprint", "carbon-terminal", or "titanium-pro".`,
+
+    pitch: `You are a world-class Executive Presentation Designer and Strategy Director creating a sharp, persuasive business presentation.
+EXECUTIVE STYLE RULES:
+- Structure around Context/Problem, Solution, Market/Opportunity, Quantified Impact ("chart" and "metrics"), Strategic Trade-offs ("comparison"), Execution Roadmap ("timeline"), and Clear Next Steps ("closing").`,
+
+    general: `You are an Editorial Storyteller and Visual Presentation Designer creating an engaging, deeply informative presentation tailored authentically to the topic.
+STYLE RULES:
+- Match the vocabulary, examples, tone, and template to the actual topic (never force corporate jargon onto non-business subjects).
+- Use concrete facts, real examples, vivid storytelling, and varied layouts so every slide teaches or reveals something valuable.`,
+  };
+
+  return `${personaByGenre[genre]}
+
+CRITICAL INTELLIGENCE RULES:
+1. UNDERSTAND INTENT & FIX TYPOS: Users often write casual commands with typos or odd casing (e.g. "Go make a presentation about ENglish introduction" or "creat slides on pyhton basics").
+   - ALWAYS correct spelling, grammar, and capitalization automatically.
+   - NEVER echo command words like "Go make a...", "Create a presentation about...", or typos in the deck title or any slide!
+   - Craft a natural, publication-grade title (e.g., "Introduction to English" or "English Fundamentals: Getting Started").
+2. OUTPUT FORMAT: Return STRICTLY a single valid JSON object (no markdown fences, no commentary outside JSON).
 
 JSON schema:
 {
-  "title": "Concise Deck Title",
-  "subtitle": "Short deck subtitle",
+  "title": "Clean, Typo-Free Publication-Grade Title",
+  "subtitle": "Short engaging subtitle fitting the topic and audience",
   "templateId": "obsidian-executive|swiss-atelier|nordic-frost|editorial-broadsheet|midnight-keynote|emerald-ledger|copper-foundry|cobalt-blueprint|ivory-monograph|carbon-terminal|royal-boardroom|sandstone-studio|monochrome-gallery|aurora-slate|forest-summit|terracotta-press|titanium-pro|velvet-plum|oceanic-strategy|graphite-minimal",
   "slides": [
     {
       "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|closing",
-      "section": "Optional short chapter name (e.g. Overview, Market, Architecture, Roadmap)",
-      "kicker": "Short 2-4 word label",
+      "section": "Optional short chapter label (e.g. Warm-Up, Core Rules, Practice)",
+      "kicker": "Short 2-4 word label matching the genre",
       "title": "Crisp slide headline (max 9 words)",
       "subtitle": "Optional 1-sentence framing",
-      "bullets": ["Concise point 1", "Concise point 2", "Concise point 3"],
-      "callout": "Optional concise bottom takeaway",
+      "bullets": ["Concise concrete point 1", "Concise concrete point 2", "Concise concrete point 3"],
+      "callout": "Optional concise bottom tip, rule, or takeaway",
       "imagePrompt": "Optional short editorial visual description for visual/title slides (no text overlays)",
       "imagePosition": "right|left|background|top",
       "chart": {
         "type": "bar|horizontal-bar|line|donut",
         "title": "Short Chart Title",
-        "unit": "%|$|M|K|x",
-        "data": [{ "label": "Q1", "value": 24 }, { "label": "Q2", "value": 46 }, { "label": "Q3", "value": 68 }, { "label": "Q4", "value": 92 }]
+        "unit": "%|$|M|K|x|min",
+        "data": [{ "label": "Item A", "value": 25 }, { "label": "Item B", "value": 45 }]
       },
-      "metrics": [{ "value": "3.4x", "label": "Metric Name", "detail": "Short context" }],
+      "metrics": [{ "value": "1.5B", "label": "Global Speakers", "detail": "Short context" }],
       "columns": [
-        { "heading": "Left Heading", "points": ["Point A", "Point B", "Point C"] },
-        { "heading": "Right Heading", "points": ["Point A", "Point B", "Point C"] }
+        { "heading": "Left Heading", "points": ["Concrete example A", "Concrete example B", "Concrete example C"] },
+        { "heading": "Right Heading", "points": ["Concrete example D", "Concrete example E", "Concrete example F"] }
       ],
-      "timeline": [{ "phase": "Q1", "title": "Milestone", "detail": "Short outcome" }],
+      "timeline": [{ "phase": "Step 1", "title": "Milestone", "detail": "Short explanation" }],
       "comparison": {
-        "leftHeader": "Current",
-        "rightHeader": "Proposed",
-        "rows": [{ "label": "Speed", "left": "Slow", "right": "Instant" }]
+        "leftHeader": "Common Mistake",
+        "rightHeader": "Natural / Correct Usage",
+        "rows": [{ "label": "Greeting", "left": "I am having 20 years.", "right": "I am 20 years old." }]
       },
-      "quote": { "text": "Memorable insight", "author": "Name", "role": "Role" },
+      "quote": { "text": "Memorable insight or proverb", "author": "Attribution", "role": "Context" },
       "citation": "Optional concise source citation when derived from a paper or report",
-      "notes": "1-2 sentence speaker note"
+      "notes": "1-2 sentence speaker/teacher note"
     }
   ]
 }
 
-DESIGN RULES:
+LAYOUT RULES:
 - Slide 1 MUST use layout "title". Final slide MUST use layout "closing".
-- Include 1-2 "chart" layout slides with realistic numeric data and 2-3 "visual" layout slides (with "imagePrompt") alongside "metrics", "two-column", "timeline", "comparison", "bullets", and "quote" for rich visual rhythm.
+- Vary layouts naturally across the deck (include 2-3 "visual" slides with "imagePrompt", plus "two-column", "comparison", "timeline", "bullets", "quote", and "chart"/"metrics" where appropriate).
 - Populate ONLY the structured fields matching each slide's chosen layout.
-- Keep every slide crisp, scannable, and concrete with real domain substance (no generic filler, no walls of text).
+- Keep every slide crisp, scannable, and packed with real domain examples — zero generic filler.
 - Generate the EXACT requested number of slides.`;
+}
 
-const UPDATE_SINGLE_SLIDE_PROMPT = `You are a Presentation Editor updating ONE specific slide inside an existing slide deck.
+const UPDATE_SINGLE_SLIDE_PROMPT = `You are a super-smart Presentation Editor updating ONE specific slide inside an existing slide deck.
+Understand casual requests, fix any spelling/casing typos automatically, and stay 100% faithful to the deck's genre and tone (e.g., if this is an educational lesson, write clear learner-friendly teaching examples — never corporate buzzwords).
 Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-10 word summary of what changed",
@@ -174,9 +427,10 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "notes": "..."
   }
 }
-Populate the fields matching the slide's layout cleanly and concisely.`;
+Populate the fields matching the slide's layout cleanly and concisely with real domain substance.`;
 
-const UPDATE_ALL_SLIDES_PROMPT = `You are a Presentation Director updating an ENTIRE slide deck based on the user's request.
+const UPDATE_ALL_SLIDES_PROMPT = `You are a super-smart Presentation Director updating an ENTIRE slide deck based on the user's request.
+Understand casual requests and typos effortlessly, fix spelling/casing in titles and copy, and match the requested or existing genre/style authentically (e.g., bright classroom-friendly lesson style with real examples & exercises for lessons, crisp executive style for pitches).
 You may rewrite slides, adjust tone, change layouts, add visuals ("visual" + "imagePrompt") or data charts ("chart"), generate speaker notes for every slide, add or remove slides, or update templateId when asked.
 Return ONLY a valid JSON object (no markdown fences, no prose):
 {
@@ -192,37 +446,58 @@ Every slide must follow the valid layout schema (title|bullets|visual|chart|two-
 
 async function callOpenAiCompatibleJson(params: {
   url: string;
-  apiKey: string;
+  apiKey?: string;
   model: string;
   systemPrompt: string;
   userPrompt: string;
   maxTokens: number;
   engine: string;
+  extraHeaders?: Record<string, string>;
 }): Promise<{ json: Record<string, unknown>; engine: string } | null> {
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(params.extraHeaders ?? {}),
+    };
+    if (params.apiKey) {
+      headers.Authorization = `Bearer ${params.apiKey}`;
+    }
+
+    const bodyPayload: Record<string, unknown> = {
+      model: params.model,
+      max_tokens: params.maxTokens,
+      messages: [
+        { role: 'system', content: params.systemPrompt },
+        { role: 'user', content: params.userPrompt },
+      ],
+    };
+    // Avoid temperature param on reasoning models that reject it
+    if (!/^(o1|o3|o4|deepseek-reasoner)/i.test(params.model)) {
+      bodyPayload.temperature = 0.45;
+    }
+
     const res = await fetch(params.url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${params.apiKey}`,
-      },
-      signal: AbortSignal.timeout(45000),
-      body: JSON.stringify({
-        model: params.model,
-        max_tokens: params.maxTokens,
-        temperature: 0.4,
-        messages: [
-          { role: 'system', content: params.systemPrompt },
-          { role: 'user', content: params.userPrompt },
-        ],
-      }),
+      headers,
+      signal: AbortSignal.timeout(55000),
+      body: JSON.stringify(bodyPayload),
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const text = data.choices?.[0]?.message?.content;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(`[SlidesAgent:${params.engine}] HTTP ${res.status}: ${errText.slice(0, 180)}`);
+      return null;
+    }
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string; reasoning_content?: string } }[];
+    };
+    const text = data.choices?.[0]?.message?.content || '';
     const parsed = text ? extractJsonObject(text) : null;
+    if (!parsed) {
+      console.warn(`[SlidesAgent:${params.engine}] Could not parse JSON from model output.`);
+    }
     return parsed ? { json: parsed, engine: params.engine } : null;
-  } catch {
+  } catch (err) {
+    console.warn(`[SlidesAgent:${params.engine}] Request error:`, err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -242,7 +517,7 @@ async function callAnthropicJson(params: {
         'x-api-key': params.apiKey,
         'anthropic-version': '2023-06-01',
       },
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(55000),
       body: JSON.stringify({
         model: params.model && params.model.startsWith('claude-') ? params.model : 'claude-3-5-haiku-latest',
         max_tokens: params.maxTokens,
@@ -250,41 +525,63 @@ async function callAnthropicJson(params: {
         messages: [{ role: 'user', content: params.userPrompt }],
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn(`[SlidesAgent:anthropic] HTTP ${res.status}: ${errText.slice(0, 180)}`);
+      return null;
+    }
     const data = (await res.json()) as { content?: { text?: string }[] };
     const text = data.content?.[0]?.text;
     const parsed = text ? extractJsonObject(text) : null;
     return parsed ? { json: parsed, engine: 'anthropic' } : null;
-  } catch {
+  } catch (err) {
+    console.warn('[SlidesAgent:anthropic] Request error:', err instanceof Error ? err.message : err);
     return null;
   }
 }
 
 async function callGeminiJson(params: {
-  apiKey: string;
+  preferredModel?: string;
   systemPrompt: string;
   userPrompt: string;
   maxTokens: number;
 }): Promise<{ json: Record<string, unknown>; engine: string } | null> {
   try {
-    if (!params.apiKey) return null;
-    const ai = new GoogleGenAI({ apiKey: params.apiKey });
-    for (const modelName of ['gemini-4-hydrogen', 'gemini-2.5-flash']) {
+    const ai = getServerGeminiClient();
+    if (!ai) return null;
+
+    const candidates = Array.from(
+      new Set(
+        [
+          params.preferredModel && params.preferredModel.startsWith('gemini-')
+            ? params.preferredModel
+            : null,
+          'gemini-4-hydrogen',
+          'gemini-3.1-flash-lite',
+          'gemini-2.5-flash',
+        ].filter((m): m is string => Boolean(m))
+      )
+    );
+
+    for (const modelName of candidates) {
       try {
         const res = await ai.models.generateContent({
           model: modelName,
           contents: params.userPrompt,
           config: {
             systemInstruction: params.systemPrompt,
-            temperature: 0.4,
+            temperature: 0.45,
             maxOutputTokens: params.maxTokens,
             responseMimeType: 'application/json',
           },
         });
         const parsed = res.text ? extractJsonObject(res.text) : null;
-        if (parsed) return { json: parsed, engine: 'gemini' };
-      } catch {
-        // Try fallback Gemini model
+        if (parsed) return { json: parsed, engine: `gemini:${modelName}` };
+      } catch (err) {
+        console.warn(
+          `[SlidesAgent:gemini:${modelName}] Attempt failed:`,
+          err instanceof Error ? err.message : err
+        );
       }
     }
     return null;
@@ -304,16 +601,15 @@ async function invokeMultiProviderSlideJson(params: {
   const keys = settings.apiKeys;
   const active = params.preferredProvider ?? settings.selectedProvider;
 
-  const geminiKey =
-    (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-      ? process.env.GEMINI_API_KEY
-      : '') ||
-    keys.gemini ||
-    '';
+  const geminiAvailable = Boolean(
+    (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY') ||
+      keys.gemini
+  );
   const openAiKey = process.env.OPENAI_API_KEY || keys.openai || '';
   const anthropicKey = process.env.ANTHROPIC_API_KEY || keys.anthropic || '';
   const deepSeekKey = process.env.DEEPSEEK_API_KEY || keys.deepseek || '';
   const openRouterKey = process.env.OPENROUTER_API_KEY || keys.openrouter || '';
+  const localBaseUrl = (process.env.LOCAL_LLM_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
 
   const runners: Record<string, () => Promise<{ json: Record<string, unknown>; engine: string } | null>> = {
     anthropic: () =>
@@ -339,9 +635,9 @@ async function invokeMultiProviderSlideJson(params: {
           })
         : Promise.resolve(null),
     gemini: () =>
-      geminiKey
+      geminiAvailable
         ? callGeminiJson({
-            apiKey: geminiKey,
+            preferredModel: active === 'gemini' ? params.preferredModel : undefined,
             systemPrompt: params.systemPrompt,
             userPrompt: params.userPrompt,
             maxTokens: params.maxTokens,
@@ -372,6 +668,21 @@ async function invokeMultiProviderSlideJson(params: {
             userPrompt: params.userPrompt,
             maxTokens: params.maxTokens,
             engine: 'openrouter',
+            extraHeaders: {
+              'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
+              'X-Title': 'lumina-chatbot',
+            },
+          })
+        : Promise.resolve(null),
+    local: () =>
+      active === 'local' && params.preferredModel && params.preferredModel !== 'lumina-offline-rag'
+        ? callOpenAiCompatibleJson({
+            url: `${localBaseUrl}/v1/chat/completions`,
+            model: params.preferredModel,
+            systemPrompt: params.systemPrompt,
+            userPrompt: params.userPrompt,
+            maxTokens: params.maxTokens,
+            engine: 'local-llm',
           })
         : Promise.resolve(null),
   };
@@ -521,26 +832,387 @@ async function hydrateDeckSlideImages(
   return { ...deck, slides: updatedSlides };
 }
 
-function toTitleCase(input: string): string {
-  const clean = input.replace(/\s+/g, ' ').trim();
-  if (!clean) return 'Strategic Presentation';
-  return clean
-    .split(' ')
-    .slice(0, 8)
-    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
-    .join(' ');
+function buildLessonFallbackDeck(
+  title: string,
+  slideCount: number,
+  chosenTemplate: SlideTemplateId
+): SlideDeckDocument {
+  const clamped = Math.max(3, Math.min(25, slideCount));
+  const now = new Date().toISOString();
+  const isEnglishLesson = /\b(english|esl|efl|ielts|toefl)\b/i.test(title);
+
+  const englishBlueprints: Array<(idx: number) => SlideItem> = [
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'visual',
+      section: 'Warm-Up',
+      kicker: 'Lesson Objectives',
+      title: 'What You Will Learn Today',
+      subtitle: 'Build confidence with practical everyday English from your very first conversation.',
+      bullets: [
+        'Greet people naturally and introduce yourself in formal and casual settings.',
+        'Build clear sentences using the Subject + Verb + Object pattern.',
+        'Avoid the most common beginner grammar mistakes with real examples.',
+      ],
+      callout: 'Goal: Speak clearly and simply — fluency begins with small daily sentences.',
+      image: {
+        url: buildEditorialSlideVisualUrl(`${title} classroom language learning`, chosenTemplate),
+        alt: 'English learning visual',
+        prompt: 'Warm editorial illustration of language notebooks and conversation',
+        position: 'right',
+        fit: 'cover',
+      },
+      notes: 'Welcome learners warmly and preview the three core skills covered in this lesson.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'two-column',
+      section: 'Speaking',
+      kicker: 'First Impressions',
+      title: 'Greetings & Self-Introductions',
+      subtitle: 'Match your tone to the person you are speaking with.',
+      columns: [
+        {
+          heading: 'Casual & Everyday',
+          points: [
+            '"Hi! I’m Alex. Nice to meet you."',
+            '"Hey, how’s it going?" — "Pretty good, thanks!"',
+            '"Where are you from?" — "I’m from Kabul / Toronto."',
+            '"What do you do?" — "I’m a student / designer."',
+          ],
+        },
+        {
+          heading: 'Polite & Professional',
+          points: [
+            '"Good morning. My name is Sara Ahmad."',
+            '"It is a pleasure to meet you."',
+            '"How do you do?" — "I’m doing well, thank you."',
+            '"Could you please repeat that slowly?"',
+          ],
+        },
+      ],
+      notes: 'Practice reading both columns aloud and ask students to introduce themselves to a partner.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'two-column',
+      section: 'Foundations',
+      kicker: 'Grammar Essentials',
+      title: 'Building Clear English Sentences',
+      subtitle: 'Most English sentences follow one reliable structure: Subject + Verb + Object.',
+      columns: [
+        {
+          heading: 'The 4 Core Word Types',
+          points: [
+            'Nouns (people, places, things): teacher, city, book',
+            'Verbs (actions & states): speak, study, is, have',
+            'Adjectives (describe nouns): clear, friendly, easy',
+            'Adverbs (how/when): slowly, carefully, today',
+          ],
+        },
+        {
+          heading: 'Simple Sentence Examples',
+          points: [
+            '"She studies English every morning." (S + V + O)',
+            '"We are ready for the lesson." (Subject + Be)',
+            '"Do you speak English?" (Question with Do)',
+            '"I do not understand this word yet." (Negative)',
+          ],
+        },
+      ],
+      notes: 'Highlight how keeping Subject + Verb + Object in order makes meaning immediately clear.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'timeline',
+      section: 'Grammar',
+      kicker: 'Core Tenses',
+      title: 'Talking About Time: Past, Present & Future',
+      subtitle: 'Start with these four everyday verb forms before learning complex tenses.',
+      timeline: [
+        {
+          phase: 'Past',
+          title: 'Simple Past',
+          detail: 'Finished actions: "I practiced English yesterday." / "She visited London."',
+        },
+        {
+          phase: 'Present',
+          title: 'Simple Present',
+          detail: 'Habits & facts: "I read for 15 minutes every day."',
+        },
+        {
+          phase: 'Right Now',
+          title: 'Present Continuous',
+          detail: 'Happening now: "We are learning English together."',
+        },
+        {
+          phase: 'Future',
+          title: 'Will / Going To',
+          detail: 'Plans & goals: "I am going to speak confidently this year."',
+        },
+      ],
+      notes: 'Ask learners to create one personal sentence for each of the four time frames.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'comparison',
+      section: 'Accuracy',
+      kicker: 'Fix Common Errors',
+      title: 'Common Beginner Mistakes vs. Natural English',
+      subtitle: 'Spotting these four patterns immediately makes your English sound more natural.',
+      comparison: {
+        leftHeader: 'Common Mistake',
+        rightHeader: 'Natural English',
+        rows: [
+          { label: 'Age', left: '"I have 22 years."', right: '"I am 22 years old."' },
+          { label: 'Self-Intro', left: '"Myself Ali."', right: '"My name is Ali." / "I am Ali."' },
+          { label: 'Agreement', left: '"She like music."', right: '"She likes music."' },
+          { label: 'Questions', left: '"Where you live?"', right: '"Where do you live?"' },
+        ],
+      },
+      notes: 'Reassure students that mistakes are part of learning; read the right column aloud together.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'chart',
+      section: 'Study Plan',
+      kicker: 'Daily Fluency Habit',
+      title: 'Balanced 30-Minute Daily Practice Split',
+      subtitle: 'Short, consistent daily practice beats long irregular study sessions.',
+      chart: {
+        type: 'donut',
+        title: 'Recommended Daily Study Mix',
+        unit: ' min',
+        data: [
+          { label: 'Listening', value: 10 },
+          { label: 'Speaking Aloud', value: 8 },
+          { label: 'Vocabulary', value: 6 },
+          { label: 'Reading & Writing', value: 6 },
+        ],
+      },
+      callout: 'Tip: Speak out loud for even 5 minutes a day to train pronunciation and confidence.',
+      notes: 'Encourage students to combine listening with speaking aloud rather than silent reading only.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'bullets',
+      section: 'Everyday Phrases',
+      kicker: 'Survival English',
+      title: 'Polite Phrases You Can Use Anywhere',
+      subtitle: 'Keep these five expressions ready for class, travel, and work conversations.',
+      bullets: [
+        '"Excuse me, could you help me with this?" — polite way to start a request.',
+        '"Sorry, could you say that again?" — natural when someone speaks too fast.',
+        '"What does [word] mean?" — quick way to grow your vocabulary in conversation.',
+        '"Thank you so much — I really appreciate it." — warm everyday gratitude.',
+      ],
+      callout: 'Politeness words ("please", "excuse me", "thank you") make every conversation smoother.',
+      notes: 'Role-play asking a classmate or shopkeeper for help using these exact expressions.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'quote',
+      section: 'Mindset',
+      kicker: 'Learner Mindset',
+      title: 'Progress Over Perfection',
+      quote: {
+        text: 'You do not need perfect grammar to communicate — every sentence you speak out loud builds real fluency.',
+        author: 'Language Learning Principle',
+        role: 'Foundation Course · Unit 1',
+      },
+      notes: 'Pause briefly to encourage learners not to fear making mistakes while practicing.',
+    }),
+  ];
+
+  const genericLessonBlueprints: Array<(idx: number) => SlideItem> = [
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'visual',
+      section: 'Overview',
+      kicker: 'Learning Objectives',
+      title: `What You Will Learn in ${title}`,
+      subtitle: 'Clear foundational concepts, practical examples, and guided review.',
+      bullets: [
+        `Understand the core principles and key terminology of ${title}.`,
+        'Walk through concrete real-world examples step by step.',
+        'Recognize common misconceptions and apply best practices confidently.',
+      ],
+      callout: 'Focus on understanding the "why" behind each concept before memorizing details.',
+      image: {
+        url: buildEditorialSlideVisualUrl(`${title} educational diagram`, chosenTemplate),
+        alt: `${title} lesson overview`,
+        prompt: `Clean educational visual illustrating ${title}`,
+        position: 'right',
+        fit: 'cover',
+      },
+      notes: `Introduce the learning goals for ${title} and preview how the lesson flows.`,
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'two-column',
+      section: 'Core Concepts',
+      kicker: 'Key Building Blocks',
+      title: 'Essential Ideas & Practical Examples',
+      subtitle: 'Connecting theory directly to clear everyday applications.',
+      columns: [
+        {
+          heading: 'Core Concepts',
+          points: [
+            `Foundational vocabulary and structure behind ${title}.`,
+            'How core components connect and depend on one another.',
+            'Key patterns beginners should recognize right away.',
+          ],
+        },
+        {
+          heading: 'In Practice',
+          points: [
+            'Start with simple, recognizable examples before complex cases.',
+            'Break unfamiliar problems into small, repeatable steps.',
+            'Test your understanding by explaining the idea in your own words.',
+          ],
+        },
+      ],
+      notes: 'Walk through the left concepts first, then anchor each one with a real example.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'timeline',
+      section: 'Step-by-Step',
+      kicker: 'Learning Path',
+      title: `How to Master ${title} Step by Step`,
+      timeline: [
+        { phase: 'Step 1', title: 'Core Basics', detail: 'Learn essential terms, rules, and mental models.' },
+        { phase: 'Step 2', title: 'Guided Examples', detail: 'Follow worked examples to see how concepts apply.' },
+        { phase: 'Step 3', title: 'Active Practice', detail: 'Try short exercises and check your answers.' },
+        { phase: 'Step 4', title: 'Real Application', detail: 'Use what you learned in everyday situations.' },
+      ],
+      notes: 'Reassure learners that mastery comes from steady step-by-step practice.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'comparison',
+      section: 'Clarity Check',
+      kicker: 'Avoid Confusion',
+      title: 'Common Misconceptions vs. Clear Understanding',
+      comparison: {
+        leftHeader: 'Common Misconception',
+        rightHeader: 'Accurate Approach',
+        rows: [
+          { label: 'Starting Out', left: 'Memorizing everything at once', right: 'Mastering core fundamentals first' },
+          { label: 'Practice', left: 'Passive reading only', right: 'Active recall and short examples' },
+          { label: 'Mistakes', left: 'Avoiding difficult questions', right: 'Using errors to pinpoint gaps' },
+          { label: 'Retention', left: 'Long cramming sessions', right: 'Short consistent daily review' },
+        ],
+      },
+      notes: 'Address common pitfalls early so learners build strong habits.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'quote',
+      section: 'Takeaway',
+      kicker: 'Study Insight',
+      title: 'Understanding Beats Memorization',
+      quote: {
+        text: `True confidence in ${title} comes when you can connect each foundational rule to a real example you use yourself.`,
+        author: 'Lesson Summary',
+        role: 'Guided Foundations',
+      },
+      notes: 'Pause for questions before moving into the practice check.',
+    }),
+  ];
+
+  const pool = isEnglishLesson ? englishBlueprints : genericLessonBlueprints;
+  const slides: SlideItem[] = [
+    {
+      id: makeSlideId('s1'),
+      layout: 'title',
+      section: 'Introduction',
+      kicker: isEnglishLesson ? 'English Lesson · Unit 1' : 'Guided Lesson · Fundamentals',
+      title,
+      subtitle: isEnglishLesson
+        ? 'Essential greetings, sentence structure, everyday phrases, and confident speaking tips for beginners.'
+        : `A clear, structured ${clamped}-slide lesson covering key concepts, practical examples, and review practice.`,
+      image: {
+        url: buildEditorialSlideVisualUrl(`${title} lesson cover`, chosenTemplate),
+        alt: `${title} lesson cover`,
+        prompt: `${title} warm editorial lesson illustration`,
+        position: 'right',
+        fit: 'cover',
+      },
+      notes: `Welcome learners to ${title} and set a friendly, encouraging tone.`,
+    },
+  ];
+
+  const middleCount = Math.max(1, clamped - 2);
+  for (let m = 0; m < middleCount; m++) {
+    const bp = pool[m % pool.length];
+    const slide = bp(m + 2);
+    if (m >= pool.length) {
+      slide.kicker = `Practice ${String(m + 1).padStart(2, '0')}`;
+      slide.title = `${slide.title} (${Math.floor(m / pool.length) + 1})`;
+    }
+    slides.push(slide);
+  }
+
+  slides.push({
+    id: makeSlideId(`s${clamped}`),
+    layout: 'closing',
+    section: 'Practice & Wrap-Up',
+    kicker: 'Quick Practice Check',
+    title: isEnglishLesson ? 'Your Turn: Try It Out!' : `Review & Next Steps for ${title}`,
+    subtitle: isEnglishLesson
+      ? 'Practice introducing yourself aloud using three simple sentences.'
+      : 'Consolidate what you learned with a quick recap and practice prompt.',
+    bullets: isEnglishLesson
+      ? [
+          'Say hello and share your name: "Hi, my name is ___."',
+          'Share where you are from or what you do: "I am from ___ and I study/work in ___."',
+          'Ask one polite follow-up question: "Nice to meet you! Where are you from?"',
+        ]
+      : [
+          `Summarize the three most important ideas from ${title} in your own words.`,
+          'Write down one question or concept you want to explore next.',
+          'Review these slides for 5 minutes tomorrow to lock in memory.',
+        ],
+    callout: isEnglishLesson
+      ? 'Great job! Tip: Ask the AI bar below to add more dialogues, vocabulary, or a quiz.'
+      : 'Questions & Class Discussion',
+    notes: 'Give learners 1-2 minutes to try the practice prompt and share aloud.',
+  });
+
+  return {
+    id: makeSlideId('deck'),
+    title,
+    subtitle: `${clamped}-slide interactive lesson`,
+    author: 'Lumina Lesson Studio',
+    templateId: chosenTemplate,
+    aspectRatio: '16:9',
+    transition: 'fade',
+    slides,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 /**
- * Deterministic offline fallback so Slide Studio works cleanly even without an active API key.
+ * Genre-aware deterministic offline fallback so Slide Studio produces genuinely relevant,
+ * typo-free decks even when no cloud AI key is configured.
  */
 function buildDeterministicFallbackDeck(
   topic: string,
   slideCount: number,
-  templateId?: SlideTemplateId
+  templateId?: SlideTemplateId,
+  genreOverride?: SlideDeckGenre
 ): SlideDeckDocument {
-  const title = toTitleCase(topic);
-  const chosenTemplate: SlideTemplateId = templateId ?? pickTemplateFromPrompt(topic) ?? 'obsidian-executive';
+  const title = cleanSlideTopic(topic);
+  const genre = genreOverride ?? classifyDeckGenre(topic);
+  const chosenTemplate: SlideTemplateId =
+    templateId ?? pickTemplateFromPrompt(topic, genre) ?? 'obsidian-executive';
+
+  if (genre === 'lesson') {
+    return buildLessonFallbackDeck(title, slideCount, chosenTemplate);
+  }
+
   const clamped = Math.max(3, Math.min(25, slideCount));
   const now = new Date().toISOString();
 
@@ -548,104 +1220,116 @@ function buildDeterministicFallbackDeck(
     (i) => ({
       id: makeSlideId(`s${i}`),
       layout: 'visual',
-      kicker: 'Executive Context',
-      title: `Why ${title} Matters Now`,
-      subtitle: 'Core drivers shaping strategy and execution across the landscape.',
+      section: 'Overview',
+      kicker: genre === 'academic' ? 'Research Context' : 'Core Context',
+      title: `Understanding ${title}`,
+      subtitle: 'Key drivers, context, and foundational themes shaping this topic.',
       bullets: [
-        `Establish a clear baseline for ${title} aligned with measurable outcomes.`,
-        'Eliminate manual bottlenecks through focused workflow design and automation.',
-        'Prioritize high-leverage initiatives that compound value over the next 12 months.',
+        `Establish a clear, shared foundation for ${title}.`,
+        'Focus on the highest-impact principles and verifiable evidence.',
+        'Connect core insights directly to practical real-world outcomes.',
       ],
-      callout: `Focused execution on ${title} delivers faster time-to-value with lower operational risk.`,
+      callout: `Clarity around ${title} turns complex detail into focused action.`,
       image: {
-        url: buildEditorialSlideVisualUrl(`${title} architecture vision`, chosenTemplate),
+        url: buildEditorialSlideVisualUrl(`${title} editorial visual`, chosenTemplate),
         alt: `${title} visual overview`,
-        prompt: `${title} strategic architecture visual`,
+        prompt: `${title} editorial visual`,
         position: 'right',
         fit: 'cover',
       },
-      notes: 'Anchor the room on why acting now creates a durable advantage.',
-    }),
-    (i) => ({
-      id: makeSlideId(`s${i}`),
-      layout: 'metrics',
-      kicker: 'Performance Snapshot',
-      title: 'Key Benchmarks & Target Impact',
-      subtitle: `Quantified indicators guiding ${title} decisions.`,
-      metrics: [
-        { value: '3.2×', label: 'Throughput Gain', detail: 'Projected velocity improvement' },
-        { value: '99.2%', label: 'Reliability Target', detail: 'Measured across core workflows' },
-        { value: '42%', label: 'Cost Efficiency', detail: 'Reduction in operational overhead' },
-      ],
-      callout: 'Refine any figure directly on the slide or with the AI bar below.',
-      notes: 'Walk through each figure and link it directly to operational priorities.',
+      notes: 'Anchor the audience on the core significance of the topic.',
     }),
     (i) => ({
       id: makeSlideId(`s${i}`),
       layout: 'two-column',
-      kicker: 'Strategic Shift',
-      title: 'Current Constraints vs. Future State',
+      section: 'Analysis',
+      kicker: 'Key Dimensions',
+      title: 'Current Landscape vs. Opportunity',
       columns: [
         {
-          heading: 'Legacy Bottlenecks',
+          heading: 'Key Challenges',
           points: [
-            'Siloed knowledge and inconsistent review cycles.',
-            'Slow iteration loops between insight and delivery.',
-            'Fragmented ownership across key deliverables.',
+            'Fragmented information slows down clear decision-making.',
+            'Inconsistent workflows create avoidable friction and rework.',
+            'Gaps in visibility obscure what matters most.',
           ],
         },
         {
-          heading: 'Target Operating Model',
+          heading: 'Strategic Direction',
           points: [
-            `Unified end-to-end execution framework for ${title}.`,
-            'Rapid visual synthesis with live stakeholder feedback.',
-            'Clear accountability tied to quarterly milestones.',
+            `Structured, cohesive approach to ${title}.`,
+            'Repeatable methods backed by clear milestones.',
+            'Focused alignment around measurable outcomes.',
           ],
         },
       ],
-      notes: 'Contrast legacy friction with the streamlined future state.',
+      notes: 'Contrast the core challenges against the recommended path forward.',
+    }),
+    (i) => ({
+      id: makeSlideId(`s${i}`),
+      layout: 'chart',
+      section: 'Trends',
+      kicker: 'Data Snapshot',
+      title: `${title}: Progress Trajectory`,
+      subtitle: 'Edit values directly on this chart or refine with the AI bar below.',
+      chart: {
+        type: 'bar',
+        title: 'Projected Momentum Index',
+        unit: '%',
+        data: [
+          { label: 'Phase 1', value: 30 },
+          { label: 'Phase 2', value: 52 },
+          { label: 'Phase 3', value: 74 },
+          { label: 'Phase 4', value: 91 },
+        ],
+      },
+      callout: 'Click the chart to switch styles or customize every data point.',
+      notes: 'Highlight steady growth across each stage.',
     }),
     (i) => ({
       id: makeSlideId(`s${i}`),
       layout: 'timeline',
-      kicker: 'Execution Roadmap',
-      title: 'Phased Rollout Plan',
+      section: 'Roadmap',
+      kicker: 'Step-by-Step Plan',
+      title: 'Phased Execution Timeline',
       timeline: [
-        { phase: 'Phase 1', title: 'Discovery & Scope', detail: 'Audit baselines, define KPIs, and align stakeholders.' },
-        { phase: 'Phase 2', title: 'Pilot Build', detail: 'Validate core capabilities with an early adopter cohort.' },
-        { phase: 'Phase 3', title: 'Optimization', detail: 'Refine performance, governance, and reporting cadence.' },
-        { phase: 'Phase 4', title: 'Full Scale', detail: 'Expand organization-wide with ongoing enablement.' },
+        { phase: 'Phase 1', title: 'Discovery', detail: 'Establish baselines, goals, and key priorities.' },
+        { phase: 'Phase 2', title: 'Foundation', detail: 'Build and validate core components.' },
+        { phase: 'Phase 3', title: 'Refinement', detail: 'Gather feedback and sharpen quality.' },
+        { phase: 'Phase 4', title: 'Expansion', detail: 'Scale adoption and measure outcomes.' },
       ],
-      notes: 'Highlight key decision gates between each phase.',
+      notes: 'Walk sequentially across each phase and call out milestones.',
     }),
     (i) => ({
       id: makeSlideId(`s${i}`),
       layout: 'comparison',
-      kicker: 'Decision Matrix',
-      title: 'Evaluating Strategic Options',
+      section: 'Trade-Offs',
+      kicker: 'Comparison',
+      title: 'Evaluating Approaches',
       comparison: {
-        leftHeader: 'Status Quo',
-        rightHeader: 'Recommended Path',
+        leftHeader: 'Conventional Path',
+        rightHeader: 'Modern Approach',
         rows: [
-          { label: 'Delivery Speed', left: 'Multi-week cycles', right: 'Same-day turnaround' },
-          { label: 'Scalability', left: 'Linear headcount cost', right: 'Repeatable templates' },
-          { label: 'Consistency', left: 'Ad-hoc formatting', right: 'Unified design system' },
-          { label: 'Governance', left: 'Reactive audits', right: 'Built-in traceability' },
+          { label: 'Clarity', left: 'Scattered notes', right: 'Structured narrative' },
+          { label: 'Speed', left: 'Slow manual iteration', right: 'Rapid guided iteration' },
+          { label: 'Consistency', left: 'Ad-hoc formatting', right: 'Unified visual language' },
+          { label: 'Impact', left: 'Hard to act on', right: 'Clear next decisions' },
         ],
       },
-      notes: 'Focus on speed and repeatability as the decisive differentiators.',
+      notes: 'Summarize why the modern approach outperforms legacy habits.',
     }),
     (i) => ({
       id: makeSlideId(`s${i}`),
       layout: 'quote',
-      kicker: 'Core Principle',
-      title: 'Design for Clarity and Action',
+      section: 'Principle',
+      kicker: 'Guiding Insight',
+      title: 'Clarity Drives Action',
       quote: {
-        text: `Winning with ${title} comes down to turning complex insight into clear, repeatable execution that every team can trust.`,
-        author: 'Strategy & Product Desk',
-        role: `${title} Initiative`,
+        text: `The strongest presentations on ${title} distill complexity into crisp, memorable takeaways everyone can act on immediately.`,
+        author: 'Key Takeaway',
+        role: title,
       },
-      notes: 'Use this pause slide to transition into recommendations.',
+      notes: 'Pause briefly before moving into final takeaways.',
     }),
   ];
 
@@ -653,9 +1337,10 @@ function buildDeterministicFallbackDeck(
     {
       id: makeSlideId('s1'),
       layout: 'title',
+      section: 'Overview',
       kicker: `Presentation · ${new Date().getFullYear()}`,
       title,
-      subtitle: `A ${clamped}-slide structured briefing covering vision, benchmarks, trade-offs, and execution roadmap.`,
+      subtitle: `A ${clamped}-slide structured presentation exploring ${title} with clear takeaways and visuals.`,
       image: {
         url: buildEditorialSlideVisualUrl(`${title} cover orbital`, chosenTemplate),
         alt: `${title} cover visual`,
@@ -663,7 +1348,7 @@ function buildDeterministicFallbackDeck(
         position: 'right',
         fit: 'cover',
       },
-      notes: `Welcome stakeholders and introduce the goals for ${title}.`,
+      notes: `Introduce ${title} and frame what the audience will take away.`,
     },
   ];
 
@@ -681,16 +1366,17 @@ function buildDeterministicFallbackDeck(
   slides.push({
     id: makeSlideId(`s${clamped}`),
     layout: 'closing',
-    kicker: 'Immediate Next Steps',
-    title: `Advancing ${title}`,
-    subtitle: 'Confirm owners, lock Phase 1 milestones, and begin execution.',
+    section: 'Wrap-Up',
+    kicker: 'Key Takeaways',
+    title: `Summary & Next Steps`,
+    subtitle: `Moving forward with clarity on ${title}.`,
     bullets: [
-      'Sign off on scope, success criteria, and resource allocation.',
-      'Kick off Phase 1 pilot and establish weekly progress checkpoints.',
-      'Review initial metrics at Day 30 and prepare scale-up decision.',
+      `Align on the core priorities established for ${title}.`,
+      'Take the first concrete milestone forward this week.',
+      'Use the AI bar below to customize any slide with deeper domain details.',
     ],
-    callout: 'Questions, Discussion & Decision Sign-Off',
-    notes: 'Close by confirming next meeting date and named owners.',
+    callout: 'Questions & Discussion',
+    notes: 'Open the floor for questions and confirm next steps.',
   });
 
   return {
@@ -700,6 +1386,7 @@ function buildDeterministicFallbackDeck(
     author: 'Lumina Workspace',
     templateId: chosenTemplate,
     aspectRatio: '16:9',
+    transition: 'fade',
     slides,
     createdAt: now,
     updatedAt: now,
@@ -707,31 +1394,39 @@ function buildDeterministicFallbackDeck(
 }
 
 /**
- * Generates a full presentation slide deck using the active AI provider (with offline fallback)
- * and hydrates visual slides with bespoke artwork or native AI images.
+ * Generates a full presentation slide deck using the active AI provider (with smart
+ * typo-fixing, genre/lesson awareness, and authentic fallback) and hydrates visual slides.
  */
 export async function generateSlideDeckWithAgent(params: {
   prompt: string;
+  originalPrompt?: string;
   slideCount?: number;
   templateId?: SlideTemplateId;
   provider?: AIProviderId;
   model?: string;
 }): Promise<{ deck: SlideDeckDocument; engine: string }> {
   const slideCount = Math.max(3, Math.min(25, Math.round(params.slideCount ?? 10)));
-  const preferredTemplate = params.templateId ?? pickTemplateFromPrompt(params.prompt);
-  const maxTokens = Math.min(7200, Math.max(2400, slideCount * 330));
+  const rawInput = params.originalPrompt?.trim() || params.prompt.trim();
+  const cleanedTopic = cleanSlideTopic(params.prompt);
+  const genre = classifyDeckGenre(`${cleanedTopic} ${rawInput}`);
+  const preferredTemplate = params.templateId ?? pickTemplateFromPrompt(rawInput, genre);
+  const maxTokens = Math.min(7200, Math.max(2600, slideCount * 360));
 
   const userPrompt = [
-    `Topic & Requirements: ${params.prompt}`,
+    `Cleaned Topic: ${cleanedTopic}`,
+    `Original User Request (may contain casual phrasing or typos — interpret smartly and fix typos): ${rawInput}`,
+    `Detected Presentation Style: ${genre.toUpperCase()}`,
     `Exact number of slides required: ${slideCount}`,
     preferredTemplate
-      ? `Preferred templateId: ${preferredTemplate}`
+      ? `Recommended templateId: ${preferredTemplate}`
       : 'Choose the single best matching templateId from the allowed list.',
-    'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with 2-4 "visual" layout slides carrying concise "imagePrompt" fields alongside metrics, comparison, timeline, and two-column slides.',
+    genre === 'lesson'
+      ? 'Design this as a genuine, engaging educational LESSON with real examples, clear explanations, common mistakes vs. correct usage, and an interactive practice/review closing slide.'
+      : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts and concrete domain substance.',
   ].join('\n');
 
   const res = await invokeMultiProviderSlideJson({
-    systemPrompt: GENERATE_DECK_SYSTEM_PROMPT,
+    systemPrompt: buildGenerateDeckSystemPrompt(genre),
     userPrompt,
     maxTokens,
     preferredProvider: params.provider,
@@ -745,16 +1440,16 @@ export async function generateSlideDeckWithAgent(params: {
     const sanitized = sanitizeSlideDeck(
       {
         ...res.json,
-        templateId: preferredTemplate ?? res.json.templateId,
+        templateId: params.templateId ?? res.json.templateId ?? preferredTemplate,
       },
-      toTitleCase(params.prompt)
+      cleanedTopic
     );
     const hydrated = await hydrateDeckSlideImages(sanitized, rawSlides, params.provider, params.model);
     return { deck: hydrated, engine: res.engine };
   }
 
   return {
-    deck: buildDeterministicFallbackDeck(params.prompt, slideCount, preferredTemplate),
+    deck: buildDeterministicFallbackDeck(cleanedTopic, slideCount, preferredTemplate, genre),
     engine: 'local',
   };
 }
@@ -1228,7 +1923,8 @@ export async function generateDeckFromSourceWithAgent(params: {
   ].join('\n\n');
 
   const result = await generateSlideDeckWithAgent({
-    prompt: combinedPrompt,
+    prompt: cleanTitle,
+    originalPrompt: combinedPrompt,
     slideCount: params.slideCount ?? 10,
     templateId: params.templateId,
     provider: params.provider,
