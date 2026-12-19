@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createModelObject } from '../data/sceneFactories';
 import { createObject3D, createPhotoObject } from '../data/sceneTemplates';
 import type { Lumina3DCanvasEngine } from '../engine/canvas3dEngine';
 import { readPhotoFileToDataUrl } from '../photoProcessor';
 import type {
   CustomFontAsset,
   ExportFormatId,
+  ExportMotionMode,
   ExportResolutionId,
   Scene3DDocument,
   SceneObject3D,
 } from '../sceneTypes';
 import { sanitizeSceneDocument } from '../sceneValidation';
-import { downloadBlob, type InlineTextEditState, slugify } from '../utils/workspaceHelpers';
+import { summarizeScene3DForChat } from '../utils/sceneAIDirector';
+import {
+  downloadBlob,
+  type InlineTextEditState,
+  type SendToChat3DPayload,
+  slugify,
+} from '../utils/workspaceHelpers';
 import type { LoadedVaultScene, VaultFileEntry } from '../../types/vault';
 import { useStudio3DVaultSync } from './useStudio3DVaultSync';
 
@@ -26,7 +34,7 @@ export interface UseStudio3DMediaIOArgs {
   exportFormat: ExportFormatId;
   exportTransparent: boolean;
   exportTrimAlpha: boolean;
-  exportMotionMode: 'turntable' | 'motion';
+  exportMotionMode: ExportMotionMode;
   hasSceneMotion: boolean;
   onMarkVaultDirty?: () => void;
   onSaveToVault?: (
@@ -36,6 +44,7 @@ export interface UseStudio3DMediaIOArgs {
   ) => Promise<void> | void;
   flushVaultSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onSendToDraw?: (blob: Blob, label: string) => void;
+  onSendToChat?: (payload: SendToChat3DPayload) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
   setDoc: React.Dispatch<React.SetStateAction<Scene3DDocument>>;
   setHistory: React.Dispatch<React.SetStateAction<Scene3DDocument[]>>;
@@ -73,6 +82,7 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     onSaveToVault,
     flushVaultSaveRef,
     onSendToDraw,
+    onSendToChat,
     onNotify,
     setDoc,
     setHistory,
@@ -98,6 +108,9 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
   const replaceSvgTargetIdRef = useRef<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const replacePhotoTargetIdRef = useRef<string | null>(null);
+  const modelInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceModelTargetIdRef = useRef<string | null>(null);
+  const textureInputRef = useRef<HTMLInputElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
   const fontInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -268,6 +281,78 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
       e.target.value = '';
     },
     [importPhotoBlob]
+  );
+
+  const importModelFile = useCallback(
+    async (file: File, replaceTargetId?: string | null) => {
+      if (!/\.(glb|gltf)$/i.test(file.name)) {
+        onNotify?.('Unsupported 3D model', 'Please choose a .glb or .gltf file.', 'warning');
+        return;
+      }
+      if (file.size > 25_000_000) {
+        onNotify?.('Model too large', 'Keep imported .glb / .gltf models under 25 MB.', 'error');
+        return;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(new Error('Could not read 3D model file'));
+        reader.readAsDataURL(file);
+      }).catch(() => '');
+      if (!dataUrl.startsWith('data:')) {
+        onNotify?.('Model import failed', 'Unable to read the selected 3D model file.', 'error');
+        return;
+      }
+      const cleanName = file.name.replace(/\.(glb|gltf)$/i, '').slice(0, 28) || '3D Model';
+      if (replaceTargetId) {
+        updateObjectsByIds([replaceTargetId], { modelSrc: dataUrl, name: cleanName }, false);
+        onNotify?.('3D Model Replaced', `"${cleanName}" updated on stage.`, 'info');
+        return;
+      }
+      const modelObj = createModelObject({ src: dataUrl, name: cleanName, position: [0, 0, 0] });
+      handleAddObject(modelObj, false, true);
+      setInspectorTab('style');
+      setInspectorOpen(true);
+      window.setTimeout(() => engineRef.current?.focusObject(modelObj.id), 120);
+      onNotify?.('3D Model Imported', `"${cleanName}" placed & normalized on stage.`, 'info');
+    },
+    [engineRef, handleAddObject, onNotify, setInspectorOpen, setInspectorTab, updateObjectsByIds]
+  );
+
+  const handleUploadModel = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      const replaceTargetId = replaceModelTargetIdRef.current;
+      replaceModelTargetIdRef.current = null;
+      if (file) void importModelFile(file, replaceTargetId);
+      e.target.value = '';
+    },
+    [importModelFile]
+  );
+
+  const handleUploadCustomTexture = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      const ids = selectedIdsRef.current;
+      if (ids.length === 0) {
+        onNotify?.('Select an object first', 'Select a 3D object to apply a custom surface texture.', 'info');
+        return;
+      }
+      try {
+        const { dataUrl } = await readPhotoFileToDataUrl(file, 1024);
+        updateObjectsByIds(ids, { surfaceTexture: 'custom', customTextureSrc: dataUrl }, false);
+        onNotify?.('Custom Texture Applied', `Mapped "${file.name}" onto selection.`, 'info');
+      } catch (err) {
+        onNotify?.(
+          'Texture load failed',
+          err instanceof Error ? err.message : 'Please choose a valid PNG, JPG, or WebP image.',
+          'warning'
+        );
+      }
+    },
+    [onNotify, selectedIdsRef, updateObjectsByIds]
   );
 
   useEffect(() => {
@@ -445,18 +530,34 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
   const handleExportVideo = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine || exportBusy) return;
+    const bookmarks = docRef.current.cameraBookmarks ?? [];
+    const effectiveMode: ExportMotionMode =
+      exportMotionMode === 'reel'
+        ? bookmarks.length >= 2
+          ? 'reel'
+          : 'turntable'
+        : exportMotionMode === 'motion' && hasSceneMotion
+          ? 'motion'
+          : 'turntable';
     setOpenMenu(null);
     setExportBusy('video');
     setVideoProgress(0);
     try {
       const blob = await engine.exportTurntableVideo({
-        durationSec: 4,
-        mode: exportMotionMode,
+        durationSec: effectiveMode === 'reel' ? Math.max(4, bookmarks.length * 1.8) : 4,
+        mode: effectiveMode,
+        bookmarks,
         onProgress: (pct) => setVideoProgress(pct),
       });
-      const suffix = exportMotionMode === 'motion' ? 'motion' : '360';
+      const suffix = effectiveMode === 'reel' ? 'reel' : effectiveMode === 'motion' ? 'motion' : '360';
       downloadBlob(blob, `${slugify(doc.name)}-${suffix}.webm`);
-      onNotify?.('Saved 3D Video', 'Smooth 60fps looping showcase ready.', 'info');
+      onNotify?.(
+        effectiveMode === 'reel' ? 'Saved Camera Reel Video' : 'Saved 3D Video',
+        effectiveMode === 'reel'
+          ? `Smooth cinematic fly-through across ${bookmarks.length} views.`
+          : 'Smooth 60fps looping showcase ready.',
+        'info'
+      );
     } catch (err) {
       onNotify?.(
         'Video export failed',
@@ -467,23 +568,34 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
       setExportBusy(null);
       setVideoProgress(0);
     }
-  }, [doc.name, engineRef, exportBusy, exportMotionMode, onNotify, setOpenMenu]);
+  }, [doc.name, docRef, engineRef, exportBusy, exportMotionMode, hasSceneMotion, onNotify, setOpenMenu]);
 
   const handleExportGif = useCallback(async () => {
     const engine = engineRef.current;
     if (!engine || exportBusy) return;
+    const bookmarks = docRef.current.cameraBookmarks ?? [];
+    const effectiveMode: ExportMotionMode =
+      exportMotionMode === 'reel'
+        ? bookmarks.length >= 2
+          ? 'reel'
+          : 'turntable'
+        : exportMotionMode === 'motion' && hasSceneMotion
+          ? 'motion'
+          : 'turntable';
     setOpenMenu(null);
     setExportBusy('gif');
     setVideoProgress(0);
     try {
       const blob = await engine.exportAnimatedGif({
-        durationSec: 3.2,
+        durationSec: effectiveMode === 'reel' ? Math.max(3.6, bookmarks.length * 1.4) : 3.2,
         width: 480,
         fps: 15,
-        mode: hasSceneMotion ? exportMotionMode : 'turntable',
+        mode: effectiveMode,
+        bookmarks,
         onProgress: (pct) => setVideoProgress(pct),
       });
-      downloadBlob(blob, `${slugify(doc.name)}-loop.gif`);
+      const suffix = effectiveMode === 'reel' ? 'reel' : 'loop';
+      downloadBlob(blob, `${slugify(doc.name)}-${suffix}.gif`);
       onNotify?.('Saved Animated GIF', 'Infinite-loop 3D GIF ready to share.', 'info');
     } catch (err) {
       onNotify?.(
@@ -495,7 +607,7 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
       setExportBusy(null);
       setVideoProgress(0);
     }
-  }, [doc.name, engineRef, exportBusy, exportMotionMode, hasSceneMotion, onNotify, setOpenMenu]);
+  }, [doc.name, docRef, engineRef, exportBusy, exportMotionMode, hasSceneMotion, onNotify, setOpenMenu]);
 
   const handleExportGlb = useCallback(async () => {
     const engine = engineRef.current;
@@ -530,6 +642,38 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     }
   }, [doc.name, engineRef, exportBusy, onNotify, onSendToDraw]);
 
+  const handleSendToChat = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine || !onSendToChat || exportBusy) return;
+    setOpenMenu(null);
+    setExportBusy('chat');
+    try {
+      const res = await engine.exportStudioImage({
+        resolution: 'hd',
+        format: 'png',
+        transparent: false,
+      });
+      const imageDataUrl = await new Promise<string>((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
+        r.onerror = () => resolve('');
+        r.readAsDataURL(res.blob);
+      });
+      const currentDoc = docRef.current;
+      onSendToChat({
+        label: currentDoc.name || '3D Scene',
+        content: summarizeScene3DForChat(currentDoc),
+        promptHint: 'Review this 3D Studio render and scene setup:',
+        imageDataUrl: imageDataUrl || undefined,
+        imageName: `${slugify(currentDoc.name || '3d-scene')}.png`,
+      });
+    } catch (err) {
+      onNotify?.('Send to Chat failed', err instanceof Error ? err.message : 'Unable to capture 3D render', 'error');
+    } finally {
+      setExportBusy(null);
+    }
+  }, [docRef, engineRef, exportBusy, onNotify, onSendToChat, setOpenMenu]);
+
   return {
     exportBusy,
     copiedExportOk,
@@ -539,6 +683,9 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     replaceSvgTargetIdRef,
     photoInputRef,
     replacePhotoTargetIdRef,
+    modelInputRef,
+    replaceModelTargetIdRef,
+    textureInputRef,
     projectInputRef,
     fontInputRef,
     handleSaveToVaultNow,
@@ -546,6 +693,9 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     handleUploadSvg,
     importPhotoBlob,
     handleUploadPhoto,
+    importModelFile,
+    handleUploadModel,
+    handleUploadCustomTexture,
     handleSaveProject,
     loadProjectFromText,
     handleLoadProject,
@@ -556,5 +706,6 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     handleExportGif,
     handleExportGlb,
     handleSendToWhiteboard,
+    handleSendToChat,
   };
 }

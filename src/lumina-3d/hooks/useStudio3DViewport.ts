@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createObject3D, createTextObject } from '../data/sceneTemplates';
 import { Lumina3DCanvasEngine } from '../engine/canvas3dEngine';
+import type { MarqueeRect } from '../engine/engineTypes';
 import type { Scene3DDocument, SceneObject3D, TransformToolMode } from '../sceneTypes';
 import type { ContextMenuState, InlineTextEditState } from '../utils/workspaceHelpers';
 
@@ -11,6 +12,7 @@ export interface UseStudio3DViewportArgs {
   selectedIds: string[];
   selectedIdsRef: React.MutableRefObject<string[]>;
   toolMode: TransformToolMode;
+  boxSelectMode: boolean;
   gizmoSpace: 'world' | 'local';
   gizmoSpaceRef: React.MutableRefObject<'world' | 'local'>;
   engineRef: React.MutableRefObject<Lumina3DCanvasEngine | null>;
@@ -30,6 +32,7 @@ export interface UseStudio3DViewportArgs {
   setContextMenu: React.Dispatch<React.SetStateAction<ContextMenuState | null>>;
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   setGizmoHud: React.Dispatch<React.SetStateAction<string | null>>;
+  setMarqueeRect: React.Dispatch<React.SetStateAction<MarqueeRect | null>>;
   commitDoc: (updater: (prev: Scene3DDocument) => Scene3DDocument, coalesce?: boolean) => void;
   updateObjectsByIds: (ids: string[], patch: Partial<SceneObject3D>, coalesce?: boolean) => void;
   expandGroupIds: (id: string, bypassGroup?: boolean) => string[];
@@ -42,6 +45,7 @@ export interface UseStudio3DViewportArgs {
     offsetX?: number,
     focusAfter?: boolean
   ) => Promise<void>;
+  importModelFile: (file: File, replaceTargetId?: string | null) => Promise<void>;
   loadProjectFromText: (rawText: string, fileName: string) => void;
 }
 
@@ -53,6 +57,7 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
     selectedIds,
     selectedIdsRef,
     toolMode,
+    boxSelectMode,
     gizmoSpace,
     gizmoSpaceRef,
     engineRef,
@@ -70,12 +75,14 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
     setContextMenu,
     setSelectedIds,
     setGizmoHud,
+    setMarqueeRect,
     commitDoc,
     updateObjectsByIds,
     expandGroupIds,
     handleAddObject,
     handleNudgeDepth,
     importPhotoBlob,
+    importModelFile,
     loadProjectFromText,
   } = args;
 
@@ -253,6 +260,14 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
       onGizmoHudChange: (label) => setGizmoHud(label),
       onCameraOrientationChange: (yaw, pitch) => setCamOrient({ yaw, pitch }),
       onWheelDepthNudge: (dz) => nudgeDepthRef.current(dz, true),
+      onMarqueeChange: (rect) => setMarqueeRect(rect),
+      onMarqueeSelect: (ids, additive) => {
+        setContextMenu(null);
+        const expanded = Array.from(new Set(ids.flatMap((id) => expandGroupRef.current(id, false))));
+        setSelectedIds((prev) =>
+          additive ? Array.from(new Set([...prev, ...expanded])) : expanded
+        );
+      },
       onContextLost: () => setContextLost(true),
       onContextRestored: () => setContextLost(false),
     });
@@ -278,6 +293,7 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
     selectedIdsRef,
     setContextMenu,
     setGizmoHud,
+    setMarqueeRect,
     setSelectedIds,
     updateObjectsByIds,
     viewportSeed,
@@ -286,6 +302,10 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
   useEffect(() => {
     engineRef.current?.syncScene(doc.objects, doc.env);
   }, [doc.objects, doc.env, engineRef]);
+
+  useEffect(() => {
+    engineRef.current?.setCameraMode(doc.env.cameraMode ?? 'perspective');
+  }, [doc.env.cameraMode, engineRef]);
 
   useEffect(() => {
     engineRef.current?.setTheme(isDark);
@@ -298,6 +318,10 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
   useEffect(() => {
     engineRef.current?.setToolMode(toolMode);
   }, [engineRef, toolMode]);
+
+  useEffect(() => {
+    engineRef.current?.setBoxSelectMode(boxSelectMode);
+  }, [boxSelectMode, engineRef]);
 
   useEffect(() => {
     engineRef.current?.setGizmoSpace(gizmoSpace);
@@ -419,6 +443,8 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
             }
           };
           r.readAsText(f);
+        } else if (/\.(glb|gltf)$/i.test(f.name)) {
+          void importModelFile(f, null);
         } else if (f.name.toLowerCase().endsWith('.json')) {
           const r = new FileReader();
           r.onload = () => loadProjectFromText(String(r.result ?? '{}'), f.name);
@@ -426,7 +452,7 @@ export function useStudio3DViewport(args: UseStudio3DViewportArgs) {
         }
       }
     },
-    [handleAddObject, importPhotoBlob, loadProjectFromText]
+    [handleAddObject, importModelFile, importPhotoBlob, loadProjectFromText]
   );
 
   const handleReloadViewport = useCallback(() => {

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Camera,
+  Clapperboard,
   Compass,
   Eye,
   EyeOff,
@@ -12,11 +13,17 @@ import {
   RotateCcw,
   RotateCw,
   Search,
+  Square,
   Sun,
   Undo2,
   X,
 } from 'lucide-react';
-import type { CameraViewId, SavedCameraBookmark, SceneLightingMode } from '../sceneTypes';
+import type {
+  CameraProjectionMode,
+  CameraViewId,
+  SavedCameraBookmark,
+  SceneLightingMode,
+} from '../sceneTypes';
 import { CAMERA_BUTTONS, FLOATING_CARD_CLS } from '../utils/workspaceHelpers';
 
 export interface BottomDockProps {
@@ -26,8 +33,10 @@ export interface BottomDockProps {
   canUndo: boolean;
   canRedo: boolean;
   cameraView: CameraViewId;
+  cameraMode: CameraProjectionMode;
   activeBookmarkId: string | null;
   cameraBookmarks: SavedCameraBookmark[];
+  reelPlaying: boolean;
   lighting: SceneLightingMode;
   hasSceneMotion: boolean;
   motionPlaying: boolean;
@@ -37,9 +46,11 @@ export interface BottomDockProps {
   onUndo: () => void;
   onRedo: () => void;
   onSelectCameraView: (view: CameraViewId) => void;
+  onToggleCameraMode: () => void;
   onSaveCameraBookmark: () => void;
   onSelectCameraBookmark: (bm: SavedCameraBookmark) => void;
   onDeleteCameraBookmark: (id: string) => void;
+  onTogglePreviewReel: () => void;
   onOpenCommandPalette: () => void;
   onCycleLighting: () => void;
   onToggleMotionPlaying: () => void;
@@ -56,8 +67,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   canUndo,
   canRedo,
   cameraView,
+  cameraMode,
   activeBookmarkId,
   cameraBookmarks,
+  reelPlaying,
   lighting,
   hasSceneMotion,
   motionPlaying,
@@ -67,9 +80,11 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onUndo,
   onRedo,
   onSelectCameraView,
+  onToggleCameraMode,
   onSaveCameraBookmark,
   onSelectCameraBookmark,
   onDeleteCameraBookmark,
+  onTogglePreviewReel,
   onOpenCommandPalette,
   onCycleLighting,
   onToggleMotionPlaying,
@@ -193,15 +208,58 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               data-lumina-tooltip={
                 cameraBookmarks.length >= 6
                   ? 'Max 6 saved camera angles reached (delete one to add)'
-                  : 'Save current camera angle for this project (also used by Brand Pack export)'
+                  : 'Save current camera angle for this project (also used by Brand Pack & Camera Reel)'
               }
               className="h-7 px-1.5 shrink-0 rounded-[7px] text-[10.5px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-40 whitespace-nowrap"
             >
               <Plus className="w-3 h-3" />
               <span className="hidden md:inline">View</span>
             </button>
+            {cameraBookmarks.length >= 2 && (
+              <button
+                type="button"
+                onClick={onTogglePreviewReel}
+                data-lumina-tooltip={
+                  reelPlaying
+                    ? 'Stop Camera Reel preview'
+                    : 'Preview smooth cinematic Camera Reel across your saved views'
+                }
+                className={`h-7 px-1.5 shrink-0 rounded-[7px] text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                  reelPlaying
+                    ? 'bg-violet-600 text-white'
+                    : 'text-violet-600 dark:text-violet-400 hover:bg-violet-500/12'
+                }`}
+              >
+                {reelPlaying ? (
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                ) : (
+                  <Clapperboard className="w-3 h-3" />
+                )}
+                <span className="hidden md:inline">{reelPlaying ? 'Stop' : 'Reel'}</span>
+              </button>
+            )}
           </>
         )}
+
+        <div className="w-px h-4 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
+
+        <button
+          type="button"
+          onClick={onToggleCameraMode}
+          data-lumina-tooltip={
+            cameraMode === 'orthographic'
+              ? 'Orthographic Lens (flat isometric/technical projection · Click for Perspective)'
+              : 'Perspective Lens (natural 3D depth · Click for Orthographic)'
+          }
+          data-tooltip-shortcut="5"
+          className={`h-7 px-2 shrink-0 rounded-[7px] text-[10.5px] font-semibold font-mono transition-colors cursor-pointer whitespace-nowrap ${
+            cameraMode === 'orthographic'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+          }`}
+        >
+          {cameraMode === 'orthographic' ? 'Ortho' : 'Persp'}
+        </button>
 
         <button
           type="button"

@@ -25,6 +25,10 @@ export const DEFAULT_SCENE_ENV: SceneEnvConfig = {
   showWireframe: false,
   snapToGrid: false,
   autoSpin: false,
+  bloomEnabled: true,
+  bloomStrength: 0.42,
+  bloomThreshold: 0.78,
+  cameraMode: 'perspective',
 };
 
 export function createObject3D(
@@ -52,6 +56,8 @@ export function createObject3D(
     iridescence: partial.iridescence ?? preset.iridescence,
     emissiveIntensity: partial.emissiveIntensity ?? preset.emissiveIntensity,
     brushed: partial.brushed ?? Boolean(preset.brushed),
+    surfaceTexture: partial.surfaceTexture ?? (partial.brushed || preset.brushed ? 'brushed' : 'none'),
+    customTextureSrc: partial.customTextureSrc,
     lightOn: partial.lightOn,
     lightIntensity: partial.lightIntensity,
     lightRadius: partial.lightRadius,
@@ -88,7 +94,27 @@ export function createObject3D(
     photoAdjust: partial.photoAdjust
       ? { ...DEFAULT_PHOTO_ADJUSTMENTS, ...partial.photoAdjust }
       : undefined,
+    modelSrc: partial.modelSrc,
+    modelOverrideMaterial: partial.modelOverrideMaterial ?? false,
   };
+}
+
+export function createModelObject(options: {
+  src: string;
+  name?: string;
+  position?: [number, number, number];
+}): SceneObject3D {
+  return createObject3D({
+    kind: 'model',
+    name: options.name || '3D Model',
+    modelSrc: options.src,
+    modelOverrideMaterial: false,
+    color: '#CBD5E1',
+    finish: 'ceramic',
+    position: options.position ?? [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+  });
 }
 
 export function createPhotoObject(options: {

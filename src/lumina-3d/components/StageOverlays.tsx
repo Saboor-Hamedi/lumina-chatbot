@@ -1,11 +1,13 @@
 import React from 'react';
-import { Check, ImagePlus, RotateCcw, X } from 'lucide-react';
+import { Check, ImagePlus, Loader2, RotateCcw, X } from 'lucide-react';
+import type { MarqueeRect } from '../engine/engineTypes';
 import { FLOATING_CARD_CLS, type InlineTextEditState } from '../utils/workspaceHelpers';
 
 export interface StageOverlaysProps {
   dragOverCanvas: boolean;
   contextLost: boolean;
   cleanView: boolean;
+  marqueeRect?: MarqueeRect | null;
   inlineTextEdit: InlineTextEditState | null;
   inlineDraft: string;
   inlineMultiline: boolean;
@@ -37,6 +39,7 @@ export const StageOverlays: React.FC<StageOverlaysProps> = ({
   dragOverCanvas,
   contextLost,
   cleanView,
+  marqueeRect = null,
   inlineTextEdit,
   inlineDraft,
   inlineMultiline,
@@ -57,17 +60,30 @@ export const StageOverlays: React.FC<StageOverlaysProps> = ({
   onDismissBeginnerTip,
 }) => (
   <>
-    {/* Drag & Drop Photo / SVG / Scene Overlay */}
+    {/* Marquee Box Multi-Select Overlay */}
+    {marqueeRect && (marqueeRect.width > 2 || marqueeRect.height > 2) && (
+      <div
+        className="pointer-events-none absolute z-30 rounded-[3px] border-[1.5px] border-[#2563EB] bg-[#2563EB]/12 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.2)]"
+        style={{
+          left: marqueeRect.x,
+          top: marqueeRect.y,
+          width: marqueeRect.width,
+          height: marqueeRect.height,
+        }}
+      />
+    )}
+
+    {/* Drag & Drop Photo / 3D Model / SVG / Scene Overlay */}
     {dragOverCanvas && (
       <div className="pointer-events-none absolute inset-4 z-40 rounded-[16px] border-2 border-dashed border-[#2563EB] bg-[#2563EB]/10 flex items-center justify-center">
         <div className={`px-4 py-3 rounded-[12px] flex items-center gap-2.5 ${FLOATING_CARD_CLS}`}>
           <ImagePlus className="w-5 h-5 text-[#2563EB] dark:text-[#60A5FA]" />
           <div>
             <div className="text-xs font-semibold text-[#181B20] dark:text-[#ECEFF4]">
-              Drop Photo, .SVG Logo, or 3D Scene
+              Drop Photo, .GLB Model, .SVG, or 3D Scene
             </div>
             <div className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
-              PNG, JPG, WebP · SVG · .lumina3d.json
+              PNG, JPG, WebP · .GLB / .GLTF · SVG · .lumina3d.json
             </div>
           </div>
         </div>
@@ -182,7 +198,7 @@ export const StageOverlays: React.FC<StageOverlaysProps> = ({
     {(exportBusy === 'video' || exportBusy === 'gif' || exportBusy === 'brand-pack') && (
       <div className="pointer-events-none absolute top-[62px] left-1/2 -translate-x-1/2 z-30">
         <div className={`px-3 py-1.5 rounded-[10px] flex items-center gap-2 ${FLOATING_CARD_CLS}`}>
-          <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse" />
+          <Loader2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] animate-spin shrink-0" />
           <span className="text-[11px] font-medium whitespace-nowrap">
             {exportBusy === 'brand-pack'
               ? `Brand Pack · ${brandPackLabel ?? 'Packing…'}`

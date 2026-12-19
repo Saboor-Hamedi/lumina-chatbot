@@ -6,11 +6,14 @@ import {
   Download,
   Layers,
   LayoutGrid,
+  Loader2,
   Menu,
+  MessageSquare,
   PenTool,
   Plus,
   Save,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import type { VaultFileEntry, VaultSaveStatus } from '../../types/vault';
 import { HEADER_BTN_CLS, ICON_ONLY_BTN_CLS } from '../utils/workspaceHelpers';
@@ -29,16 +32,20 @@ export interface StudioHeaderProps {
   openMenu: null | 'canvas' | 'export' | 'shapes' | 'emblems';
   leftDrawer: 'none' | 'templates' | 'layers';
   inspectorOpen: boolean;
+  aiDirectorOpen?: boolean;
   exportBusy: string | null;
   hasObjects: boolean;
   hasSendToDraw: boolean;
+  hasSendToChat?: boolean;
   menuBtnRef: React.RefObject<HTMLButtonElement | null>;
   exportBtnRef: React.RefObject<HTMLButtonElement | null>;
   onToggleMenu: (menu: 'canvas' | 'export') => void;
   onOpenQuickCreate: () => void;
+  onToggleAiDirector?: () => void;
   onToggleLeftDrawer: (tab: 'templates' | 'layers') => void;
   onToggleInspector: () => void;
   onSendToWhiteboard: () => void;
+  onSendToChat?: () => void;
 }
 
 export const StudioHeader: React.FC<StudioHeaderProps> = ({
@@ -55,18 +62,22 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   openMenu,
   leftDrawer,
   inspectorOpen,
+  aiDirectorOpen = false,
   exportBusy,
   hasObjects,
   hasSendToDraw,
+  hasSendToChat = false,
   menuBtnRef,
   exportBtnRef,
   onToggleMenu,
   onOpenQuickCreate,
+  onToggleAiDirector,
   onToggleLeftDrawer,
   onToggleInspector,
   onSendToWhiteboard,
+  onSendToChat,
 }) => (
-  <header className="relative z-30 shrink-0 h-11 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.055] dark:border-white/[0.065] bg-[#F9FAFC] dark:bg-[#151821]">
+  <header className="relative z-30 shrink-0 h-11 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F9FAFC]/88 dark:bg-[#151821]/88 backdrop-blur-md">
     <div className="flex items-center gap-1.5 min-w-0 flex-1">
       <button
         ref={menuBtnRef}
@@ -142,7 +153,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             </>
           ) : vaultSaveStatus === 'saving' ? (
             <>
-              <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-pulse" />
+              <Loader2 className="w-3 h-3 animate-spin" />
               <span className="hidden md:inline">Saving…</span>
             </>
           ) : vaultSaveStatus === 'dirty' ? (
@@ -168,8 +179,24 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
         className="h-[30px] px-2 sm:px-2.5 rounded-[8px] border border-[#2563EB]/35 bg-[#2563EB]/10 hover:bg-[#2563EB]/18 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
       >
         <Plus className="w-3.5 h-3.5" />
-        <span className="hidden lg:inline">Quick Create</span>
+        <span className="hidden xl:inline">Quick Create</span>
       </button>
+
+      {onToggleAiDirector && (
+        <button
+          type="button"
+          onClick={onToggleAiDirector}
+          data-lumina-tooltip="AI Scene & Lighting Director (Direct lighting, materials & layout by prompt)"
+          className={`${HEADER_BTN_CLS} ${
+            aiDirectorOpen
+              ? 'border-violet-500/50 bg-violet-500/12 text-violet-600 dark:text-violet-300'
+              : ''
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span className="hidden lg:inline">AI Direct</span>
+        </button>
+      )}
 
       <button
         type="button"
@@ -227,6 +254,19 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
         <span className="hidden md:inline">{exportBusy ? 'Saving…' : 'Save Image'}</span>
         <ChevronDown className="w-3 h-3 opacity-65" />
       </button>
+
+      {hasSendToChat && onSendToChat && (
+        <button
+          type="button"
+          onClick={onSendToChat}
+          disabled={exportBusy !== null || !hasObjects}
+          data-lumina-tooltip="Render 3D PNG and attach with scene summary directly into Lumina Chat"
+          className={`${HEADER_BTN_CLS} disabled:opacity-50`}
+        >
+          <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span className="hidden 2xl:inline">To Chat</span>
+        </button>
+      )}
 
       {hasSendToDraw && (
         <button

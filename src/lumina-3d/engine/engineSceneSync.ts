@@ -8,6 +8,7 @@ import {
 import type { PhotoAdjustments, SceneEnvConfig, SceneObject3D } from '../sceneTypes';
 import type { EngineMaterialFactory } from './engineMaterials';
 import { buildObjectMeshes, syncNodeLightAura } from './engineMeshBuilder';
+import { buildImportedModelInstance, buildModelLoadingPlaceholder } from './engineModelLoader';
 import { disposeObjectTree } from './engineTextures';
 import { DEG2RAD, type NodeRecord } from './engineTypes';
 
@@ -23,6 +24,7 @@ export interface SceneSyncHost {
   getSelectedIds: () => string[];
   isActivelyDragging: () => boolean;
   detachSelectionGizmo: () => void;
+  onSceneGeometryChanged?: () => void;
   requestRender: () => void;
 }
 
@@ -168,6 +170,9 @@ export function syncSceneNodes(
       photoBorder: obj.photoBorder,
       photoRotSwapped: photoRot === 90 || photoRot === 270,
       photoCropAspect: obj.photoAdjust?.cropAspect ?? 'original',
+      modelSrcLen: obj.modelSrc?.length ?? 0,
+      modelSrcHead: obj.modelSrc ? obj.modelSrc.slice(0, 64) : '',
+      modelOverrideMaterial: Boolean(obj.modelOverrideMaterial),
       wire: env.showWireframe,
     });
     const matKey = JSON.stringify({
@@ -183,9 +188,12 @@ export function syncSceneNodes(
       iridescence: obj.iridescence,
       emissiveIntensity: obj.emissiveIntensity,
       brushed: obj.brushed,
+      surfaceTexture: obj.surfaceTexture ?? 'none',
+      customTexHead: obj.customTextureSrc ? obj.customTextureSrc.slice(0, 64) : '',
       lightOn: Boolean(obj.lightOn),
       lightIntensity: obj.lightIntensity,
       photoGloss: obj.photoGloss,
+      modelOverrideMaterial: Boolean(obj.modelOverrideMaterial),
     });
     const isGlassLike = obj.finish === 'glass' || obj.finish === 'frosted';
     const matTopoKey = JSON.stringify({
@@ -193,6 +201,7 @@ export function syncSceneNodes(
       isFrosted: obj.finish === 'frosted',
       hasGrad: Boolean(obj.gradientColor),
       useBrushed: Boolean(obj.brushed && obj.metalness >= 0.45 && !isGlassLike),
+      surfaceTexture: obj.surfaceTexture ?? 'none',
       hasSide: Boolean(obj.sideColor || obj.sideFinish),
       sideFinish: obj.sideFinish ?? '',
     });
@@ -226,7 +235,89 @@ export function syncSceneNodes(
     const activePhotoTex =
       obj.kind === 'photo' ? ensureNodePhotoTexture(host, rec, obj) : undefined;
 
-    if (rec.geoKey !== geoKey || rec.matKey !== matKey) {
+    if (obj.kind === 'model') {
+      const needsModelReload = rec.geoKey !== geoKey;
+      const needsMaterialPatch = !needsModelReload && rec.matKey !== matKey && Boolean(obj.modelOverrideMaterial);
+      if (needsModelReload) {
+        if (rec.pointLight) rec.group.remove(rec.pointLight);
+        if (rec.glowSprite) {
+          rec.group.remove(rec.glowSprite);
+          rec.glowSprite.material.dispose();
+          rec.glowSprite = undefined;
+        }
+        disposeObjectTree(rec.group);
+        rec.group.clear();
+        rec.geoKey = geoKey;
+        rec.matKey = matKey;
+        rec.matTopoKey = matTopoKey;
+        rec.modelSrc = obj.modelSrc;
+        rec.modelOverrideMaterial = Boolean(obj.modelOverrideMaterial);
+        const seq = (rec.modelLoadSeq ?? 0) + 1;
+        rec.modelLoadSeq = seq;
+
+        if (obj.modelSrc) {
+          rec.group.add(buildModelLoadingPlaceholder(obj.id));
+          const overrideMat = obj.modelOverrideMaterial ? host.materials.buildMaterial(obj) : null;
+          void buildImportedModelInstance({
+            src: obj.modelSrc,
+            objectId: obj.id,
+            isSoftwareGl: host.isSoftwareGl,
+            showWireframe: env.showWireframe,
+            overrideMaterial: overrideMat,
+          })
+            .then((modelGroup) => {
+              overrideMat?.dispose();
+              if (host.isDisposed() || rec!.modelLoadSeq !== seq) {
+                disposeObjectTree(modelGroup);
+                return;
+              }
+              if (rec!.glowSprite) rec!.group.remove(rec!.glowSprite);
+              disposeObjectTree(rec!.group);
+              rec!.group.clear();
+              rec!.group.add(modelGroup);
+              if (rec!.glowSprite) rec!.group.add(rec!.glowSprite);
+              host.onSceneGeometryChanged?.();
+              host.requestRender();
+            })
+            .catch(() => {
+              overrideMat?.dispose();
+              if (host.isDisposed() || rec!.modelLoadSeq !== seq) return;
+              disposeObjectTree(rec!.group);
+              rec!.group.clear();
+              const fallback = new THREE.Mesh(
+                new RoundedBoxGeometry(1.1, 1.1, 1.1, 3, 0.08),
+                host.materials.buildMaterial(obj)
+              );
+              fallback.position.y = 0.55;
+              fallback.userData.objectId = obj.id;
+              rec!.group.add(fallback);
+              host.requestRender();
+            });
+        } else {
+          const placeholder = new THREE.Mesh(
+            new RoundedBoxGeometry(1.1, 1.1, 1.1, 3, 0.08),
+            host.materials.buildMaterial(obj)
+          );
+          placeholder.position.y = 0.55;
+          placeholder.userData.objectId = obj.id;
+          rec.group.add(placeholder);
+        }
+      } else if (needsMaterialPatch) {
+        rec.group.traverse((child) => {
+          if (child instanceof THREE.Mesh && !child.userData.isLightAura) {
+            if (child.material instanceof THREE.MeshPhysicalMaterial) {
+              host.materials.patchMaterialInPlace(child.material, obj);
+            } else {
+              if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+              else child.material?.dispose();
+              child.material = host.materials.buildMaterial(obj);
+            }
+          }
+        });
+        rec.matKey = matKey;
+        rec.matTopoKey = matTopoKey;
+      }
+    } else if (rec.geoKey !== geoKey || rec.matKey !== matKey) {
       const isPlate = obj.kind === 'shape' && Boolean(obj.shape?.startsWith('plate-'));
       const isPhoto = obj.kind === 'photo';
       const isStepped = obj.bevelProfile === 'stepped';

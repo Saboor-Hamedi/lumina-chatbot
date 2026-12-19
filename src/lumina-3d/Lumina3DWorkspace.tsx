@@ -5,6 +5,7 @@ import { LeftDrawer } from './components/LeftDrawer';
 import { RightInspector } from './components/RightInspector';
 import { SelectionQuickBar } from './components/SelectionQuickBar';
 import { StageOverlays } from './components/StageOverlays';
+import { Studio3DAIDirectorBar } from './components/Studio3DAIDirectorBar';
 import { Studio3DCommandPalette } from './components/Studio3DCommandPalette';
 import { Studio3DErrorBoundary } from './components/Studio3DErrorBoundary';
 import { Studio3DQuickCreateModal } from './components/Studio3DQuickCreateModal';
@@ -30,6 +31,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
     onSaveToVault,
     onCreateVault3DScene,
     onSendToDraw,
+    onSendToChat,
   } = props;
 
   const s = useStudio3DWorkspaceState(props);
@@ -65,6 +67,20 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
         onChange={media.handleUploadCustomFont}
         className="hidden"
       />
+      <input
+        ref={media.modelInputRef}
+        type="file"
+        accept=".glb,.gltf,model/gltf-binary,model/gltf+json"
+        onChange={media.handleUploadModel}
+        className="hidden"
+      />
+      <input
+        ref={media.textureInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={media.handleUploadCustomTexture}
+        className="hidden"
+      />
 
       {!s.cleanView && (
         <StudioHeader
@@ -84,13 +100,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           openMenu={s.openMenu}
           leftDrawer={s.leftDrawer}
           inspectorOpen={s.inspectorOpen}
+          aiDirectorOpen={s.aiDirectorOpen}
           exportBusy={media.exportBusy}
           hasObjects={doc.objects.length > 0}
           hasSendToDraw={Boolean(onSendToDraw)}
+          hasSendToChat={Boolean(onSendToChat)}
           menuBtnRef={s.menuBtnRef}
           exportBtnRef={s.exportBtnRef}
           onToggleMenu={vp.toggleMenu}
           onOpenQuickCreate={() => s.setQuickCreateOpen(true)}
+          onToggleAiDirector={() => s.setAiDirectorOpen((v) => !v)}
           onToggleLeftDrawer={(tab) => {
             s.setLeftDrawer((d) => (d === tab ? 'none' : tab));
             if (s.isCompactStage) s.setInspectorOpen(false);
@@ -100,6 +119,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
             if (s.isCompactStage) s.setLeftDrawer('none');
           }}
           onSendToWhiteboard={() => void media.handleSendToWhiteboard()}
+          onSendToChat={() => void media.handleSendToChat()}
         />
       )}
 
@@ -128,6 +148,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           dragOverCanvas={vp.dragOverCanvas}
           contextLost={vp.contextLost}
           cleanView={s.cleanView}
+          marqueeRect={s.marqueeRect}
           inlineTextEdit={vp.inlineTextEdit}
           inlineDraft={vp.inlineDraft}
           inlineMultiline={vp.inlineMultiline}
@@ -151,6 +172,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
         {!s.cleanView && (
           <StudioToolbar
             toolMode={s.toolMode}
+            boxSelectMode={s.boxSelectMode}
             snapToGrid={doc.env.snapToGrid}
             openMenu={s.openMenu}
             selectedObj={s.selectedObj}
@@ -158,7 +180,14 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
             isDark={vp.isDark}
             shapesBtnRef={s.shapesBtnRef}
             emblemsBtnRef={s.emblemsBtnRef}
-            onSetToolMode={s.setToolMode}
+            onSetToolMode={(mode) => {
+              s.setBoxSelectMode(false);
+              s.setToolMode(mode);
+            }}
+            onToggleBoxSelectMode={() => {
+              s.setToolMode('select');
+              s.setBoxSelectMode((v) => !v);
+            }}
             onAddBox={() => actions.handleAddObject(createShapeObject('box', doc.objects.length))}
             onAddSphere={() =>
               actions.handleAddObject(createShapeObject('sphere', doc.objects.length))
@@ -168,12 +197,27 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
               media.replacePhotoTargetIdRef.current = null;
               media.photoInputRef.current?.click();
             }}
+            onTriggerModelUpload={() => {
+              media.replaceModelTargetIdRef.current = null;
+              media.modelInputRef.current?.click();
+            }}
             onToggleMenu={vp.toggleMenu}
             onToggleSnapToGrid={() => s.updateEnv({ snapToGrid: !doc.env.snapToGrid })}
             onPreviewFaceColor={(hex) =>
               s.engineRef.current?.previewColor(s.selectedIdsRef.current, 'color', hex)
             }
             onChangeFaceColor={(hex, coalesce) => s.updateSelected({ color: hex }, coalesce)}
+          />
+        )}
+
+        {!s.cleanView && (
+          <Studio3DAIDirectorBar
+            open={s.aiDirectorOpen}
+            doc={doc}
+            selectedIds={s.selectedIds}
+            onApplyPlan={s.handleApplyDirectorPlan}
+            onUndo={s.handleUndo}
+            onClose={() => s.setAiDirectorOpen(false)}
           />
         )}
 
@@ -320,6 +364,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
               media.replaceSvgTargetIdRef.current = targetId;
               media.svgInputRef.current?.click();
             }}
+            onTriggerReplaceModel={(targetId) => {
+              media.replaceModelTargetIdRef.current = targetId;
+              media.modelInputRef.current?.click();
+            }}
+            onTriggerCustomTextureUpload={() => media.textureInputRef.current?.click()}
             onWrapIconInBlob={actions.handleWrapIconInBlob}
             onTurnBlobIntoIcon={actions.handleTurnBlobIntoIcon}
             onCopyStyle={actions.handleCopyStyle}
@@ -365,8 +414,10 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           canUndo={s.history.length > 0}
           canRedo={s.future.length > 0}
           cameraView={s.cameraView}
+          cameraMode={doc.env.cameraMode ?? 'perspective'}
           activeBookmarkId={s.activeBookmarkId}
           cameraBookmarks={doc.cameraBookmarks ?? []}
+          reelPlaying={s.reelPlaying}
           lighting={doc.env.lighting}
           hasSceneMotion={s.hasSceneMotion}
           motionPlaying={doc.env.motionPlaying !== false}
@@ -376,9 +427,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           onUndo={s.handleUndo}
           onRedo={s.handleRedo}
           onSelectCameraView={s.handleSelectCameraView}
+          onToggleCameraMode={s.handleToggleCameraMode}
           onSaveCameraBookmark={actions.handleSaveCameraBookmark}
           onSelectCameraBookmark={actions.handleSelectCameraBookmark}
           onDeleteCameraBookmark={actions.handleDeleteCameraBookmark}
+          onTogglePreviewReel={s.handleToggleReelPreview}
           onOpenCommandPalette={() => s.setCommandPaletteOpen(true)}
           onCycleLighting={() => {
             const idx = LIGHTING_ORDER.indexOf(doc.env.lighting);
@@ -456,6 +509,10 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           media.replaceSvgTargetIdRef.current = null;
           media.svgInputRef.current?.click();
         }}
+        onTriggerModelUpload={() => {
+          media.replaceModelTargetIdRef.current = null;
+          media.modelInputRef.current?.click();
+        }}
         onCreateVault3DScene={() => void onCreateVault3DScene?.()}
         onSaveToVaultNow={() => void media.handleSaveToVaultNow()}
         onTriggerOpenProject={() => media.projectInputRef.current?.click()}
@@ -477,6 +534,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
         onExportVideo={() => void media.handleExportVideo()}
         onExportGif={() => void media.handleExportGif()}
         onExportGlb={() => void media.handleExportGlb()}
+        onSendToChat={onSendToChat ? () => void media.handleSendToChat() : undefined}
         onChangeEmblemCategory={s.setEmblemCategory}
       />
 

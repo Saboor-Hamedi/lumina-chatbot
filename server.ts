@@ -18,6 +18,7 @@ import {
   orchestrateMediaGeneration,
 } from './src/lumina-agent/index.ts';
 import { isPublicHttpUrl } from './src/lumina-agent/luminaAgentScraper.ts';
+import { directStudio3DScene } from './src/lumina-agent/luminaAgentStudio3D.ts';
 import {
   getAppSettings,
   hydrateEnvFromAppSettings,
@@ -1602,6 +1603,21 @@ async function startServer() {
     } catch (error) {
       logError('Voice polish failed:', error);
       res.json({ polished: String(req.body?.text ?? '').trim(), engine: 'local' });
+    }
+  });
+
+  // 3D Studio AI Scene & Lighting Director (DB-free, server-side key failover + local fallback)
+  app.post('/api/studio3d/direct', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt ?? '').trim().slice(0, 600);
+      const sceneBrief = String(req.body?.sceneBrief ?? '').trim().slice(0, 2500);
+      const provider = req.body?.provider as AIProviderId | undefined;
+      if (!prompt) return res.status(400).json({ error: 'Prompt is required.' });
+      const result = await directStudio3DScene(prompt, sceneBrief, provider);
+      res.json(result);
+    } catch (error) {
+      logError('Studio 3D director failed:', error);
+      res.json({ rawPlan: null, engine: 'local' });
     }
   });
 

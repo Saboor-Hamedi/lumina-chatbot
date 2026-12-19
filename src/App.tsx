@@ -1237,6 +1237,22 @@ function LuminaWorkspace() {
     [selectTab]
   );
 
+  const handleSend3DToChat = useCallback(
+    (payload: {
+      label: string;
+      content: string;
+      promptHint: string;
+      imageDataUrl?: string;
+      imageName?: string;
+    }) => {
+      selectTab('chat');
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('lumina:attach-diagram', { detail: payload }));
+      }, 60);
+    },
+    [selectTab]
+  );
+
   const paletteVaultFiles = useMemo<PaletteVaultFileItem[]>(() => {
     return (vault.vaultTree?.files ?? []).map((f) => ({
       path: f.relativePath,
@@ -1680,6 +1696,7 @@ function LuminaWorkspace() {
                     }
                   }}
                   onSendToDraw={handleSend3DImageToDraw}
+                  onSendToChat={handleSend3DToChat}
                   onNotify={notify}
                 />
               </Suspense>

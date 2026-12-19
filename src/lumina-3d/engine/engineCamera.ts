@@ -10,6 +10,8 @@ const _selBoxTmp = new THREE.Box3();
 const _tmpVec = new THREE.Vector3();
 const _tmpSize = new THREE.Vector3();
 
+export type StudioCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
+
 export interface CameraGoalState {
   active: boolean;
   pos: THREE.Vector3;
@@ -24,8 +26,29 @@ export function createCameraGoalState(): CameraGoalState {
   };
 }
 
+/**
+ * Keeps the orthographic frustum half-height matched to the perspective framing
+ * at the current camera-to-target distance so switching Persp <-> Ortho never jumps.
+ */
+export function syncOrthoFrustum(
+  ortho: THREE.OrthographicCamera,
+  persp: THREE.PerspectiveCamera,
+  target: THREE.Vector3,
+  aspect: number,
+  resetZoom = false
+): void {
+  const dist = Math.max(1.2, persp.position.distanceTo(target));
+  const halfH = Math.max(0.8, dist * Math.tan(THREE.MathUtils.degToRad(persp.fov * 0.5)));
+  ortho.left = -halfH * aspect;
+  ortho.right = halfH * aspect;
+  ortho.top = halfH;
+  ortho.bottom = -halfH;
+  if (resetZoom) ortho.zoom = 1;
+  ortho.updateProjectionMatrix();
+}
+
 export function readCameraState(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls
 ): { position: [number, number, number]; target: [number, number, number] } {
   return {
@@ -43,7 +66,7 @@ export function readCameraState(
 }
 
 export function applyCustomCameraGoal(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls,
   sceneRoot: THREE.Group,
   goal: CameraGoalState,
@@ -65,7 +88,7 @@ export function applyCustomCameraGoal(
 }
 
 export function applyPresetCameraGoal(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls,
   sceneRoot: THREE.Group,
   goal: CameraGoalState,
@@ -78,7 +101,7 @@ export function applyPresetCameraGoal(
 }
 
 export function glideCameraToBox(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls,
   goal: CameraGoalState,
   box: THREE.Box3,
@@ -95,6 +118,11 @@ export function glideCameraToBox(
   if (_camDir.lengthSq() < 0.01) _camDir.set(0.35, 0.3, 1);
   _camDir.normalize();
   goal.pos.copy(goal.target).addScaledVector(_camDir, dist);
+  if (camera instanceof THREE.OrthographicCamera) {
+    const curHalfH = Math.max(0.5, (camera.top - camera.bottom) * 0.5);
+    camera.zoom = Math.max(0.35, Math.min(4, curHalfH / Math.max(0.9, radius * 1.45)));
+    camera.updateProjectionMatrix();
+  }
   if (instant) {
     camera.position.copy(goal.pos);
     controls.target.copy(goal.target);
@@ -106,7 +134,7 @@ export function glideCameraToBox(
 }
 
 export function focusCameraOnObject(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls,
   sceneRoot: THREE.Group,
   nodes: Map<string, NodeRecord>,
@@ -125,7 +153,7 @@ export function focusCameraOnObject(
 }
 
 export function focusCameraOnObjects(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls,
   sceneRoot: THREE.Group,
   nodes: Map<string, NodeRecord>,
@@ -157,7 +185,7 @@ export function focusCameraOnObjects(
 }
 
 export function stepCameraTransition(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls,
   goal: CameraGoalState,
   dt: number
@@ -183,7 +211,7 @@ export function stepCameraTransition(
 
 export function projectObjectTopScreen(
   container: HTMLElement,
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   nodes: Map<string, NodeRecord>,
   id: string
 ): { x: number; y: number } | null {
@@ -204,7 +232,7 @@ export function projectObjectTopScreen(
 
 export function projectSelectionAnchor(
   container: HTMLElement,
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   selBox: THREE.Box3,
   selectedCount: number,
   helperVisible: boolean,
@@ -236,7 +264,7 @@ export function computeSceneWorldBounds(sceneRoot: THREE.Group) {
 }
 
 export function computeCameraOrientationDeg(
-  camera: THREE.PerspectiveCamera,
+  camera: StudioCamera,
   controls: OrbitControls
 ): { yawDeg: number; pitchDeg: number } {
   _camDir.subVectors(camera.position, controls.target);

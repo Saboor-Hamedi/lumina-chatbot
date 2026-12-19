@@ -21,6 +21,7 @@ import {
   summarizeVaultCanvasJson,
   type ComposerQuickItem,
 } from './ComposerQuickMenu';
+import { summarizeVault3DJson } from '../lumina-3d/utils/sceneAIDirector';
 import { LuminaSelect, type LuminaSelectOption } from './LuminaSelect';
 import { VoiceInputButton } from './VoiceInputButton';
 import type {
@@ -253,7 +254,15 @@ export function ChatComposer({
 
   useEffect(() => {
     const onAttachDiagram = (event: Event) => {
-      const detail = (event as CustomEvent<{ label?: string; content?: string; promptHint?: string }>).detail;
+      const detail = (
+        event as CustomEvent<{
+          label?: string;
+          content?: string;
+          promptHint?: string;
+          imageDataUrl?: string;
+          imageName?: string;
+        }>
+      ).detail;
       if (!detail?.content) return;
       addAttachment({
         label: detail.label || 'Whiteboard Diagram',
@@ -261,6 +270,20 @@ export function ChatComposer({
         kind: 'file',
         lang: 'markdown',
       });
+      if (detail.imageDataUrl && detail.imageDataUrl.startsWith('data:image/')) {
+        setAttachedImages((prev) => {
+          if (prev.length >= MAX_ATTACHMENTS) return prev;
+          return [
+            ...prev,
+            {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              name: detail.imageName || '3d-render.png',
+              mimeType: 'image/png',
+              dataUrl: detail.imageDataUrl!,
+            },
+          ];
+        });
+      }
       if (detail.promptHint) {
         setInput((prev) => (prev.trim() ? prev : detail.promptHint!));
       }
@@ -486,13 +509,16 @@ export function ChatComposer({
     }
 
     const canvasMatches: ComposerQuickItem[] = vaultFiles
-      .filter(
-        (f) =>
-          !q ||
+      .filter((f) => {
+        if (!q) return true;
+        const is3D = f.relativePath.toLowerCase().endsWith('.lumina3d.json');
+        return (
           f.displayName.toLowerCase().includes(q) ||
           f.folder.toLowerCase().includes(q) ||
-          'canvas'.includes(q)
-      )
+          'canvas'.includes(q) ||
+          (is3D && ('3d'.includes(q) || 'studio'.includes(q)))
+        );
+      })
       .slice(0, 6)
       .map((file) => ({ kind: 'canvas' as const, file }));
 
@@ -587,22 +613,25 @@ export function ChatComposer({
         return;
       }
 
-      // item.kind === 'canvas'
+      // item.kind === 'canvas' (covers both 2D .canvas and 3D .lumina3d.json vault files)
       stripToken('');
       try {
         const res = await apiJson<{ content: string }>(
           `/api/vault/file?path=${encodeURIComponent(item.file.relativePath)}`
         );
-        const summary = summarizeVaultCanvasJson(item.file.displayName, res.content || '{}');
+        const is3D = item.file.relativePath.toLowerCase().endsWith('.lumina3d.json');
+        const summary = is3D
+          ? summarizeVault3DJson(item.file.displayName, res.content || '{}')
+          : summarizeVaultCanvasJson(item.file.displayName, res.content || '{}');
         addAttachment({
-          label: `${item.file.displayName}.canvas`,
+          label: is3D ? `${item.file.displayName}.3d` : `${item.file.displayName}.canvas`,
           content: summary,
           kind: 'canvas',
           lang: 'markdown',
         });
       } catch {
         onNotify?.(
-          'Could not attach canvas',
+          'Could not attach vault file',
           `Unable to read "${item.file.displayName}" from your local vault.`,
           'warning'
         );

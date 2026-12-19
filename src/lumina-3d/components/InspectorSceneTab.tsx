@@ -223,6 +223,64 @@ export const InspectorSceneTab: React.FC<InspectorSceneTabProps> = ({
       </label>
     </div>
 
+    <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+          HDR Bloom
+        </span>
+        <button
+          type="button"
+          onClick={() => onUpdateEnv({ bloomEnabled: !(env.bloomEnabled !== false) })}
+          className={miniSegCls(env.bloomEnabled !== false)}
+        >
+          {env.bloomEnabled !== false ? 'On' : 'Off'}
+        </button>
+      </div>
+      {env.bloomEnabled !== false && (
+        <label className="block space-y-0.5">
+          <div className="flex justify-between text-[10px] text-[#64748B]">
+            <span>Glow Intensity</span>
+            <span className="font-mono tabular-nums">
+              {Math.round((env.bloomStrength ?? 0.42) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.05}
+            max={1.4}
+            step={0.05}
+            value={env.bloomStrength ?? 0.42}
+            onChange={(e) => onUpdateEnv({ bloomStrength: parseFloat(e.target.value) })}
+            onDoubleClick={() => onUpdateEnv({ bloomStrength: 0.42 })}
+            title="Selective HDR glow strength on neon & emissive highlights (double-click to reset)"
+            className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+          />
+        </label>
+      )}
+    </div>
+
+    <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+        Lens
+      </div>
+      <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+        <button
+          type="button"
+          onClick={() => onUpdateEnv({ cameraMode: 'perspective' })}
+          className={miniSegCls((env.cameraMode ?? 'perspective') === 'perspective')}
+        >
+          Perspective
+        </button>
+        <button
+          type="button"
+          onClick={() => onUpdateEnv({ cameraMode: 'orthographic' })}
+          className={miniSegCls(env.cameraMode === 'orthographic')}
+        >
+          Orthographic
+        </button>
+      </div>
+    </div>
+
     <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
       <button
         type="button"

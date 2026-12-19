@@ -21,6 +21,7 @@ const TOOL_AND_CREATE_SHORTCUTS: { label: string; keys: string }[] = [
   { label: 'Edit 3D Text inline', keys: 'Double-click / Enter' },
   { label: 'Paste Photo from clipboard', keys: 'Ctrl + V' },
   { label: 'Multi-select parts', keys: 'Shift + Click' },
+  { label: 'Box (Marquee) multi-select', keys: 'Shift + Drag' },
   { label: 'Select item inside group', keys: 'Alt + Click' },
   { label: 'Context menu', keys: 'Right-click' },
 ];
@@ -36,6 +37,7 @@ const PRECISION_AND_STUDIO_SHORTCUTS: { label: string; keys: string }[] = [
   { label: 'Toggle World / Local axes', keys: 'L' },
   { label: 'Snap to Grid (0.25 / 15°)', keys: 'M' },
   { label: 'Focus camera on selection', keys: 'F' },
+  { label: 'Perspective / Orthographic lens', keys: '5' },
   { label: 'Toggle Properties Inspector', keys: 'I' },
   { label: 'Toggle 3D ViewCube', keys: 'Shift + M' },
   { label: 'Clean View (Hide UI)', keys: 'U' },

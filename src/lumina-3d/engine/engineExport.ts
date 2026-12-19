@@ -3,8 +3,9 @@ import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { encodeAnimatedGifBlob, type GifFrameInput } from '../gifEncoder';
 import { loadPhotoImage, renderGradedPhotoCanvas } from '../photoProcessor';
-import type { ExportResolutionId } from '../sceneTypes';
+import type { ExportMotionMode, ExportResolutionId, SavedCameraBookmark } from '../sceneTypes';
 import { buildStoreZipBlob, type ZipFileInput } from '../utils/zipBuilder';
+import type { StudioCamera } from './engineCamera';
 import type { StudioStage } from './engineStage';
 import {
   CAMERA_VIEWS,
@@ -18,7 +19,7 @@ export interface EngineExportContext {
   container: HTMLElement;
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
+  getCamera: () => StudioCamera;
   controls: OrbitControls;
   sceneRoot: THREE.Group;
   stage: StudioStage;
@@ -34,7 +35,42 @@ export interface EngineExportContext {
   hasActiveMotion: () => boolean;
   applyMotionAtTime: (tSec: number) => void;
   getMotionClockSec: () => number;
+  renderFrame: (allowBloom: boolean) => void;
+  resizePipeline: (w: number, h: number) => void;
   requestRender: () => void;
+}
+
+function buildReelSplines(bookmarks?: SavedCameraBookmark[]) {
+  if (!bookmarks || bookmarks.length < 2) return null;
+  const posPts = bookmarks.map((b) => new THREE.Vector3(...b.position));
+  const targetPts = bookmarks.map((b) => new THREE.Vector3(...b.target));
+  return {
+    posCurve: new THREE.CatmullRomCurve3(posPts, false, 'centripetal', 0.5),
+    targetCurve: new THREE.CatmullRomCurve3(targetPts, false, 'centripetal', 0.5),
+  };
+}
+
+function setCameraAspectForExport(cam: StudioCamera, aspect: number): () => void {
+  if (cam instanceof THREE.PerspectiveCamera) {
+    const prev = cam.aspect;
+    cam.aspect = aspect;
+    cam.updateProjectionMatrix();
+    return () => {
+      cam.aspect = prev;
+      cam.updateProjectionMatrix();
+    };
+  }
+  const prevLeft = cam.left;
+  const prevRight = cam.right;
+  const halfH = Math.max(0.5, (cam.top - cam.bottom) * 0.5);
+  cam.left = -halfH * aspect;
+  cam.right = halfH * aspect;
+  cam.updateProjectionMatrix();
+  return () => {
+    cam.left = prevLeft;
+    cam.right = prevRight;
+    cam.updateProjectionMatrix();
+  };
 }
 
 export function getExportDimensions(
@@ -123,7 +159,7 @@ export function captureThumbnailDataUrl(
     ctx.selectionHelper.visible = false;
     ctx.transformHelper.visible = false;
     ctx.stage.dragGuideGroup.visible = false;
-    ctx.renderer.render(ctx.scene, ctx.camera);
+    ctx.renderFrame(true);
 
     const src = ctx.renderer.domElement;
     if (!src || src.width < 8 || src.height < 8) return null;
@@ -159,7 +195,7 @@ export function captureThumbnailDataUrl(
     ctx.selectionHelper.visible = prevSel;
     ctx.transformHelper.visible = prevGizmo;
     ctx.stage.dragGuideGroup.visible = prevGuide;
-    ctx.renderer.render(ctx.scene, ctx.camera);
+    ctx.renderFrame(true);
   }
 }
 
@@ -178,11 +214,13 @@ export async function exportStudioImage(
   const prevGrid = ctx.stage.gridHelper.visible;
   const prevFloor = ctx.stage.shadowFloor.visible;
   const prevMirror = ctx.stage.mirrorFloor.visible;
+  const prevReflector = ctx.stage.reflectorFloor?.visible ?? false;
   const prevPodium = ctx.stage.podiumGroup.visible;
   const prevSel = ctx.selectionHelper.visible;
   const prevGizmo = ctx.transformHelper.visible;
   const prevDpr = ctx.renderer.getPixelRatio();
-  const prevAspect = ctx.camera.aspect;
+  const activeCam = ctx.getCamera();
+  let restoreAspect: (() => void) | null = null;
   const prevW = Math.max(100, ctx.container.clientWidth);
   const prevH = Math.max(100, ctx.container.clientHeight);
   const prevShadowW = ctx.stage.keyLight.shadow.mapSize.width;
@@ -227,6 +265,7 @@ export async function exportStudioImage(
       ctx.scene.background = null;
       ctx.stage.shadowFloor.visible = false;
       ctx.stage.mirrorFloor.visible = false;
+      if (ctx.stage.reflectorFloor) ctx.stage.reflectorFloor.visible = false;
       ctx.stage.podiumGroup.visible = false;
       ctx.renderer.setClearColor(0x000000, 0);
 
@@ -258,12 +297,12 @@ export async function exportStudioImage(
       ctx.stage.keyLight.shadow.map = null;
     }
 
-    ctx.camera.aspect = targetW / targetH;
-    ctx.camera.updateProjectionMatrix();
+    restoreAspect = setCameraAspectForExport(activeCam, targetW / targetH);
     ctx.renderer.setPixelRatio(1);
     ctx.renderer.setSize(targetW, targetH, false);
+    ctx.resizePipeline(targetW, targetH);
     if (wantAlpha) ctx.renderer.clear(true, true, true);
-    ctx.renderer.render(ctx.scene, ctx.camera);
+    ctx.renderFrame(!wantAlpha);
 
     const src = ctx.renderer.domElement;
     let outCanvas: HTMLCanvasElement = src;
@@ -360,15 +399,16 @@ export async function exportStudioImage(
       ctx.stage.keyLight.shadow.map?.dispose();
       ctx.stage.keyLight.shadow.map = null;
     }
-    ctx.camera.aspect = prevAspect;
-    ctx.camera.updateProjectionMatrix();
+    restoreAspect?.();
     ctx.renderer.setClearColor(prevClearColor, prevClearAlpha);
     ctx.renderer.setPixelRatio(prevDpr);
     ctx.renderer.setSize(prevW, prevH, false);
+    ctx.resizePipeline(prevW, prevH);
     ctx.scene.background = prevBg;
     ctx.stage.gridHelper.visible = prevGrid;
     ctx.stage.shadowFloor.visible = prevFloor;
     ctx.stage.mirrorFloor.visible = prevMirror;
+    if (ctx.stage.reflectorFloor) ctx.stage.reflectorFloor.visible = prevReflector;
     ctx.stage.podiumGroup.visible = prevPodium;
     ctx.selectionHelper.visible = prevSel;
     ctx.transformHelper.visible = prevGizmo;
@@ -389,7 +429,8 @@ export async function exportBrandPackZip(
   if (ctx.isDisposed() || ctx.isContextLost()) {
     throw new Error('3D viewport is unavailable right now.');
   }
-  const prevCamPos = ctx.camera.position.clone();
+  const cam = ctx.getCamera();
+  const prevCamPos = cam.position.clone();
   const prevCamTarget = ctx.controls.target.clone();
   const prevRootRotY = ctx.sceneRoot.rotation.y;
   const slug = options.projectSlug || 'lumina-3d';
@@ -478,9 +519,9 @@ export async function exportBrandPackZip(
       if (ctx.isDisposed()) throw new Error('Brand Pack export cancelled.');
       const shot = shots[i];
       options.onProgress?.(i, shots.length, shot.label);
-      ctx.camera.position.set(...shot.pos);
+      cam.position.set(...shot.pos);
       ctx.controls.target.set(...shot.target);
-      ctx.camera.lookAt(ctx.controls.target);
+      cam.lookAt(ctx.controls.target);
       ctx.controls.update();
 
       const res = await exportStudioImage(ctx, {
@@ -496,9 +537,9 @@ export async function exportBrandPackZip(
     return buildStoreZipBlob(files);
   } finally {
     ctx.sceneRoot.rotation.y = prevRootRotY;
-    ctx.camera.position.copy(prevCamPos);
+    cam.position.copy(prevCamPos);
     ctx.controls.target.copy(prevCamTarget);
-    ctx.camera.lookAt(ctx.controls.target);
+    cam.lookAt(ctx.controls.target);
     ctx.controls.update();
     ctx.requestRender();
   }
@@ -508,7 +549,8 @@ export async function exportTurntableVideo(
   ctx: EngineExportContext,
   options?: {
     durationSec?: number;
-    mode?: 'turntable' | 'motion';
+    mode?: ExportMotionMode;
+    bookmarks?: SavedCameraBookmark[];
     onProgress?: (pct: number) => void;
   }
 ): Promise<Blob> {
@@ -520,13 +562,19 @@ export async function exportTurntableVideo(
     throw new Error('Video recording is not supported in this browser.');
   }
 
-  const durationSec = Math.max(2, Math.min(10, options?.durationSec ?? 4));
+  const durationSec = Math.max(2, Math.min(12, options?.durationSec ?? 4));
   const durationMs = durationSec * 1000;
-  const mode = options?.mode ?? 'turntable';
+  const requestedMode = options?.mode ?? 'turntable';
+  const reelSplines = requestedMode === 'reel' ? buildReelSplines(options?.bookmarks) : null;
+  const mode: ExportMotionMode = requestedMode === 'reel' && !reelSplines ? 'turntable' : requestedMode;
+
   const mimeCandidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
   const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
 
   ctx.setExporting(true);
+  const cam = ctx.getCamera();
+  const prevCamPos = cam.position.clone();
+  const prevCamTarget = ctx.controls.target.clone();
   const prevSel = ctx.selectionHelper.visible;
   const prevGizmo = ctx.transformHelper.visible;
   const prevGrid = ctx.stage.gridHelper.visible;
@@ -571,9 +619,17 @@ export async function exportTurntableVideo(
         }
         const elapsed = performance.now() - startTime;
         const t = Math.min(1, elapsed / durationMs);
-        if (mode === 'turntable') ctx.sceneRoot.rotation.y = prevRotY + t * Math.PI * 2;
+        if (mode === 'reel' && reelSplines) {
+          const u = t * t * (3 - 2 * t);
+          reelSplines.posCurve.getPoint(u, cam.position);
+          reelSplines.targetCurve.getPoint(u, ctx.controls.target);
+          cam.lookAt(ctx.controls.target);
+          ctx.controls.update();
+        } else if (mode === 'turntable') {
+          ctx.sceneRoot.rotation.y = prevRotY + t * Math.PI * 2;
+        }
         if (ctx.hasActiveMotion()) ctx.applyMotionAtTime(t * durationSec);
-        ctx.renderer.render(ctx.scene, ctx.camera);
+        ctx.renderFrame(true);
         options?.onProgress?.(Math.round(t * 100));
         if (t < 1) requestAnimationFrame(step);
         else resolve();
@@ -585,6 +641,10 @@ export async function exportTurntableVideo(
     return await stopped;
   } finally {
     ctx.sceneRoot.rotation.y = prevRotY;
+    cam.position.copy(prevCamPos);
+    ctx.controls.target.copy(prevCamTarget);
+    cam.lookAt(ctx.controls.target);
+    ctx.controls.update();
     ctx.applyMotionAtTime(ctx.getMotionClockSec());
     ctx.scene.background = prevBg;
     ctx.selectionHelper.visible = prevSel;
@@ -601,18 +661,21 @@ export async function exportAnimatedGif(
     durationSec?: number;
     width?: number;
     fps?: number;
-    mode?: 'turntable' | 'motion';
+    mode?: ExportMotionMode;
+    bookmarks?: SavedCameraBookmark[];
     onProgress?: (pct: number) => void;
   }
 ): Promise<Blob> {
   if (ctx.isDisposed() || ctx.isContextLost()) {
     throw new Error('3D viewport is unavailable right now.');
   }
-  const durationSec = Math.max(2, Math.min(6, options?.durationSec ?? 3.2));
+  const durationSec = Math.max(2, Math.min(8, options?.durationSec ?? 3.2));
   const fps = Math.max(10, Math.min(20, options?.fps ?? 15));
   const totalFrames = Math.round(durationSec * fps);
   const delayMs = Math.round(1000 / fps);
-  const mode = options?.mode ?? (ctx.hasActiveMotion() ? 'motion' : 'turntable');
+  const requestedMode = options?.mode ?? (ctx.hasActiveMotion() ? 'motion' : 'turntable');
+  const reelSplines = requestedMode === 'reel' ? buildReelSplines(options?.bookmarks) : null;
+  const mode: ExportMotionMode = requestedMode === 'reel' && !reelSplines ? 'turntable' : requestedMode;
 
   const prevW = Math.max(100, ctx.container.clientWidth);
   const prevH = Math.max(100, ctx.container.clientHeight);
@@ -621,6 +684,9 @@ export async function exportAnimatedGif(
   const outH = Math.max(180, Math.round(outW / aspect));
 
   ctx.setExporting(true);
+  const cam = ctx.getCamera();
+  const prevCamPos = cam.position.clone();
+  const prevCamTarget = ctx.controls.target.clone();
   const prevSel = ctx.selectionHelper.visible;
   const prevGizmo = ctx.transformHelper.visible;
   const prevGrid = ctx.stage.gridHelper.visible;
@@ -646,10 +712,18 @@ export async function exportAnimatedGif(
     const delayCs = Math.max(2, Math.round(delayMs / 10));
     for (let i = 0; i < totalFrames; i++) {
       if (ctx.isDisposed()) break;
-      const t = i / totalFrames;
-      if (mode === 'turntable') ctx.sceneRoot.rotation.y = prevRotY + t * Math.PI * 2;
-      if (ctx.hasActiveMotion()) ctx.applyMotionAtTime(t * 4);
-      ctx.renderer.render(ctx.scene, ctx.camera);
+      const t = i / Math.max(1, totalFrames - 1);
+      if (mode === 'reel' && reelSplines) {
+        const u = t * t * (3 - 2 * t);
+        reelSplines.posCurve.getPoint(u, cam.position);
+        reelSplines.targetCurve.getPoint(u, ctx.controls.target);
+        cam.lookAt(ctx.controls.target);
+        ctx.controls.update();
+      } else if (mode === 'turntable') {
+        ctx.sceneRoot.rotation.y = prevRotY + (i / totalFrames) * Math.PI * 2;
+      }
+      if (ctx.hasActiveMotion()) ctx.applyMotionAtTime((i / totalFrames) * 4);
+      ctx.renderFrame(true);
       c2d.drawImage(ctx.renderer.domElement, 0, 0, outW, outH);
       const imgData = c2d.getImageData(0, 0, outW, outH);
       frames.push({ rgba: new Uint8ClampedArray(imgData.data), delayCs });
@@ -662,6 +736,10 @@ export async function exportAnimatedGif(
     return blob;
   } finally {
     ctx.sceneRoot.rotation.y = prevRotY;
+    cam.position.copy(prevCamPos);
+    ctx.controls.target.copy(prevCamTarget);
+    cam.lookAt(ctx.controls.target);
+    ctx.controls.update();
     ctx.applyMotionAtTime(ctx.getMotionClockSec());
     ctx.scene.background = prevBg;
     ctx.selectionHelper.visible = prevSel;

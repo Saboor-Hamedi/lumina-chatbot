@@ -18,6 +18,8 @@ export interface UseStudio3DKeyboardArgs {
   replacePhotoTargetIdRef: React.MutableRefObject<string | null>;
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   setToolMode: React.Dispatch<React.SetStateAction<TransformToolMode>>;
+  setBoxSelectMode?: React.Dispatch<React.SetStateAction<boolean>>;
+  setAiDirectorOpen?: React.Dispatch<React.SetStateAction<boolean>>;
   setGizmoSpace: React.Dispatch<React.SetStateAction<'world' | 'local'>>;
   setInspectorOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setViewCubeOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -61,6 +63,8 @@ export function useStudio3DKeyboard(args: UseStudio3DKeyboardArgs): void {
     replacePhotoTargetIdRef,
     setSelectedIds,
     setToolMode,
+    setBoxSelectMode,
+    setAiDirectorOpen,
     setGizmoSpace,
     setInspectorOpen,
     setViewCubeOpen,
@@ -254,10 +258,19 @@ export function useStudio3DKeyboard(args: UseStudio3DKeyboardArgs): void {
       } else if (k === 'o') {
         e.preventDefault();
         handleAddObject(createShapeObject('sphere', docRef.current.objects.length));
+      } else if (e.key === '5') {
+        e.preventDefault();
+        const nextMode =
+          (docRef.current.env.cameraMode ?? 'perspective') === 'perspective'
+            ? 'orthographic'
+            : 'perspective';
+        updateEnv({ cameraMode: nextMode });
       } else if (e.key === 'Escape') {
         setCleanView(false);
         setShortcutsOpen(false);
         setCommandPaletteOpen(false);
+        setAiDirectorOpen?.(false);
+        setBoxSelectMode?.(false);
         setSelectedIds([]);
         setOpenMenu(null);
         setContextMenu(null);
@@ -291,6 +304,8 @@ export function useStudio3DKeyboard(args: UseStudio3DKeyboardArgs): void {
     updateEnv,
     setSelectedIds,
     setToolMode,
+    setBoxSelectMode,
+    setAiDirectorOpen,
     setGizmoSpace,
     setInspectorOpen,
     setViewCubeOpen,

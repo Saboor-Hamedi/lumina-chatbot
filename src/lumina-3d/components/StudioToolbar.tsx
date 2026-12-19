@@ -9,8 +9,10 @@ import {
   Magnet,
   MousePointer,
   Move,
+  Package,
   RotateCw,
   Scale3d,
+  Scan,
   Shapes,
   Type,
 } from 'lucide-react';
@@ -20,6 +22,7 @@ import { FLOATING_CARD_CLS, STUDIO3D_SWATCHES, toolBtnCls } from '../utils/works
 
 export interface StudioToolbarProps {
   toolMode: TransformToolMode;
+  boxSelectMode: boolean;
   snapToGrid: boolean;
   openMenu: null | 'canvas' | 'export' | 'shapes' | 'emblems';
   selectedObj: SceneObject3D | null;
@@ -28,10 +31,12 @@ export interface StudioToolbarProps {
   shapesBtnRef: React.RefObject<HTMLButtonElement | null>;
   emblemsBtnRef: React.RefObject<HTMLButtonElement | null>;
   onSetToolMode: (mode: TransformToolMode) => void;
+  onToggleBoxSelectMode: () => void;
   onAddBox: () => void;
   onAddSphere: () => void;
   onAddText: () => void;
   onTriggerPhotoUpload: () => void;
+  onTriggerModelUpload: () => void;
   onToggleMenu: (menu: 'shapes' | 'emblems') => void;
   onToggleSnapToGrid: () => void;
   onPreviewFaceColor: (hex: string) => void;
@@ -40,6 +45,7 @@ export interface StudioToolbarProps {
 
 export const StudioToolbar: React.FC<StudioToolbarProps> = ({
   toolMode,
+  boxSelectMode,
   snapToGrid,
   openMenu,
   selectedObj,
@@ -48,10 +54,12 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
   shapesBtnRef,
   emblemsBtnRef,
   onSetToolMode,
+  onToggleBoxSelectMode,
   onAddBox,
   onAddSphere,
   onAddText,
   onTriggerPhotoUpload,
+  onTriggerModelUpload,
   onToggleMenu,
   onToggleSnapToGrid,
   onPreviewFaceColor,
@@ -67,12 +75,21 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
       <button
         type="button"
         onClick={() => onSetToolMode('select')}
-        data-lumina-tooltip="Select (Shift+Click multi-select, Double-click text)"
+        data-lumina-tooltip="Select (Shift+Click multi-select · Shift+Drag box select)"
         data-tooltip-shortcut="V"
         aria-label="Select"
-        className={toolBtnCls(toolMode === 'select')}
+        className={toolBtnCls(toolMode === 'select' && !boxSelectMode)}
       >
         <MousePointer className="w-4 h-4" strokeWidth={1.8} />
+      </button>
+      <button
+        type="button"
+        onClick={onToggleBoxSelectMode}
+        data-lumina-tooltip="Box Multi-Select (Drag marquee across objects · or hold Shift+Drag anytime)"
+        aria-label="Box Multi-Select"
+        className={toolBtnCls(boxSelectMode)}
+      >
+        <Scan className="w-4 h-4" strokeWidth={1.8} />
       </button>
       <button
         type="button"
@@ -179,6 +196,16 @@ export const StudioToolbar: React.FC<StudioToolbarProps> = ({
         className={toolBtnCls(false)}
       >
         <ImagePlus className="w-4 h-4" strokeWidth={1.8} />
+      </button>
+
+      <button
+        type="button"
+        onClick={onTriggerModelUpload}
+        data-lumina-tooltip="Import 3D Model (.GLB / .GLTF · or drag & drop onto stage)"
+        aria-label="Import 3D Model"
+        className={toolBtnCls(false)}
+      >
+        <Package className="w-4 h-4" strokeWidth={1.8} />
       </button>
 
       <button

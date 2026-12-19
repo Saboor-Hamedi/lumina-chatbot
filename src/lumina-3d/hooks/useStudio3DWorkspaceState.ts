@@ -3,9 +3,11 @@ import { createDefaultScene, SCENE_3D_TEMPLATES } from '../data/sceneTemplates';
 import { STYLE_LOOK_TEMPLATES, type StyleLookCategory } from '../data/styleLooks';
 import { STUDIO3D_EMBLEMS } from '../emblems3d';
 import type { Lumina3DCanvasEngine } from '../engine/canvas3dEngine';
+import type { MarqueeRect } from '../engine/engineTypes';
 import type {
   CameraViewId,
   ExportFormatId,
+  ExportMotionMode,
   ExportResolutionId,
   Scene3DDocument,
   SceneEnvConfig,
@@ -15,6 +17,7 @@ import type {
   TemplateCategory,
   TransformToolMode,
 } from '../sceneTypes';
+import { applyDirectorPlanToScene, type DirectorPlan } from '../utils/sceneAIDirector';
 import {
   type ContextMenuState,
   getExportFrameMeta,
@@ -53,6 +56,7 @@ export function useStudio3DWorkspaceState({
   onCreateVault3DScene,
   onRenameActiveVaultFile,
   onSendToDraw,
+  onSendToChat,
   onNotify,
 }: Lumina3DWorkspaceProps) {
   const [doc, setDoc] = useState<Scene3DDocument>(() => createDefaultScene());
@@ -63,6 +67,10 @@ export function useStudio3DWorkspaceState({
     return init.objects[0] ? [init.objects[0].id] : [];
   });
   const [toolMode, setToolMode] = useState<TransformToolMode>('select');
+  const [boxSelectMode, setBoxSelectMode] = useState<boolean>(false);
+  const [marqueeRect, setMarqueeRect] = useState<MarqueeRect | null>(null);
+  const [aiDirectorOpen, setAiDirectorOpen] = useState<boolean>(false);
+  const [reelPlaying, setReelPlaying] = useState<boolean>(false);
   const [gizmoSpace, setGizmoSpace] = useState<'world' | 'local'>('world');
   const [cameraView, setCameraView] = useState<CameraViewId>('hero');
   const [activeBookmarkId, setActiveBookmarkId] = useState<string | null>(null);
@@ -94,7 +102,7 @@ export function useStudio3DWorkspaceState({
   const [exportFormat, setExportFormat] = useState<ExportFormatId>('png');
   const [exportTransparent, setExportTransparent] = useState<boolean>(false);
   const [exportTrimAlpha, setExportTrimAlpha] = useState<boolean>(false);
-  const [exportMotionMode, setExportMotionMode] = useState<'turntable' | 'motion'>('turntable');
+  const [exportMotionMode, setExportMotionMode] = useState<ExportMotionMode>('turntable');
   const [showFrameGuide, setShowFrameGuide] = useState<boolean>(false);
   const [emblemCategory, setEmblemCategory] = useState<
     'all' | 'light' | 'brand' | 'media' | 'organic'
@@ -344,6 +352,7 @@ export function useStudio3DWorkspaceState({
     onSaveToVault,
     flushVaultSaveRef,
     onSendToDraw,
+    onSendToChat,
     onNotify,
     setDoc,
     setHistory,
@@ -367,6 +376,7 @@ export function useStudio3DWorkspaceState({
     selectedIds,
     selectedIdsRef,
     toolMode,
+    boxSelectMode,
     gizmoSpace,
     gizmoSpaceRef,
     engineRef,
@@ -384,12 +394,14 @@ export function useStudio3DWorkspaceState({
     setContextMenu,
     setSelectedIds,
     setGizmoHud,
+    setMarqueeRect,
     commitDoc,
     updateObjectsByIds,
     expandGroupIds: actions.expandGroupIds,
     handleAddObject: actions.handleAddObject,
     handleNudgeDepth: actions.handleNudgeDepth,
     importPhotoBlob: media.importPhotoBlob,
+    importModelFile: media.importModelFile,
     loadProjectFromText: media.loadProjectFromText,
   });
   openInlineEditorBridgeRef.current = vp.openInlineTextEditorFor;
@@ -431,6 +443,45 @@ export function useStudio3DWorkspaceState({
     saveMaterialPreset(obj);
   }, [onNotify, saveMaterialPreset]);
 
+  const handleToggleCameraMode = useCallback(() => {
+    const nextMode =
+      (docRef.current.env.cameraMode ?? 'perspective') === 'perspective'
+        ? 'orthographic'
+        : 'perspective';
+    updateEnv({ cameraMode: nextMode });
+  }, [updateEnv]);
+
+  const handleToggleReelPreview = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (reelPlaying) {
+      engine.stopCameraReel();
+      setReelPlaying(false);
+      return;
+    }
+    const bookmarks = docRef.current.cameraBookmarks ?? [];
+    if (bookmarks.length < 2) {
+      onNotify?.('Need 2+ Camera Views', 'Save at least 2 camera bookmarks in the bottom dock first.', 'info');
+      return;
+    }
+    setReelPlaying(true);
+    engine.previewCameraReel(bookmarks, Math.max(4, bookmarks.length * 1.8), () => {
+      setReelPlaying(false);
+    });
+  }, [onNotify, reelPlaying]);
+
+  const handleApplyDirectorPlan = useCallback(
+    (plan: DirectorPlan) => {
+      commitDoc((prev) => applyDirectorPlanToScene(plan, prev, selectedIdsRef.current), false);
+      if (plan.cameraPreset) {
+        setActiveBookmarkId(null);
+        setCameraView(plan.cameraPreset);
+        engineRef.current?.setCameraView(plan.cameraPreset);
+      }
+    },
+    [commitDoc]
+  );
+
   const commandItems = useStudio3DCommands({
     isActive,
     isCompactStage,
@@ -439,10 +490,14 @@ export function useStudio3DWorkspaceState({
     engineRef,
     svgInputRef: media.svgInputRef,
     photoInputRef: media.photoInputRef,
+    modelInputRef: media.modelInputRef,
     fontInputRef: media.fontInputRef,
     replacePhotoTargetIdRef: media.replacePhotoTargetIdRef,
+    replaceModelTargetIdRef: media.replaceModelTargetIdRef,
     setSelectedIds,
     setToolMode,
+    setBoxSelectMode,
+    setAiDirectorOpen,
     setGizmoSpace,
     setInspectorOpen,
     setLeftDrawer,
@@ -485,6 +540,9 @@ export function useStudio3DWorkspaceState({
     handleExportVideo: media.handleExportVideo,
     handleExportGif: media.handleExportGif,
     handleExportGlb: media.handleExportGlb,
+    handleSendToChat: onSendToChat ? media.handleSendToChat : undefined,
+    handleToggleCameraMode,
+    handleToggleReelPreview,
     openInlineTextEditorFor: vp.openInlineTextEditorFor,
     updateEnv,
     updateSelected,
@@ -555,6 +613,12 @@ export function useStudio3DWorkspaceState({
     canGroupSelection,
     toolMode,
     setToolMode,
+    boxSelectMode,
+    setBoxSelectMode,
+    marqueeRect,
+    aiDirectorOpen,
+    setAiDirectorOpen,
+    reelPlaying,
     gizmoSpace,
     setGizmoSpace,
     cameraView,
@@ -638,6 +702,9 @@ export function useStudio3DWorkspaceState({
     updateEnv,
     handleUndo,
     handleRedo,
+    handleToggleCameraMode,
+    handleToggleReelPreview,
+    handleApplyDirectorPlan,
     actions,
     media,
     vp,

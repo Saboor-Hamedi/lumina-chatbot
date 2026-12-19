@@ -8,6 +8,7 @@ import {
   ImagePlus,
   Laptop,
   Lightbulb,
+  Package,
   Plus,
   Save,
   Shapes,
@@ -19,6 +20,7 @@ import {
 import { STUDIO3D_EMBLEMS } from '../emblems3d';
 import type {
   ExportFormatId,
+  ExportMotionMode,
   ExportResolutionId,
   SceneEnvConfig,
   SceneObject3D,
@@ -61,7 +63,7 @@ export interface FlyoutPortalsProps {
   brandPackLabel: string | null;
   bookmarkCount: number;
   copiedExportOk: boolean;
-  exportMotionMode: 'turntable' | 'motion';
+  exportMotionMode: ExportMotionMode;
   hasSceneMotion: boolean;
   emblemCategory: 'all' | 'light' | 'brand' | 'media' | 'organic';
   onCloseContextMenu: () => void;
@@ -88,13 +90,14 @@ export interface FlyoutPortalsProps {
   onAddEmblem: (id: string, label: string) => void;
   onAddLogoLockup: () => void;
   onTriggerSvgUpload: () => void;
+  onTriggerModelUpload: () => void;
   onCreateVault3DScene: () => void;
   onSaveToVaultNow: () => void;
   onTriggerOpenProject: () => void;
   onSaveProjectBackup: () => void;
   onUpdateEnv: (patch: Partial<SceneEnvConfig>) => void;
   onClearCanvas: () => void;
-  onChangeMotionMode: (mode: 'turntable' | 'motion') => void;
+  onChangeMotionMode: (mode: ExportMotionMode) => void;
   onChangeResolution: (res: ExportResolutionId) => void;
   onChangeFormat: (fmt: ExportFormatId) => void;
   onChangeTransparent: (transparent: boolean) => void;
@@ -106,6 +109,7 @@ export interface FlyoutPortalsProps {
   onExportVideo: () => void;
   onExportGif: () => void;
   onExportGlb: () => void;
+  onSendToChat?: () => void;
   onChangeEmblemCategory: (cat: 'all' | 'light' | 'brand' | 'media' | 'organic') => void;
 }
 
@@ -139,6 +143,7 @@ export const FlyoutPortals: React.FC<FlyoutPortalsProps> = (props) => {
     onAddLogoLockup,
     onTriggerPhotoUpload,
     onTriggerSvgUpload,
+    onTriggerModelUpload,
     onCreateVault3DScene,
     onSaveToVaultNow,
     onTriggerOpenProject,
@@ -157,6 +162,7 @@ export const FlyoutPortals: React.FC<FlyoutPortalsProps> = (props) => {
     onExportVideo,
     onExportGif,
     onExportGlb,
+    onSendToChat,
     onChangeEmblemCategory,
   } = props;
 
@@ -308,6 +314,17 @@ export const FlyoutPortals: React.FC<FlyoutPortalsProps> = (props) => {
                   <Upload className="w-3.5 h-3.5 text-[#64748B]" />
                   <span>Import Custom .SVG</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseMenu();
+                    onTriggerModelUpload();
+                  }}
+                  className={MENU_ITEM_CLS}
+                >
+                  <Package className="w-3.5 h-3.5 text-violet-500" />
+                  <span>Import 3D Model (.GLB/.GLTF)</span>
+                </button>
                 <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
                 <button
                   type="button"
@@ -372,6 +389,7 @@ export const FlyoutPortals: React.FC<FlyoutPortalsProps> = (props) => {
                 onExportVideo={onExportVideo}
                 onExportGif={onExportGif}
                 onExportGlb={onExportGlb}
+                onSendToChat={onSendToChat}
               />
             )}
 

@@ -27,10 +27,14 @@ export interface UseStudio3DCommandsArgs {
   engineRef: React.MutableRefObject<Lumina3DCanvasEngine | null>;
   svgInputRef: React.RefObject<HTMLInputElement | null>;
   photoInputRef: React.RefObject<HTMLInputElement | null>;
+  modelInputRef: React.RefObject<HTMLInputElement | null>;
   fontInputRef: React.RefObject<HTMLInputElement | null>;
   replacePhotoTargetIdRef: React.MutableRefObject<string | null>;
+  replaceModelTargetIdRef: React.MutableRefObject<string | null>;
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   setToolMode: React.Dispatch<React.SetStateAction<TransformToolMode>>;
+  setBoxSelectMode: React.Dispatch<React.SetStateAction<boolean>>;
+  setAiDirectorOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setGizmoSpace: React.Dispatch<React.SetStateAction<'world' | 'local'>>;
   setInspectorOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setLeftDrawer: React.Dispatch<React.SetStateAction<'none' | 'templates' | 'layers'>>;
@@ -82,6 +86,9 @@ export interface UseStudio3DCommandsArgs {
   handleExportVideo: () => Promise<void>;
   handleExportGif: () => Promise<void>;
   handleExportGlb: () => Promise<void>;
+  handleSendToChat?: () => Promise<void>;
+  handleToggleCameraMode: () => void;
+  handleToggleReelPreview: () => void;
   openInlineTextEditorFor: (objectId: string) => void;
   updateEnv: (patch: Partial<SceneEnvConfig>) => void;
   updateSelected: (patch: Partial<SceneObject3D>, coalesce?: boolean) => void;
@@ -96,8 +103,11 @@ export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DComm
     engineRef,
     svgInputRef,
     photoInputRef,
+    modelInputRef,
     fontInputRef,
     replacePhotoTargetIdRef,
+    replaceModelTargetIdRef,
+    setAiDirectorOpen,
     setInspectorOpen,
     setLeftDrawer,
     setTemplateDrawerTab,
@@ -125,6 +135,9 @@ export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DComm
     handleExportVideo,
     handleExportGif,
     handleExportGlb,
+    handleSendToChat,
+    handleToggleCameraMode,
+    handleToggleReelPreview,
     updateEnv,
     updateSelected,
   } = args;
@@ -168,6 +181,56 @@ export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DComm
         keywords: 'create fresh new file vault project',
         run: () => void onCreateVault3DScene?.(),
       },
+      {
+        id: 'ai-director',
+        label: 'Open AI Scene & Lighting Director',
+        category: 'Scene',
+        keywords: 'ai director prompt lighting mood style material bloom',
+        run: () => setAiDirectorOpen(true),
+      },
+      {
+        id: 'import-glb-model',
+        label: 'Import 3D Model (.GLB / .GLTF)',
+        category: 'Create',
+        keywords: 'import glb gltf 3d mesh model asset',
+        run: () => {
+          replaceModelTargetIdRef.current = null;
+          modelInputRef.current?.click();
+        },
+      },
+      {
+        id: 'toggle-ortho-camera',
+        label: 'Toggle Perspective / Orthographic Lens',
+        category: 'Camera',
+        shortcut: '5',
+        keywords: 'orthographic perspective iso cad blueprint lens camera',
+        run: handleToggleCameraMode,
+      },
+      {
+        id: 'preview-camera-reel',
+        label: 'Play / Stop Cinematic Camera Reel',
+        category: 'Camera',
+        keywords: 'reel flythrough bookmark camera animation preview',
+        run: handleToggleReelPreview,
+      },
+      {
+        id: 'toggle-hdr-bloom',
+        label: 'Toggle HDR Bloom Post-Processing',
+        category: 'Lighting',
+        keywords: 'bloom glow neon hdr postprocessing',
+        run: () => updateEnv({ bloomEnabled: !docRef.current.env.bloomEnabled }),
+      },
+      ...(handleSendToChat
+        ? [
+            {
+              id: 'send-to-chat',
+              label: 'Send 3D Render & Scene to Lumina Chat',
+              category: 'Export',
+              keywords: 'chat attach share review ai render',
+              run: () => void handleSendToChat(),
+            },
+          ]
+        : []),
       {
         id: 'save-camera-view',
         label: 'Save Current Camera Angle (Bookmark)',
@@ -508,13 +571,19 @@ export function useStudio3DCommands(args: UseStudio3DCommandsArgs): Studio3DComm
     handleSaveMaterialPresetFromSelection,
     handleSaveStudioImage,
     handleSaveToVaultNow,
+    handleSendToChat,
+    handleToggleCameraMode,
     handleToggleLight,
+    handleToggleReelPreview,
     handleUngroupSelection,
     isCompactStage,
+    modelInputRef,
     onCreateVault3DScene,
     photoInputRef,
+    replaceModelTargetIdRef,
     replacePhotoTargetIdRef,
     setActiveBookmarkId,
+    setAiDirectorOpen,
     setCameraView,
     setCleanView,
     setInspectorOpen,

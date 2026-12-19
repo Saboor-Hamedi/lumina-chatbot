@@ -12,7 +12,20 @@ export type Studio3DFontId =
   | 'luxury'
   | 'retro';
 
-export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape' | 'photo';
+export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape' | 'photo' | 'model';
+
+export type SurfaceTextureId =
+  | 'none'
+  | 'brushed'
+  | 'marble'
+  | 'carbon'
+  | 'wood'
+  | 'frosted'
+  | 'custom';
+
+export type CameraProjectionMode = 'perspective' | 'orthographic';
+
+export type ExportMotionMode = 'turntable' | 'motion' | 'reel';
 
 export type ObjectMotionId = 'none' | 'spin' | 'float' | 'pulse' | 'orbit' | 'bounce' | 'sway';
 
@@ -152,6 +165,8 @@ export interface SceneObject3D {
   iridescence?: number;
   emissiveIntensity: number;
   brushed?: boolean;
+  surfaceTexture?: SurfaceTextureId;
+  customTextureSrc?: string;
   // Interactive live light emitter (turn light icons/objects ON/OFF to illuminate the 3D scene)
   lightOn?: boolean;
   lightIntensity?: number; // 0.5 .. 8
@@ -194,6 +209,9 @@ export interface SceneObject3D {
   photoBorder?: number;
   photoGloss?: number;
   photoAdjust?: PhotoAdjustments;
+  // Imported 3D Model (.glb / .gltf)
+  modelSrc?: string;
+  modelOverrideMaterial?: boolean;
 }
 
 export interface SceneEnvConfig {
@@ -211,6 +229,10 @@ export interface SceneEnvConfig {
   snapToGrid: boolean;
   autoSpin: boolean;
   motionPlaying?: boolean;
+  bloomEnabled?: boolean;
+  bloomStrength?: number;
+  bloomThreshold?: number;
+  cameraMode?: CameraProjectionMode;
 }
 
 export interface SavedCameraBookmark {
@@ -236,6 +258,8 @@ export interface Studio3DMaterialPreset {
   iridescence?: number;
   emissiveIntensity: number;
   brushed?: boolean;
+  surfaceTexture?: SurfaceTextureId;
+  customTextureSrc?: string;
 }
 
 export interface Scene3DDocument {

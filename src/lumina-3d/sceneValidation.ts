@@ -2,6 +2,7 @@ import { DEFAULT_PHOTO_ADJUSTMENTS } from './photoProcessor';
 import { DEFAULT_SCENE_ENV } from './data/sceneTemplates';
 import type {
   BevelProfileId,
+  CameraProjectionMode,
   MaterialFinishId,
   Object3DKind,
   ObjectMotionId,
@@ -17,9 +18,20 @@ import type {
   Shape3DPrimitive,
   StageFloorStyle,
   Studio3DFontId,
+  SurfaceTextureId,
 } from './sceneTypes';
 
-const VALID_KINDS = new Set<Object3DKind>(['text', 'emblem', 'svg', 'shape', 'photo']);
+const VALID_KINDS = new Set<Object3DKind>(['text', 'emblem', 'svg', 'shape', 'photo', 'model']);
+const VALID_SURFACE_TEXTURES = new Set<SurfaceTextureId>([
+  'none',
+  'brushed',
+  'marble',
+  'carbon',
+  'wood',
+  'frosted',
+  'custom',
+]);
+const VALID_CAMERA_MODES = new Set<CameraProjectionMode>(['perspective', 'orthographic']);
 const VALID_FINISHES = new Set<MaterialFinishId>([
   'matte',
   'ceramic',
@@ -236,6 +248,17 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       iridescence: o.iridescence !== undefined ? finiteNum(o.iridescence, 0, 0, 1) : undefined,
       emissiveIntensity: finiteNum(o.emissiveIntensity, 0, 0, 2),
       brushed: Boolean(o.brushed),
+      surfaceTexture: VALID_SURFACE_TEXTURES.has(o.surfaceTexture as SurfaceTextureId)
+        ? (o.surfaceTexture as SurfaceTextureId)
+        : o.brushed
+          ? 'brushed'
+          : undefined,
+      customTextureSrc:
+        typeof o.customTextureSrc === 'string' &&
+        o.customTextureSrc.startsWith('data:image/') &&
+        o.customTextureSrc.length < 8_000_000
+          ? o.customTextureSrc
+          : undefined,
       lightOn: o.lightOn !== undefined ? Boolean(o.lightOn) : undefined,
       lightIntensity: o.lightIntensity !== undefined ? finiteNum(o.lightIntensity, 3.2, 0.4, 8) : undefined,
       lightRadius: o.lightRadius !== undefined ? finiteNum(o.lightRadius, 12, 4, 24) : undefined,
@@ -290,6 +313,17 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       photoBorder: o.photoBorder !== undefined ? finiteNum(o.photoBorder, 0.14, 0.04, 0.42) : undefined,
       photoGloss: o.photoGloss !== undefined ? finiteNum(o.photoGloss, 0.35, 0, 1) : undefined,
       photoAdjust: kind === 'photo' ? sanitizePhotoAdjust(o.photoAdjust) : undefined,
+      modelSrc:
+        typeof o.modelSrc === 'string' &&
+        (o.modelSrc.startsWith('data:model/') ||
+          o.modelSrc.startsWith('data:application/octet-stream') ||
+          o.modelSrc.startsWith('data:application/json') ||
+          o.modelSrc.startsWith('blob:')) &&
+        o.modelSrc.length < 28_000_000
+          ? o.modelSrc
+          : undefined,
+      modelOverrideMaterial:
+        o.modelOverrideMaterial !== undefined ? Boolean(o.modelOverrideMaterial) : undefined,
     };
 
     objects.push(clean);
@@ -328,6 +362,18 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
     snapToGrid: Boolean(rawEnv.snapToGrid),
     autoSpin: Boolean(rawEnv.autoSpin),
     motionPlaying: rawEnv.motionPlaying !== undefined ? Boolean(rawEnv.motionPlaying) : true,
+    bloomEnabled: rawEnv.bloomEnabled !== undefined ? Boolean(rawEnv.bloomEnabled) : true,
+    bloomStrength:
+      rawEnv.bloomStrength !== undefined
+        ? finiteNum(rawEnv.bloomStrength, 0.42, 0, 1.8)
+        : 0.42,
+    bloomThreshold:
+      rawEnv.bloomThreshold !== undefined
+        ? finiteNum(rawEnv.bloomThreshold, 0.78, 0.1, 1.4)
+        : 0.78,
+    cameraMode: VALID_CAMERA_MODES.has(rawEnv.cameraMode as CameraProjectionMode)
+      ? (rawEnv.cameraMode as CameraProjectionMode)
+      : 'perspective',
   };
 
   const rawFonts = Array.isArray(candidate.customFonts) ? candidate.customFonts : [];

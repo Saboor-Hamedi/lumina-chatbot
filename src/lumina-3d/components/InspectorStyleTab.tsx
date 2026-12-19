@@ -3,6 +3,7 @@ import {
   BookmarkPlus,
   ClipboardCopy,
   ClipboardPaste,
+  ImagePlus,
   Lightbulb,
   Shuffle,
   X,
@@ -15,6 +16,7 @@ import type {
   SceneEnvConfig,
   SceneObject3D,
   Studio3DMaterialPreset,
+  SurfaceTextureId,
 } from '../sceneTypes';
 import {
   type CopiedMaterialStyle,
@@ -41,6 +43,8 @@ export interface InspectorStyleTabProps {
   onPreviewColor: (field: 'color' | 'sideColor', hex: string) => void;
   onTriggerFontUpload: () => void;
   onTriggerReplaceSvg: (targetId: string) => void;
+  onTriggerReplaceModel?: (targetId: string) => void;
+  onTriggerCustomTextureUpload?: () => void;
   onWrapIconInBlob: () => void;
   onTurnBlobIntoIcon: (emblemId: string, mode: 'convert' | 'mount') => void;
   onCopyStyle: () => void;
@@ -68,6 +72,8 @@ export const InspectorStyleTab: React.FC<InspectorStyleTabProps> = ({
   onPreviewColor,
   onTriggerFontUpload,
   onTriggerReplaceSvg,
+  onTriggerReplaceModel,
+  onTriggerCustomTextureUpload,
   onWrapIconInBlob,
   onTurnBlobIntoIcon,
   onCopyStyle,
@@ -88,6 +94,7 @@ export const InspectorStyleTab: React.FC<InspectorStyleTabProps> = ({
       onUpdateSelected={onUpdateSelected}
       onTriggerFontUpload={onTriggerFontUpload}
       onTriggerReplaceSvg={onTriggerReplaceSvg}
+      onTriggerReplaceModel={onTriggerReplaceModel}
       onWrapIconInBlob={onWrapIconInBlob}
       onTurnBlobIntoIcon={onTurnBlobIntoIcon}
     />
@@ -404,6 +411,73 @@ export const InspectorStyleTab: React.FC<InspectorStyleTabProps> = ({
         </label>
       </div>
 
+      {/* Procedural Surface Texture & Custom Decal Map */}
+      <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+            Surface Texture
+          </span>
+          {onTriggerCustomTextureUpload && (
+            <button
+              type="button"
+              onClick={onTriggerCustomTextureUpload}
+              title="Upload custom image texture map onto this 3D surface"
+              className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <ImagePlus className="w-2.5 h-2.5" />
+              <span>Image…</span>
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+          {(
+            [
+              { id: 'none', label: 'Smooth' },
+              { id: 'brushed', label: 'Brushed' },
+              { id: 'marble', label: 'Marble' },
+              { id: 'carbon', label: 'Carbon' },
+              { id: 'wood', label: 'Wood' },
+              { id: 'frosted', label: 'Frost' },
+            ] as { id: SurfaceTextureId; label: string }[]
+          ).map((tex) => {
+            const curTex = selectedObj.surfaceTexture ?? (selectedObj.brushed ? 'brushed' : 'none');
+            return (
+              <button
+                key={tex.id}
+                type="button"
+                onClick={() =>
+                  onUpdateSelected(
+                    {
+                      surfaceTexture: tex.id,
+                      brushed: tex.id === 'brushed',
+                      ...(selectedObj.kind === 'model' ? { modelOverrideMaterial: true } : {}),
+                    },
+                    false
+                  )
+                }
+                className={miniSegCls(curTex === tex.id)}
+              >
+                {tex.label}
+              </button>
+            );
+          })}
+        </div>
+        {selectedObj.surfaceTexture === 'custom' && selectedObj.customTextureSrc && (
+          <div className="flex items-center justify-between text-[10px] text-[#2563EB] dark:text-[#60A5FA] px-0.5">
+            <span>Custom image texture active</span>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSelected({ surfaceTexture: 'none', customTextureSrc: undefined }, false)
+              }
+              className="text-rose-500 hover:underline cursor-pointer"
+            >
+              Remove
+            </button>
+          </div>
+        )}
+      </div>
+
       <div className="grid grid-cols-2 gap-1.5">
         <button
           type="button"
@@ -419,14 +493,20 @@ export const InspectorStyleTab: React.FC<InspectorStyleTabProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => onUpdateSelected({ brushed: !selectedObj.brushed }, false)}
+          onClick={() => {
+            const next = !(selectedObj.brushed || selectedObj.surfaceTexture === 'brushed');
+            onUpdateSelected(
+              { brushed: next, surfaceTexture: next ? 'brushed' : 'none' },
+              false
+            );
+          }}
           className={`h-6 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
-            selectedObj.brushed
+            selectedObj.brushed || selectedObj.surfaceTexture === 'brushed'
               ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
               : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
           }`}
         >
-          Brushed · {selectedObj.brushed ? 'ON' : 'OFF'}
+          Brushed · {selectedObj.brushed || selectedObj.surfaceTexture === 'brushed' ? 'ON' : 'OFF'}
         </button>
       </div>
 

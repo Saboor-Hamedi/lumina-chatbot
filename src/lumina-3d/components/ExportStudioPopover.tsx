@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Check, Clipboard, Crop, Download, Film, Package, Video } from 'lucide-react';
-import type { ExportFormatId, ExportResolutionId } from '../sceneTypes';
+import { Box, Check, Clipboard, Crop, Download, Film, MessageSquare, Package, Video } from 'lucide-react';
+import type { ExportFormatId, ExportMotionMode, ExportResolutionId } from '../sceneTypes';
 
 const STUDIO_SIZE_OPTIONS: { id: ExportResolutionId; label: string; hint: string }[] = [
   { id: 'hd', label: '1080p', hint: '1920 × 1080 · Full HD' },
@@ -40,9 +40,9 @@ export interface ExportStudioPopoverProps {
   brandPackLabel?: string | null;
   bookmarkCount?: number;
   copiedOk: boolean;
-  motionMode?: 'turntable' | 'motion';
+  motionMode?: ExportMotionMode;
   hasSceneMotion?: boolean;
-  onChangeMotionMode?: (mode: 'turntable' | 'motion') => void;
+  onChangeMotionMode?: (mode: ExportMotionMode) => void;
   onChangeResolution: (res: ExportResolutionId) => void;
   onChangeFormat: (fmt: ExportFormatId) => void;
   onChangeTransparent: (transparent: boolean) => void;
@@ -54,6 +54,7 @@ export interface ExportStudioPopoverProps {
   onExportVideo: () => void;
   onExportGif: () => void;
   onExportGlb: () => void;
+  onSendToChat?: () => void;
 }
 
 export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
@@ -82,6 +83,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   onExportVideo,
   onExportGif,
   onExportGlb,
+  onSendToChat,
 }) => {
   const [sizeTab, setSizeTab] = useState<'studio' | 'social'>(() =>
     isSocialRes(resolution) ? 'social' : 'studio'
@@ -308,23 +310,56 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
         </button>
       )}
 
+      {/* Send Render + Scene Context to Lumina Chat */}
+      {onSendToChat && (
+        <button
+          type="button"
+          disabled={exportBusy !== null}
+          onClick={onSendToChat}
+          title="Attach this 3D render and scene breakdown directly into Lumina Chat"
+          className="w-full h-8 px-2.5 rounded-[9px] border border-emerald-500/25 bg-emerald-500/[0.07] hover:bg-emerald-500/[0.13] text-emerald-800 dark:text-emerald-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+        >
+          <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <span>Send Render to Chat</span>
+        </button>
+      )}
+
       {/* Motion & 3D Model Export Strip */}
       <div className="space-y-1.5 pt-2 border-t border-black/[0.055] dark:border-white/[0.07]">
-        {hasSceneMotion && onChangeMotionMode && (
-          <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06]">
+        {onChangeMotionMode && (
+          <div
+            className={`grid gap-0.5 p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] ${
+              hasSceneMotion ? 'grid-cols-3' : 'grid-cols-2'
+            }`}
+          >
             <button
               type="button"
               onClick={() => onChangeMotionMode('turntable')}
               className={segCls(motionMode === 'turntable')}
             >
-              360° Turntable
+              360° Spin
             </button>
+            {hasSceneMotion && (
+              <button
+                type="button"
+                onClick={() => onChangeMotionMode('motion')}
+                className={segCls(motionMode === 'motion')}
+              >
+                Motion
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onChangeMotionMode('motion')}
-              className={segCls(motionMode === 'motion')}
+              disabled={bookmarkCount < 2}
+              title={
+                bookmarkCount >= 2
+                  ? `Smooth camera reel across ${bookmarkCount} saved camera views`
+                  : 'Save at least 2 camera views in the bottom dock to record a Camera Reel'
+              }
+              onClick={() => onChangeMotionMode('reel')}
+              className={`${segCls(motionMode === 'reel')} disabled:opacity-45 disabled:cursor-not-allowed`}
             >
-              Object Motion
+              Cam Reel{bookmarkCount >= 2 ? ` (${bookmarkCount})` : ''}
             </button>
           </div>
         )}

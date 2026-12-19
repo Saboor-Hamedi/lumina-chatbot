@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type {
+  CameraProjectionMode,
   CameraViewId,
+  ExportMotionMode,
   ExportResolutionId,
+  SavedCameraBookmark,
   SceneEnvConfig,
   SceneObject3D,
   TransformToolMode,
@@ -20,6 +27,8 @@ import {
   projectSelectionAnchor,
   readCameraState,
   stepCameraTransition,
+  syncOrthoFrustum,
+  type StudioCamera,
 } from './engineCamera';
 import {
   buildRoomEnvironmentTexture,
@@ -72,6 +81,7 @@ import {
   DEG2RAD,
   type BrandPackOptions,
   type Canvas3DEngineCallbacks,
+  type MarqueeRect,
   type NodeRecord,
   type ObjectTransformSnapshot,
   type StudioExportOptions,
@@ -81,6 +91,7 @@ import {
 export type {
   BrandPackOptions,
   Canvas3DEngineCallbacks,
+  MarqueeRect,
   ObjectTransformSnapshot,
   StudioExportOptions,
   StudioExportResult,
@@ -88,14 +99,31 @@ export type {
 
 const _selBox = new THREE.Box3();
 
+interface LiveReelPlayback {
+  posCurve: THREE.CatmullRomCurve3;
+  targetCurve: THREE.CatmullRomCurve3;
+  elapsed: number;
+  durationSec: number;
+  onFinish?: () => void;
+}
+
 export class Lumina3DCanvasEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private orthoCamera: THREE.OrthographicCamera;
+  private cameraMode: CameraProjectionMode = 'perspective';
   private controls: OrbitControls;
   private transformControls: TransformControls;
   private transformHelper: THREE.Object3D;
+
+  // GPU-only Selective HDR Bloom Pipeline
+  private composer: EffectComposer | null = null;
+  private renderPass: RenderPass | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private outputPass: OutputPass | null = null;
+
   private envTexture: THREE.Texture | null = null;
   private brushedBumpTex: THREE.CanvasTexture;
   private lightGlowTex: THREE.CanvasTexture;
@@ -106,6 +134,7 @@ export class Lumina3DCanvasEngine {
   private isSoftwareGl: boolean;
   private reducedMotion: boolean;
   private camGoal = createCameraGoalState();
+  private liveReel: LiveReelPlayback | null = null;
 
   private sceneRoot: THREE.Group;
   private nodes = new Map<string, NodeRecord>();
@@ -116,6 +145,7 @@ export class Lumina3DCanvasEngine {
 
   private selectedIds: string[] = [];
   private toolMode: TransformToolMode = 'select';
+  private boxSelectMode = false;
   private gizmoSpace: 'world' | 'local' = 'world';
   private isDarkTheme = false;
   private lastEnv: SceneEnvConfig = {
@@ -128,6 +158,10 @@ export class Lumina3DCanvasEngine {
     snapToGrid: false,
     autoSpin: false,
     motionPlaying: true,
+    bloomEnabled: true,
+    bloomStrength: 0.42,
+    bloomThreshold: 0.78,
+    cameraMode: 'perspective',
   };
 
   private isDraggingGizmo = false;
@@ -163,16 +197,23 @@ export class Lumina3DCanvasEngine {
       this.gizmoSpace,
       () => {
         this.camGoal.active = false;
+        if (this.liveReel) this.stopCameraReel();
       },
       () => this.requestRender()
     );
     this.scene = rig.scene;
     this.camera = rig.camera;
+    this.orthoCamera = rig.orthoCamera;
     this.renderer = rig.renderer;
     this.controls = rig.controls;
     this.transformControls = rig.transformControls;
     this.transformHelper = rig.transformHelper;
     const canvas = rig.canvas;
+
+    this.initPostProcessing(
+      Math.max(320, container.clientWidth || 800),
+      Math.max(240, container.clientHeight || 520)
+    );
 
     this.rebuildEnvironmentTexture();
 
@@ -180,7 +221,12 @@ export class Lumina3DCanvasEngine {
     this.brushedBumpTex = createBrushedBumpTexture(maxAniso);
     this.lightGlowTex = createLightGlowTexture();
     this.laptopKeyboardTex = createLaptopKeyboardTexture(maxAniso);
-    this.materials = new EngineMaterialFactory(this.brushedBumpTex, this.isSoftwareGl);
+    this.materials = new EngineMaterialFactory(
+      this.brushedBumpTex,
+      this.isSoftwareGl,
+      maxAniso,
+      () => this.requestRender()
+    );
     this.stage = new StudioStage(this.scene, this.renderer, this.isSoftwareGl);
 
     this.multiPivot = new THREE.Group();
@@ -198,7 +244,7 @@ export class Lumina3DCanvasEngine {
 
     this.interaction = new EngineInteractionController({
       renderer: this.renderer,
-      camera: this.camera,
+      getCamera: () => this.activeCamera,
       controls: this.controls,
       transformControls: this.transformControls,
       stage: this.stage,
@@ -212,6 +258,7 @@ export class Lumina3DCanvasEngine {
         this.selectedIds = ids;
       },
       getToolMode: () => this.toolMode,
+      getBoxSelectMode: () => this.boxSelectMode,
       getLastEnv: () => this.lastEnv,
       getIsDraggingGizmo: () => this.isDraggingGizmo,
       setIsDraggingGizmo: (v) => {
@@ -233,6 +280,63 @@ export class Lumina3DCanvasEngine {
     this.resizeObserver.observe(container);
 
     this.requestRender();
+  }
+
+  private get activeCamera(): StudioCamera {
+    return this.cameraMode === 'orthographic' ? this.orthoCamera : this.camera;
+  }
+
+  private initPostProcessing(width: number, height: number): void {
+    if (this.isSoftwareGl) return;
+    try {
+      const composer = new EffectComposer(this.renderer);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setSize(width, height);
+      const renderPass = new RenderPass(this.scene, this.activeCamera);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        this.lastEnv.bloomStrength ?? 0.42,
+        0.55,
+        this.lastEnv.bloomThreshold ?? 0.78
+      );
+      const outputPass = new OutputPass();
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+      this.composer = composer;
+      this.renderPass = renderPass;
+      this.bloomPass = bloomPass;
+      this.outputPass = outputPass;
+    } catch {
+      this.composer = null;
+      this.renderPass = null;
+      this.bloomPass = null;
+      this.outputPass = null;
+    }
+  }
+
+  private resizePipeline(width: number, height: number): void {
+    if (!this.composer || !this.bloomPass) return;
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(width, height);
+    this.bloomPass.resolution.set(width, height);
+  }
+
+  private renderCurrentFrame(allowBloom = true): void {
+    const useBloom =
+      allowBloom &&
+      !this.isSoftwareGl &&
+      Boolean(this.composer) &&
+      this.lastEnv.bloomEnabled !== false &&
+      (this.lastEnv.bloomStrength ?? 0.42) > 0.01 &&
+      this.scene.background !== null;
+
+    if (useBloom && this.composer && this.renderPass) {
+      this.renderPass.camera = this.activeCamera;
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.activeCamera);
+    }
   }
 
   private rebuildEnvironmentTexture(): void {
@@ -292,6 +396,10 @@ export class Lumina3DCanvasEngine {
         this.transformHelper.visible = false;
         this.selectionHelper.visible = false;
       },
+      onSceneGeometryChanged: () => {
+        this.stage.fitShadowBounds(this.sceneRoot);
+        syncSelectionTransformGizmo(this.getGizmoHost());
+      },
       requestRender: () => this.requestRender(),
     };
   }
@@ -332,16 +440,64 @@ export class Lumina3DCanvasEngine {
     this.requestRender();
   }
 
+  public setBoxSelectMode(enabled: boolean): void {
+    this.boxSelectMode = enabled;
+    const canvas = this.renderer.domElement;
+    if (canvas) canvas.style.cursor = enabled ? 'crosshair' : 'default';
+  }
+
+  public setCameraMode(mode: CameraProjectionMode): void {
+    if (this.cameraMode === mode) return;
+    const width = Math.max(100, this.container.clientWidth || 800);
+    const height = Math.max(100, this.container.clientHeight || 520);
+    const aspect = width / height;
+
+    const prevCam = this.activeCamera;
+    this.cameraMode = mode;
+    const nextCam = this.activeCamera;
+
+    nextCam.position.copy(prevCam.position);
+    nextCam.quaternion.copy(prevCam.quaternion);
+    if (mode === 'orthographic') {
+      syncOrthoFrustum(this.orthoCamera, this.camera, this.controls.target, aspect, true);
+    } else {
+      // Match perspective distance if the user zoomed while in Orthographic mode
+      const curHalfH = (this.orthoCamera.top - this.orthoCamera.bottom) * 0.5 / Math.max(0.1, this.orthoCamera.zoom);
+      const desiredDist = Math.max(
+        1.8,
+        Math.min(30, curHalfH / Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)))
+      );
+      const dir = new THREE.Vector3().subVectors(this.orthoCamera.position, this.controls.target);
+      if (dir.lengthSq() < 0.001) dir.set(0.35, 0.3, 1);
+      dir.normalize();
+      this.camera.position.copy(this.controls.target).addScaledVector(dir, desiredDist);
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.controls.object = nextCam;
+    this.transformControls.camera = nextCam;
+    if (this.renderPass) this.renderPass.camera = nextCam;
+    nextCam.lookAt(this.controls.target);
+    this.controls.update();
+    this.requestRender();
+  }
+
+  public getCameraMode(): CameraProjectionMode {
+    return this.cameraMode;
+  }
+
   public getCameraState() {
-    return readCameraState(this.camera, this.controls);
+    return readCameraState(this.activeCamera, this.controls);
   }
 
   public setCustomCameraView(
     position: [number, number, number],
     target: [number, number, number]
   ): void {
+    this.stopCameraReel();
     applyCustomCameraGoal(
-      this.camera,
+      this.activeCamera,
       this.controls,
       this.sceneRoot,
       this.camGoal,
@@ -353,8 +509,9 @@ export class Lumina3DCanvasEngine {
   }
 
   public setCameraView(view: CameraViewId): void {
+    this.stopCameraReel();
     applyPresetCameraGoal(
-      this.camera,
+      this.activeCamera,
       this.controls,
       this.sceneRoot,
       this.camGoal,
@@ -364,8 +521,36 @@ export class Lumina3DCanvasEngine {
     this.requestRender();
   }
 
+  public previewCameraReel(
+    bookmarks: SavedCameraBookmark[],
+    durationSec = 4.5,
+    onFinish?: () => void
+  ): boolean {
+    if (bookmarks.length < 2) return false;
+    this.camGoal.active = false;
+    const posPts = bookmarks.map((b) => new THREE.Vector3(...b.position));
+    const targetPts = bookmarks.map((b) => new THREE.Vector3(...b.target));
+    this.liveReel = {
+      posCurve: new THREE.CatmullRomCurve3(posPts, false, 'centripetal', 0.5),
+      targetCurve: new THREE.CatmullRomCurve3(targetPts, false, 'centripetal', 0.5),
+      elapsed: 0,
+      durationSec: Math.max(2, Math.min(12, durationSec)),
+      onFinish,
+    };
+    this.lastFrameTime = performance.now();
+    this.requestRender();
+    return true;
+  }
+
+  public stopCameraReel(): void {
+    if (!this.liveReel) return;
+    const cb = this.liveReel.onFinish;
+    this.liveReel = null;
+    cb?.();
+  }
+
   public getObjectTopScreenPos(id: string) {
-    return projectObjectTopScreen(this.container, this.camera, this.nodes, id);
+    return projectObjectTopScreen(this.container, this.activeCamera, this.nodes, id);
   }
 
   public getObjectScreenPos(id: string) {
@@ -375,7 +560,7 @@ export class Lumina3DCanvasEngine {
   public getSelectionTopAnchor() {
     return projectSelectionAnchor(
       this.container,
-      this.camera,
+      this.activeCamera,
       _selBox,
       this.selectedIds.length,
       this.selectionHelper.visible,
@@ -404,7 +589,14 @@ export class Lumina3DCanvasEngine {
     dir: 'left' | 'right' | 'up' | 'down' | 'front' | 'back',
     step = 0.25
   ): ObjectTransformSnapshot[] {
-    return computeCameraNudge(this.nodes, this.camera.position, this.controls.target, ids, dir, step);
+    return computeCameraNudge(
+      this.nodes,
+      this.activeCamera.position,
+      this.controls.target,
+      ids,
+      dir,
+      step
+    );
   }
 
   public previewColor(ids: string[], field: 'color' | 'sideColor' | 'gradientColor', hex: string): void {
@@ -417,7 +609,7 @@ export class Lumina3DCanvasEngine {
 
   public focusObjects(ids: string[]): void {
     focusCameraOnObjects(
-      this.camera,
+      this.activeCamera,
       this.controls,
       this.sceneRoot,
       this.nodes,
@@ -430,7 +622,7 @@ export class Lumina3DCanvasEngine {
 
   public focusObject(id: string | null): void {
     focusCameraOnObject(
-      this.camera,
+      this.activeCamera,
       this.controls,
       this.sceneRoot,
       this.nodes,
@@ -468,12 +660,20 @@ export class Lumina3DCanvasEngine {
 
   private applyEnvironment(env: SceneEnvConfig): void {
     this.lastEnv = env;
+    if (env.cameraMode && env.cameraMode !== this.cameraMode) {
+      this.setCameraMode(env.cameraMode);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.strength = env.bloomEnabled === false ? 0 : (env.bloomStrength ?? 0.42);
+      this.bloomPass.threshold = env.bloomThreshold ?? 0.78;
+    }
     if (!this.stage.applyEnvironment(env, this.isDarkTheme)) return;
     this.autoSpin = env.autoSpin && !this.isSoftwareGl && !this.reducedMotion;
     this.motionPlaying = env.motionPlaying !== false && !this.reducedMotion;
     this.transformControls.setTranslationSnap(env.snapToGrid ? 0.25 : null);
     this.transformControls.setRotationSnap(env.snapToGrid ? 15 * DEG2RAD : null);
     this.transformControls.setScaleSnap(env.snapToGrid ? 0.1 : null);
+    this.stage.fitShadowBounds(this.sceneRoot);
   }
 
   public invalidateTextGeometries(): void {
@@ -487,6 +687,7 @@ export class Lumina3DCanvasEngine {
     this.applyEnvironment(env);
     syncSceneNodes(this.getSceneSyncHost(), objects, env);
     this.stage.syncLightPool(objects);
+    this.stage.fitShadowBounds(this.sceneRoot);
     if (this.motionPlaying) this.applyMotionAtTime(this.motionClockSec);
     syncSelectionTransformGizmo(this.getGizmoHost());
     this.requestRender();
@@ -512,7 +713,7 @@ export class Lumina3DCanvasEngine {
       container: this.container,
       renderer: this.renderer,
       scene: this.scene,
-      camera: this.camera,
+      getCamera: () => this.activeCamera,
       controls: this.controls,
       sceneRoot: this.sceneRoot,
       stage: this.stage,
@@ -530,6 +731,8 @@ export class Lumina3DCanvasEngine {
       hasActiveMotion: () => this.hasActiveMotion(),
       applyMotionAtTime: (t) => this.applyMotionAtTime(t),
       getMotionClockSec: () => this.motionClockSec,
+      renderFrame: (allowBloom) => this.renderCurrentFrame(allowBloom),
+      resizePipeline: (w, h) => this.resizePipeline(w, h),
       requestRender: () => this.requestRender(),
     };
   }
@@ -561,7 +764,8 @@ export class Lumina3DCanvasEngine {
 
   public exportTurntableVideo(options?: {
     durationSec?: number;
-    mode?: 'turntable' | 'motion';
+    mode?: ExportMotionMode;
+    bookmarks?: SavedCameraBookmark[];
     onProgress?: (pct: number) => void;
   }): Promise<Blob> {
     return exportTurntableVideo(this.getExportContext(), options);
@@ -571,7 +775,8 @@ export class Lumina3DCanvasEngine {
     durationSec?: number;
     width?: number;
     fps?: number;
-    mode?: 'turntable' | 'motion';
+    mode?: ExportMotionMode;
+    bookmarks?: SavedCameraBookmark[];
     onProgress?: (pct: number) => void;
   }): Promise<Blob> {
     return exportAnimatedGif(this.getExportContext(), options);
@@ -591,9 +796,15 @@ export class Lumina3DCanvasEngine {
       if (width === this.lastViewportW && height === this.lastViewportH) return;
       this.lastViewportW = width;
       this.lastViewportH = height;
-      this.camera.aspect = width / height;
+      const aspect = width / height;
+      this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
+      const halfH = Math.max(0.5, (this.orthoCamera.top - this.orthoCamera.bottom) * 0.5);
+      this.orthoCamera.left = -halfH * aspect;
+      this.orthoCamera.right = halfH * aspect;
+      this.orthoCamera.updateProjectionMatrix();
       this.renderer.setSize(width, height, false);
+      this.resizePipeline(width, height);
       this.requestRender();
     });
   }
@@ -615,7 +826,24 @@ export class Lumina3DCanvasEngine {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
       this.lastFrameTime = now;
 
-      let needsMore = stepCameraTransition(this.camera, this.controls, this.camGoal, dt);
+      let needsMore = false;
+      if (this.liveReel) {
+        this.liveReel.elapsed += dt;
+        const t = Math.min(1, this.liveReel.elapsed / this.liveReel.durationSec);
+        const u = t * t * (3 - 2 * t);
+        this.liveReel.posCurve.getPoint(u, this.activeCamera.position);
+        this.liveReel.targetCurve.getPoint(u, this.controls.target);
+        this.activeCamera.lookAt(this.controls.target);
+        if (t >= 1) {
+          const cb = this.liveReel.onFinish;
+          this.liveReel = null;
+          cb?.();
+        } else {
+          needsMore = true;
+        }
+      } else {
+        needsMore = stepCameraTransition(this.activeCamera, this.controls, this.camGoal, dt);
+      }
 
       if (this.autoSpin && !this.isDraggingGizmo && !this.interaction.isActivelyDirectDragging()) {
         this.sceneRoot.rotation.y += dt * 0.45;
@@ -638,11 +866,11 @@ export class Lumina3DCanvasEngine {
       const controlsChanged = this.controls.update();
       if (controlsChanged && this.controls.enableDamping) needsMore = true;
 
-      this.renderer.render(this.scene, this.camera);
+      this.renderCurrentFrame(true);
 
       emitViewportTelemetry(
         this.callbacks,
-        this.camera,
+        this.activeCamera,
         this.controls,
         this.telemetryState,
         () => this.getSelectionTopAnchor()
@@ -688,6 +916,9 @@ export class Lumina3DCanvasEngine {
       rec.photoTexture?.dispose();
     });
     this.nodes.clear();
+    this.bloomPass?.dispose();
+    this.outputPass?.dispose();
+    this.composer?.dispose();
     this.stage.dispose();
     this.materials.dispose();
     this.selectionHelper.dispose();

@@ -51,6 +51,8 @@ export interface RightInspectorProps {
   onPreviewColor: (field: 'color' | 'sideColor', hex: string) => void;
   onTriggerFontUpload: () => void;
   onTriggerReplaceSvg: (targetId: string) => void;
+  onTriggerReplaceModel?: (targetId: string) => void;
+  onTriggerCustomTextureUpload?: () => void;
   onWrapIconInBlob: () => void;
   onTurnBlobIntoIcon: (emblemId: string, mode: 'convert' | 'mount') => void;
   onCopyStyle: () => void;
@@ -275,6 +277,8 @@ export const RightInspector: React.FC<RightInspectorProps> = (props) => {
               onPreviewColor={props.onPreviewColor}
               onTriggerFontUpload={props.onTriggerFontUpload}
               onTriggerReplaceSvg={props.onTriggerReplaceSvg}
+              onTriggerReplaceModel={props.onTriggerReplaceModel}
+              onTriggerCustomTextureUpload={props.onTriggerCustomTextureUpload}
               onWrapIconInBlob={props.onWrapIconInBlob}
               onTurnBlobIntoIcon={props.onTurnBlobIntoIcon}
               onCopyStyle={props.onCopyStyle}

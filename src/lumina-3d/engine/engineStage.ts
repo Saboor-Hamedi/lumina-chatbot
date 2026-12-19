@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import type { SceneEnvConfig, SceneObject3D } from '../sceneTypes';
 import { disposeObjectTree } from './engineTextures';
 import { DEG2RAD, LIGHTING_CONFIGS } from './engineTypes';
@@ -19,6 +20,7 @@ export class StudioStage {
   public gridHelper: THREE.GridHelper;
   public shadowFloor: THREE.Mesh;
   public mirrorFloor: THREE.Mesh;
+  public reflectorFloor: Reflector | null = null;
   public podiumGroup: THREE.Group;
 
   public dragGuideGroup: THREE.Group;
@@ -32,6 +34,10 @@ export class StudioStage {
   private isSoftwareGl: boolean;
   private lastEnvKey = '';
   private lastGridColorsKey = '';
+  private shadowBoundsBox = new THREE.Box3();
+  private shadowCenter = new THREE.Vector3();
+  private shadowSize = new THREE.Vector3();
+  private lastKeyDir = new THREE.Vector3(5.5, 8.5, 6.5);
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, isSoftwareGl: boolean) {
     this.scene = scene;
@@ -51,7 +57,9 @@ export class StudioStage {
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
     this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.025;
     scene.add(this.keyLight);
+    scene.add(this.keyLight.target);
 
     this.hemiLight = new THREE.HemisphereLight(0xf8fafc, 0xcbd5e1, 0.95);
     scene.add(this.hemiLight);
@@ -92,7 +100,21 @@ export class StudioStage {
     this.shadowFloor.receiveShadow = true;
     scene.add(this.shadowFloor);
 
-    // Glossy mirror studio tabletop
+    // Glossy mirror studio tabletop + real GPU planar Reflector underneath
+    if (!isSoftwareGl) {
+      const reflectorGeo = new THREE.CircleGeometry(11.35, 64);
+      reflectorGeo.rotateX(-Math.PI / 2);
+      this.reflectorFloor = new Reflector(reflectorGeo, {
+        clipBias: 0.004,
+        textureWidth: 1024,
+        textureHeight: 1024,
+        color: 0x9aa4b4,
+      });
+      this.reflectorFloor.position.y = -0.012;
+      this.reflectorFloor.visible = false;
+      scene.add(this.reflectorFloor);
+    }
+
     const mirrorGeo = new THREE.CircleGeometry(11.5, 64);
     mirrorGeo.rotateX(-Math.PI / 2);
     const mirrorMat = new THREE.MeshPhysicalMaterial({
@@ -104,9 +126,10 @@ export class StudioStage {
       envMapIntensity: 1.25,
       transparent: true,
       opacity: 0.62,
+      depthWrite: false,
     });
     this.mirrorFloor = new THREE.Mesh(mirrorGeo, mirrorMat);
-    this.mirrorFloor.position.y = -0.006;
+    this.mirrorFloor.position.y = -0.005;
     this.mirrorFloor.receiveShadow = true;
     this.mirrorFloor.visible = false;
     scene.add(this.mirrorFloor);
@@ -208,6 +231,59 @@ export class StudioStage {
   public resetCache(): void {
     this.lastEnvKey = '';
     this.lastGridColorsKey = '';
+  }
+
+  /**
+   * Dynamically fits the directional key-light shadow frustum around the visible scene
+   * so shadows stay crisp on tight logo close-ups and unclipped on large layouts.
+   */
+  public fitShadowBounds(sceneRoot: THREE.Object3D): void {
+    if (this.isSoftwareGl || !this.keyLight.castShadow) return;
+    this.shadowBoundsBox.makeEmpty();
+    sceneRoot.updateMatrixWorld(true);
+    for (const child of sceneRoot.children) {
+      if (!child.visible) continue;
+      this.shadowBoundsBox.expandByObject(child);
+    }
+    if (this.shadowBoundsBox.isEmpty()) {
+      this.shadowCenter.set(0, 1.0, 0);
+      const d = 6.5;
+      this.keyLight.shadow.camera.left = -d;
+      this.keyLight.shadow.camera.right = d;
+      this.keyLight.shadow.camera.top = d;
+      this.keyLight.shadow.camera.bottom = -d;
+      this.keyLight.shadow.camera.near = 0.5;
+      this.keyLight.shadow.camera.far = 30;
+      this.keyLight.target.position.copy(this.shadowCenter);
+      this.keyLight.target.updateMatrixWorld();
+      this.keyLight.shadow.camera.updateProjectionMatrix();
+      return;
+    }
+
+    this.shadowBoundsBox.getCenter(this.shadowCenter);
+    this.shadowBoundsBox.getSize(this.shadowSize);
+    const radius = Math.max(
+      3.4,
+      Math.min(22, Math.hypot(this.shadowSize.x, this.shadowSize.y, this.shadowSize.z) * 0.72 + 1.6)
+    );
+    const cam = this.keyLight.shadow.camera;
+    cam.left = -radius;
+    cam.right = radius;
+    cam.top = radius;
+    cam.bottom = -radius;
+    cam.near = 0.5;
+    cam.far = Math.max(30, radius * 4.5);
+
+    this.keyLight.target.position.copy(this.shadowCenter);
+    this.keyLight.target.updateMatrixWorld();
+    const lightDist = Math.max(11, radius * 1.65);
+    const dirLen = this.lastKeyDir.length() || 1;
+    this.keyLight.position.set(
+      this.shadowCenter.x + (this.lastKeyDir.x / dirLen) * lightDist,
+      this.shadowCenter.y + (this.lastKeyDir.y / dirLen) * lightDist,
+      this.shadowCenter.z + (this.lastKeyDir.z / dirLen) * lightDist
+    );
+    cam.updateProjectionMatrix();
   }
 
   public updateDragGuides(
@@ -347,15 +423,28 @@ export class StudioStage {
 
     const refl = Math.max(0, Math.min(1, floorReflection));
     const mirrorMat = this.mirrorFloor.material as THREE.MeshPhysicalMaterial;
-    mirrorMat.color.setHex(isDarkSurface ? 0x181f2e : 0xe8edf5);
-    mirrorMat.opacity = (isDarkSurface ? 0.45 : 0.32) + refl * 0.42;
+    const mirrorActive = showStageGeometry && stageStyle === 'mirror';
+    const hasRealReflector = Boolean(this.reflectorFloor);
+    mirrorMat.color.setHex(isDarkSurface ? 0x141a28 : 0xe8edf5);
+    // When the real GPU Reflector is active underneath, mirrorFloor acts as a subtle tinted specular gloss layer
+    mirrorMat.opacity = hasRealReflector
+      ? Math.max(0.14, (isDarkSurface ? 0.62 : 0.54) - refl * 0.42)
+      : (isDarkSurface ? 0.45 : 0.32) + refl * 0.42;
     mirrorMat.roughness = Math.max(0.03, 0.38 - refl * 0.34);
     mirrorMat.metalness = 0.15 + refl * 0.65;
     mirrorMat.clearcoat = 0.4 + refl * 0.6;
     mirrorMat.clearcoatRoughness = Math.max(0.02, 0.22 - refl * 0.18);
     mirrorMat.envMapIntensity = 0.9 + refl * 1.4;
     mirrorMat.needsUpdate = true;
-    this.mirrorFloor.visible = showStageGeometry && stageStyle === 'mirror';
+    this.mirrorFloor.visible = mirrorActive;
+    if (this.reflectorFloor) {
+      this.reflectorFloor.visible = mirrorActive && refl > 0.04;
+      const rMat = this.reflectorFloor.material as THREE.ShaderMaterial;
+      if (rMat?.uniforms?.color?.value instanceof THREE.Color) {
+        const shade = isDarkSurface ? 0.42 + refl * 0.42 : 0.62 + refl * 0.32;
+        rMat.uniforms.color.value.setRGB(shade, shade, shade);
+      }
+    }
 
     const podiumDeck = this.podiumGroup.children[0] as THREE.Mesh | undefined;
     const podiumTrim = this.podiumGroup.children[1] as THREE.Mesh | undefined;
@@ -389,9 +478,11 @@ export class StudioStage {
       pos[0] * sinA + pos[2] * cosA,
     ];
 
+    const keyPos = rotXZ(rig.keyPos);
+    this.lastKeyDir.set(keyPos[0], keyPos[1], keyPos[2]);
     this.keyLight.color.setHex(rig.keyColor);
     this.keyLight.intensity = rig.keyInt;
-    this.keyLight.position.set(...rotXZ(rig.keyPos));
+    this.keyLight.position.set(keyPos[0], keyPos[1], keyPos[2]);
     this.hemiLight.color.setHex(rig.hemiSky);
     this.hemiLight.groundColor.setHex(rig.hemiGround);
     this.hemiLight.intensity = rig.hemiInt;
@@ -423,6 +514,15 @@ export class StudioStage {
     (this.shadowFloor.material as THREE.Material).dispose();
     this.mirrorFloor.geometry.dispose();
     (this.mirrorFloor.material as THREE.Material).dispose();
+    if (this.reflectorFloor) {
+      this.reflectorFloor.getRenderTarget?.()?.dispose();
+      this.reflectorFloor.geometry.dispose();
+      if (Array.isArray(this.reflectorFloor.material)) {
+        this.reflectorFloor.material.forEach((m) => m.dispose());
+      } else {
+        this.reflectorFloor.material.dispose();
+      }
+    }
     disposeObjectTree(this.podiumGroup);
     disposeObjectTree(this.dragGuideGroup);
   }

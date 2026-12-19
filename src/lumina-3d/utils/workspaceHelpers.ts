@@ -201,6 +201,14 @@ export interface ContextMenuState {
   clientY: number;
 }
 
+export interface SendToChat3DPayload {
+  label: string;
+  content: string;
+  promptHint: string;
+  imageDataUrl?: string;
+  imageName?: string;
+}
+
 export interface Lumina3DWorkspaceProps {
   isActive: boolean;
   activeVaultFile?: VaultFileEntry | null;
@@ -219,6 +227,7 @@ export interface Lumina3DWorkspaceProps {
   }) => Promise<void> | void;
   onRenameActiveVaultFile?: (newName: string) => void;
   onSendToDraw?: (blob: Blob, label: string) => void;
+  onSendToChat?: (payload: SendToChat3DPayload) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
 }
 

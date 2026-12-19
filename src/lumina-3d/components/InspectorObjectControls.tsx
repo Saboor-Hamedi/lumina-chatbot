@@ -1,5 +1,5 @@
 import React from 'react';
-import { Droplet, Upload } from 'lucide-react';
+import { Box, Droplet, Upload } from 'lucide-react';
 import { STUDIO3D_EMBLEMS, STUDIO3D_FONTS } from '../emblems3d';
 import type { CustomFontAsset, SceneObject3D } from '../sceneTypes';
 import {
@@ -18,6 +18,7 @@ export interface InspectorObjectControlsProps {
   onUpdateSelected: (patch: Partial<SceneObject3D>, coalesce?: boolean) => void;
   onTriggerFontUpload: () => void;
   onTriggerReplaceSvg: (targetId: string) => void;
+  onTriggerReplaceModel?: (targetId: string) => void;
   onWrapIconInBlob: () => void;
   onTurnBlobIntoIcon: (emblemId: string, mode: 'convert' | 'mount') => void;
 }
@@ -31,6 +32,7 @@ export const InspectorObjectControls: React.FC<InspectorObjectControlsProps> = (
   onUpdateSelected,
   onTriggerFontUpload,
   onTriggerReplaceSvg,
+  onTriggerReplaceModel,
   onWrapIconInBlob,
   onTurnBlobIntoIcon,
 }) => {
@@ -38,6 +40,48 @@ export const InspectorObjectControls: React.FC<InspectorObjectControlsProps> = (
 
   return (
     <>
+      {/* Imported 3D Model (.GLB / .GLTF) Controls */}
+      {selectedObj.kind === 'model' && (
+        <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8] inline-flex items-center gap-1">
+              <Box className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
+              <span>3D Model</span>
+            </span>
+            {onTriggerReplaceModel && (
+              <button
+                type="button"
+                onClick={() => onTriggerReplaceModel(selectedObj.id)}
+                className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Upload className="w-2.5 h-2.5" />
+                <span>Replace .GLB</span>
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+            <button
+              type="button"
+              onClick={() => onUpdateSelected({ modelOverrideMaterial: false }, false)}
+              className={miniSegCls(!selectedObj.modelOverrideMaterial)}
+            >
+              Original PBR
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSelected({ modelOverrideMaterial: true }, false)}
+              className={miniSegCls(Boolean(selectedObj.modelOverrideMaterial))}
+            >
+              Studio Finish
+            </button>
+          </div>
+          {!selectedObj.modelOverrideMaterial && (
+            <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+              Preserving native GLTF textures. Switch to Studio Finish to recolor or apply Marble/Carbon.
+            </p>
+          )}
+        </div>
+      )}
       {/* 3D Text content + 12 Fonts + Custom Fonts + Curve/Arch/Wave */}
       {selectedObj.kind === 'text' && (
         <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">

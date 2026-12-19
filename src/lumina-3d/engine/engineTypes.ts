@@ -138,11 +138,21 @@ export interface NodeRecord {
   photoTexture?: THREE.CanvasTexture;
   photoImg?: HTMLImageElement;
   photoAdjust?: PhotoAdjustments;
+  modelSrc?: string;
+  modelOverrideMaterial?: boolean;
+  modelLoadSeq?: number;
   basePos: THREE.Vector3;
   baseRot: THREE.Euler;
   baseScale: THREE.Vector3;
   motion: ObjectMotionId;
   motionSpeed: number;
+}
+
+export interface MarqueeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface StudioExportOptions {
@@ -218,6 +228,8 @@ export interface Canvas3DEngineCallbacks {
   onGizmoHudChange?: (label: string | null) => void;
   onCameraOrientationChange?: (yawDeg: number, pitchDeg: number) => void;
   onWheelDepthNudge?: (deltaZ: number) => void;
+  onMarqueeChange?: (rect: MarqueeRect | null) => void;
+  onMarqueeSelect?: (ids: string[], additive: boolean) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
 }

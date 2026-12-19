@@ -32,8 +32,20 @@ export function createEngineCoreRig(
   const height = Math.max(240, container.clientHeight || 520);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 140);
+  const aspect = width / height;
+  const camera = new THREE.PerspectiveCamera(38, aspect, 0.1, 140);
   camera.position.set(...CAMERA_VIEWS.hero.pos);
+
+  const halfH = 3.2;
+  const orthoCamera = new THREE.OrthographicCamera(
+    -halfH * aspect,
+    halfH * aspect,
+    halfH,
+    -halfH,
+    -80,
+    180
+  );
+  orthoCamera.position.set(...CAMERA_VIEWS.hero.pos);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl,
@@ -75,7 +87,16 @@ export function createEngineCoreRig(
   transformHelper.visible = false;
   scene.add(transformHelper);
 
-  return { scene, camera, renderer, canvas, controls, transformControls, transformHelper };
+  return {
+    scene,
+    camera,
+    orthoCamera,
+    renderer,
+    canvas,
+    controls,
+    transformControls,
+    transformHelper,
+  };
 }
 
 /**
@@ -129,7 +150,7 @@ export function scheduleAfterSoftwareDraw(
  */
 export function emitViewportTelemetry(
   callbacks: Canvas3DEngineCallbacks,
-  camera: THREE.PerspectiveCamera,
+  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
   controls: OrbitControls,
   state: TelemetryEmitState,
   getSelectionAnchor: () => { x: number; y: number; visible: boolean } | null

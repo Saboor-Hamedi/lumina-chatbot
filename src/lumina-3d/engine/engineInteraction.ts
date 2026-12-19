@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import type { SceneEnvConfig, TransformToolMode } from '../sceneTypes';
+import type { StudioCamera } from './engineCamera';
+import { computeMeshOnlyBounds } from './engineShapes';
 import { computeSmartObjectSnap } from './engineSmartSnap';
 import type { StudioStage } from './engineStage';
 import { snapshotNodeTransform } from './engineTransforms';
@@ -10,6 +12,7 @@ import {
   RAD2DEG,
   type Canvas3DEngineCallbacks,
   type DirectDragState,
+  type MarqueeRect,
   type NodeRecord,
   type ObjectTransformSnapshot,
 } from './engineTypes';
@@ -40,9 +43,12 @@ const _decompQuat = new THREE.Quaternion();
 const _decompScale = new THREE.Vector3();
 const _decompEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
+const _marqueeBox = new THREE.Box3();
+const _marqueePt = new THREE.Vector3();
+
 export interface EngineInteractionHost {
   renderer: THREE.WebGLRenderer;
-  camera: THREE.PerspectiveCamera;
+  getCamera: () => StudioCamera;
   controls: OrbitControls;
   transformControls: TransformControls;
   stage: StudioStage;
@@ -54,6 +60,7 @@ export interface EngineInteractionHost {
   getSelectedIds: () => string[];
   setSelectedIds: (ids: string[]) => void;
   getToolMode: () => TransformToolMode;
+  getBoxSelectMode: () => boolean;
   getLastEnv: () => SceneEnvConfig;
   getIsDraggingGizmo: () => boolean;
   setIsDraggingGizmo: (v: boolean) => void;
@@ -75,6 +82,14 @@ export class EngineInteractionController {
   private pointerDownOnGizmo = false;
   public suppressNextClick = false;
   public directDrag: DirectDragState | null = null;
+  private marqueeDrag: {
+    startClientX: number;
+    startClientY: number;
+    curClientX: number;
+    curClientY: number;
+    additive: boolean;
+    moved: boolean;
+  } | null = null;
   private lastHoverCheck = 0;
 
   constructor(host: EngineInteractionHost) {
@@ -96,7 +111,7 @@ export class EngineInteractionController {
     const rect = this.host.renderer.domElement.getBoundingClientRect();
     _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    _raycaster.setFromCamera(_pointerNdc, this.host.camera);
+    _raycaster.setFromCamera(_pointerNdc, this.host.getCamera());
 
     const targets: THREE.Object3D[] = [];
     this.host.nodes.forEach((rec) => {
@@ -115,7 +130,7 @@ export class EngineInteractionController {
     const rect = this.host.renderer.domElement.getBoundingClientRect();
     _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    _raycaster.setFromCamera(_pointerNdc, this.host.camera);
+    _raycaster.setFromCamera(_pointerNdc, this.host.getCamera());
     return _raycaster.ray.intersectPlane(_dragPlane, out) !== null;
   }
 
@@ -123,7 +138,7 @@ export class EngineInteractionController {
     const rect = this.host.renderer.domElement.getBoundingClientRect();
     _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    _raycaster.setFromCamera(_pointerNdc, this.host.camera);
+    _raycaster.setFromCamera(_pointerNdc, this.host.getCamera());
     const hit = _raycaster.ray.intersectPlane(_floorPlane, _tmpVec);
     if (!hit) return [0, 0.9, 0];
     return [
@@ -153,7 +168,7 @@ export class EngineInteractionController {
     this.lastHoverCheck = now;
     const hitId = this.raycastObjectId(e.clientX, e.clientY);
     if (!hitId) {
-      canvas.style.cursor = 'default';
+      canvas.style.cursor = this.host.getBoxSelectMode() ? 'crosshair' : 'default';
       return;
     }
     const rec = this.host.nodes.get(hitId);
@@ -180,9 +195,27 @@ export class EngineInteractionController {
     if (this.pointerDownOnGizmo) return;
 
     const toolMode = this.host.getToolMode();
-    if (toolMode !== 'orbit' && !e.shiftKey) {
+    if (toolMode !== 'orbit') {
       const hitId = this.raycastObjectId(e.clientX, e.clientY);
-      if (!hitId) return;
+      if (!hitId) {
+        if (e.shiftKey || this.host.getBoxSelectMode()) {
+          e.stopImmediatePropagation();
+          this.host.controls.enabled = false;
+          this.marqueeDrag = {
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            curClientX: e.clientX,
+            curClientY: e.clientY,
+            additive: e.shiftKey,
+            moved: false,
+          };
+          window.addEventListener('pointermove', this.handleMarqueePointerMove);
+          window.addEventListener('pointerup', this.handleMarqueePointerUp);
+          window.addEventListener('pointercancel', this.handleMarqueePointerUp);
+        }
+        return;
+      }
+      if (e.shiftKey) return;
       const hitRec = this.host.nodes.get(hitId);
       if (!hitRec || !hitRec.group.visible || hitRec.group.userData.locked) return;
 
@@ -243,7 +276,8 @@ export class EngineInteractionController {
       e.stopImmediatePropagation();
       this.host.controls.enabled = false;
 
-      this.host.camera.getWorldDirection(_dragNormal);
+      const cam = this.host.getCamera();
+      cam.getWorldDirection(_dragNormal);
       _dragPlane.setFromNormalAndCoplanarPoint(_dragNormal, target.position);
       const startHit = new THREE.Vector3();
       if (!this.raycastCameraPlane(e.clientX, e.clientY, startHit)) {
@@ -255,7 +289,7 @@ export class EngineInteractionController {
       const rect = this.host.renderer.domElement.getBoundingClientRect();
       _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      _raycaster.setFromCamera(_pointerNdc, this.host.camera);
+      _raycaster.setFromCamera(_pointerNdc, cam);
       if (!_raycaster.ray.intersectPlane(_floorDragPlane, startFloorHit)) {
         startFloorHit.copy(target.position);
       }
@@ -311,7 +345,7 @@ export class EngineInteractionController {
 
     if (drag.mode === 'rotate') {
       _qStart.setFromEuler(drag.pivotStartRot);
-      this.host.camera.getWorldDirection(_localForward);
+      this.host.getCamera().getWorldDirection(_localForward);
       _camRight.crossVectors(_localForward, _worldUp).normalize();
       if (_camRight.lengthSq() < 0.01) _camRight.set(1, 0, 0);
 
@@ -362,7 +396,7 @@ export class EngineInteractionController {
     } else if (e.altKey) {
       let depthDelta = dy * 0.018;
       if (snap) depthDelta = Math.round(depthDelta * 4) / 4;
-      this.host.camera.getWorldDirection(_localForward);
+      this.host.getCamera().getWorldDirection(_localForward);
       _localForward.y = 0;
       if (_localForward.lengthSq() < 0.01) _localForward.set(0, 0, -1);
       _localForward.normalize();
@@ -375,7 +409,7 @@ export class EngineInteractionController {
       const rect = this.host.renderer.domElement.getBoundingClientRect();
       _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      _raycaster.setFromCamera(_pointerNdc, this.host.camera);
+      _raycaster.setFromCamera(_pointerNdc, this.host.getCamera());
       if (_raycaster.ray.intersectPlane(_floorDragPlane, _floorDragHit)) {
         _dragDelta.subVectors(_floorDragHit, drag.startFloorHit);
         let nx = Math.max(-14, Math.min(14, drag.pivotStartPos.x + _dragDelta.x));
@@ -531,10 +565,121 @@ export class EngineInteractionController {
     this.host.callbacks.onContextMenuObject?.(hitId, e.clientX, e.clientY);
   };
 
+  private computeMarqueeLocalRect(
+    startClientX: number,
+    startClientY: number,
+    endClientX: number,
+    endClientY: number
+  ): MarqueeRect {
+    const bounds = this.host.renderer.domElement.getBoundingClientRect();
+    const x1 = Math.max(0, Math.min(bounds.width, startClientX - bounds.left));
+    const y1 = Math.max(0, Math.min(bounds.height, startClientY - bounds.top));
+    const x2 = Math.max(0, Math.min(bounds.width, endClientX - bounds.left));
+    const y2 = Math.max(0, Math.min(bounds.height, endClientY - bounds.top));
+    return {
+      x: Math.min(x1, x2),
+      y: Math.min(y1, y2),
+      width: Math.abs(x2 - x1),
+      height: Math.abs(y2 - y1),
+    };
+  }
+
+  private handleMarqueePointerMove = (e: PointerEvent): void => {
+    const m = this.marqueeDrag;
+    if (!m) return;
+    m.curClientX = e.clientX;
+    m.curClientY = e.clientY;
+    if (!m.moved && Math.hypot(e.clientX - m.startClientX, e.clientY - m.startClientY) < 5) return;
+    m.moved = true;
+    this.suppressNextClick = true;
+    this.host.callbacks.onMarqueeChange?.(
+      this.computeMarqueeLocalRect(m.startClientX, m.startClientY, m.curClientX, m.curClientY)
+    );
+  };
+
+  private handleMarqueePointerUp = (): void => {
+    window.removeEventListener('pointermove', this.handleMarqueePointerMove);
+    window.removeEventListener('pointerup', this.handleMarqueePointerUp);
+    window.removeEventListener('pointercancel', this.handleMarqueePointerUp);
+    const m = this.marqueeDrag;
+    this.marqueeDrag = null;
+    this.host.controls.enabled = true;
+    this.host.callbacks.onMarqueeChange?.(null);
+
+    if (!m) return;
+    if (!m.moved) {
+      if (!m.additive) this.host.callbacks.onSelectObject?.(null, false);
+      return;
+    }
+
+    const rect = this.computeMarqueeLocalRect(
+      m.startClientX,
+      m.startClientY,
+      m.curClientX,
+      m.curClientY
+    );
+    if (rect.width < 6 && rect.height < 6) return;
+
+    const bounds = this.host.renderer.domElement.getBoundingClientRect();
+    const w = Math.max(1, bounds.width);
+    const h = Math.max(1, bounds.height);
+    const cam = this.host.getCamera();
+    const minRx = rect.x;
+    const maxRx = rect.x + rect.width;
+    const minRy = rect.y;
+    const maxRy = rect.y + rect.height;
+
+    const matched: string[] = [];
+    this.host.nodes.forEach((rec, id) => {
+      if (!rec.group.visible || rec.group.userData.locked) return;
+      computeMeshOnlyBounds(rec.group, _marqueeBox);
+      if (_marqueeBox.isEmpty()) return;
+
+      let objMinX = Infinity;
+      let objMaxX = -Infinity;
+      let objMinY = Infinity;
+      let objMaxY = -Infinity;
+      let anyInFront = false;
+
+      const xs = [_marqueeBox.min.x, _marqueeBox.max.x];
+      const ys = [_marqueeBox.min.y, _marqueeBox.max.y];
+      const zs = [_marqueeBox.min.z, _marqueeBox.max.z];
+      for (let ix = 0; ix < 2; ix++) {
+        for (let iy = 0; iy < 2; iy++) {
+          for (let iz = 0; iz < 2; iz++) {
+            _marqueePt.set(xs[ix], ys[iy], zs[iz]).project(cam);
+            if (_marqueePt.z >= -1 && _marqueePt.z <= 1) anyInFront = true;
+            const sx = (_marqueePt.x * 0.5 + 0.5) * w;
+            const sy = (-_marqueePt.y * 0.5 + 0.5) * h;
+            if (sx < objMinX) objMinX = sx;
+            if (sx > objMaxX) objMaxX = sx;
+            if (sy < objMinY) objMinY = sy;
+            if (sy > objMaxY) objMaxY = sy;
+          }
+        }
+      }
+
+      if (
+        anyInFront &&
+        objMaxX >= minRx &&
+        objMinX <= maxRx &&
+        objMaxY >= minRy &&
+        objMinY <= maxRy
+      ) {
+        matched.push(id);
+      }
+    });
+
+    this.host.callbacks.onMarqueeSelect?.(matched, m.additive);
+  };
+
   public dispose(): void {
     window.removeEventListener('pointermove', this.handleWindowPointerMove);
     window.removeEventListener('pointerup', this.handleWindowPointerUp);
     window.removeEventListener('pointercancel', this.handleWindowPointerUp);
+    window.removeEventListener('pointermove', this.handleMarqueePointerMove);
+    window.removeEventListener('pointerup', this.handleMarqueePointerUp);
+    window.removeEventListener('pointercancel', this.handleMarqueePointerUp);
     const canvas = this.host.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.handlePointerDown, true);
     canvas.removeEventListener('pointermove', this.handleCanvasHoverMove);

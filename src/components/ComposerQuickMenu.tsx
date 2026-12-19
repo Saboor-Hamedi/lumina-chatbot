@@ -2,6 +2,7 @@ import React, { memo, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
+  Box,
   Code2,
   Eraser,
   FileText,
@@ -371,25 +372,42 @@ export const ComposerQuickMenu = memo(function ComposerQuickMenu({
                       </span>
                     </>
                   ) : item.kind === 'canvas' ? (
-                    <>
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-7 h-7 rounded-[8px] bg-[#2563EB]/[0.09] dark:bg-[#60A5FA]/[0.14] text-[#2563EB] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
-                          <PenTool className="w-3.5 h-3.5" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[12.5px] font-medium truncate leading-tight">
-                            {item.file.displayName}
+                    (() => {
+                      const is3D = item.file.relativePath.toLowerCase().endsWith('.lumina3d.json');
+                      return (
+                        <>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-7 h-7 rounded-[8px] flex items-center justify-center shrink-0 ${
+                                is3D
+                                  ? 'bg-violet-500/[0.11] dark:bg-violet-400/[0.15] text-violet-600 dark:text-violet-300'
+                                  : 'bg-[#2563EB]/[0.09] dark:bg-[#60A5FA]/[0.14] text-[#2563EB] dark:text-[#60A5FA]'
+                              }`}
+                            >
+                              {is3D ? (
+                                <Box className="w-3.5 h-3.5" />
+                              ) : (
+                                <PenTool className="w-3.5 h-3.5" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[12.5px] font-medium truncate leading-tight">
+                                {item.file.displayName}
+                              </div>
+                              <div className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate mt-0.5">
+                                {item.file.folder ? `${item.file.folder} · ` : ''}
+                                {is3D
+                                  ? `${item.file.elementCount} 3D objects`
+                                  : `${item.file.elementCount} elements`}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate mt-0.5">
-                            {item.file.folder ? `${item.file.folder} · ` : ''}
-                            {item.file.elementCount} elements
-                          </div>
-                        </div>
-                      </div>
-                      <span className="font-mono text-[10px] text-[#7A8291] dark:text-[#8E95A5] shrink-0">
-                        .canvas
-                      </span>
-                    </>
+                          <span className="font-mono text-[10px] text-[#7A8291] dark:text-[#8E95A5] shrink-0">
+                            {is3D ? '.3d' : '.canvas'}
+                          </span>
+                        </>
+                      );
+                    })()
                   ) : (
                     <>
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -420,7 +438,9 @@ export const ComposerQuickMenu = memo(function ComposerQuickMenu({
 
       <div className="px-3 py-1.5 border-t border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between text-[10.5px] text-[#7A8291] dark:text-[#7D8596] bg-[#F8F9FC]/70 dark:bg-white/[0.02]">
         <span>
-          {mode === 'slash' ? 'Type / for prompt workflows' : 'Type @ to attach a Canvas or PDF'}
+          {mode === 'slash'
+            ? 'Type / for prompt workflows'
+            : 'Type @ to attach a Canvas, 3D Scene, or PDF'}
         </span>
         <button
           type="button"
