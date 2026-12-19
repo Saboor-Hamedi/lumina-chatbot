@@ -254,12 +254,13 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
 
   const { visibleFiles, totalMatchCount } = useMemo(() => {
     if (vaultTree?.truncated && remoteFiles) {
+      const only2D = remoteFiles.filter((f) => f.format !== 'lumina3d');
       return {
-        visibleFiles: remoteFiles.slice(0, MAX_DROPDOWN_FILES),
-        totalMatchCount: remoteTotal ?? remoteFiles.length,
+        visibleFiles: only2D.slice(0, MAX_DROPDOWN_FILES),
+        totalMatchCount: Math.min(remoteTotal ?? only2D.length, only2D.length),
       };
     }
-    const files = vaultTree?.files ?? [];
+    const files = (vaultTree?.files ?? []).filter((f) => f.format !== 'lumina3d');
     const byFolder =
       folderFilter === '__all__'
         ? files
@@ -278,10 +279,16 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
     };
   }, [vaultTree?.files, vaultTree?.truncated, remoteFiles, remoteTotal, folderFilter, needle]);
 
-  const folders = useMemo(() => (vaultTree?.folders ?? []).slice(0, 14), [vaultTree?.folders]);
+  const folders = useMemo(
+    () =>
+      (vaultTree?.folders ?? [])
+        .filter((f) => f.relativePath !== '3D Studio' && !f.relativePath.startsWith('3D Studio/'))
+        .slice(0, 14),
+    [vaultTree?.folders]
+  );
 
   const recentFiles = useMemo(() => {
-    const recents = vaultTree?.recentFiles ?? [];
+    const recents = (vaultTree?.recentFiles ?? []).filter((r) => r.format !== 'lumina3d');
     if (!needle) return recents.slice(0, 5);
     return recents
       .filter(

@@ -272,8 +272,10 @@ export const DrawBoardHub = memo(function DrawBoardHub({
   onBulkMove,
 }: DrawBoardHubProps) {
   const projects = useMemo<ProjectGroup[]>(() => {
-    const allFiles = vaultTree?.files ?? [];
-    const folderEntries = vaultTree?.folders ?? [];
+    const allFiles = (vaultTree?.files ?? []).filter((f) => f.format !== 'lumina3d');
+    const folderEntries = (vaultTree?.folders ?? []).filter(
+      (folder) => folder.relativePath !== '3D Studio' && !folder.relativePath.startsWith('3D Studio/')
+    );
     const byFolder = new Map<string, VaultFileEntry[]>();
     const countByFolder = new Map<string, number>();
 

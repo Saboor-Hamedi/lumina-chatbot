@@ -575,6 +575,7 @@ export class Lumina3DCanvasEngine {
   private keyLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
+  private lightPool: THREE.PointLight[] = [];
   private softboxA: THREE.RectAreaLight | null = null;
   private softboxB: THREE.RectAreaLight | null = null;
 
@@ -873,6 +874,14 @@ export class Lumina3DCanvasEngine {
     this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
     this.rimLight.position.set(-5.5, 4.5, -5.5);
     this.scene.add(this.rimLight);
+
+    // Pre-allocated fixed PointLight pool so toggling object lights or templates NEVER triggers WebGL shader recompilation!
+    for (let i = 0; i < 3; i++) {
+      const pl = new THREE.PointLight(0xffffff, 0, 12, 1.45);
+      pl.castShadow = false;
+      this.scene.add(pl);
+      this.lightPool.push(pl);
+    }
 
     if (!this.isSoftwareGl) {
       RectAreaLightUniformsLib.init();
@@ -2324,7 +2333,7 @@ export class Lumina3DCanvasEngine {
       bevelEnabled: true,
       bevelThickness: Math.max(0.006, thickness),
       bevelSize: Math.max(0.006, size),
-      bevelSegments: Math.max(2, segs),
+      bevelSegments: Math.min(3, Math.max(2, segs)),
       bevelOffset: 0,
     };
   }
@@ -2411,7 +2420,7 @@ export class Lumina3DCanvasEngine {
         1.02,
         Boolean(obj.textOutline)
       );
-      buildExtrudedLogoMeshes(traced.shapes, 10);
+      buildExtrudedLogoMeshes(traced.shapes, 7);
       return out;
     }
 
@@ -2421,7 +2430,7 @@ export class Lumina3DCanvasEngine {
           ? obj.customSvg
           : STUDIO3D_EMBLEMS.find((e) => e.id === obj.emblemId)?.svg ?? STUDIO3D_EMBLEMS[0].svg;
       const traced = svgStringToShapes(svgText, 1.45);
-      buildExtrudedLogoMeshes(traced.shapes, 12);
+      buildExtrudedLogoMeshes(traced.shapes, 9);
       return out;
     }
 
@@ -3064,10 +3073,6 @@ export class Lumina3DCanvasEngine {
   private syncNodeLight(rec: NodeRecord, obj: SceneObject3D): void {
     const enabled = Boolean(obj.lightOn) && obj.visible;
     if (!enabled) {
-      if (rec.pointLight) {
-        rec.group.remove(rec.pointLight);
-        rec.pointLight = undefined;
-      }
       if (rec.glowSprite) {
         rec.group.remove(rec.glowSprite);
         rec.glowSprite.material.dispose();
@@ -3077,19 +3082,6 @@ export class Lumina3DCanvasEngine {
     }
 
     const intensity = Math.max(0.4, Math.min(8, obj.lightIntensity ?? 3.2));
-    const radius = Math.max(4, Math.min(24, obj.lightRadius ?? 12));
-
-    if (!rec.pointLight) {
-      rec.pointLight = new THREE.PointLight(new THREE.Color(obj.color), intensity, radius, 1.45);
-      rec.pointLight.position.set(0, 0, 0.42);
-      rec.pointLight.castShadow = false;
-      rec.group.add(rec.pointLight);
-    } else {
-      rec.pointLight.color.set(obj.color);
-      rec.pointLight.intensity = intensity;
-      rec.pointLight.distance = radius;
-      if (rec.pointLight.parent !== rec.group) rec.group.add(rec.pointLight);
-    }
 
     if (!rec.glowSprite) {
       const spriteMat = new THREE.SpriteMaterial({
@@ -3112,6 +3104,22 @@ export class Lumina3DCanvasEngine {
     }
     const auraSpan = 2.25 + intensity * 0.28;
     rec.glowSprite.scale.set(auraSpan, auraSpan, 1);
+  }
+
+  private syncLightPool(objects: SceneObject3D[]): void {
+    let slot = 0;
+    for (const obj of objects) {
+      if (slot >= this.lightPool.length) break;
+      if (!obj.lightOn || !obj.visible) continue;
+      const pl = this.lightPool[slot++];
+      pl.color.set(obj.color);
+      pl.intensity = Math.max(0.4, Math.min(8, obj.lightIntensity ?? 3.2));
+      pl.distance = Math.max(4, Math.min(24, obj.lightRadius ?? 12));
+      pl.position.set(obj.position[0], obj.position[1], obj.position[2] + 0.42);
+    }
+    for (let i = slot; i < this.lightPool.length; i++) {
+      this.lightPool[i].intensity = 0;
+    }
   }
 
   public syncScene(objects: SceneObject3D[], env: SceneEnvConfig): void {
@@ -3326,6 +3334,8 @@ export class Lumina3DCanvasEngine {
         rec.group.scale.copy(rec.baseScale);
       }
     }
+
+    this.syncLightPool(objects);
 
     if (this.motionPlaying) {
       this.applyMotionAtTime(this.motionClockSec);

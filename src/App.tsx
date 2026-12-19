@@ -339,6 +339,7 @@ function LuminaWorkspace() {
   const vault = useDrawingVault(handleVaultError);
   const [vaultDialog, setVaultDialog] = useState<VaultDialogState>({ open: false });
   const flushVaultSaveRef = useRef<(() => Promise<void>) | null>(null);
+  const flushVault3DSaveRef = useRef<(() => Promise<void>) | null>(null);
 
   const flushPendingVaultEdit = useCallback(async () => {
     if (flushVaultSaveRef.current) {
@@ -350,13 +351,85 @@ function LuminaWorkspace() {
     }
   }, []);
 
+  const flushPending3DEdit = useCallback(async () => {
+    if (flushVault3DSaveRef.current) {
+      try {
+        await flushVault3DSaveRef.current();
+      } catch {
+        // Non-blocking flush safeguard
+      }
+    }
+  }, []);
+
+  const handleOpenVault3DFileFromUi = useCallback(
+    (target: { relativePath?: string; absPath?: string }) => {
+      setShowSettings(false);
+      selectTab('studio3d');
+      void flushPending3DEdit().then(() => vault.open3DFile(target));
+    },
+    [flushPending3DEdit, selectTab, vault]
+  );
+
   const handleOpenVaultFileFromUi = useCallback(
     (target: { relativePath?: string; absPath?: string }) => {
+      const targetPath = (target.relativePath || target.absPath || '').toLowerCase();
+      if (targetPath.endsWith('.lumina3d.json')) {
+        handleOpenVault3DFileFromUi(target);
+        return;
+      }
       setShowSettings(false);
       selectTab('draw');
       void flushPendingVaultEdit().then(() => vault.openFile(target));
     },
-    [flushPendingVaultEdit, selectTab, vault]
+    [flushPendingVaultEdit, handleOpenVault3DFileFromUi, selectTab, vault]
+  );
+
+  const handleCreateVault3DSceneFromUi = useCallback(
+    async (options?: { name?: string; initialContent?: string }) => {
+      const name = options?.name?.trim() || 'Untitled 3D Scene';
+      setShowSettings(false);
+      selectTab('studio3d');
+      await flushPending3DEdit();
+      const res = await vault.createNew3DScene(name, '3D Studio', options?.initialContent);
+      if (res) {
+        notify('Created 3D project', `${res.file.displayName} saved in vault`, 'info');
+      }
+    },
+    [flushPending3DEdit, notify, selectTab, vault]
+  );
+
+  const handleImport3DFileFromUi = useCallback(
+    async (fileName: string, rawContent: string) => {
+      setShowSettings(false);
+      selectTab('studio3d');
+      await flushPending3DEdit();
+      const res = await vault.import3DContent(fileName, rawContent, '3D Studio');
+      if (res) {
+        notify('3D project imported', `${res.file.displayName} saved to vault`, 'info');
+      }
+    },
+    [flushPending3DEdit, notify, selectTab, vault]
+  );
+
+  const handleSave3DToVault = useCallback(
+    async (content: string, fallbackName?: string, targetAbsPath?: string) => {
+      const absToSave = targetAbsPath ?? vault.active3DFile?.absPath;
+      if (absToSave) {
+        await vault.save3DFile({
+          absPath: absToSave,
+          content,
+          overwrite: true,
+        });
+      } else {
+        await vault.save3DFile({
+          name: fallbackName || 'Untitled 3D Scene',
+          folder: '3D Studio',
+          content,
+          overwrite: false,
+        });
+      }
+    },
+    [vault]
   );
 
   const handleCreateVaultDrawingFromUi = useCallback(
@@ -1272,6 +1345,23 @@ function LuminaWorkspace() {
                   notify('Excalidraw imported', `${fileName} saved to vault`, 'info');
                 });
               }}
+              active3DVaultFile={vault.active3DFile}
+              onOpenVault3DFile={handleOpenVault3DFileFromUi}
+              onCreateVault3DScene={() => void handleCreateVault3DSceneFromUi()}
+              onDuplicateVault3DFile={(file) => {
+                void vault
+                  .moveEntry({
+                    fromPath: file.relativePath,
+                    targetFolder: file.folder || '3D Studio',
+                    mode: 'copy',
+                  })
+                  .then((res) => {
+                    if (res) notify('3D project duplicated', file.displayName, 'info');
+                  });
+              }}
+              onImport3DFile={(fileName, rawContent) => {
+                void handleImport3DFileFromUi(fileName, rawContent);
+              }}
             />
             <div
               role="separator"
@@ -1577,6 +1667,18 @@ function LuminaWorkspace() {
                     !vaultDialog.open &&
                     !commandPaletteOpen
                   }
+                  activeVaultFile={vault.active3DFile}
+                  loadedVaultScene={vault.loaded3DScene}
+                  vaultSaveStatus={vault.save3DStatus}
+                  onMarkVaultDirty={vault.mark3DDirty}
+                  onSaveToVault={handleSave3DToVault}
+                  flushVaultSaveRef={flushVault3DSaveRef}
+                  onCreateVault3DScene={(options) => handleCreateVault3DSceneFromUi(options)}
+                  onRenameActiveVaultFile={(newName) => {
+                    if (vault.active3DFile) {
+                      void vault.renameEntry(vault.active3DFile.relativePath, newName);
+                    }
+                  }}
                   onSendToDraw={handleSend3DImageToDraw}
                   onNotify={notify}
                 />
@@ -1602,8 +1704,12 @@ function LuminaWorkspace() {
           onChangeModel={handleChangeModel}
           onToggleRag={handleToggleRag}
           onOpenSettings={openSettings}
-          activeDrawingName={vault.activeFile?.displayName ?? vault.activeFile?.name ?? null}
-          vaultSaveStatus={vault.saveStatus}
+          activeDrawingName={
+            activeTab === 'studio3d'
+              ? (vault.active3DFile?.displayName ?? vault.active3DFile?.name ?? null)
+              : (vault.activeFile?.displayName ?? vault.activeFile?.name ?? null)
+          }
+          vaultSaveStatus={activeTab === 'studio3d' ? vault.save3DStatus : vault.saveStatus}
           errors={globalErrors}
           statusNotice={statusNotice}
           onOpenErrorModal={toggleErrorMenu}

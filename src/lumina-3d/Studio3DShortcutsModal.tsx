@@ -40,6 +40,7 @@ const PRECISION_AND_STUDIO_SHORTCUTS: { label: string; keys: string }[] = [
   { label: 'Toggle Wireframe overlay', keys: 'W' },
   { label: 'Copy / Paste material style', keys: 'Alt + C / V' },
   { label: 'Duplicate / Select All', keys: 'Ctrl + D / Ctrl + A' },
+  { label: 'Save 3D Project to Vault', keys: 'Ctrl + S' },
   { label: 'Undo / Redo', keys: 'Ctrl + Z / Ctrl + Y' },
   { label: 'Delete selection', keys: 'Del / Backspace' },
   { label: 'Show 3D Shortcuts', keys: '?' },

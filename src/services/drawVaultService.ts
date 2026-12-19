@@ -37,7 +37,7 @@ export interface VaultFileEntry {
   displayName: string;
   folder: string;
   extension: string;
-  format: 'lumina' | 'excalidraw';
+  format: 'lumina' | 'excalidraw' | 'lumina3d';
   sizeBytes: number;
   updatedAt: number;
   elementCount?: number;
@@ -51,7 +51,7 @@ export interface VaultRecentEntry {
   name: string;
   displayName: string;
   folderLabel: string;
-  format: 'lumina' | 'excalidraw';
+  format: 'lumina' | 'excalidraw' | 'lumina3d';
   openedAt: number;
   inActiveVault: boolean;
 }
@@ -99,7 +99,7 @@ const MAX_PREVIEW_CACHE_ENTRIES = 3000;
 const MAX_PREVIEW_BATCH_SIZE = 60;
 const INDEX_TTL_MS = 5 * 60 * 1000;
 
-const ALLOWED_EXTENSIONS = ['.lumina.json', '.lumina-draw.json', '.excalidraw', '.json'] as const;
+const ALLOWED_EXTENSIONS = ['.lumina3d.json', '.lumina.json', '.lumina-draw.json', '.excalidraw', '.json'] as const;
 
 const IGNORED_DIRS = new Set([
   '.git',
@@ -132,7 +132,7 @@ function compareFileEntries(a: VaultFileEntry, b: VaultFileEntry): number {
 interface PreviewCacheEntry {
   mtimeMs: number;
   sizeBytes: number;
-  format: 'lumina' | 'excalidraw';
+  format: 'lumina' | 'excalidraw' | 'lumina3d';
   elementCount?: number;
   frameCount?: number;
   preview?: VaultScenePreview;
@@ -245,8 +245,14 @@ function stripDrawingExtension(fileName: string): string {
   return fileName.slice(0, fileName.length - ext.length) || fileName;
 }
 
-function detectFormat(fileName: string, parsed?: Record<string, unknown> | null): 'lumina' | 'excalidraw' {
-  if (fileName.toLowerCase().endsWith('.excalidraw')) return 'excalidraw';
+function detectFormat(
+  fileName: string,
+  parsed?: Record<string, unknown> | null
+): 'lumina' | 'excalidraw' | 'lumina3d' {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.lumina3d.json')) return 'lumina3d';
+  if (parsed && parsed.format === 'lumina-3d-canvas') return 'lumina3d';
+  if (lower.endsWith('.excalidraw')) return 'excalidraw';
   if (parsed && parsed.type === 'excalidraw') return 'excalidraw';
   return 'lumina';
 }
@@ -444,11 +450,23 @@ function extractMetaFromParsed(
   fileName: string,
   parsed: Record<string, unknown>
 ): {
-  format: 'lumina' | 'excalidraw';
+  format: 'lumina' | 'excalidraw' | 'lumina3d';
   elementCount?: number;
   frameCount?: number;
   preview?: VaultScenePreview;
 } {
+  const format = detectFormat(fileName, parsed);
+  if (format === 'lumina3d') {
+    const sceneObj =
+      parsed?.scene && typeof parsed.scene === 'object'
+        ? (parsed.scene as Record<string, unknown>)
+        : parsed;
+    const objects = Array.isArray(sceneObj?.objects) ? sceneObj.objects : null;
+    return {
+      format,
+      elementCount: objects ? objects.length : undefined,
+    };
+  }
   const elements = Array.isArray(parsed?.elements)
     ? parsed.elements.filter(
         (item) => !(item && typeof item === 'object' && (item as Record<string, unknown>).isDeleted === true)
@@ -456,7 +474,7 @@ function extractMetaFromParsed(
     : null;
   const summary = elements ? extractScenePreview(elements) : null;
   return {
-    format: detectFormat(fileName, parsed),
+    format,
     elementCount: elements ? elements.length : undefined,
     frameCount: summary?.frameCount,
     preview: summary?.preview,
@@ -723,7 +741,7 @@ function removeFileFromIndex(index: VaultIndex, relativePath: string): boolean {
   return true;
 }
 
-function recordRecentDrawing(absPath: string, format: 'lumina' | 'excalidraw') {
+function recordRecentDrawing(absPath: string, format: 'lumina' | 'excalidraw' | 'lumina3d') {
   const settings = getAppSettings();
   const normalizedAbs = path.resolve(absPath);
   const name = path.basename(normalizedAbs);
@@ -1134,20 +1152,30 @@ export function saveVaultFile(params: {
       throw new Error('Cannot write to a restricted system directory.');
     }
     if (!getDrawingExtension(path.basename(resolved))) {
-      throw new Error('File must end with .lumina.json, .excalidraw, or .json.');
+      throw new Error('File must end with .lumina3d.json, .lumina.json, .excalidraw, or .json.');
     }
     targetPath = resolved;
   } else if (params.relativePath) {
     targetPath = resolveInsideVault(vaultRoot, params.relativePath);
     if (!getDrawingExtension(path.basename(targetPath))) {
-      targetPath = `${targetPath}.lumina.json`;
+      const defaultExt = parsed.format === 'lumina-3d-canvas' ? '.lumina3d.json' : '.lumina.json';
+      targetPath = `${targetPath}${defaultExt}`;
     }
   } else {
     const folderDir = params.folder ? resolveInsideVault(vaultRoot, params.folder) : vaultRoot;
     ensureDir(folderDir);
-    const rawName = sanitizeEntryName(params.name || 'Untitled Diagram') || 'Untitled Diagram';
+    const isLumina3D = parsed.format === 'lumina-3d-canvas';
+    const rawName =
+      sanitizeEntryName(params.name || (isLumina3D ? 'Untitled 3D Scene' : 'Untitled Diagram')) ||
+      (isLumina3D ? 'Untitled 3D Scene' : 'Untitled Diagram');
     const existingExt = getDrawingExtension(rawName);
-    const ext = existingExt ?? (parsed.type === 'excalidraw' ? '.excalidraw' : '.lumina.json');
+    const ext =
+      existingExt ??
+      (isLumina3D
+        ? '.lumina3d.json'
+        : parsed.type === 'excalidraw'
+          ? '.excalidraw'
+          : '.lumina.json');
     const baseName = existingExt ? stripDrawingExtension(rawName) : rawName;
     targetPath =
       params.overwrite === true

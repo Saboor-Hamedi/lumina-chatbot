@@ -109,6 +109,7 @@ import {
   type StyleLookCategory,
   type StyleLookTemplate,
 } from './styleLooks';
+import { SceneTemplateThumbnail, StyleLookThumbnail } from './TemplateThumbnails';
 import {
   Studio3DCommandPalette,
   type Studio3DCommandItem,
@@ -135,6 +136,7 @@ import type {
   TemplateCategory,
   TransformToolMode,
 } from './sceneTypes';
+import type { LoadedVaultScene, VaultFileEntry, VaultSaveStatus } from '../types/vault';
 
 const MAX_HISTORY = 45;
 
@@ -143,6 +145,26 @@ const STUDIO3D_SWATCHES: DrawColorSwatch[] = QUICK_PALETTE.map((hex) => ({
   label: hex,
   kind: 'solid',
 }));
+
+const SMART_COLOR_HARMONIES: {
+  name: string;
+  color: string;
+  gradientColor: string;
+  gradientAngle: number;
+  sideColor: string;
+  finish: MaterialFinishId;
+}[] = [
+  { name: 'Cobalt Luxe', color: '#1E3A8A', gradientColor: '#38BDF8', gradientAngle: 45, sideColor: '#60A5FA', finish: 'gloss' },
+  { name: 'Sunset Coral', color: '#F43F5E', gradientColor: '#FB923C', gradientAngle: 35, sideColor: '#FDBA74', finish: 'gloss' },
+  { name: 'Royal Gold', color: '#FDE68A', gradientColor: '#D97706', gradientAngle: 55, sideColor: '#B45309', finish: 'gold' },
+  { name: 'Emerald Mint', color: '#059669', gradientColor: '#34D399', gradientAngle: 40, sideColor: '#A7F3D0', finish: 'gloss' },
+  { name: 'Electric Violet', color: '#6D28D9', gradientColor: '#EC4899', gradientAngle: 50, sideColor: '#C084FC', finish: 'gloss' },
+  { name: 'Cyber Cyan', color: '#06B6D4', gradientColor: '#3B82F6', gradientAngle: 30, sideColor: '#22D3EE', finish: 'neon' },
+  { name: 'Obsidian Chrome', color: '#0F172A', gradientColor: '#334155', gradientAngle: 60, sideColor: '#E2E8F0', finish: 'chrome' },
+  { name: 'Candy Rose', color: '#FB7185', gradientColor: '#F472B6', gradientAngle: 45, sideColor: '#FDE047', finish: 'ceramic' },
+  { name: 'Arctic Ice', color: '#E0F2FE', gradientColor: '#93C5FD', gradientAngle: 45, sideColor: '#38BDF8', finish: 'frosted' },
+  { name: 'Solar Lime', color: '#84CC16', gradientColor: '#10B981', gradientAngle: 40, sideColor: '#BEF264', finish: 'gloss' },
+];
 
 const BEVEL_PROFILE_OPTIONS: { id: BevelProfileId; label: string }[] = [
   { id: 'sharp', label: 'Sharp' },
@@ -356,12 +378,35 @@ function shapeIcon(shape: Shape3DPrimitive): React.ReactNode {
 
 export interface Lumina3DWorkspaceProps {
   isActive: boolean;
+  activeVaultFile?: VaultFileEntry | null;
+  loadedVaultScene?: LoadedVaultScene | null;
+  vaultSaveStatus?: VaultSaveStatus;
+  onMarkVaultDirty?: () => void;
+  onSaveToVault?: (
+    content: string,
+    fallbackName?: string,
+    targetAbsPath?: string
+  ) => Promise<void> | void;
+  flushVaultSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
+  onCreateVault3DScene?: (options?: {
+    name?: string;
+    initialContent?: string;
+  }) => Promise<void> | void;
+  onRenameActiveVaultFile?: (newName: string) => void;
   onSendToDraw?: (blob: Blob, label: string) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
 }
 
 const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   isActive,
+  activeVaultFile = null,
+  loadedVaultScene = null,
+  vaultSaveStatus = 'unsaved',
+  onMarkVaultDirty,
+  onSaveToVault,
+  flushVaultSaveRef,
+  onCreateVault3DScene,
+  onRenameActiveVaultFile,
   onSendToDraw,
   onNotify,
 }) => {
@@ -390,6 +435,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const [styleLookCategory, setStyleLookCategory] = useState<StyleLookCategory>('All');
   const [styleLookScope, setStyleLookScope] = useState<'all' | 'selected'>('all');
   const [styleLookIncludeStage, setStyleLookIncludeStage] = useState<boolean>(true);
+  const [styleLookKeepShape, setStyleLookKeepShape] = useState<boolean>(false);
   const [activeStyleLookId, setActiveStyleLookId] = useState<string | null>(null);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>('All');
   const [templateInsertMode, setTemplateInsertMode] = useState<'add' | 'replace'>('add');
@@ -452,6 +498,13 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   selectedIdsRef.current = selectedIds;
   const lastHistoryAtRef = useRef<number>(0);
   const inlineSyncTimerRef = useRef<number | null>(null);
+  const vaultSaveTimerRef = useRef<number | null>(null);
+  const pendingVaultSaveRef = useRef<boolean>(false);
+  const isHydratingVaultRef = useRef<boolean>(false);
+  const activeVaultFileRef = useRef<VaultFileEntry | null>(activeVaultFile);
+  activeVaultFileRef.current = activeVaultFile;
+  const lastLoadedVaultVersionRef = useRef<number>(0);
+  const harmonyIndexRef = useRef<number>(0);
 
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
   const exportBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -467,6 +520,138 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const replacePhotoTargetIdRef = useRef<string | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
+
+  const serializeScenePayload = useCallback((scene: Scene3DDocument): string => {
+    return JSON.stringify({ format: 'lumina-3d-canvas', version: 3, scene }, null, 2);
+  }, []);
+
+  const flushVaultSaveNow = useCallback(async () => {
+    if (vaultSaveTimerRef.current !== null) {
+      window.clearTimeout(vaultSaveTimerRef.current);
+      vaultSaveTimerRef.current = null;
+    }
+    if (!pendingVaultSaveRef.current || !onSaveToVault || !activeVaultFileRef.current) return;
+    pendingVaultSaveRef.current = false;
+    const targetAbs = activeVaultFileRef.current.absPath;
+    const current = docRef.current;
+    await onSaveToVault(serializeScenePayload(current), current.name, targetAbs);
+  }, [onSaveToVault, serializeScenePayload]);
+
+  useEffect(() => {
+    if (!flushVaultSaveRef) return;
+    flushVaultSaveRef.current = flushVaultSaveNow;
+    return () => {
+      if (flushVaultSaveRef.current === flushVaultSaveNow) {
+        flushVaultSaveRef.current = null;
+      }
+    };
+  }, [flushVaultSaveNow, flushVaultSaveRef]);
+
+  useEffect(() => {
+    return () => {
+      if (vaultSaveTimerRef.current !== null) {
+        window.clearTimeout(vaultSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleVaultAutoSave = useCallback(() => {
+    if (isHydratingVaultRef.current || !onSaveToVault || !activeVaultFileRef.current) return;
+    pendingVaultSaveRef.current = true;
+    onMarkVaultDirty?.();
+    if (vaultSaveTimerRef.current !== null) {
+      window.clearTimeout(vaultSaveTimerRef.current);
+    }
+    const targetAbs = activeVaultFileRef.current.absPath;
+    vaultSaveTimerRef.current = window.setTimeout(() => {
+      vaultSaveTimerRef.current = null;
+      if (!pendingVaultSaveRef.current) return;
+      pendingVaultSaveRef.current = false;
+      const current = docRef.current;
+      void onSaveToVault(serializeScenePayload(current), current.name, targetAbs);
+    }, 850);
+  }, [onMarkVaultDirty, onSaveToVault, serializeScenePayload]);
+
+  const handleSaveToVaultNow = useCallback(async () => {
+    if (!onSaveToVault) {
+      const payload = serializeScenePayload(docRef.current);
+      downloadBlob(
+        new Blob([payload], { type: 'application/json' }),
+        `${slugify(docRef.current.name)}.lumina3d.json`
+      );
+      return;
+    }
+    if (vaultSaveTimerRef.current !== null) {
+      window.clearTimeout(vaultSaveTimerRef.current);
+      vaultSaveTimerRef.current = null;
+    }
+    pendingVaultSaveRef.current = false;
+    const current = docRef.current;
+    const hadFile = Boolean(activeVaultFileRef.current);
+    await onSaveToVault(
+      serializeScenePayload(current),
+      current.name,
+      activeVaultFileRef.current?.absPath
+    );
+    if (!hadFile) {
+      onNotify?.('Saved to Vault', `${current.name} added to 3D Studio vault`, 'info');
+    }
+  }, [onNotify, onSaveToVault, serializeScenePayload]);
+
+  // Hydrate 3D scene cleanly whenever a vault 3D project is opened or created
+  useEffect(() => {
+    if (!loadedVaultScene) return;
+    if (loadedVaultScene.version === lastLoadedVaultVersionRef.current) return;
+    lastLoadedVaultVersionRef.current = loadedVaultScene.version;
+
+    if (vaultSaveTimerRef.current !== null) {
+      window.clearTimeout(vaultSaveTimerRef.current);
+      vaultSaveTimerRef.current = null;
+    }
+    pendingVaultSaveRef.current = false;
+    isHydratingVaultRef.current = true;
+    try {
+      const parsed = JSON.parse(loadedVaultScene.content);
+      const fallbackName =
+        loadedVaultScene.file.displayName ||
+        loadedVaultScene.file.name.replace(/\.lumina3d\.json$/i, '') ||
+        '3D Scene';
+      const cleanDoc = sanitizeSceneDocument(parsed, fallbackName);
+      cleanDoc.name = fallbackName;
+      docRef.current = cleanDoc;
+      setDoc(cleanDoc);
+      setHistory([]);
+      setFuture([]);
+      setInlineTextEdit(null);
+      setRenamingScene(false);
+      const first =
+        cleanDoc.objects.find((o) => o.kind === 'photo' || o.kind === 'text') ??
+        cleanDoc.objects[0];
+      setSelectedIds(first ? [first.id] : []);
+      window.requestAnimationFrame(() => {
+        engineRef.current?.focusObject(null);
+      });
+    } catch (err) {
+      onNotify?.(
+        'Unable to open 3D project',
+        err instanceof Error ? err.message : 'Invalid .lumina3d.json file.',
+        'error'
+      );
+    } finally {
+      window.setTimeout(() => {
+        isHydratingVaultRef.current = false;
+      }, 60);
+    }
+  }, [loadedVaultScene, onNotify]);
+
+  // Keep scene title synced if the user renames the project from the left Sidebar
+  useEffect(() => {
+    if (!activeVaultFile?.displayName) return;
+    if (docRef.current.name === activeVaultFile.displayName) return;
+    const next = { ...docRef.current, name: activeVaultFile.displayName };
+    docRef.current = next;
+    setDoc(next);
+  }, [activeVaultFile?.displayName]);
 
   // Sync initial selectedId cleanly with actual first object id of mounted doc
   useEffect(() => {
@@ -512,8 +697,9 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
       }
       docRef.current = next;
       setDoc(next);
+      scheduleVaultAutoSave();
     },
-    []
+    [scheduleVaultAutoSave]
   );
 
   const updateObjectsByIds = useCallback(
@@ -715,7 +901,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const handleApplyStyleLook = useCallback(
     (look: StyleLookTemplate) => {
       if (docRef.current.objects.length === 0) {
-        onNotify?.('No objects yet', 'Add a logo, text, or shape first to apply a Style Look.', 'info');
+        onNotify?.('No objects yet', 'Add a logo, text, or shape first to apply a Style Template.', 'info');
         return;
       }
       const effectiveScope =
@@ -726,12 +912,13 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             scope: effectiveScope,
             selectedIds: selectedIdsRef.current,
             includeStage: styleLookIncludeStage,
+            keepShape: styleLookKeepShape,
           }),
         false
       );
       setActiveStyleLookId(look.id);
     },
-    [commitDoc, onNotify, styleLookIncludeStage, styleLookScope]
+    [commitDoc, onNotify, styleLookIncludeStage, styleLookKeepShape, styleLookScope]
   );
 
   const handleApplySceneTemplateLook = useCallback(
@@ -748,17 +935,18 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             scope: effectiveScope,
             selectedIds: selectedIdsRef.current,
             includeStage: styleLookIncludeStage,
+            keepShape: styleLookKeepShape,
           }),
         false
       );
       setActiveStyleLookId(`tpl-look-${tpl.id}`);
       onNotify?.(
-        `Applied "${tpl.name}" look`,
-        'Updated colors, materials & lighting while keeping your design untouched.',
+        `Applied "${tpl.name}" style`,
+        'Transformed style, depth, bevel & lighting while keeping your design.',
         'info'
       );
     },
-    [commitDoc, handleApplyTemplate, onNotify, styleLookIncludeStage, styleLookScope]
+    [commitDoc, handleApplyTemplate, onNotify, styleLookIncludeStage, styleLookKeepShape, styleLookScope]
   );
 
   const handleDistributeX = useCallback(() => {
@@ -962,6 +1150,144 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     },
     [commitDoc]
   );
+
+  // 1-Click Beginner-Friendly Auto-Arrange: Center Stage, Vertical Logo Stack, Horizontal Lockup, or Tidy Row/Grid
+  const handleAutoLayout = useCallback(
+    (mode: 'center' | 'stack' | 'row' | 'grid') => {
+      const sel = selectedIdsRef.current;
+      const allVisible = docRef.current.objects.filter((o) => o.visible && !o.locked);
+      const targets =
+        sel.length > 1
+          ? allVisible.filter((o) => sel.includes(o.id))
+          : allVisible.length > 0
+            ? allVisible
+            : [];
+      if (targets.length === 0) return;
+
+      const targetIds = new Set(targets.map((o) => o.id));
+      const nextPos = new Map<string, [number, number, number]>();
+      const nextRot = new Map<string, [number, number, number]>();
+
+      if (mode === 'center') {
+        const avgX = targets.reduce((acc, o) => acc + o.position[0], 0) / targets.length;
+        const avgZ = targets.reduce((acc, o) => acc + o.position[2], 0) / targets.length;
+        const minY = Math.min(...targets.map((o) => o.position[1]));
+        const shiftY = minY < 0.55 ? 0.68 - minY : 0;
+        targets.forEach((o) => {
+          nextPos.set(o.id, [
+            Number((o.position[0] - avgX).toFixed(2)),
+            Number((o.position[1] + shiftY).toFixed(2)),
+            Number((o.position[2] - avgZ).toFixed(2)),
+          ]);
+        });
+      } else if (mode === 'stack') {
+        // Put emblems/icons/shapes cleanly above text like a pro logo lockup
+        const icons = targets.filter((o) => o.kind !== 'text');
+        const texts = targets.filter((o) => o.kind === 'text');
+        const ordered = [...texts, ...icons]; // bottom-to-top
+        ordered.forEach((o, i) => {
+          const y = Number((0.72 + i * 1.28).toFixed(2));
+          nextPos.set(o.id, [0, y, Number((i * 0.04).toFixed(2))]);
+          nextRot.set(o.id, [0, 0, 0]);
+        });
+      } else if (mode === 'row') {
+        // Icon left of text, clean horizontal brand lockup
+        const icons = targets.filter((o) => o.kind !== 'text');
+        const texts = targets.filter((o) => o.kind === 'text');
+        const ordered = [...icons, ...texts];
+        const spacing = ordered.length === 2 ? 2.35 : 2.1;
+        const startX = -((ordered.length - 1) * spacing) / 2;
+        ordered.forEach((o, i) => {
+          nextPos.set(o.id, [Number((startX + i * spacing).toFixed(2)), 0.95, 0]);
+          nextRot.set(o.id, [0, 0, 0]);
+        });
+      } else if (mode === 'grid') {
+        const cols = Math.max(2, Math.ceil(Math.sqrt(targets.length)));
+        const spacingX = 2.25;
+        const spacingY = 1.65;
+        const rows = Math.ceil(targets.length / cols);
+        targets.forEach((o, i) => {
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          const x = (col - (cols - 1) / 2) * spacingX;
+          const y = 0.8 + (rows - 1 - row) * spacingY;
+          nextPos.set(o.id, [Number(x.toFixed(2)), Number(y.toFixed(2)), 0]);
+          nextRot.set(o.id, [0, 0, 0]);
+        });
+      }
+
+      commitDoc(
+        (prev) => ({
+          ...prev,
+          objects: prev.objects.map((o) =>
+            targetIds.has(o.id)
+              ? {
+                  ...o,
+                  position: nextPos.get(o.id) ?? o.position,
+                  rotation: nextRot.get(o.id) ?? o.rotation,
+                }
+              : o
+          ),
+        }),
+        false
+      );
+      window.requestAnimationFrame(() => engineRef.current?.focusObject(null));
+      const labels = {
+        center: 'Centered on stage',
+        stack: 'Stacked logo lockup',
+        row: 'Side-by-side lockup',
+        grid: 'Arranged in tidy grid',
+      };
+      setGizmoHud(labels[mode]);
+      window.setTimeout(() => setGizmoHud(null), 1100);
+    },
+    [commitDoc]
+  );
+
+  // 1-Click Designer Color Harmony cycler for effortless pro palettes
+  const handleCycleColorHarmony = useCallback(() => {
+    if (selectedIdsRef.current.length === 0) return;
+    const h = SMART_COLOR_HARMONIES[harmonyIndexRef.current % SMART_COLOR_HARMONIES.length];
+    harmonyIndexRef.current += 1;
+    const fp = FINISH_PRESETS[h.finish];
+    updateSelected(
+      {
+        color: h.color,
+        gradientColor: h.gradientColor,
+        gradientAngle: h.gradientAngle,
+        sideColor: h.sideColor,
+        finish: h.finish,
+        metalness: fp.metalness,
+        roughness: fp.roughness,
+        clearcoat: fp.clearcoat,
+        iridescence: fp.iridescence,
+        emissiveIntensity: fp.emissiveIntensity,
+      },
+      false
+    );
+    setGizmoHud(`Palette · ${h.name}`);
+    window.setTimeout(() => setGizmoHud(null), 1100);
+  }, [updateSelected]);
+
+  // 1-Click Editable Logo Lockup (Icon + 3D Text)
+  const handleAddLogoLockup = useCallback(() => {
+    const emblem = createEmblemObject('prism', 'Logo Icon');
+    emblem.position = [0, 2.02, 0.06];
+    emblem.scale = [0.95, 0.95, 1];
+    emblem.color = '#2563EB';
+    emblem.sideColor = '#60A5FA';
+    const wordmark = createTextObject('BRAND', 0.72);
+    wordmark.name = 'Brand Name';
+    wordmark.color = '#0F172A';
+    wordmark.sideColor = '#2563EB';
+    const shifted = offsetObjectsForInsert([wordmark, emblem], docRef.current.objects.length);
+    commitDoc((prev) => ({ ...prev, objects: [...prev.objects, ...shifted] }), false);
+    setSelectedIds(shifted.map((o) => o.id));
+    setInspectorOpen(true);
+    setInspectorTab('style');
+    setGizmoHud('Added Logo Lockup');
+    window.setTimeout(() => setGizmoHud(null), 1100);
+  }, [commitDoc]);
 
   const applyTransformSnapshots = useCallback(
     (updates: ObjectTransformSnapshot[], coalesce = false) => {
@@ -1400,6 +1726,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         handleRedo();
         return;
       }
+      if (mod && k === 's') {
+        e.preventDefault();
+        void handleSaveToVaultNow();
+        return;
+      }
       if (mod && k === 'a') {
         e.preventDefault();
         setSelectedIds(docRef.current.objects.filter((o) => o.visible).map((o) => o.id));
@@ -1559,6 +1890,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     handleDepthStack,
     handleNudgeDepth,
     handleRotateDelta,
+    handleSaveToVaultNow,
     openInlineTextEditorFor,
     updateEnv,
   ]);
@@ -1873,11 +2205,61 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
 
     return [
       {
+        id: 'save-vault',
+        label: 'Save 3D Project to Vault',
+        category: 'Scene',
+        shortcut: 'Ctrl+S',
+        keywords: 'vault save project persist local',
+        run: () => void handleSaveToVaultNow(),
+      },
+      {
+        id: 'new-vault-3d',
+        label: 'New 3D Project in Vault',
+        category: 'Scene',
+        keywords: 'create fresh new file vault project',
+        run: () => void onCreateVault3DScene?.(),
+      },
+      {
         id: 'quick-create',
         label: 'Quick Create 3D Wizard',
         category: 'Create',
         keywords: 'beginner logo mockup text badge easy wizard',
         run: () => setQuickCreateOpen(true),
+      },
+      {
+        id: 'add-logo-lockup',
+        label: 'Add Logo Lockup (Icon + 3D Text)',
+        category: 'Create',
+        keywords: 'brand icon wordmark combo emblem lockup',
+        run: handleAddLogoLockup,
+      },
+      {
+        id: 'layout-stack',
+        label: 'Auto-Arrange: Stack Icon Above Text',
+        category: 'Move',
+        keywords: 'align layout logo lockup vertical center',
+        run: () => handleAutoLayout('stack'),
+      },
+      {
+        id: 'layout-row',
+        label: 'Auto-Arrange: Icon Left of Text',
+        category: 'Move',
+        keywords: 'align layout logo lockup horizontal row',
+        run: () => handleAutoLayout('row'),
+      },
+      {
+        id: 'layout-center',
+        label: 'Auto-Center Scene on Stage',
+        category: 'Move',
+        keywords: 'center stage origin floor balance',
+        run: () => handleAutoLayout('center'),
+      },
+      {
+        id: 'smart-harmony',
+        label: 'Shuffle Pro Color Harmony',
+        category: 'Style',
+        keywords: 'color palette gradient dual tone shuffle harmony',
+        run: handleCycleColorHarmony,
       },
       {
         id: 'add-text',
@@ -2158,13 +2540,18 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     ];
   }, [
     handleAddLabelBadge,
+    handleAddLogoLockup,
     handleAddObject,
+    handleAutoLayout,
+    handleCycleColorHarmony,
     handleExportGif,
     handleExportGlb,
     handleExportVideo,
     handleSaveStudioImage,
+    handleSaveToVaultNow,
     handleToggleLight,
     isCompactStage,
+    onCreateVault3DScene,
     updateEnv,
     updateSelected,
   ]);
@@ -2278,7 +2665,12 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               onSubmit={(e) => {
                 e.preventDefault();
                 const clean = sceneNameDraft.trim();
-                if (clean) commitDoc((p) => ({ ...p, name: clean }), false);
+                if (clean) {
+                  commitDoc((p) => ({ ...p, name: clean }), false);
+                  if (activeVaultFile && clean !== activeVaultFile.displayName) {
+                    onRenameActiveVaultFile?.(clean);
+                  }
+                }
                 setRenamingScene(false);
               }}
             >
@@ -2288,7 +2680,12 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                 onChange={(e) => setSceneNameDraft(e.target.value)}
                 onBlur={() => {
                   const clean = sceneNameDraft.trim();
-                  if (clean) commitDoc((p) => ({ ...p, name: clean }), false);
+                  if (clean) {
+                    commitDoc((p) => ({ ...p, name: clean }), false);
+                    if (activeVaultFile && clean !== activeVaultFile.displayName) {
+                      onRenameActiveVaultFile?.(clean);
+                    }
+                  }
                   setRenamingScene(false);
                 }}
                 className="h-[28px] px-2 rounded-[7px] border border-[#2563EB] bg-white dark:bg-[#10131A] text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] outline-none w-full select-text"
@@ -2304,13 +2701,56 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                 setSceneNameDraft(doc.name);
                 setRenamingScene(true);
               }}
-              data-lumina-tooltip="Click to rename 3D scene"
-              className="h-[30px] px-2 rounded-[8px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] flex items-center gap-1.5 min-w-0 max-w-[220px] cursor-pointer transition-colors"
+              data-lumina-tooltip="Click to rename 3D project"
+              className="h-[30px] px-2 rounded-[8px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] flex items-center gap-1.5 min-w-0 max-w-[210px] cursor-pointer transition-colors"
             >
               <Box className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
               <span className="text-xs font-semibold tracking-[-0.01em] text-[#181B20] dark:text-[#ECEFF4] truncate">
                 {doc.name}
               </span>
+            </button>
+          )}
+
+          {onSaveToVault && (
+            <button
+              type="button"
+              onClick={() => void handleSaveToVaultNow()}
+              data-lumina-tooltip={
+                activeVaultFile
+                  ? `Saved in Vault (${activeVaultFile.relativePath}) · Click or press Ctrl+S to save now`
+                  : 'Save this 3D project into your local Vault (Ctrl+S)'
+              }
+              className={`h-[26px] px-2 rounded-[7px] text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                !activeVaultFile
+                  ? 'border border-black/[0.09] dark:border-white/[0.11] bg-white dark:bg-[#1B202C] hover:border-[#2563EB]/45 text-[#334155] dark:text-[#E2E8F0]'
+                  : vaultSaveStatus === 'saving'
+                    ? 'text-[#2563EB] dark:text-[#60A5FA] bg-[#2563EB]/10'
+                    : vaultSaveStatus === 'dirty'
+                      ? 'text-amber-700 dark:text-amber-300 bg-amber-500/12 hover:bg-amber-500/20'
+                      : 'text-emerald-700 dark:text-emerald-400 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+              }`}
+            >
+              {!activeVaultFile ? (
+                <>
+                  <Save className="w-3 h-3" />
+                  <span className="hidden md:inline">Save to Vault</span>
+                </>
+              ) : vaultSaveStatus === 'saving' ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-pulse" />
+                  <span className="hidden md:inline">Saving…</span>
+                </>
+              ) : vaultSaveStatus === 'dirty' ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  <span className="hidden md:inline">Save</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-3 h-3" />
+                  <span className="hidden md:inline">Saved</span>
+                </>
+              )}
             </button>
           )}
         </div>
@@ -3091,42 +3531,61 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
 
                   {templateDrawerTab === 'looks' ? (
                     <>
-                      <p className="text-[10.5px] leading-snug text-[#64748B] dark:text-[#94A3B8] px-0.5">
-                        Applies look &amp; vibe only — keeps your shapes &amp; text.
-                      </p>
                       <div className="flex items-center gap-1">
                         <div className="flex-1 grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
                           <button
                             type="button"
-                            onClick={() => setStyleLookScope('all')}
-                            className={miniSegCls(styleLookScope === 'all')}
+                            onClick={() => setStyleLookKeepShape(false)}
+                            title="Transforms full 3D style: font, depth, bevel, arch/outline, materials & stage"
+                            className={miniSegCls(!styleLookKeepShape)}
                           >
-                            All
+                            Full Style
                           </button>
                           <button
                             type="button"
-                            disabled={selectedIds.length === 0}
-                            onClick={() => setStyleLookScope('selected')}
-                            className={`${miniSegCls(styleLookScope === 'selected')} disabled:opacity-40`}
+                            onClick={() => setStyleLookKeepShape(true)}
+                            title="Keeps your current font, depth & curve — updates finish & lighting only"
+                            className={miniSegCls(styleLookKeepShape)}
                           >
-                            Selected
+                            Finish Only
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStyleLookScope((s) =>
+                              s === 'all' && selectedIds.length > 0 ? 'selected' : 'all'
+                            )
+                          }
+                          disabled={selectedIds.length === 0 && styleLookScope === 'all'}
+                          title={
+                            styleLookScope === 'selected'
+                              ? 'Applying to selected object(s) only'
+                              : 'Applying to entire design (click to switch to Selected)'
+                          }
+                          className={`h-[26px] px-1.5 rounded-[7px] border text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-45 ${
+                            styleLookScope === 'selected'
+                              ? 'border-[#2563EB]/45 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                              : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] dark:text-[#94A3B8]'
+                          }`}
+                        >
+                          {styleLookScope === 'selected' ? 'Sel' : 'All'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => setStyleLookIncludeStage((v) => !v)}
                           title={
                             styleLookIncludeStage
-                              ? 'Also updates studio lighting & backdrop to match the look'
-                              : 'Materials & colors only — keeps your current lighting & backdrop'
+                              ? 'Also updates studio stage floor & lighting'
+                              : 'Keeps your current stage & lighting'
                           }
-                          className={`h-[26px] px-2 rounded-[7px] border text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          className={`h-[26px] px-1.5 rounded-[7px] border text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                             styleLookIncludeStage
                               ? 'border-[#2563EB]/45 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
                               : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] dark:text-[#94A3B8]'
                           }`}
                         >
-                          + Light
+                          Stage
                         </button>
                       </div>
                       <div className="flex items-center gap-1 flex-wrap">
@@ -3186,85 +3645,66 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                           type="button"
                           onClick={() => handleApplyStyleLook(look)}
                           title={look.subtitle}
-                          className={`group p-1.5 rounded-[10px] border text-left cursor-pointer transition-all active:scale-[0.97] ${
+                          className={`group p-1 rounded-[10px] border text-left cursor-pointer transition-colors ${
                             isActiveLook
-                              ? 'border-[#2563EB] bg-[#2563EB]/[0.08] ring-1 ring-[#2563EB]/30'
-                              : 'border-black/[0.07] dark:border-white/[0.08] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 hover:bg-[#2563EB]/[0.04]'
+                              ? 'border-[#2563EB] bg-[#2563EB]/[0.07]'
+                              : 'border-black/[0.07] dark:border-white/[0.08] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45'
                           }`}
                         >
-                          <div
-                            className="w-full h-11 rounded-[7px] mb-1.5 flex items-center justify-center relative overflow-hidden border border-black/10 dark:border-white/10"
-                            style={{ background: look.previewBg }}
-                          >
-                            <span
-                              className="w-6 h-6 rounded-full shadow-sm transition-transform duration-150 group-hover:scale-110"
-                              style={{
-                                background: look.previewOrb,
-                                boxShadow: `0 0 12px -2px ${look.previewRing}`,
-                              }}
-                            />
+                          <div className="w-full h-[60px] rounded-[7px] mb-1 overflow-hidden border border-black/10 dark:border-white/10">
+                            <StyleLookThumbnail variant={look.thumbnail} />
                           </div>
-                          <div className="text-[11px] font-semibold truncate text-[#181B20] dark:text-[#ECEFF4]">
+                          <div className="px-0.5 text-[11px] font-semibold truncate text-[#181B20] dark:text-[#ECEFF4]">
                             {look.name}
                           </div>
-                          <div className="text-[9.5px] text-[#64748B] dark:text-[#94A3B8] truncate">
-                            {look.category}
+                          <div className="px-0.5 text-[9.5px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                            {look.badge}
                           </div>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <div className="flex-1 overflow-y-auto island-scroll p-2 space-y-1">
+                  <div className="flex-1 overflow-y-auto island-scroll p-2 grid grid-cols-2 gap-1.5 content-start">
                     {filteredTemplates.map((tpl) => {
                       const emSvg = tpl.emblemId ? emblemMap.get(tpl.emblemId) : undefined;
                       return (
                         <div
                           key={tpl.id}
-                          className="group relative w-full p-1.5 rounded-[9px] border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 hover:bg-[#2563EB]/[0.04] flex items-center gap-2 text-left transition-colors"
+                          className="group relative p-1 rounded-[10px] border border-black/[0.07] dark:border-white/[0.08] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 transition-colors"
                         >
                           <button
                             type="button"
                             onClick={() => handleApplyTemplate(tpl)}
                             title={tpl.subtitle}
-                            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                            className="w-full text-left cursor-pointer"
                           >
-                            <div
-                              className="w-7 h-7 rounded-[7px] shrink-0 flex items-center justify-center border border-black/10 dark:border-white/10"
-                              style={{ background: tpl.secondary }}
-                            >
-                              {emSvg ? (
-                                <span
-                                  className="w-4 h-4 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
-                                  style={{ color: tpl.accent }}
-                                  dangerouslySetInnerHTML={{ __html: emSvg }}
-                                />
-                              ) : (
-                                <Box className="w-3.5 h-3.5" style={{ color: tpl.accent }} />
-                              )}
-                            </div>
-                            <span className="text-[11.5px] font-medium truncate flex-1">
+                            <SceneTemplateThumbnail tpl={tpl} emblemSvg={emSvg} />
+                            <div className="mt-1 px-0.5 text-[11px] font-semibold truncate text-[#181B20] dark:text-[#ECEFF4]">
                               {tpl.name}
-                            </span>
+                            </div>
+                            <div className="px-0.5 text-[9.5px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                              {tpl.category}
+                            </div>
                           </button>
                           {doc.objects.length > 0 && (
-                            <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                               <button
                                 type="button"
                                 onClick={() => handleApplySceneTemplateLook(tpl)}
-                                title="Apply ONLY this template's look & vibe onto your current design"
-                                className="h-6 w-6 rounded-md hover:bg-[#2563EB]/15 text-[#2563EB] dark:text-[#60A5FA] inline-flex items-center justify-center cursor-pointer"
+                                title="Apply this template's 3D style onto your current design"
+                                className="h-5 w-5 rounded-[6px] bg-white/95 dark:bg-[#151923]/95 border border-black/15 dark:border-white/15 text-[#2563EB] dark:text-[#60A5FA] inline-flex items-center justify-center cursor-pointer"
                               >
-                                <Palette className="w-3 h-3" />
+                                <Palette className="w-2.5 h-2.5" />
                               </button>
                               {templateInsertMode === 'add' && (
                                 <button
                                   type="button"
                                   onClick={() => handleApplyTemplate(tpl, 'replace')}
-                                  title="Replace scene"
-                                  className="h-6 w-6 rounded-md hover:bg-black/[0.07] dark:hover:bg-white/[0.1] text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer"
+                                  title="Replace entire scene"
+                                  className="h-5 w-5 rounded-[6px] bg-white/95 dark:bg-[#151923]/95 border border-black/15 dark:border-white/15 text-[#475569] dark:text-[#CBD5E1] inline-flex items-center justify-center cursor-pointer"
                                 >
-                                  <Replace className="w-3 h-3" />
+                                  <Replace className="w-2.5 h-2.5" />
                                 </button>
                               )}
                             </div>
@@ -3906,34 +4346,45 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                         )}
                       </div>
 
-                      {/* 2-Color Gradient Strip + 2nd Color Picker & Angle */}
+                      {/* 2-Color Gradient Strip + 1-Click Smart Harmony + 2nd Color Picker */}
                       <div className="space-y-1.5 pt-1">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-1">
                           <span className="text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
                             2-Color Gradient
                           </span>
-                          {selectedObj.gradientColor ? (
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => updateSelected({ gradientColor: undefined }, false)}
-                              className="text-[10px] font-medium text-rose-500 hover:underline cursor-pointer"
+                              onClick={handleCycleColorHarmony}
+                              title="Cycle curated Face + Edge + Finish color harmony"
+                              className="inline-flex items-center gap-1 text-[10px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
                             >
-                              Clear
+                              <Shuffle className="w-2.5 h-2.5" />
+                              <span>Harmony</span>
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateSelected(
-                                  { gradientColor: '#38BDF8', gradientAngle: 45 },
-                                  false
-                                )
-                              }
-                              className="text-[10px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
-                            >
-                              + Enable
-                            </button>
-                          )}
+                            {selectedObj.gradientColor ? (
+                              <button
+                                type="button"
+                                onClick={() => updateSelected({ gradientColor: undefined }, false)}
+                                className="text-[10px] font-medium text-rose-500 hover:underline cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSelected(
+                                    { gradientColor: '#38BDF8', gradientAngle: 45 },
+                                    false
+                                  )
+                                }
+                                className="text-[10px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
+                              >
+                                + Enable
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <div className="grid grid-cols-8 gap-1">
                           {GRADIENT_PAIR_PRESETS.map((gp) => (
@@ -5220,6 +5671,46 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                         </button>
                       </div>
 
+                      <div className="space-y-1 pt-0.5">
+                        <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                          Quick Arrange
+                        </span>
+                        <div className="grid grid-cols-4 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleAutoLayout('center')}
+                            title="Center scene cleanly on stage"
+                            className="h-6 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium text-[#334155] dark:text-[#CBD5E1] cursor-pointer"
+                          >
+                            Center
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAutoLayout('stack')}
+                            title="Stack icon neatly above 3D text"
+                            className="h-6 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium text-[#334155] dark:text-[#CBD5E1] cursor-pointer"
+                          >
+                            Stack
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAutoLayout('row')}
+                            title="Place icon neatly left of 3D text"
+                            className="h-6 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium text-[#334155] dark:text-[#CBD5E1] cursor-pointer"
+                          >
+                            Row
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAutoLayout('grid')}
+                            title="Arrange objects into a clean showcase grid"
+                            className="h-6 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium text-[#334155] dark:text-[#CBD5E1] cursor-pointer"
+                          >
+                            Grid
+                          </button>
+                        </div>
+                      </div>
+
                       {selectedObjects.length > 1 && (
                         <div className="grid grid-cols-2 gap-1">
                           <button
@@ -6024,6 +6515,33 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
           >
             {openMenu === 'canvas' && (
               <div className="space-y-0.5">
+                {onCreateVault3DScene && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      void onCreateVault3DScene();
+                    }}
+                    className={menuItemCls}
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>New 3D Project (Vault)</span>
+                  </button>
+                )}
+                {onSaveToVault && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      void handleSaveToVaultNow();
+                    }}
+                    className={menuItemCls}
+                  >
+                    <Save className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span className="flex-1">Save to Vault</span>
+                    <span className="text-[10px] font-mono text-[#94A3B8]">Ctrl+S</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -6043,8 +6561,20 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                   }}
                   className={menuItemCls}
                 >
-                  <Save className="w-3.5 h-3.5 text-[#64748B]" />
-                  <span>Save 3D Scene</span>
+                  <Download className="w-3.5 h-3.5 text-[#64748B]" />
+                  <span>Download Backup File</span>
+                </button>
+                <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    handleAddLogoLockup();
+                  }}
+                  className={menuItemCls}
+                >
+                  <Shapes className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Add Logo Lockup (Icon + Text)</span>
                 </button>
                 <button
                   type="button"

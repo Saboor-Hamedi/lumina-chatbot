@@ -3516,7 +3516,7 @@ export function LuminaDrawWorkspace({
     if (!activeVaultFile || !vaultTree?.files) return null;
     const folder = activeVaultFile.folder || '';
     const siblingFiles = vaultTree.files
-      .filter((f) => (f.folder || '') === folder)
+      .filter((f) => f.format !== 'lumina3d' && (f.folder || '') === folder)
       .sort((a, b) =>
         (a.displayName || a.name).localeCompare(b.displayName || b.name, undefined, {
           numeric: true,

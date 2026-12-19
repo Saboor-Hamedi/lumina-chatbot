@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Box,
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Edit3,
   FileText,
   FileUp,
@@ -55,6 +57,12 @@ interface SidebarProps {
   onRequestMoveVaultFile: (file: VaultFileEntry) => void;
   onDeleteVaultEntry: (relativePath: string) => void;
   onImportExcalidrawFile: (fileName: string, rawContent: string, folder?: string) => void;
+  // Local 3D Studio Vault
+  active3DVaultFile?: VaultFileEntry | null;
+  onOpenVault3DFile?: (target: { relativePath?: string; absPath?: string }) => void;
+  onCreateVault3DScene?: () => void;
+  onDuplicateVault3DFile?: (file: VaultFileEntry) => void;
+  onImport3DFile?: (fileName: string, rawContent: string) => void;
 }
 
 const MIN_INNER_WIDTH = 220;
@@ -96,6 +104,11 @@ export const Sidebar = memo(function Sidebar({
   onRequestMoveVaultFile,
   onDeleteVaultEntry,
   onImportExcalidrawFile,
+  active3DVaultFile = null,
+  onOpenVault3DFile,
+  onCreateVault3DScene,
+  onDuplicateVault3DFile,
+  onImport3DFile,
 }: SidebarProps) {
   const { getShortcutLabel, getShortcutTokens } = useShortcuts();
   const newChatTokens = getShortcutTokens('newThread');
@@ -117,6 +130,7 @@ export const Sidebar = memo(function Sidebar({
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [draggingVaultPath, setDraggingVaultPath] = useState<string | null>(null);
   const excalidrawInputRef = useRef<HTMLInputElement>(null);
+  const studio3DInputRef = useRef<HTMLInputElement>(null);
 
   const [extraFolderFiles, setExtraFolderFiles] = useState<Record<string, VaultFileEntry[]>>({});
   const [loadingFolderPage, setLoadingFolderPage] = useState<Record<string, boolean>>({});
@@ -148,6 +162,7 @@ export const Sidebar = memo(function Sidebar({
     const map = new Map<string, VaultFileEntry[]>();
     const seenByFolder = new Map<string, Set<string>>();
     const addFile = (f: VaultFileEntry) => {
+      if (f.format === 'lumina3d') return;
       const key = f.folder || '';
       let seen = seenByFolder.get(key);
       if (!seen) {
@@ -175,6 +190,28 @@ export const Sidebar = memo(function Sidebar({
       }
     }
     return map;
+  }, [extraFolderFiles, vaultTree?.files]);
+
+  const studio3DProjects = useMemo(() => {
+    const list: VaultFileEntry[] = [];
+    const seen = new Set<string>();
+    const push3D = (f: VaultFileEntry) => {
+      if (f.format !== 'lumina3d') return;
+      if (seen.has(f.relativePath)) return;
+      seen.add(f.relativePath);
+      list.push(f);
+    };
+    for (const file of vaultTree?.files ?? []) push3D(file);
+    for (const extras of Object.values(extraFolderFiles)) {
+      for (const file of extras) push3D(file);
+    }
+    list.sort((a, b) =>
+      (a.displayName || a.name).localeCompare(b.displayName || b.name, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      })
+    );
+    return list;
   }, [extraFolderFiles, vaultTree?.files]);
 
   const loadMoreFolderFiles = useCallback(
@@ -294,8 +331,27 @@ export const Sidebar = memo(function Sidebar({
     reader.readAsText(file);
   };
 
+  const handle3DUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImport3DFile) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImport3DFile(file.name, reader.result);
+      }
+    };
+    reader.readAsText(file);
+  };
+
   const innerWidth = Math.max(width, MIN_INNER_WIDTH);
-  const vaultFolders = vaultTree?.folders ?? [];
+  const vaultFolders = useMemo(
+    () =>
+      (vaultTree?.folders ?? []).filter(
+        (folder) => folder.relativePath !== '3D Studio' && !folder.relativePath.startsWith('3D Studio/')
+      ),
+    [vaultTree?.folders]
+  );
   const rootDrawings = mergedFilesByFolder.get('') ?? [];
 
   const visibleSessions = expanded.chats
@@ -304,7 +360,132 @@ export const Sidebar = memo(function Sidebar({
   const visibleRootDrawings = expanded.canvas
     ? rootDrawings
     : rootDrawings.slice(0, VISIBLE_LIMIT);
+  const visible3DProjects = expanded.studio3d
+    ? studio3DProjects
+    : studio3DProjects.slice(0, VISIBLE_LIMIT);
   const visiblePdfs = expanded.pdfs ? pdfPapers : pdfPapers.slice(0, VISIBLE_LIMIT);
+
+  const render3DProjectRow = (file: VaultFileEntry) => {
+    const isActive =
+      activeTab === 'studio3d' &&
+      active3DVaultFile &&
+      (active3DVaultFile.absPath === file.absPath ||
+        active3DVaultFile.relativePath === file.relativePath);
+    const isRenaming = renamingVaultPath === file.relativePath;
+
+    return (
+      <div
+        key={file.relativePath}
+        onClick={() => {
+          if (isRenaming) return;
+          onSelectTab('studio3d');
+          onOpenVault3DFile?.({ relativePath: file.relativePath, absPath: file.absPath });
+        }}
+        onDoubleClick={() => beginVaultRename(file.relativePath, file.displayName)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (isRenaming) return;
+          if (e.key === 'F2') {
+            e.preventDefault();
+            beginVaultRename(file.relativePath, file.displayName);
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectTab('studio3d');
+            onOpenVault3DFile?.({ relativePath: file.relativePath, absPath: file.absPath });
+          }
+        }}
+        className={`group relative h-[32px] px-2.5 rounded-[9px] flex items-center gap-2 cursor-pointer transition-all duration-150 ${
+          isActive
+            ? 'bg-white dark:bg-[#1E2230] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]'
+            : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
+        }`}
+      >
+        {isRenaming ? (
+          <input
+            type="text"
+            autoFocus
+            value={vaultRenameDraft}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setVaultRenameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitVaultRename(file.relativePath, file.displayName);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelVaultRenameRef.current = true;
+                setRenamingVaultPath(null);
+              }
+            }}
+            onBlur={() => commitVaultRename(file.relativePath, file.displayName)}
+            className="flex-1 min-w-0 h-[24px] px-2 text-[12px] rounded-[6px] bg-white dark:bg-[#0F1117] border border-[#2563EB]/50 dark:border-[#60A5FA]/50 ring-2 ring-[#2563EB]/15 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+          />
+        ) : (
+          <>
+            <Box
+              className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                isActive
+                  ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                  : 'text-[#8D95A5] dark:text-[#636C7E] group-hover:text-[#525A69] dark:group-hover:text-[#9CA3B4]'
+              }`}
+              strokeWidth={1.75}
+            />
+            <span className="text-[12.5px] leading-none truncate flex-1">{file.displayName}</span>
+            {typeof file.elementCount === 'number' && file.elementCount > 0 && (
+              <span className="text-[10px] font-mono tabular-nums text-[#949CAE] dark:text-[#646D80] group-hover:opacity-0 transition-opacity shrink-0">
+                {file.elementCount}
+              </span>
+            )}
+
+            <div
+              className={`absolute right-1 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-0.5 pl-3 rounded-r-[8px] ${
+                isActive
+                  ? 'bg-gradient-to-l from-white via-white to-transparent dark:from-[#1D212D] dark:via-[#1D212D]'
+                  : 'bg-gradient-to-l from-[#ECEFF5] via-[#ECEFF5] to-transparent dark:from-[#1B1E28] dark:via-[#1B1E28]'
+              }`}
+            >
+              {onDuplicateVault3DFile && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDuplicateVault3DFile(file);
+                  }}
+                  title="Duplicate 3D project"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  beginVaultRename(file.relativePath, file.displayName);
+                }}
+                title="Rename"
+                className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteVaultEntry(file.relativePath);
+                }}
+                title="Delete"
+                className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
 
   const renderCanvasRow = (file: VaultFileEntry) => {
     const isActive =
@@ -580,6 +761,13 @@ export const Sidebar = memo(function Sidebar({
         type="file"
         accept=".excalidraw,.json"
         onChange={handleExcalidrawUpload}
+        className="hidden"
+      />
+      <input
+        ref={studio3DInputRef}
+        type="file"
+        accept=".lumina3d.json,.json"
+        onChange={handle3DUpload}
         className="hidden"
       />
 
@@ -924,7 +1112,91 @@ export const Sidebar = memo(function Sidebar({
             )}
           </section>
 
-          {/* 3. PDFs (Saved Offline PDFs) */}
+          {/* 3. 3D STUDIO (Vault .lumina3d.json Projects) */}
+          <section
+            aria-label="3D Studio"
+            className="pt-3 border-t border-black/[0.06] dark:border-white/[0.065]"
+          >
+            <div className="group/hdr flex items-center justify-between px-2 py-1">
+              <button
+                type="button"
+                onClick={() => toggleSection('studio3d')}
+                className="flex items-center gap-1 text-[11.5px] font-medium tracking-[-0.005em] text-[#7A8291] dark:text-[#7A8396] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+              >
+                <span>3D Studio</span>
+                <ChevronRight
+                  className={`w-3 h-3 transition-transform duration-150 ${
+                    collapsed.studio3d ? 'opacity-70' : 'rotate-90 opacity-0 group-hover/hdr:opacity-70'
+                  }`}
+                />
+              </button>
+
+              <div className="flex items-center gap-0.5">
+                {collapsed.studio3d && studio3DProjects.length > 0 && (
+                  <span className="text-[10.5px] font-mono tabular-nums text-[#949CAE] dark:text-[#626B7C] mr-1">
+                    {studio3DProjects.length}
+                  </span>
+                )}
+                <div className="flex items-center gap-0.5 opacity-0 group-hover/hdr:opacity-100 focus-within:opacity-100 transition-opacity">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCollapsed((prev) => ({ ...prev, studio3d: false }));
+                      onSelectTab('studio3d');
+                      onCreateVault3DScene?.();
+                    }}
+                    title="New 3D project in vault"
+                    className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => studio3DInputRef.current?.click()}
+                    title="Import .lumina3d.json"
+                    className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
+                  >
+                    <FileUp className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {!collapsed.studio3d && (
+              <div className="mt-0.5 space-y-0.5">
+                {studio3DProjects.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTab('studio3d');
+                      onCreateVault3DScene?.();
+                    }}
+                    className="w-full h-[30px] px-2.5 rounded-[8px] flex items-center gap-2 text-left text-[12px] text-[#8E95A5] hover:text-[#3B4252] dark:hover:text-[#C8CDD8] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    <span>New 3D project</span>
+                  </button>
+                ) : (
+                  <>
+                    {visible3DProjects.map((file) => render3DProjectRow(file))}
+                    {studio3DProjects.length > VISIBLE_LIMIT && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded('studio3d')}
+                        className="w-full px-2.5 py-1 text-left text-[11.5px] font-medium text-[#7D8596] dark:text-[#747D8E] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                      >
+                        {expanded.studio3d
+                          ? 'Show less'
+                          : `View all (${studio3DProjects.length})`}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 4. PDFs (Saved Offline PDFs) */}
           <section
             aria-label="PDFs"
             className="pt-3 border-t border-black/[0.06] dark:border-white/[0.065]"

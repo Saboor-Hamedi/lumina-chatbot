@@ -11,7 +11,7 @@ export type DrawGridMode = 'dots' | 'lines' | 'clean';
 export interface RecentDrawingRecord {
   absPath: string;
   name: string;
-  format: 'lumina' | 'excalidraw';
+  format: 'lumina' | 'excalidraw' | 'lumina3d';
   openedAt: number;
 }
 

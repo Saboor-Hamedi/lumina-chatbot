@@ -31,7 +31,7 @@ export interface VaultFileEntry {
   displayName: string;
   folder: string;
   extension: string;
-  format: 'lumina' | 'excalidraw';
+  format: 'lumina' | 'excalidraw' | 'lumina3d';
   sizeBytes: number;
   updatedAt: number;
   elementCount?: number;
@@ -45,7 +45,7 @@ export interface VaultRecentEntry {
   name: string;
   displayName: string;
   folderLabel: string;
-  format: 'lumina' | 'excalidraw';
+  format: 'lumina' | 'excalidraw' | 'lumina3d';
   openedAt: number;
   inActiveVault: boolean;
 }
