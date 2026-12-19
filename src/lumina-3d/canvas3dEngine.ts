@@ -631,6 +631,9 @@ export class Lumina3DCanvasEngine {
   private motionPlaying = true;
   private motionClockSec = 0;
   private frameId = 0;
+  private resizeRafId = 0;
+  private lastViewportW = 0;
+  private lastViewportH = 0;
   private renderBusy = false;
   private renderDirty = false;
   private contextLost = false;
@@ -3475,8 +3478,21 @@ export class Lumina3DCanvasEngine {
     const shouldTrimAlpha = wantAlpha && options.trimAlpha !== false;
     const { width: targetW, height: targetH } = this.getExportDimensions(options.resolution);
     const promotedRecs: NodeRecord[] = [];
+    // Track glass/frosted transmission materials swapped for crystal-clear alpha export
+    const swappedGlassMats: {
+      mat: THREE.MeshPhysicalMaterial;
+      transmission: number;
+      transparent: boolean;
+      opacity: number;
+    }[] = [];
 
     try {
+      // Yield 1 frame so React paints "Rendering…" smoothly before 4K GPU capture
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      if (this.disposed) {
+        throw new Error('Export cancelled.');
+      }
+
       // Ensure every photo node finishes decoding and promotes to 2048px for razor-sharp 4K output
       for (const rec of this.nodes.values()) {
         if (rec.photoSrc && !rec.photoImg) {
@@ -3505,6 +3521,27 @@ export class Lumina3DCanvasEngine {
         this.mirrorFloor.visible = false;
         this.podiumGroup.visible = false;
         this.renderer.setClearColor(0x000000, 0);
+
+        // Three.js physical transmission pass renders against an opaque internal buffer;
+        // swap to luminous physical translucency during alpha export so glass/frosted logos stay crisp!
+        this.sceneRoot.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m instanceof THREE.MeshPhysicalMaterial && m.transmission > 0.05) {
+              swappedGlassMats.push({
+                mat: m,
+                transmission: m.transmission,
+                transparent: m.transparent,
+                opacity: m.opacity,
+              });
+              m.transmission = 0;
+              m.transparent = true;
+              m.opacity = m.roughness > 0.2 ? 0.82 : 0.72;
+              m.needsUpdate = true;
+            }
+          }
+        });
       } else if (this.scene.background === null) {
         this.scene.background = new THREE.Color(this.isDarkTheme ? 0x131620 : 0xf4f6fa);
       }
@@ -3529,22 +3566,26 @@ export class Lumina3DCanvasEngine {
       let outCanvas: HTMLCanvasElement = src;
 
       if (shouldTrimAlpha) {
-        const crop = document.createElement('canvas');
-        crop.width = src.width;
-        crop.height = src.height;
-        const ctx = crop.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          ctx.clearRect(0, 0, crop.width, crop.height);
-          ctx.drawImage(src, 0, 0);
-          const data = ctx.getImageData(0, 0, src.width, src.height).data;
-          let minX = src.width;
-          let minY = src.height;
+        // Fast <= 1024px alpha-bounds probe (runs in <3ms instead of allocating a 67MB 4K ImageData!)
+        const probeScale = Math.min(1, 1024 / Math.max(src.width, src.height));
+        const probeW = Math.max(64, Math.round(src.width * probeScale));
+        const probeH = Math.max(64, Math.round(src.height * probeScale));
+        const probe = document.createElement('canvas');
+        probe.width = probeW;
+        probe.height = probeH;
+        const pCtx = probe.getContext('2d', { willReadFrequently: true });
+        if (pCtx) {
+          pCtx.clearRect(0, 0, probeW, probeH);
+          pCtx.drawImage(src, 0, 0, probeW, probeH);
+          const data = pCtx.getImageData(0, 0, probeW, probeH).data;
+          let minX = probeW;
+          let minY = probeH;
           let maxX = 0;
           let maxY = 0;
-          const stride = src.width > 2400 ? 4 : 2;
-          for (let y = 0; y < src.height; y += stride) {
-            for (let x = 0; x < src.width; x += stride) {
-              if (data[(y * src.width + x) * 4 + 3] > 6) {
+          for (let y = 0; y < probeH; y++) {
+            const row = y * probeW;
+            for (let x = 0; x < probeW; x++) {
+              if (data[(row + x) * 4 + 3] > 8) {
                 if (x < minX) minX = x;
                 if (y < minY) minY = y;
                 if (x > maxX) maxX = x;
@@ -3553,18 +3594,24 @@ export class Lumina3DCanvasEngine {
             }
           }
           if (maxX > minX && maxY > minY) {
+            const invScaleX = src.width / probeW;
+            const invScaleY = src.height / probeH;
+            const fullMinX = Math.floor(minX * invScaleX);
+            const fullMinY = Math.floor(minY * invScaleY);
+            const fullMaxX = Math.ceil((maxX + 1) * invScaleX);
+            const fullMaxY = Math.ceil((maxY + 1) * invScaleY);
             const pad = Math.round(Math.min(src.width, src.height) * 0.045);
-            const sx = Math.max(0, minX - pad);
-            const sy = Math.max(0, minY - pad);
-            const sw = Math.min(src.width - sx, maxX - minX + pad * 2);
-            const sh = Math.min(src.height - sy, maxY - minY + pad * 2);
+            const sx = Math.max(0, fullMinX - pad);
+            const sy = Math.max(0, fullMinY - pad);
+            const sw = Math.min(src.width - sx, fullMaxX - fullMinX + pad * 2);
+            const sh = Math.min(src.height - sy, fullMaxY - fullMinY + pad * 2);
             const trimmed = document.createElement('canvas');
             trimmed.width = sw;
             trimmed.height = sh;
             const tCtx = trimmed.getContext('2d');
             if (tCtx) {
               tCtx.clearRect(0, 0, sw, sh);
-              tCtx.drawImage(crop, sx, sy, sw, sh, 0, 0, sw, sh);
+              tCtx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
               outCanvas = trimmed;
             }
           }
@@ -3600,6 +3647,13 @@ export class Lumina3DCanvasEngine {
 
       return { blob, width: finalW, height: finalH };
     } finally {
+      // Restore swapped glass materials
+      for (const s of swappedGlassMats) {
+        s.mat.transmission = s.transmission;
+        s.mat.transparent = s.transparent;
+        s.mat.opacity = s.opacity;
+        s.mat.needsUpdate = true;
+      }
       // Restore preview photo resolution, shadow map, clear color, renderer size & helpers
       for (const rec of promotedRecs) {
         if (rec.photoImg && rec.photoCanvas && rec.photoTexture) {
@@ -3848,12 +3902,20 @@ export class Lumina3DCanvasEngine {
 
   private handleResize(): void {
     if (this.disposed || this.isExporting) return;
-    const width = Math.max(100, this.container.clientWidth);
-    const height = Math.max(100, this.container.clientHeight);
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height, false);
-    this.requestRender();
+    if (this.resizeRafId) return;
+    this.resizeRafId = requestAnimationFrame(() => {
+      this.resizeRafId = 0;
+      if (this.disposed || this.isExporting) return;
+      const width = Math.max(100, this.container.clientWidth);
+      const height = Math.max(100, this.container.clientHeight);
+      if (width === this.lastViewportW && height === this.lastViewportH) return;
+      this.lastViewportW = width;
+      this.lastViewportH = height;
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(width, height, false);
+      this.requestRender();
+    });
   }
 
   private afterDraw(cb: () => void): void {
@@ -3987,6 +4049,7 @@ export class Lumina3DCanvasEngine {
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
+    cancelAnimationFrame(this.resizeRafId);
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
     this.transformControls.detach();

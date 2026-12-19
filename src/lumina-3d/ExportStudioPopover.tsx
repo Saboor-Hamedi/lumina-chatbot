@@ -75,7 +75,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
     }`;
 
   return (
-    <div className="p-2 space-y-2.5">
+    <div className="p-2 space-y-2.5 max-h-[calc(100vh-84px)] overflow-y-auto island-scroll">
       {/* Header + clean unboxed pixel readout */}
       <div className="flex items-baseline justify-between gap-2 px-0.5">
         <span className="text-xs font-semibold text-[#181B20] dark:text-[#ECEFF4]">
@@ -118,9 +118,17 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
             onChangeTransparent(true);
           }}
           title="Export clean transparent image with zero background or stage floor"
-          className={segCls(effectiveAlpha)}
+          className={`${segCls(effectiveAlpha)} gap-1.5`}
         >
-          No Background
+          <span
+            aria-hidden="true"
+            className="w-2.5 h-2.5 rounded-[3px] shrink-0 border border-black/20 dark:border-white/25"
+            style={{
+              background:
+                'repeating-conic-gradient(#94A3B8 0% 25%, #FFFFFF 0% 50%) 50% / 5px 5px',
+            }}
+          />
+          <span>No Background</span>
         </button>
       </div>
 

@@ -42,6 +42,7 @@ import {
   Menu,
   MousePointer,
   Move,
+  Palette,
   Pause,
   PenTool,
   Play,
@@ -100,6 +101,14 @@ import {
   SCENE_3D_TEMPLATES,
 } from './sceneTemplates';
 import { sanitizeSceneDocument } from './sceneValidation';
+import {
+  applySceneTemplateLookToScene,
+  applyStyleLookToScene,
+  STYLE_LOOK_CATEGORIES,
+  STYLE_LOOK_TEMPLATES,
+  type StyleLookCategory,
+  type StyleLookTemplate,
+} from './styleLooks';
 import {
   Studio3DCommandPalette,
   type Studio3DCommandItem,
@@ -377,6 +386,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const [showExactNumbers, setShowExactNumbers] = useState<boolean>(false);
   const [gizmoHud, setGizmoHud] = useState<string | null>(null);
   const [leftDrawer, setLeftDrawer] = useState<'none' | 'templates' | 'layers'>('none');
+  const [templateDrawerTab, setTemplateDrawerTab] = useState<'looks' | 'scenes'>('looks');
+  const [styleLookCategory, setStyleLookCategory] = useState<StyleLookCategory>('All');
+  const [styleLookScope, setStyleLookScope] = useState<'all' | 'selected'>('all');
+  const [styleLookIncludeStage, setStyleLookIncludeStage] = useState<boolean>(true);
+  const [activeStyleLookId, setActiveStyleLookId] = useState<string | null>(null);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>('All');
   const [templateInsertMode, setTemplateInsertMode] = useState<'add' | 'replace'>('add');
   const [openMenu, setOpenMenu] = useState<
@@ -393,7 +407,13 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     y: number;
     visible: boolean;
   } | null>(null);
-  const [isNarrowStage, setIsNarrowStage] = useState<boolean>(false);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: 1120,
+    height: 680,
+  });
+  const isCompactStage = stageSize.width < 980;
+  const isNarrowStage = stageSize.width < 780;
+  const isTightStage = stageSize.width < 620;
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [copiedStyle, setCopiedStyle] = useState<CopiedMaterialStyle | null>(null);
   const [contextLost, setContextLost] = useState<boolean>(false);
@@ -690,6 +710,55 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
       if (isNarrowStage) setLeftDrawer('none');
     },
     [commitDoc, isNarrowStage, onNotify, templateInsertMode]
+  );
+
+  const handleApplyStyleLook = useCallback(
+    (look: StyleLookTemplate) => {
+      if (docRef.current.objects.length === 0) {
+        onNotify?.('No objects yet', 'Add a logo, text, or shape first to apply a Style Look.', 'info');
+        return;
+      }
+      const effectiveScope =
+        styleLookScope === 'selected' && selectedIdsRef.current.length > 0 ? 'selected' : 'all';
+      commitDoc(
+        (prev) =>
+          applyStyleLookToScene(prev, look, {
+            scope: effectiveScope,
+            selectedIds: selectedIdsRef.current,
+            includeStage: styleLookIncludeStage,
+          }),
+        false
+      );
+      setActiveStyleLookId(look.id);
+    },
+    [commitDoc, onNotify, styleLookIncludeStage, styleLookScope]
+  );
+
+  const handleApplySceneTemplateLook = useCallback(
+    (tpl: Scene3DTemplate) => {
+      if (docRef.current.objects.length === 0) {
+        handleApplyTemplate(tpl, 'replace');
+        return;
+      }
+      const effectiveScope =
+        styleLookScope === 'selected' && selectedIdsRef.current.length > 0 ? 'selected' : 'all';
+      commitDoc(
+        (prev) =>
+          applySceneTemplateLookToScene(prev, tpl, {
+            scope: effectiveScope,
+            selectedIds: selectedIdsRef.current,
+            includeStage: styleLookIncludeStage,
+          }),
+        false
+      );
+      setActiveStyleLookId(`tpl-look-${tpl.id}`);
+      onNotify?.(
+        `Applied "${tpl.name}" look`,
+        'Updated colors, materials & lighting while keeping your design untouched.',
+        'info'
+      );
+    },
+    [commitDoc, handleApplyTemplate, onNotify, styleLookIncludeStage, styleLookScope]
   );
 
   const handleDistributeX = useCallback(() => {
@@ -1088,16 +1157,29 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     setSelectedIds([blobBg.id, target.id]);
   }, [commitDoc]);
 
-  // Track responsive stage width so panels never crowd narrow windows
+  // Track responsive stage width & height so panels, toolbars, and popovers adapt smoothly
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
+    let rafId = 0;
     const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width ?? 1000;
-      setIsNarrowStage(w < 780);
+      const cr = entries[0]?.contentRect;
+      if (!cr) return;
+      const w = Math.round(cr.width);
+      const h = Math.round(cr.height);
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setStageSize((prev) =>
+          Math.abs(prev.width - w) < 2 && Math.abs(prev.height - h) < 2 ? prev : { width: w, height: h }
+        );
+      });
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, []);
 
   // Mount Three.js engine ONLY while tab is active (0 WebGL/GPU cost on other tabs)
@@ -1473,6 +1555,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     handleCopyStyle,
     handlePasteStyle,
     handleAddObject,
+    handleCameraNudge,
     handleDepthStack,
     handleNudgeDepth,
     handleRotateDelta,
@@ -2007,6 +2090,17 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         },
       },
       {
+        id: 'open-style-looks',
+        label: 'Apply Style Look to Current Design',
+        category: 'Scene',
+        keywords: 'style look theme restyle vibe template color material',
+        run: () => {
+          setTemplateDrawerTab('looks');
+          setLeftDrawer('templates');
+          if (isCompactStage) setInspectorOpen(false);
+        },
+      },
+      {
         id: 'export-transparent-png',
         label: 'Save Transparent PNG (No Background)',
         category: 'Export',
@@ -2070,6 +2164,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     handleExportVideo,
     handleSaveStudioImage,
     handleToggleLight,
+    isCompactStage,
     updateEnv,
     updateSelected,
   ]);
@@ -2096,6 +2191,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     if (templateCategory === 'All') return SCENE_3D_TEMPLATES;
     return SCENE_3D_TEMPLATES.filter((t) => t.category === templateCategory);
   }, [templateCategory]);
+
+  const filteredStyleLooks = useMemo(() => {
+    if (styleLookCategory === 'All') return STYLE_LOOK_TEMPLATES;
+    return STYLE_LOOK_TEMPLATES.filter((l) => l.category === styleLookCategory);
+  }, [styleLookCategory]);
 
   const emblemMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -2215,15 +2315,15 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setQuickCreateOpen(true)}
             data-lumina-tooltip="Quick Create 3D Logo, Text, Device Mockup, or Glowing Icon"
-            className="h-[30px] px-2.5 rounded-[8px] border border-[#2563EB]/35 bg-[#2563EB]/10 hover:bg-[#2563EB]/18 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
+            className="h-[30px] px-2 sm:px-2.5 rounded-[8px] border border-[#2563EB]/35 bg-[#2563EB]/10 hover:bg-[#2563EB]/18 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Quick Create</span>
+            <span className="hidden lg:inline">Quick Create</span>
           </button>
 
           <button
@@ -2231,11 +2331,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             onClick={() => {
               setLeftDrawer((d) => {
                 const next = d === 'templates' ? 'none' : 'templates';
-                if (next !== 'none' && isNarrowStage) setInspectorOpen(false);
+                if (next !== 'none' && isCompactStage) setInspectorOpen(false);
                 return next;
               });
             }}
-            data-lumina-tooltip="3D Logo & Scene Templates (adds to canvas without clearing work)"
+            data-lumina-tooltip="Style Looks (restyle your design) & 3D Scene Templates"
             className={`${headerBtnCls} ${
               leftDrawer === 'templates'
                 ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
@@ -2251,7 +2351,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             onClick={() => {
               setLeftDrawer((d) => {
                 const next = d === 'layers' ? 'none' : 'layers';
-                if (next !== 'none' && isNarrowStage) setInspectorOpen(false);
+                if (next !== 'none' && isCompactStage) setInspectorOpen(false);
                 return next;
               });
             }}
@@ -2270,7 +2370,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             onClick={() => {
               setInspectorOpen((v) => {
                 const next = !v;
-                if (next && isNarrowStage) setLeftDrawer('none');
+                if (next && isCompactStage) setLeftDrawer('none');
                 return next;
               });
             }}
@@ -2289,7 +2389,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             type="button"
             onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))}
             disabled={exportBusy !== null}
-            data-lumina-tooltip="Save high-resolution PNG, JPG, WebP (up to 4K) or 3D GLB"
+            data-lumina-tooltip="Save high-resolution PNG, No Background (Transparent), JPG, WebP, GIF or Video"
             className={`${headerBtnCls} ${
               openMenu === 'export'
                 ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
@@ -2307,10 +2407,10 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               onClick={handleSendToWhiteboard}
               disabled={exportBusy !== null || doc.objects.length === 0}
               data-lumina-tooltip="Render hi-res transparent 3D PNG and place onto Whiteboard"
-              className="h-[30px] px-2.5 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.97] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="h-[30px] px-2 sm:px-2.5 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.97] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <PenTool className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Send to Canvas</span>
+              <span className="hidden xl:inline">Send to Canvas</span>
             </button>
           )}
         </div>
@@ -2540,16 +2640,13 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               onPointerDown={(e) => e.stopPropagation()}
               style={{
                 left: Math.max(
-                  155,
-                  Math.min((stageRef.current?.clientWidth ?? 900) - 155, selectionAnchor.x)
+                  Math.min(185, stageSize.width * 0.48),
+                  Math.min(stageSize.width - Math.min(185, stageSize.width * 0.48), selectionAnchor.x)
                 ),
-                top: Math.max(
-                  88,
-                  Math.min((stageRef.current?.clientHeight ?? 520) - 70, selectionAnchor.y)
-                ),
+                top: Math.max(88, Math.min(stageSize.height - 66, selectionAnchor.y)),
                 transform: 'translate(-50%, calc(-100% - 10px))',
               }}
-              className={`absolute z-20 h-7 px-1 rounded-[9px] flex items-center gap-0.5 ${floatingCardCls}`}
+              className={`absolute z-20 h-7 px-1 rounded-[9px] max-w-[calc(100%-16px)] overflow-x-auto [scrollbar-width:none] flex items-center gap-0.5 ${floatingCardCls}`}
             >
               {selectedObjects.length === 1 && selectedObj?.kind === 'text' && (
                 <>
@@ -2934,22 +3031,30 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         </div>
         )}
 
-        {/* 4. Floating Left Drawer (Templates OR Layers) */}
+        {/* 4. Floating Left Drawer (Style Looks & Templates OR Layers) */}
         {!cleanView && leftDrawer !== 'none' && (
           <aside
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className={`absolute left-3 top-[58px] bottom-[56px] z-20 w-[240px] max-w-[calc(100vw-24px)] rounded-[14px] flex flex-col overflow-hidden ${floatingCardCls}`}
+            className={`absolute left-3 top-[58px] bottom-[56px] z-20 w-[252px] sm:w-[264px] max-w-[calc(100vw-24px)] rounded-[14px] flex flex-col overflow-hidden ${floatingCardCls}`}
           >
             <div className="px-3 py-2 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 {leftDrawer === 'templates' ? (
-                  <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                  templateDrawerTab === 'looks' ? (
+                    <Palette className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                  ) : (
+                    <LayoutGrid className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
+                  )
                 ) : (
                   <Layers className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
                 )}
                 <span className="text-xs font-semibold truncate">
-                  {leftDrawer === 'templates' ? '3D Templates' : `Objects (${doc.objects.length})`}
+                  {leftDrawer === 'templates'
+                    ? templateDrawerTab === 'looks'
+                      ? 'Style Looks'
+                      : 'Scene Templates'
+                    : `Objects (${doc.objects.length})`}
                 </span>
               </div>
               <button
@@ -2963,82 +3068,212 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
 
             {leftDrawer === 'templates' && (
               <div className="flex-1 min-h-0 flex flex-col">
+                {/* Primary Tab: Style Looks (restyles your design!) vs Scene Templates */}
                 <div className="px-2.5 pt-2 pb-1.5 space-y-1.5 border-b border-black/[0.05] dark:border-white/[0.06]">
-                  <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                  <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
                     <button
                       type="button"
-                      onClick={() => setTemplateInsertMode('add')}
-                      className={miniSegCls(templateInsertMode === 'add')}
+                      onClick={() => setTemplateDrawerTab('looks')}
+                      title="Restyle ONLY the look, colors, materials & lighting of your current design"
+                      className={miniSegCls(templateDrawerTab === 'looks')}
                     >
-                      + Add
+                      Style Looks
                     </button>
                     <button
                       type="button"
-                      onClick={() => setTemplateInsertMode('replace')}
-                      className={miniSegCls(templateInsertMode === 'replace')}
+                      onClick={() => setTemplateDrawerTab('scenes')}
+                      title="Insert or replace with pre-built 3D scenes"
+                      className={miniSegCls(templateDrawerTab === 'scenes')}
                     >
-                      Replace
+                      Scenes
                     </button>
                   </div>
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {TEMPLATE_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setTemplateCategory(cat)}
-                        className={miniSegCls(templateCategory === cat)}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex-1 overflow-y-auto island-scroll p-2 space-y-1">
-                  {filteredTemplates.map((tpl) => {
-                    const emSvg = tpl.emblemId ? emblemMap.get(tpl.emblemId) : undefined;
-                    return (
-                      <div
-                        key={tpl.id}
-                        className="group relative w-full p-1.5 rounded-[9px] border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 hover:bg-[#2563EB]/[0.04] flex items-center gap-2 text-left transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleApplyTemplate(tpl)}
-                          title={tpl.subtitle}
-                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                        >
-                          <div
-                            className="w-7 h-7 rounded-[7px] shrink-0 flex items-center justify-center border border-black/10 dark:border-white/10"
-                            style={{ background: tpl.secondary }}
-                          >
-                            {emSvg ? (
-                              <span
-                                className="w-4 h-4 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
-                                style={{ color: tpl.accent }}
-                                dangerouslySetInnerHTML={{ __html: emSvg }}
-                              />
-                            ) : (
-                              <Box className="w-3.5 h-3.5" style={{ color: tpl.accent }} />
-                            )}
-                          </div>
-                          <span className="text-[11.5px] font-medium truncate flex-1">
-                            {tpl.name}
-                          </span>
-                        </button>
-                        {doc.objects.length > 0 && templateInsertMode === 'add' && (
+
+                  {templateDrawerTab === 'looks' ? (
+                    <>
+                      <p className="text-[10.5px] leading-snug text-[#64748B] dark:text-[#94A3B8] px-0.5">
+                        Applies look &amp; vibe only — keeps your shapes &amp; text.
+                      </p>
+                      <div className="flex items-center gap-1">
+                        <div className="flex-1 grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
                           <button
                             type="button"
-                            onClick={() => handleApplyTemplate(tpl, 'replace')}
-                            title="Replace scene"
-                            className="h-6 w-6 rounded-md opacity-0 group-hover:opacity-100 hover:bg-black/[0.07] dark:hover:bg-white/[0.1] text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center shrink-0 cursor-pointer transition-opacity"
+                            onClick={() => setStyleLookScope('all')}
+                            className={miniSegCls(styleLookScope === 'all')}
                           >
-                            <Replace className="w-3 h-3" />
+                            All
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            disabled={selectedIds.length === 0}
+                            onClick={() => setStyleLookScope('selected')}
+                            className={`${miniSegCls(styleLookScope === 'selected')} disabled:opacity-40`}
+                          >
+                            Selected
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStyleLookIncludeStage((v) => !v)}
+                          title={
+                            styleLookIncludeStage
+                              ? 'Also updates studio lighting & backdrop to match the look'
+                              : 'Materials & colors only — keeps your current lighting & backdrop'
+                          }
+                          className={`h-[26px] px-2 rounded-[7px] border text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            styleLookIncludeStage
+                              ? 'border-[#2563EB]/45 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                              : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] dark:text-[#94A3B8]'
+                          }`}
+                        >
+                          + Light
+                        </button>
                       </div>
-                    );
-                  })}
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {STYLE_LOOK_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setStyleLookCategory(cat)}
+                            className={miniSegCls(styleLookCategory === cat)}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                        <button
+                          type="button"
+                          onClick={() => setTemplateInsertMode('add')}
+                          className={miniSegCls(templateInsertMode === 'add')}
+                        >
+                          + Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTemplateInsertMode('replace')}
+                          className={miniSegCls(templateInsertMode === 'replace')}
+                        >
+                          Replace
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {TEMPLATE_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setTemplateCategory(cat)}
+                            className={miniSegCls(templateCategory === cat)}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
+
+                {templateDrawerTab === 'looks' ? (
+                  <div className="flex-1 overflow-y-auto island-scroll p-2 grid grid-cols-2 gap-1.5 content-start">
+                    {filteredStyleLooks.map((look) => {
+                      const isActiveLook = activeStyleLookId === look.id;
+                      return (
+                        <button
+                          key={look.id}
+                          type="button"
+                          onClick={() => handleApplyStyleLook(look)}
+                          title={look.subtitle}
+                          className={`group p-1.5 rounded-[10px] border text-left cursor-pointer transition-all active:scale-[0.97] ${
+                            isActiveLook
+                              ? 'border-[#2563EB] bg-[#2563EB]/[0.08] ring-1 ring-[#2563EB]/30'
+                              : 'border-black/[0.07] dark:border-white/[0.08] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 hover:bg-[#2563EB]/[0.04]'
+                          }`}
+                        >
+                          <div
+                            className="w-full h-11 rounded-[7px] mb-1.5 flex items-center justify-center relative overflow-hidden border border-black/10 dark:border-white/10"
+                            style={{ background: look.previewBg }}
+                          >
+                            <span
+                              className="w-6 h-6 rounded-full shadow-sm transition-transform duration-150 group-hover:scale-110"
+                              style={{
+                                background: look.previewOrb,
+                                boxShadow: `0 0 12px -2px ${look.previewRing}`,
+                              }}
+                            />
+                          </div>
+                          <div className="text-[11px] font-semibold truncate text-[#181B20] dark:text-[#ECEFF4]">
+                            {look.name}
+                          </div>
+                          <div className="text-[9.5px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                            {look.category}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex-1 overflow-y-auto island-scroll p-2 space-y-1">
+                    {filteredTemplates.map((tpl) => {
+                      const emSvg = tpl.emblemId ? emblemMap.get(tpl.emblemId) : undefined;
+                      return (
+                        <div
+                          key={tpl.id}
+                          className="group relative w-full p-1.5 rounded-[9px] border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.015] dark:bg-white/[0.02] hover:border-[#2563EB]/45 hover:bg-[#2563EB]/[0.04] flex items-center gap-2 text-left transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleApplyTemplate(tpl)}
+                            title={tpl.subtitle}
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <div
+                              className="w-7 h-7 rounded-[7px] shrink-0 flex items-center justify-center border border-black/10 dark:border-white/10"
+                              style={{ background: tpl.secondary }}
+                            >
+                              {emSvg ? (
+                                <span
+                                  className="w-4 h-4 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
+                                  style={{ color: tpl.accent }}
+                                  dangerouslySetInnerHTML={{ __html: emSvg }}
+                                />
+                              ) : (
+                                <Box className="w-3.5 h-3.5" style={{ color: tpl.accent }} />
+                              )}
+                            </div>
+                            <span className="text-[11.5px] font-medium truncate flex-1">
+                              {tpl.name}
+                            </span>
+                          </button>
+                          {doc.objects.length > 0 && (
+                            <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <button
+                                type="button"
+                                onClick={() => handleApplySceneTemplateLook(tpl)}
+                                title="Apply ONLY this template's look & vibe onto your current design"
+                                className="h-6 w-6 rounded-md hover:bg-[#2563EB]/15 text-[#2563EB] dark:text-[#60A5FA] inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Palette className="w-3 h-3" />
+                              </button>
+                              {templateInsertMode === 'add' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleApplyTemplate(tpl, 'replace')}
+                                  title="Replace scene"
+                                  className="h-6 w-6 rounded-md hover:bg-black/[0.07] dark:hover:bg-white/[0.1] text-[#64748B] hover:text-[#181B20] dark:hover:text-[#ECEFF4] inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  <Replace className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -3131,7 +3366,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               viewCubeOpen && !isNarrowStage
                 ? 'max-h-[calc(100%-194px)]'
                 : 'max-h-[calc(100%-74px)]'
-            } z-20 w-[238px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-3 space-y-2.5 ${floatingCardCls}`}
+            } z-20 w-[238px] sm:w-[248px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-3 space-y-2.5 ${floatingCardCls}`}
           >
             {selectedObj ? (
               <>
@@ -5116,7 +5351,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       <button
                         key={b.id}
                         type="button"
-                        onClick={() => updateEnv({ backdrop: b.id })}
+                        onClick={() => {
+                          updateEnv({
+                            backdrop: b.id,
+                            ...(b.id === 'transparent' ? { showFloor: false } : {}),
+                          });
+                          if (b.id === 'transparent') {
+                            setExportTransparent(true);
+                            if (exportFormat === 'jpeg') setExportFormat('png');
+                          }
+                        }}
                         className={miniSegCls(doc.env.backdrop === b.id)}
                       >
                         {b.label}
@@ -5340,7 +5584,10 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
 
             <div className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.08] mx-1" />
 
-            {CAMERA_BUTTONS.map((cam) => (
+            {(isTightStage
+              ? CAMERA_BUTTONS.filter((c) => c.id === 'hero' || c.id === 'front')
+              : CAMERA_BUTTONS
+            ).map((cam) => (
               <button
                 key={cam.id}
                 type="button"
@@ -5348,7 +5595,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                   setCameraView(cam.id);
                   engineRef.current?.setCameraView(cam.id);
                 }}
-                className={`h-7 px-2 rounded-[7px] text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`h-7 px-1.5 sm:px-2 rounded-[7px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   cameraView === cam.id
                     ? 'bg-[#2563EB] text-white'
                     : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
@@ -5761,16 +6008,19 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               top: menuPos.top,
               left: menuPos.left,
               zIndex: 9999,
-              width:
+              width: Math.min(
+                typeof window !== 'undefined' ? window.innerWidth - 16 : 284,
                 openMenu === 'emblems'
                   ? 284
                   : openMenu === 'shapes'
                     ? 262
                     : openMenu === 'export'
                       ? 264
-                      : 228,
+                      : 228
+              ),
+              maxHeight: 'calc(100vh - 76px)',
             }}
-            className={`rounded-[12px] p-1.5 ${floatingCardCls}`}
+            className={`rounded-[12px] p-1.5 overflow-y-auto island-scroll ${floatingCardCls}`}
           >
             {openMenu === 'canvas' && (
               <div className="space-y-0.5">
