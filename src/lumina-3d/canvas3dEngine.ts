@@ -12,6 +12,7 @@ import {
   type BackingPlateKind,
 } from './contourTracer';
 import { FINISH_PRESETS, STUDIO3D_EMBLEMS, STUDIO3D_FONTS } from './emblems3d';
+import { encodeAnimatedGifBlob, type GifFrameInput } from './gifEncoder';
 import {
   DEFAULT_PHOTO_ADJUSTMENTS,
   loadPhotoImage,
@@ -22,6 +23,7 @@ import type {
   CameraViewId,
   ExportFormatId,
   ExportResolutionId,
+  ObjectMotionId,
   PhotoAdjustments,
   SceneEnvConfig,
   SceneObject3D,
@@ -206,6 +208,92 @@ function createLightGlowTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function normalizeGeometryUvsToBounds(geo: THREE.BufferGeometry): void {
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  const pos = geo.attributes.position;
+  if (!bb || !pos) return;
+  const spanX = Math.max(1e-4, bb.max.x - bb.min.x);
+  const spanY = Math.max(1e-4, bb.max.y - bb.min.y);
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uvs[i * 2] = (pos.getX(i) - bb.min.x) / spanX;
+    uvs[i * 2 + 1] = (pos.getY(i) - bb.min.y) / spanY;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+function createLinearGradientTexture(
+  fromHex: string,
+  toHex: string,
+  angleDeg = 135,
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const rad = (angleDeg * Math.PI) / 180;
+    const dx = Math.cos(rad) * size * 0.5;
+    const dy = Math.sin(rad) * size * 0.5;
+    const grad = ctx.createLinearGradient(
+      size * 0.5 - dx,
+      size * 0.5 - dy,
+      size * 0.5 + dx,
+      size * 0.5 + dy
+    );
+    grad.addColorStop(0, fromHex);
+    grad.addColorStop(1, toHex);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, maxAniso);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createLaptopKeyboardTexture(maxAniso = 4): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(0, 0, w, h);
+    const rows = 5;
+    const cols = 14;
+    const padX = 18;
+    const padY = 18;
+    const gap = 6;
+    const keyW = (w - padX * 2 - gap * (cols - 1)) / cols;
+    const keyH = (h - padY * 2 - gap * (rows - 1)) / rows;
+    ctx.fillStyle = '#1E293B';
+    for (let r = 0; r < rows; r++) {
+      for (let col = 0; col < cols; col++) {
+        // Spacebar in bottom row
+        if (r === rows - 1 && col >= 4 && col <= 9) {
+          if (col === 4) {
+            ctx.fillRect(padX + col * (keyW + gap), padY + r * (keyH + gap), keyW * 6 + gap * 5, keyH);
+          }
+          continue;
+        }
+        ctx.fillRect(padX + col * (keyW + gap), padY + r * (keyH + gap), keyW, keyH);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, maxAniso);
   tex.needsUpdate = true;
   return tex;
 }
@@ -409,6 +497,12 @@ interface NodeRecord {
   photoTexture?: THREE.CanvasTexture;
   photoImg?: HTMLImageElement;
   photoAdjust?: PhotoAdjustments;
+  // Base transform + non-destructive motion state
+  basePos: THREE.Vector3;
+  baseRot: THREE.Euler;
+  baseScale: THREE.Vector3;
+  motion: ObjectMotionId;
+  motionSpeed: number;
 }
 
 export interface StudioExportOptions {
@@ -470,6 +564,8 @@ export class Lumina3DCanvasEngine {
   private envTexture: THREE.Texture | null = null;
   private brushedBumpTex: THREE.CanvasTexture;
   private lightGlowTex: THREE.CanvasTexture;
+  private laptopKeyboardTex: THREE.CanvasTexture;
+  private gradientTexCache = new Map<string, THREE.CanvasTexture>();
   private isSoftwareGl: boolean;
   private reducedMotion: boolean;
 
@@ -487,6 +583,11 @@ export class Lumina3DCanvasEngine {
   private mirrorFloor: THREE.Mesh;
   private podiumGroup: THREE.Group;
   private selectionHelper: THREE.Box3Helper;
+  private dragGuideGroup: THREE.Group;
+  private dragDropLine: THREE.Line;
+  private dragFloorRing: THREE.Mesh;
+  private centerSnapLineX: THREE.Line;
+  private centerSnapLineZ: THREE.Line;
   private multiPivot: THREE.Group;
   private multiDragStart = new Map<string, THREE.Matrix4>();
   private isMultiPivotActive = false;
@@ -506,6 +607,7 @@ export class Lumina3DCanvasEngine {
     showWireframe: false,
     snapToGrid: false,
     autoSpin: false,
+    motionPlaying: true,
   };
 
   private pointerDownPos = { x: 0, y: 0 };
@@ -526,6 +628,8 @@ export class Lumina3DCanvasEngine {
   } | null = null;
   private cameraTransitionActive = false;
   private autoSpin = false;
+  private motionPlaying = true;
+  private motionClockSec = 0;
   private frameId = 0;
   private renderBusy = false;
   private renderDirty = false;
@@ -534,6 +638,7 @@ export class Lumina3DCanvasEngine {
   private compareOriginalId: string | null = null;
   private disposed = false;
   private lastFrameTime = performance.now();
+  private lastHoverCheck = 0;
   private lastAnchorEmit = { x: -9999, y: -9999, visible: false };
   private lastCamOrientEmit = { yaw: -999, pitch: -999 };
   private resizeObserver: ResizeObserver;
@@ -585,6 +690,7 @@ export class Lumina3DCanvasEngine {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.brushedBumpTex = createBrushedBumpTexture(maxAniso);
     this.lightGlowTex = createLightGlowTexture();
+    this.laptopKeyboardTex = createLaptopKeyboardTexture(maxAniso);
 
     // OrbitControls
     this.controls = new OrbitControls(this.camera, canvas);
@@ -599,9 +705,9 @@ export class Lumina3DCanvasEngine {
     });
     this.controls.addEventListener('change', () => this.requestRender());
 
-    // 3D TransformControls gizmo (Three.js r187 uses .getHelper())
+    // 3D TransformControls gizmo (generous, friendly handle scale for effortless grabbing)
     this.transformControls = new TransformControls(this.camera, canvas);
-    this.transformControls.setSize(0.92);
+    this.transformControls.setSize(1.08);
     this.transformControls.setSpace(this.gizmoSpace);
     this.transformHelper = this.transformControls.getHelper();
     this.transformHelper.visible = false;
@@ -710,20 +816,34 @@ export class Lumina3DCanvasEngine {
             : null;
         if (target) {
           const mode = this.transformControls.getMode();
+          const axis = this.transformControls.axis;
           if (mode === 'rotate') {
             const rx = Math.round(target.rotation.x * RAD2DEG);
             const ry = Math.round(target.rotation.y * RAD2DEG);
             const rz = Math.round(target.rotation.z * RAD2DEG);
             this.callbacks.onGizmoHudChange?.(`Turn ${ry}° · Tilt ${rx}° · Roll ${rz}°`);
+            this.hideDragGuides();
           } else if (mode === 'scale') {
             this.callbacks.onGizmoHudChange?.(`Size ${Math.round(target.scale.x * 100)}%`);
+            this.hideDragGuides();
           } else {
+            const axisTag =
+              axis === 'X'
+                ? 'Left / Right · '
+                : axis === 'Y'
+                  ? 'Up / Down · '
+                  : axis === 'Z'
+                    ? 'Front / Back · '
+                    : '';
             const z = target.position.z;
             this.callbacks.onGizmoHudChange?.(
-              `X ${target.position.x.toFixed(2)} · Y ${target.position.y.toFixed(2)} · Z ${z >= 0 ? '+' : ''}${z.toFixed(2)}`
+              `${axisTag}X ${target.position.x.toFixed(2)} · Y ${target.position.y.toFixed(2)} · Z ${z >= 0 ? '+' : ''}${z.toFixed(2)}`
             );
+            this.updateDragGuides(target.position);
           }
         }
+      } else {
+        this.hideDragGuides();
       }
       this.updateSelectionHelper();
       this.requestRender();
@@ -847,8 +967,60 @@ export class Lumina3DCanvasEngine {
     this.selectionHelper.visible = false;
     this.scene.add(this.selectionHelper);
 
+    // Friendly 3D Drag Guides (floor drop-line, floor target ring, and center X/Z alignment snap lines)
+    this.dragGuideGroup = new THREE.Group();
+    this.dragGuideGroup.visible = false;
+    const dropGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 1, 0),
+    ]);
+    const dropMat = new THREE.LineBasicMaterial({
+      color: 0x3b82f6,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.dragDropLine = new THREE.Line(dropGeo, dropMat);
+    this.dragGuideGroup.add(this.dragDropLine);
+
+    const ringGeo = new THREE.RingGeometry(0.16, 0.24, 32);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x3b82f6,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.dragFloorRing = new THREE.Mesh(ringGeo, ringMat);
+    this.dragFloorRing.position.y = 0.008;
+    this.dragGuideGroup.add(this.dragFloorRing);
+
+    const snapXGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0.01, -9),
+      new THREE.Vector3(0, 0.01, 9),
+    ]);
+    this.centerSnapLineX = new THREE.Line(
+      snapXGeo,
+      new THREE.LineBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.65 })
+    );
+    this.centerSnapLineX.visible = false;
+    this.dragGuideGroup.add(this.centerSnapLineX);
+
+    const snapZGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-9, 0.01, 0),
+      new THREE.Vector3(9, 0.01, 0),
+    ]);
+    this.centerSnapLineZ = new THREE.Line(
+      snapZGeo,
+      new THREE.LineBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.65 })
+    );
+    this.centerSnapLineZ.visible = false;
+    this.dragGuideGroup.add(this.centerSnapLineZ);
+    this.scene.add(this.dragGuideGroup);
+
     // Pointer & wheel listeners (capture phase for direct-drag & Alt+Wheel depth push)
     canvas.addEventListener('pointerdown', this.handlePointerDown, true);
+    canvas.addEventListener('pointermove', this.handleCanvasHoverMove);
     canvas.addEventListener('pointerup', this.handlePointerUp);
     canvas.addEventListener('wheel', this.handleWheel, { capture: true, passive: false });
     canvas.addEventListener('dblclick', this.handleDoubleClick);
@@ -861,6 +1033,43 @@ export class Lumina3DCanvasEngine {
 
     this.requestRender();
   }
+
+  private updateDragGuides(pos: THREE.Vector3): void {
+    this.dragGuideGroup.visible = true;
+    const arr = this.dragDropLine.geometry.attributes.position as THREE.BufferAttribute;
+    arr.setXYZ(0, pos.x, 0.008, pos.z);
+    arr.setXYZ(1, pos.x, pos.y, pos.z);
+    arr.needsUpdate = true;
+    this.dragFloorRing.position.set(pos.x, 0.008, pos.z);
+    this.centerSnapLineX.visible = Math.abs(pos.x) < 0.06;
+    this.centerSnapLineZ.visible = Math.abs(pos.z) < 0.06;
+  }
+
+  private hideDragGuides(): void {
+    this.dragGuideGroup.visible = false;
+    this.centerSnapLineX.visible = false;
+    this.centerSnapLineZ.visible = false;
+  }
+
+  private handleCanvasHoverMove = (e: PointerEvent): void => {
+    if (this.isDraggingGizmo || this.directDrag) {
+      this.renderer.domElement.style.cursor = 'grabbing';
+      return;
+    }
+    if (this.toolMode === 'orbit') {
+      this.renderer.domElement.style.cursor = 'grab';
+      return;
+    }
+    if (this.transformControls.axis !== null) {
+      this.renderer.domElement.style.cursor = 'move';
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastHoverCheck < 55) return;
+    this.lastHoverCheck = now;
+    const hitId = this.raycastObjectId(e.clientX, e.clientY);
+    this.renderer.domElement.style.cursor = hitId ? 'grab' : 'default';
+  };
 
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
@@ -971,12 +1180,24 @@ export class Lumina3DCanvasEngine {
     this.pointerDownOnGizmo = this.transformControls.axis !== null;
     if (this.pointerDownOnGizmo) return;
 
-    // Direct on-canvas drag on an already-selected unlocked object (move / Alt=depth / rotate / scale)
-    if (this.toolMode !== 'orbit' && !e.shiftKey && this.selectedIds.length > 0) {
+    // Friendly 1-Motion Direct Drag: clicking & dragging ANY unlocked shape selects and moves it smoothly!
+    if (this.toolMode !== 'orbit' && !e.shiftKey) {
       const hitId = this.raycastObjectId(e.clientX, e.clientY);
-      if (hitId && this.selectedIds.includes(hitId)) {
-        const isMulti = this.selectedIds.length > 1;
-        const movableIds = this.selectedIds.filter((id) => {
+      if (hitId) {
+        const hitRec = this.nodes.get(hitId);
+        if (!hitRec || !hitRec.group.visible || hitRec.group.userData.locked) return;
+
+        let activeIds = this.selectedIds;
+        if (!this.selectedIds.includes(hitId)) {
+          // Immediately select the clicked shape so the user can drag it in a single fluid motion
+          this.selectedIds = [hitId];
+          activeIds = [hitId];
+          this.syncSelectionGizmo();
+          this.callbacks.onSelectObject?.(hitId, false);
+        }
+
+        const isMulti = activeIds.length > 1;
+        const movableIds = activeIds.filter((id) => {
           const r = this.nodes.get(id);
           return r && r.group.visible && !r.group.userData.locked;
         });
@@ -1006,7 +1227,7 @@ export class Lumina3DCanvasEngine {
           this.isMultiPivotActive = true;
         }
 
-        // Prevent OrbitControls from orbiting while dragging directly on the selected object
+        // Prevent OrbitControls from orbiting while dragging directly on the shape
         e.stopImmediatePropagation();
         this.controls.enabled = false;
 
@@ -1052,6 +1273,7 @@ export class Lumina3DCanvasEngine {
     drag.moved = true;
     this.isDraggingGizmo = true;
     this.suppressNextClick = true;
+    this.renderer.domElement.style.cursor = 'grabbing';
 
     const target = drag.isMulti
       ? this.multiPivot
@@ -1083,6 +1305,7 @@ export class Lumina3DCanvasEngine {
           ? `Roll ${Math.round(rzDeg)}°`
           : `Turn ${Math.round(ryDeg)}° · Tilt ${Math.round(rxDeg)}°`
       );
+      this.hideDragGuides();
     } else if (drag.mode === 'scale') {
       let factor = Math.max(0.15, Math.min(4.5, 1 + (dx - dy) * 0.006));
       if (snap) factor = Math.max(0.2, Math.round(factor * 10) / 10);
@@ -1092,22 +1315,20 @@ export class Lumina3DCanvasEngine {
         drag.pivotStartScale.z * factor
       );
       this.callbacks.onGizmoHudChange?.(`Size ${Math.round(target.scale.x * 100)}%`);
+      this.hideDragGuides();
     } else if (e.altKey) {
-      // Alt + Drag vertically pushes object cleanly Forward (+Z) or Back (-Z)
-      let depthDelta = dy * 0.016;
+      // Alt + Drag pushes object smoothly toward/away from camera (Front / Back)
+      let depthDelta = dy * 0.018;
       if (snap) depthDelta = Math.round(depthDelta * 10) / 10;
-      if (this.gizmoSpace === 'local' && !drag.isMulti) {
-        _localForward.set(0, 0, 1).applyEuler(drag.pivotStartRot).normalize();
-        target.position.copy(drag.pivotStartPos).addScaledVector(_localForward, depthDelta);
-      } else {
-        target.position.set(
-          drag.pivotStartPos.x,
-          drag.pivotStartPos.y,
-          drag.pivotStartPos.z + depthDelta
-        );
-      }
+      this.camera.getWorldDirection(_localForward);
+      _localForward.y = 0;
+      if (_localForward.lengthSq() < 0.01) _localForward.set(0, 0, -1);
+      _localForward.normalize();
+      target.position.copy(drag.pivotStartPos).addScaledVector(_localForward, -depthDelta);
+      if (!e.ctrlKey && Math.abs(target.position.z) < 0.07) target.position.z = 0;
       const z = target.position.z;
-      this.callbacks.onGizmoHudChange?.(`Depth Z ${z >= 0 ? '+' : ''}${z.toFixed(2)}`);
+      this.callbacks.onGizmoHudChange?.(`Push Front / Back · Z ${z >= 0 ? '+' : ''}${z.toFixed(2)}`);
+      this.updateDragGuides(target.position);
     } else {
       if (this.raycastCameraPlane(e.clientX, e.clientY, _dragHit)) {
         _dragDelta.subVectors(_dragHit, drag.startHitWorld);
@@ -1118,11 +1339,16 @@ export class Lumina3DCanvasEngine {
           nx = Math.round(nx * 4) / 4;
           ny = Math.round(ny * 4) / 4;
           nz = Math.round(nz * 4) / 4;
+        } else if (!e.ctrlKey) {
+          // Soft magnetic snap to world center axes X=0 / Z=0 for effortless alignment
+          if (Math.abs(nx) < 0.07) nx = 0;
+          if (Math.abs(nz) < 0.07) nz = 0;
         }
         target.position.set(nx, ny, nz);
         this.callbacks.onGizmoHudChange?.(
           `X ${nx.toFixed(2)} · Y ${ny.toFixed(2)} · Z ${nz >= 0 ? '+' : ''}${nz.toFixed(2)}`
         );
+        this.updateDragGuides(target.position);
       }
     }
 
@@ -1151,6 +1377,8 @@ export class Lumina3DCanvasEngine {
     this.directDrag = null;
     this.isDraggingGizmo = false;
     this.controls.enabled = true;
+    this.renderer.domElement.style.cursor = 'default';
+    this.hideDragGuides();
     this.callbacks.onGizmoHudChange?.(null);
 
     if (!drag || !drag.moved) return;
@@ -1394,28 +1622,130 @@ export class Lumina3DCanvasEngine {
       if (!rec || rec.group.userData.locked) continue;
       _localForward.set(0, 0, 1);
       if (useLocalForward) {
-        _localForward.applyEuler(rec.group.rotation).normalize();
+        _localForward.applyEuler(rec.baseRot).normalize();
       }
       out.push({
         id,
         position: [
-          Number((rec.group.position.x + _localForward.x * delta).toFixed(2)),
-          Number((rec.group.position.y + _localForward.y * delta).toFixed(2)),
-          Number((rec.group.position.z + _localForward.z * delta).toFixed(2)),
+          Number((rec.basePos.x + _localForward.x * delta).toFixed(2)),
+          Number((rec.basePos.y + _localForward.y * delta).toFixed(2)),
+          Number((rec.basePos.z + _localForward.z * delta).toFixed(2)),
         ],
         rotation: [
-          Math.round(rec.group.rotation.x * RAD2DEG),
-          Math.round(rec.group.rotation.y * RAD2DEG),
-          Math.round(rec.group.rotation.z * RAD2DEG),
+          Math.round(rec.baseRot.x * RAD2DEG),
+          Math.round(rec.baseRot.y * RAD2DEG),
+          Math.round(rec.baseRot.z * RAD2DEG),
         ],
         scale: [
-          Number(rec.group.scale.x.toFixed(2)),
-          Number(rec.group.scale.y.toFixed(2)),
-          Number(rec.group.scale.z.toFixed(2)),
+          Number(rec.baseScale.x.toFixed(2)),
+          Number(rec.baseScale.y.toFixed(2)),
+          Number(rec.baseScale.z.toFixed(2)),
         ],
       });
     }
     return out;
+  }
+
+  /**
+   * Camera-relative 6-direction nudge so Left/Right/Up/Down/Front/Back always matches the user's screen view!
+   */
+  public computeCameraNudge(
+    ids: string[],
+    dir: 'left' | 'right' | 'up' | 'down' | 'front' | 'back',
+    step = 0.25
+  ): ObjectTransformSnapshot[] {
+    const towardCam = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+    towardCam.y = 0;
+    if (towardCam.lengthSq() < 0.0001) towardCam.set(0, 0, 1);
+    towardCam.normalize();
+    const camRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), towardCam).normalize();
+    const delta = new THREE.Vector3();
+    switch (dir) {
+      case 'left':
+        delta.copy(camRight).multiplyScalar(-step);
+        break;
+      case 'right':
+        delta.copy(camRight).multiplyScalar(step);
+        break;
+      case 'up':
+        delta.set(0, step, 0);
+        break;
+      case 'down':
+        delta.set(0, -step, 0);
+        break;
+      case 'front':
+        delta.copy(towardCam).multiplyScalar(step);
+        break;
+      case 'back':
+        delta.copy(towardCam).multiplyScalar(-step);
+        break;
+    }
+
+    const out: ObjectTransformSnapshot[] = [];
+    for (const id of ids) {
+      const rec = this.nodes.get(id);
+      if (!rec || rec.group.userData.locked) continue;
+      out.push({
+        id,
+        position: [
+          Number((rec.basePos.x + delta.x).toFixed(2)),
+          Number((rec.basePos.y + delta.y).toFixed(2)),
+          Number((rec.basePos.z + delta.z).toFixed(2)),
+        ],
+        rotation: [
+          Math.round(rec.baseRot.x * RAD2DEG),
+          Math.round(rec.baseRot.y * RAD2DEG),
+          Math.round(rec.baseRot.z * RAD2DEG),
+        ],
+        scale: [
+          Number(rec.baseScale.x.toFixed(2)),
+          Number(rec.baseScale.y.toFixed(2)),
+          Number(rec.baseScale.z.toFixed(2)),
+        ],
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Instant zero-re-render GPU color preview while dragging the color picker.
+   */
+  public previewColor(
+    ids: string[],
+    field: 'color' | 'sideColor' | 'gradientColor',
+    hex: string
+  ): void {
+    if (!hex || hex === 'transparent') return;
+    let dirty = false;
+    for (const id of ids) {
+      const rec = this.nodes.get(id);
+      if (!rec) continue;
+      rec.group.traverse((child) => {
+        if (!(child instanceof THREE.Mesh) || child.userData.isPhotoFace || child.userData.isLightAura) {
+          return;
+        }
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        if (field === 'color') {
+          const m = mats[0];
+          if (m instanceof THREE.MeshPhysicalMaterial) {
+            if (!m.map) m.color.set(hex);
+            if (m.emissiveIntensity > 0.05) m.emissive.set(hex);
+            dirty = true;
+          }
+        } else if (field === 'sideColor') {
+          const m = mats.length > 1 ? mats[1] : mats[0];
+          if (m instanceof THREE.MeshPhysicalMaterial && !m.map) {
+            m.color.set(hex);
+            dirty = true;
+          }
+        }
+      });
+      if (field === 'color') {
+        if (rec.pointLight) rec.pointLight.color.set(hex);
+        if (rec.glowSprite) rec.glowSprite.material.color.set(hex);
+      }
+    }
+    if (dirty) this.requestRender();
   }
 
   /**
@@ -1579,7 +1909,7 @@ export class Lumina3DCanvasEngine {
 
   public setToolMode(mode: TransformToolMode): void {
     this.toolMode = mode;
-    this.transformControls.setSize(mode === 'rotate' ? 1.05 : 0.92);
+    this.transformControls.setSize(mode === 'rotate' ? 1.14 : 1.08);
     this.syncSelectionGizmo();
     this.requestRender();
   }
@@ -1702,11 +2032,12 @@ export class Lumina3DCanvasEngine {
     this.lastEnv = env;
     const stageStyle = env.stageStyle ?? (env.showFloor ? 'shadow' : 'none');
     const lightAngle = env.lightAngle ?? 0;
-    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${lightAngle}|${stageStyle}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}`;
+    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${lightAngle}|${stageStyle}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}|${env.motionPlaying !== false}`;
     if (envKey === this.lastEnvKey) return;
     this.lastEnvKey = envKey;
 
     this.autoSpin = env.autoSpin && !this.isSoftwareGl && !this.reducedMotion;
+    this.motionPlaying = env.motionPlaying !== false && !this.reducedMotion;
 
     // Snap-to-grid on TransformControls
     this.transformControls.setTranslationSnap(env.snapToGrid ? 0.25 : null);
@@ -1828,6 +2159,22 @@ export class Lumina3DCanvasEngine {
     this.renderer.toneMappingExposure = rig.exposure * (env.exposure ?? 1);
   }
 
+  private getGradientTexture(fromHex: string, toHex: string, angleDeg: number): THREE.CanvasTexture {
+    const key = `${fromHex.toUpperCase()}|${toHex.toUpperCase()}|${Math.round(angleDeg)}`;
+    const cached = this.gradientTexCache.get(key);
+    if (cached) return cached;
+    if (this.gradientTexCache.size >= 36) {
+      const oldestKey = this.gradientTexCache.keys().next().value;
+      if (oldestKey) {
+        this.gradientTexCache.get(oldestKey)?.dispose();
+        this.gradientTexCache.delete(oldestKey);
+      }
+    }
+    const tex = createLinearGradientTexture(fromHex, toHex, angleDeg);
+    this.gradientTexCache.set(key, tex);
+    return tex;
+  }
+
   private patchMaterialInPlace(
     mat: THREE.MeshPhysicalMaterial,
     obj: SceneObject3D,
@@ -1835,16 +2182,35 @@ export class Lumina3DCanvasEngine {
   ): void {
     const preset = FINISH_PRESETS[obj.finish] ?? FINISH_PRESETS.ceramic;
     const hex = overrideHex || obj.color;
+    const useGrad = Boolean(!overrideHex && obj.gradientColor);
+    const isHolo = obj.finish === 'hologram';
     const lightActive = Boolean(obj.lightOn);
     const effectiveEmissive = lightActive
       ? Math.max(obj.emissiveIntensity, 0.95 + (obj.lightIntensity ?? 3.2) * 0.25)
       : obj.emissiveIntensity;
     const isLit = lightActive || obj.finish === 'neon' || effectiveEmissive > 0.05;
-    mat.color.set(hex);
+
+    if (useGrad && obj.gradientColor) {
+      const gradTex = this.getGradientTexture(hex, obj.gradientColor, obj.gradientAngle ?? 45);
+      if (mat.map !== gradTex) {
+        mat.map = gradTex;
+        mat.needsUpdate = true;
+      }
+      mat.color.set('#ffffff');
+    } else {
+      if (mat.map) {
+        mat.map = null;
+        mat.needsUpdate = true;
+      }
+      mat.color.set(hex);
+    }
+
     mat.metalness = obj.metalness;
     mat.roughness = Math.max(0.04, obj.roughness);
     mat.clearcoat = obj.clearcoat;
     mat.iridescence = obj.iridescence ?? preset.iridescence;
+    mat.iridescenceIOR = isHolo ? 1.72 : 1.35;
+    mat.iridescenceThicknessRange = isHolo ? [160, 680] : [100, 400];
     mat.emissive.set(isLit ? hex : '#000000');
     mat.emissiveIntensity = effectiveEmissive;
   }
@@ -1852,29 +2218,41 @@ export class Lumina3DCanvasEngine {
   private buildMaterial(obj: SceneObject3D, overrideHex?: string): THREE.MeshPhysicalMaterial {
     const preset = FINISH_PRESETS[obj.finish] ?? FINISH_PRESETS.ceramic;
     const hex = overrideHex || obj.color;
-    const isGlass = obj.finish === 'glass';
+    const useGrad = Boolean(!overrideHex && obj.gradientColor);
+    const isGlass = obj.finish === 'glass' || obj.finish === 'frosted';
+    const isFrosted = obj.finish === 'frosted';
+    const isHolo = obj.finish === 'hologram';
     const lightActive = Boolean(obj.lightOn);
     const effectiveEmissive = lightActive
       ? Math.max(obj.emissiveIntensity, 0.95 + (obj.lightIntensity ?? 3.2) * 0.25)
       : obj.emissiveIntensity;
     const isLit = lightActive || obj.finish === 'neon' || effectiveEmissive > 0.05;
     const useBrushed = Boolean(obj.brushed && obj.metalness >= 0.45 && !isGlass);
+    const gradTex =
+      useGrad && obj.gradientColor
+        ? this.getGradientTexture(hex, obj.gradientColor, obj.gradientAngle ?? 45)
+        : null;
+
     return new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(hex),
+      color: new THREE.Color(gradTex ? '#ffffff' : hex),
+      map: gradTex,
       metalness: obj.metalness,
       roughness: Math.max(0.04, obj.roughness),
       clearcoat: obj.clearcoat,
-      clearcoatRoughness: 0.08,
+      clearcoatRoughness: isFrosted ? 0.28 : 0.08,
       iridescence: obj.iridescence ?? preset.iridescence,
-      iridescenceIOR: 1.35,
-      transmission: isGlass ? preset.transmission ?? 0.82 : 0,
-      ior: isGlass ? 1.56 : 1.5,
-      thickness: isGlass ? 0.68 : 0,
+      iridescenceIOR: isHolo ? 1.72 : 1.35,
+      iridescenceThicknessRange: isHolo ? [160, 680] : [100, 400],
+      transmission: isGlass && !this.isSoftwareGl ? preset.transmission ?? (isFrosted ? 0.72 : 0.84) : 0,
+      transparent: isGlass && this.isSoftwareGl,
+      opacity: isGlass && this.isSoftwareGl ? (isFrosted ? 0.72 : 0.48) : 1,
+      ior: isGlass ? (isFrosted ? 1.48 : 1.56) : 1.5,
+      thickness: isGlass ? (isFrosted ? 0.95 : 0.68) : 0,
       emissive: isLit ? new THREE.Color(hex) : new THREE.Color(0x000000),
       emissiveIntensity: effectiveEmissive,
       bumpMap: useBrushed ? this.brushedBumpTex : null,
       bumpScale: useBrushed ? 0.008 : 0,
-      envMapIntensity: 1.08,
+      envMapIntensity: isHolo ? 1.35 : 1.08,
     });
   }
 
@@ -1886,6 +2264,7 @@ export class Lumina3DCanvasEngine {
         {
           ...obj,
           color: hex,
+          gradientColor: undefined,
           finish: obj.sideFinish,
           metalness: fp.metalness,
           roughness: fp.roughness,
@@ -1992,6 +2371,7 @@ export class Lumina3DCanvasEngine {
           : new RoundedBoxGeometry(1.4, 0.8, depth, 4, 0.08);
       geo.center();
       applySculptDeform(geo, obj.curveArc ?? 0, obj.verticalArch ?? 0);
+      normalizeGeometryUvsToBounds(geo);
       const meshMat = hasSideOverride ? [frontMat, this.buildSideMaterial(obj)] : frontMat;
       addMesh(geo, meshMat);
 
@@ -2007,6 +2387,7 @@ export class Lumina3DCanvasEngine {
         });
         stepGeo.center();
         applySculptDeform(stepGeo, obj.curveArc ?? 0, obj.verticalArch ?? 0);
+        normalizeGeometryUvsToBounds(stepGeo);
         addMesh(stepGeo, frontMat, depth * 0.44 + bevel.bevelThickness * 0.55);
       }
     };
@@ -2024,7 +2405,8 @@ export class Lumina3DCanvasEngine {
         effectiveLines,
         { id: font.id, canvasFont: font.canvasFont },
         obj.letterSpacing ?? 0.04,
-        1.02
+        1.02,
+        Boolean(obj.textOutline)
       );
       buildExtrudedLogoMeshes(traced.shapes, 10);
       return out;
@@ -2064,6 +2446,7 @@ export class Lumina3DCanvasEngine {
         });
         bodyGeo.center();
         bodyGeo.scale(0.52, 0.52, 1);
+        normalizeGeometryUvsToBounds(bodyGeo);
         addMesh(bodyGeo, frontMat);
 
         if (built.rimRing) {
@@ -2078,11 +2461,13 @@ export class Lumina3DCanvasEngine {
           });
           rimGeo.center();
           rimGeo.scale(0.52, 0.52, 1);
+          normalizeGeometryUvsToBounds(rimGeo);
           const rimMat = obj.sideFinish
             ? this.buildSideMaterial(obj, '#E5B84B')
             : this.buildMaterial(
                 {
                   ...obj,
+                  gradientColor: undefined,
                   metalness: Math.max(0.82, obj.metalness),
                   roughness: Math.min(0.24, obj.roughness),
                 },
@@ -2109,6 +2494,7 @@ export class Lumina3DCanvasEngine {
           obj.blobSeed ?? 12,
           this.isSoftwareGl ? 3 : 5
         );
+        normalizeGeometryUvsToBounds(geo);
         break;
       case 'cylinder':
         geo = new THREE.CylinderGeometry(0.68, 0.68, Math.max(0.3, depth * 3.4), segs);
@@ -2142,6 +2528,7 @@ export class Lumina3DCanvasEngine {
           bevelSegments: bevel.bevelSegments,
         });
         geo.center();
+        normalizeGeometryUvsToBounds(geo);
         useDualMat = hasSideOverride;
         break;
       }
@@ -2155,6 +2542,7 @@ export class Lumina3DCanvasEngine {
           curveSegments: 24,
         });
         geo.center();
+        normalizeGeometryUvsToBounds(geo);
         useDualMat = hasSideOverride;
         break;
       }
@@ -2286,6 +2674,225 @@ export class Lumina3DCanvasEngine {
     const sideMat = obj.sideColor || obj.sideFinish ? this.buildSideMaterial(obj) : frameMat;
     let photoOffsetY = 0;
     let photoZ = thickness * 0.5 + 0.008;
+
+    const makePhotoMat = (extra?: { side?: THREE.Side; emissiveIntensity?: number }) =>
+      new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        map: photoTexture ?? null,
+        roughness: Math.max(0.08, 0.58 - gloss * 0.48),
+        metalness: 0.02,
+        clearcoat: gloss,
+        clearcoatRoughness: 0.07,
+        envMapIntensity: 0.42 + gloss * 0.45,
+        emissive: extra?.emissiveIntensity ? new THREE.Color(0xffffff) : new THREE.Color(0x000000),
+        emissiveMap: extra?.emissiveIntensity ? photoTexture ?? null : null,
+        emissiveIntensity: extra?.emissiveIntensity ?? 0,
+        side: extra?.side ?? THREE.FrontSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+
+    // Procedural 3D Product & Device Mockups (Laptop, Tablet, Mug, Poster)
+    if (frameStyle === 'laptop') {
+      const scrW = 2.55;
+      const scrH = 1.62;
+      const lidW = scrW + 0.16;
+      const lidH = scrH + 0.2;
+      const baseD = 1.72;
+      const baseH = 0.085;
+      const deckY = -0.62;
+      const hingeZ = -baseD * 0.5 + 0.06;
+
+      // Aluminum unibody base deck
+      const baseGeo = new RoundedBoxGeometry(lidW + 0.04, baseH, baseD, 3, 0.035);
+      addPart(baseGeo, frameMat, 0, deckY, 0);
+
+      // Subtle dark hinge barrel
+      const hingeGeo = new THREE.CylinderGeometry(0.038, 0.038, lidW * 0.72, 16);
+      hingeGeo.rotateZ(Math.PI * 0.5);
+      const darkBezelMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0b0f19,
+        metalness: 0.35,
+        roughness: 0.28,
+        clearcoat: 0.85,
+      });
+      addPart(hingeGeo, darkBezelMat, 0, deckY + baseH * 0.5, hingeZ);
+
+      // Procedural keyboard + glass trackpad plane
+      const kbPlane = new THREE.PlaneGeometry(lidW - 0.14, baseD - 0.16);
+      kbPlane.rotateX(-Math.PI * 0.5);
+      const kbMat = new THREE.MeshPhysicalMaterial({
+        map: this.laptopKeyboardTex,
+        roughness: 0.42,
+        metalness: 0.15,
+        clearcoat: 0.25,
+      });
+      addPart(kbPlane, kbMat, 0, deckY + baseH * 0.5 + 0.004, 0.02);
+
+      // Hinged display lid group (tilted back naturally at -14°)
+      const lidPivot = new THREE.Group();
+      lidPivot.position.set(0, deckY + baseH * 0.5, hingeZ);
+      lidPivot.rotation.x = -0.22;
+      lidPivot.userData.objectId = obj.id;
+
+      const lidBody = new THREE.Mesh(
+        new RoundedBoxGeometry(lidW, lidH, 0.055, 3, 0.028),
+        sideMat
+      );
+      lidBody.position.set(0, lidH * 0.5, 0);
+      lidBody.castShadow = !this.isSoftwareGl;
+      lidBody.receiveShadow = !this.isSoftwareGl;
+      lidBody.userData.objectId = obj.id;
+      lidPivot.add(lidBody);
+
+      const bezelMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(lidW - 0.05, lidH - 0.05),
+        darkBezelMat
+      );
+      bezelMesh.position.set(0, lidH * 0.5, 0.029);
+      bezelMesh.userData.objectId = obj.id;
+      lidPivot.add(bezelMesh);
+
+      const scrMesh = new THREE.Mesh(
+        buildRoundedPhotoPlaneGeo(scrW, scrH, 0.03, false, 0),
+        makePhotoMat({ emissiveIntensity: 0.14 })
+      );
+      scrMesh.position.set(0, lidH * 0.5 - 0.015, 0.033);
+      scrMesh.userData.objectId = obj.id;
+      scrMesh.userData.isPhotoFace = true;
+      lidPivot.add(scrMesh);
+
+      out.push(lidPivot);
+      return out;
+    }
+
+    if (frameStyle === 'tablet') {
+      const tabW = aspect >= 1 ? 2.45 : 1.78;
+      const tabH = aspect >= 1 ? 1.78 : 2.45;
+      const frameW = tabW + 0.18;
+      const frameH = tabH + 0.18;
+      const tDepth = Math.max(0.06, Math.min(0.16, thickness));
+
+      const chassisGeo = new RoundedBoxGeometry(frameW, frameH, tDepth, 4, 0.14);
+      addPart(chassisGeo, sideMat, 0, 0, 0);
+
+      const bezelMat = new THREE.MeshPhysicalMaterial({
+        color: 0x090d16,
+        metalness: 0.25,
+        roughness: 0.16,
+        clearcoat: 1,
+      });
+      const glassGeo = new THREE.ExtrudeGeometry(
+        buildRoundedRectShape(frameW - 0.04, frameH - 0.04, 0.12),
+        { depth: 0.012, bevelEnabled: false, curveSegments: 16 }
+      );
+      glassGeo.center();
+      addPart(glassGeo, bezelMat, 0, 0, tDepth * 0.5 + 0.002);
+
+      // Subtle camera dot on top bezel
+      const camGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.01, 16);
+      camGeo.rotateX(Math.PI * 0.5);
+      addPart(camGeo, new THREE.MeshBasicMaterial({ color: 0x1e293b }), 0, frameH * 0.5 - 0.048, tDepth * 0.5 + 0.009);
+
+      const scrMesh = new THREE.Mesh(
+        buildRoundedPhotoPlaneGeo(tabW, tabH, 0.075, false, 0),
+        makePhotoMat({ emissiveIntensity: 0.12 })
+      );
+      scrMesh.position.set(0, 0, tDepth * 0.5 + 0.012);
+      scrMesh.userData.objectId = obj.id;
+      scrMesh.userData.isPhotoFace = true;
+      out.push(scrMesh);
+      return out;
+    }
+
+    if (frameStyle === 'mug') {
+      const mugR = 0.78;
+      const mugH = 1.62;
+      const wall = 0.085;
+
+      // Outer glazed ceramic wall
+      const outerGeo = new THREE.CylinderGeometry(mugR, mugR * 0.96, mugH, 48, 1, true);
+      addPart(outerGeo, frameMat, 0, 0, 0);
+
+      // Inner hollow wall + interior bottom
+      const innerGeo = new THREE.CylinderGeometry(mugR - wall, mugR * 0.96 - wall, mugH - 0.08, 40, 1, true);
+      const innerMat = frameMat.clone();
+      innerMat.side = THREE.BackSide;
+      addPart(innerGeo, innerMat, 0, 0.04, 0);
+
+      const innerFloorGeo = new THREE.CircleGeometry(mugR * 0.96 - wall, 36);
+      innerFloorGeo.rotateX(-Math.PI * 0.5);
+      addPart(innerFloorGeo, frameMat, 0, -mugH * 0.5 + 0.1, 0);
+
+      // Smooth lip torus rim + base disc
+      const rimGeo = new THREE.TorusGeometry(mugR - wall * 0.5, wall * 0.52, 16, 48);
+      rimGeo.rotateX(Math.PI * 0.5);
+      addPart(rimGeo, sideMat, 0, mugH * 0.5, 0);
+
+      const bottomGeo = new THREE.CylinderGeometry(mugR * 0.96, mugR * 0.92, 0.1, 40);
+      addPart(bottomGeo, frameMat, 0, -mugH * 0.5 + 0.04, 0);
+
+      // Ergonomic C-handle on right side
+      const handleGeo = new THREE.TorusGeometry(0.42, 0.088, 18, 32, Math.PI * 1.12);
+      const handleMesh = new THREE.Mesh(handleGeo, sideMat);
+      handleMesh.position.set(mugR - 0.05, 0.02, 0);
+      handleMesh.rotation.z = -Math.PI * 0.56;
+      handleMesh.castShadow = !this.isSoftwareGl;
+      handleMesh.receiveShadow = !this.isSoftwareGl;
+      handleMesh.userData.objectId = obj.id;
+      out.push(handleMesh);
+
+      // Curved wrap artwork around the front 210° of the mug
+      const wrapArc = Math.PI * 1.18;
+      const wrapGeo = new THREE.CylinderGeometry(
+        mugR + 0.008,
+        mugR * 0.96 + 0.008,
+        mugH * 0.74,
+        48,
+        1,
+        true,
+        -wrapArc * 0.5,
+        wrapArc
+      );
+      const wrapMesh = new THREE.Mesh(wrapGeo, makePhotoMat());
+      wrapMesh.position.set(0, 0.02, 0);
+      wrapMesh.userData.objectId = obj.id;
+      wrapMesh.userData.isPhotoFace = true;
+      out.push(wrapMesh);
+      return out;
+    }
+
+    if (frameStyle === 'poster') {
+      const pW = aspect >= 1 ? 2.2 : 1.72;
+      const pH = aspect >= 1 ? Math.max(1.25, 2.2 / aspect) : 2.38;
+      const borderW = Math.max(0.06, border * 0.75);
+      const totalW = pW + borderW * 2;
+      const totalH = pH + borderW * 2;
+
+      // Slim gallery frame backing + perimeter rim
+      const backGeo = new RoundedBoxGeometry(totalW, totalH, 0.065, 3, 0.02);
+      addPart(backGeo, frameMat, 0, 0, 0);
+
+      // Sleek matte studio easel kickstand behind the poster
+      const standGeo = new RoundedBoxGeometry(totalW * 0.52, totalH * 0.62, 0.035, 2, 0.01);
+      const standMesh = new THREE.Mesh(standGeo, sideMat);
+      standMesh.position.set(0, -totalH * 0.16, -0.28);
+      standMesh.rotation.x = 0.26;
+      standMesh.castShadow = !this.isSoftwareGl;
+      standMesh.userData.objectId = obj.id;
+      out.push(standMesh);
+
+      const photoMesh = new THREE.Mesh(
+        buildRoundedPhotoPlaneGeo(pW, pH, 0.01, false, 0),
+        makePhotoMat()
+      );
+      photoMesh.position.set(0, 0, 0.038);
+      photoMesh.userData.objectId = obj.id;
+      photoMesh.userData.isPhotoFace = true;
+      out.push(photoMesh);
+      return out;
+    }
 
     if (frameStyle === 'circle') {
       const r = photoW * 0.5;
@@ -2532,6 +3139,7 @@ export class Lumina3DCanvasEngine {
         letterSpacing: obj.letterSpacing,
         curveArc: obj.curveArc,
         verticalArch: obj.verticalArch,
+        textOutline: Boolean(obj.textOutline),
         emblemId: obj.emblemId,
         customSvgLen: obj.customSvg?.length ?? 0,
         shape: obj.shape,
@@ -2558,6 +3166,8 @@ export class Lumina3DCanvasEngine {
       });
       const matKey = JSON.stringify({
         color: obj.color,
+        gradientColor: obj.gradientColor ?? '',
+        gradientAngle: obj.gradientAngle ?? 45,
         sideColor: obj.sideColor,
         sideFinish: obj.sideFinish,
         finish: obj.finish,
@@ -2572,9 +3182,12 @@ export class Lumina3DCanvasEngine {
         photoGloss: obj.photoGloss,
       });
 
+      const isGlassLike = obj.finish === 'glass' || obj.finish === 'frosted';
       const matTopoKey = JSON.stringify({
-        isGlass: obj.finish === 'glass',
-        useBrushed: Boolean(obj.brushed && obj.metalness >= 0.45 && obj.finish !== 'glass'),
+        isGlass: isGlassLike,
+        isFrosted: obj.finish === 'frosted',
+        hasGrad: Boolean(obj.gradientColor),
+        useBrushed: Boolean(obj.brushed && obj.metalness >= 0.45 && !isGlassLike),
         hasSide: Boolean(obj.sideColor || obj.sideFinish),
         sideFinish: obj.sideFinish ?? '',
       });
@@ -2585,12 +3198,24 @@ export class Lumina3DCanvasEngine {
         group.rotation.order = 'YXZ';
         group.userData.objectId = obj.id;
         this.sceneRoot.add(group);
-        rec = { group, geoKey: '', matKey: '', matTopoKey: '' };
+        rec = {
+          group,
+          geoKey: '',
+          matKey: '',
+          matTopoKey: '',
+          basePos: new THREE.Vector3(),
+          baseRot: new THREE.Euler(0, 0, 0, 'YXZ'),
+          baseScale: new THREE.Vector3(1, 1, 1),
+          motion: 'none',
+          motionSpeed: 1,
+        };
         this.nodes.set(obj.id, rec);
       }
 
       rec.group.userData.locked = obj.locked;
       rec.group.visible = obj.visible;
+      rec.motion = obj.motion ?? 'none';
+      rec.motionSpeed = obj.motionSpeed ?? 1;
 
       // Update graded photo texture IN-PLACE without rebuilding geometry (60fps sliders!)
       let activePhotoTex: THREE.CanvasTexture | undefined;
@@ -2681,20 +3306,90 @@ export class Lumina3DCanvasEngine {
       // Sync interactive per-object PointLight & soft glow aura
       this.syncNodeLight(rec, obj);
 
-      if (!(this.isDraggingGizmo && this.selectedIds.includes(obj.id))) {
-        rec.group.position.set(obj.position[0], obj.position[1], obj.position[2]);
-        rec.group.rotation.set(
+      const isActivelyDragged =
+        (this.isDraggingGizmo || Boolean(this.directDrag?.moved)) &&
+        this.selectedIds.includes(obj.id);
+      if (!isActivelyDragged) {
+        rec.basePos.set(obj.position[0], obj.position[1], obj.position[2]);
+        rec.baseRot.set(
           obj.rotation[0] * DEG2RAD,
           obj.rotation[1] * DEG2RAD,
           obj.rotation[2] * DEG2RAD,
           'YXZ'
         );
-        rec.group.scale.set(obj.scale[0], obj.scale[1], obj.scale[2]);
+        rec.baseScale.set(obj.scale[0], obj.scale[1], obj.scale[2]);
+        rec.group.position.copy(rec.basePos);
+        rec.group.rotation.copy(rec.baseRot);
+        rec.group.scale.copy(rec.baseScale);
       }
+    }
+
+    if (this.motionPlaying) {
+      this.applyMotionAtTime(this.motionClockSec);
     }
 
     this.syncSelectionGizmo();
     this.requestRender();
+  }
+
+  private hasActiveMotion(): boolean {
+    for (const rec of this.nodes.values()) {
+      if (rec.motion !== 'none' && rec.group.visible) return true;
+    }
+    return false;
+  }
+
+  private applyMotionAtTime(tSec: number): void {
+    for (const [id, rec] of this.nodes.entries()) {
+      if (rec.motion === 'none') continue;
+      if (
+        (this.isDraggingGizmo || Boolean(this.directDrag?.moved)) &&
+        this.selectedIds.includes(id)
+      ) {
+        continue;
+      }
+      const speed = Math.max(0.25, Math.min(3, rec.motionSpeed || 1));
+      // Period = 4 / speed seconds so 4s Video & GIF exports loop seamlessly
+      const w = tSec * speed * (Math.PI * 0.5);
+      rec.group.position.copy(rec.basePos);
+      rec.group.rotation.copy(rec.baseRot);
+      rec.group.scale.copy(rec.baseScale);
+
+      switch (rec.motion) {
+        case 'spin':
+          rec.group.rotation.y = rec.baseRot.y + w;
+          break;
+        case 'float':
+          rec.group.position.y = rec.basePos.y + Math.sin(w) * 0.22;
+          rec.group.rotation.z = rec.baseRot.z + Math.sin(w * 0.5) * 0.045;
+          break;
+        case 'pulse': {
+          const factor = 1 + Math.sin(w) * 0.09;
+          rec.group.scale.multiplyScalar(factor);
+          break;
+        }
+        case 'orbit':
+          rec.group.position.x = rec.basePos.x + Math.cos(w) * 0.36;
+          rec.group.position.z = rec.basePos.z + Math.sin(w) * 0.36;
+          rec.group.rotation.y = rec.baseRot.y + Math.sin(w) * 0.18;
+          break;
+        case 'bounce': {
+          const b = Math.abs(Math.sin(w));
+          rec.group.position.y = rec.basePos.y + b * 0.38;
+          const squash = b < 0.15 ? 1 - (0.15 - b) * 0.65 : 1;
+          rec.group.scale.set(
+            rec.baseScale.x / Math.sqrt(squash),
+            rec.baseScale.y * squash,
+            rec.baseScale.z / Math.sqrt(squash)
+          );
+          break;
+        }
+        case 'sway':
+          rec.group.rotation.y = rec.baseRot.y + Math.sin(w) * 0.36;
+          rec.group.rotation.x = rec.baseRot.x + Math.cos(w) * 0.06;
+          break;
+      }
+    }
   }
 
   public getExportDimensions(resolution: ExportResolutionId): { width: number; height: number } {
@@ -2800,6 +3495,7 @@ export class Lumina3DCanvasEngine {
 
       this.selectionHelper.visible = false;
       this.transformHelper.visible = false;
+      this.dragGuideGroup.visible = false;
       this.gridHelper.visible = false;
 
       if (wantAlpha) {
@@ -2943,10 +3639,11 @@ export class Lumina3DCanvasEngine {
   }
 
   /**
-   * Records a smooth, loopable 360° studio turntable showcase video (.webm, up to 60fps).
+   * Records a smooth, loopable 360° turntable OR live scene-motion showcase video (.webm, up to 60fps).
    */
   public async exportTurntableVideo(options?: {
     durationSec?: number;
+    mode?: 'turntable' | 'motion';
     onProgress?: (pct: number) => void;
   }): Promise<Blob> {
     if (this.disposed || this.contextLost) {
@@ -2957,7 +3654,9 @@ export class Lumina3DCanvasEngine {
       throw new Error('Video recording is not supported in this browser.');
     }
 
-    const durationMs = Math.max(2000, Math.min(10000, (options?.durationSec ?? 4) * 1000));
+    const durationSec = Math.max(2, Math.min(10, options?.durationSec ?? 4));
+    const durationMs = durationSec * 1000;
+    const mode = options?.mode ?? 'turntable';
     const mimeCandidates = [
       'video/webm;codecs=vp9',
       'video/webm;codecs=vp8',
@@ -2975,6 +3674,7 @@ export class Lumina3DCanvasEngine {
     try {
       this.selectionHelper.visible = false;
       this.transformHelper.visible = false;
+      this.dragGuideGroup.visible = false;
       this.gridHelper.visible = false;
       if (this.scene.background === null) {
         this.scene.background = new THREE.Color(this.isDarkTheme ? 0x131620 : 0xf4f6fa);
@@ -2997,7 +3697,7 @@ export class Lumina3DCanvasEngine {
         };
         recorder.onerror = () => {
           stream.getTracks().forEach((t) => t.stop());
-          reject(new Error('360° video encoding failed.'));
+          reject(new Error('3D video encoding failed.'));
         };
       });
 
@@ -3012,7 +3712,12 @@ export class Lumina3DCanvasEngine {
           }
           const elapsed = performance.now() - startTime;
           const t = Math.min(1, elapsed / durationMs);
-          this.sceneRoot.rotation.y = prevRotY + t * Math.PI * 2;
+          if (mode === 'turntable') {
+            this.sceneRoot.rotation.y = prevRotY + t * Math.PI * 2;
+          }
+          if (this.hasActiveMotion()) {
+            this.applyMotionAtTime(t * durationSec);
+          }
           this.renderer.render(this.scene, this.camera);
           options?.onProgress?.(Math.round(t * 100));
           if (t < 1) {
@@ -3028,6 +3733,92 @@ export class Lumina3DCanvasEngine {
       return await stopped;
     } finally {
       this.sceneRoot.rotation.y = prevRotY;
+      this.applyMotionAtTime(this.motionClockSec);
+      this.scene.background = prevBg;
+      this.selectionHelper.visible = prevSel;
+      this.transformHelper.visible = prevGizmo;
+      this.gridHelper.visible = prevGrid;
+      this.isExporting = false;
+      this.requestRender();
+    }
+  }
+
+  /**
+   * Encodes a smooth infinite-loop animated GIF (.gif) of either a 360° turntable or live scene motion.
+   */
+  public async exportAnimatedGif(options?: {
+    durationSec?: number;
+    width?: number;
+    fps?: number;
+    mode?: 'turntable' | 'motion';
+    onProgress?: (pct: number) => void;
+  }): Promise<Blob> {
+    if (this.disposed || this.contextLost) {
+      throw new Error('3D viewport is unavailable right now.');
+    }
+    const durationSec = Math.max(2, Math.min(6, options?.durationSec ?? 3.2));
+    const fps = Math.max(10, Math.min(20, options?.fps ?? 15));
+    const totalFrames = Math.round(durationSec * fps);
+    const delayMs = Math.round(1000 / fps);
+    const mode = options?.mode ?? (this.hasActiveMotion() ? 'motion' : 'turntable');
+
+    const prevW = Math.max(100, this.container.clientWidth);
+    const prevH = Math.max(100, this.container.clientHeight);
+    const aspect = prevW / prevH;
+    const outW = Math.max(240, Math.min(640, Math.round(options?.width ?? 480)));
+    const outH = Math.max(180, Math.round(outW / aspect));
+
+    this.isExporting = true;
+    const prevSel = this.selectionHelper.visible;
+    const prevGizmo = this.transformHelper.visible;
+    const prevGrid = this.gridHelper.visible;
+    const prevRotY = this.sceneRoot.rotation.y;
+    const prevBg = this.scene.background;
+
+    try {
+      this.selectionHelper.visible = false;
+      this.transformHelper.visible = false;
+      this.dragGuideGroup.visible = false;
+      this.gridHelper.visible = false;
+      if (this.scene.background === null) {
+        this.scene.background = new THREE.Color(this.isDarkTheme ? 0x131620 : 0xf4f6fa);
+      }
+
+      const captureCanvas = document.createElement('canvas');
+      captureCanvas.width = outW;
+      captureCanvas.height = outH;
+      const ctx = captureCanvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Unable to create GIF capture context.');
+
+      const frames: GifFrameInput[] = [];
+      const delayCs = Math.max(2, Math.round(delayMs / 10));
+      for (let i = 0; i < totalFrames; i++) {
+        if (this.disposed) break;
+        const t = i / totalFrames;
+        if (mode === 'turntable') {
+          this.sceneRoot.rotation.y = prevRotY + t * Math.PI * 2;
+        }
+        if (this.hasActiveMotion()) {
+          // Always span a full 4s motion cycle for seamless loop
+          this.applyMotionAtTime(t * 4);
+        }
+        this.renderer.render(this.scene, this.camera);
+        ctx.drawImage(this.renderer.domElement, 0, 0, outW, outH);
+        const imgData = ctx.getImageData(0, 0, outW, outH);
+        frames.push({ rgba: new Uint8ClampedArray(imgData.data), delayCs });
+        options?.onProgress?.(Math.round(((i + 1) / totalFrames) * 85));
+        // Yield every 6 frames so UI stays responsive
+        if (i % 6 === 5) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      const blob = encodeAnimatedGifBlob(outW, outH, frames);
+      options?.onProgress?.(100);
+      return blob;
+    } finally {
+      this.sceneRoot.rotation.y = prevRotY;
+      this.applyMotionAtTime(this.motionClockSec);
       this.scene.background = prevBg;
       this.selectionHelper.visible = prevSel;
       this.transformHelper.visible = prevGizmo;
@@ -3127,8 +3918,17 @@ export class Lumina3DCanvasEngine {
         }
       }
 
-      if (this.autoSpin && !this.isDraggingGizmo) {
+      if (this.autoSpin && !this.isDraggingGizmo && !this.directDrag?.moved) {
         this.sceneRoot.rotation.y += dt * 0.45;
+        needsMore = true;
+      }
+
+      if (this.motionPlaying && this.hasActiveMotion()) {
+        this.motionClockSec += dt;
+        this.applyMotionAtTime(this.motionClockSec);
+        if (this.selectedIds.length > 0 && !this.isDraggingGizmo && !this.directDrag?.moved) {
+          this.updateSelectionHelper();
+        }
         needsMore = true;
       }
 
@@ -3197,6 +3997,7 @@ export class Lumina3DCanvasEngine {
     window.removeEventListener('pointerup', this.handleWindowPointerUp);
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.handlePointerDown, true);
+    canvas.removeEventListener('pointermove', this.handleCanvasHoverMove);
     canvas.removeEventListener('pointerup', this.handlePointerUp);
     canvas.removeEventListener('wheel', this.handleWheel, { capture: true });
     canvas.removeEventListener('dblclick', this.handleDoubleClick);
@@ -3220,10 +4021,14 @@ export class Lumina3DCanvasEngine {
     this.mirrorFloor.geometry.dispose();
     (this.mirrorFloor.material as THREE.Material).dispose();
     disposeObjectTree(this.podiumGroup);
+    disposeObjectTree(this.dragGuideGroup);
     this.selectionHelper.dispose();
     this.envTexture?.dispose();
     this.brushedBumpTex.dispose();
     this.lightGlowTex.dispose();
+    this.laptopKeyboardTex.dispose();
+    this.gradientTexCache.forEach((tex) => tex.dispose());
+    this.gradientTexCache.clear();
     this.renderer.dispose();
   }
 }

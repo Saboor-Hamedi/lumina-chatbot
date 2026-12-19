@@ -141,6 +141,10 @@ export const PHOTO_FRAME_OPTIONS: { id: PhotoFrameStyle; label: string }[] = [
   { id: 'polaroid', label: 'Polaroid' },
   { id: 'gallery', label: 'Frame' },
   { id: 'device', label: 'Phone' },
+  { id: 'laptop', label: 'Laptop' },
+  { id: 'tablet', label: 'Tablet' },
+  { id: 'mug', label: 'Mug' },
+  { id: 'poster', label: 'Poster' },
   { id: 'circle', label: 'Coin' },
 ];
 
@@ -448,4 +452,168 @@ export function getStudioSamplePhotoUrl(): string {
   }
   cachedSamplePhotoUrl = c.toDataURL('image/jpeg', 0.92);
   return cachedSamplePhotoUrl;
+}
+
+const mockupArtworkCache = new Map<string, string>();
+
+/**
+ * Generates crisp procedural studio screen / product-wrap artwork for 3D device mockups
+ * (Laptop, Phone, Tablet, Mug, Poster) so mockups look showcase-ready immediately before
+ * the user drops their own screenshot or logo.
+ */
+export function getMockupArtworkUrl(
+  kind: 'laptop' | 'device' | 'tablet' | 'mug' | 'poster',
+  title = 'STUDIO',
+  accent = '#2563EB'
+): string {
+  const key = `${kind}|${title}|${accent}`;
+  const cached = mockupArtworkCache.get(key);
+  if (cached) return cached;
+
+  const dims =
+    kind === 'laptop'
+      ? { w: 1280, h: 800 }
+      : kind === 'tablet'
+        ? { w: 1120, h: 840 }
+        : kind === 'device'
+          ? { w: 720, h: 1280 }
+          : kind === 'mug'
+            ? { w: 1280, h: 640 }
+            : { w: 900, h: 1200 };
+
+  const c = document.createElement('canvas');
+  c.width = dims.w;
+  c.height = dims.h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const bg = ctx.createLinearGradient(0, 0, dims.w, dims.h);
+    if (kind === 'mug') {
+      bg.addColorStop(0, '#F8FAFC');
+      bg.addColorStop(1, '#E2E8F0');
+    } else if (kind === 'poster') {
+      bg.addColorStop(0, '#0F172A');
+      bg.addColorStop(0.55, '#1E293B');
+      bg.addColorStop(1, accent);
+    } else {
+      bg.addColorStop(0, '#0B1120');
+      bg.addColorStop(0.55, '#111827');
+      bg.addColorStop(1, '#1E293B');
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, dims.w, dims.h);
+
+    // Subtle luminous orb glow
+    const orb = ctx.createRadialGradient(
+      dims.w * 0.72,
+      dims.h * 0.28,
+      20,
+      dims.w * 0.72,
+      dims.h * 0.28,
+      Math.max(dims.w, dims.h) * 0.55
+    );
+    orb.addColorStop(0, `${accent}77`);
+    orb.addColorStop(0.5, `${accent}1A`);
+    orb.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = orb;
+    ctx.fillRect(0, 0, dims.w, dims.h);
+
+    if (kind === 'laptop' || kind === 'tablet') {
+      // Crisp studio UI chrome mockup cards
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(48, 42, dims.w - 96, 56);
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(82, 70, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = '700 28px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.fillText(title.toUpperCase().slice(0, 18), 108, 80);
+
+      // Left sidebar + hero analytics card
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.fillRect(48, 124, 240, dims.h - 172);
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      ctx.fillRect(316, 124, dims.w - 364, (dims.h - 200) * 0.54);
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.fillRect(316, 124 + (dims.h - 200) * 0.58, (dims.w - 392) * 0.5, (dims.h - 200) * 0.42);
+      ctx.fillRect(
+        344 + (dims.w - 392) * 0.5,
+        124 + (dims.h - 200) * 0.58,
+        (dims.w - 392) * 0.5,
+        (dims.h - 200) * 0.42
+      );
+
+      // Sleek wave chart inside hero card
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      const chartX = 356;
+      const chartW = dims.w - 444;
+      const chartBaseY = 124 + (dims.h - 200) * 0.44;
+      for (let i = 0; i <= 12; i++) {
+        const px = chartX + (chartW * i) / 12;
+        const py = chartBaseY - (Math.sin(i * 0.72) * 48 + i * 11 + 30);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(248,250,252,0.75)';
+      ctx.font = '600 22px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.fillText('Drop any screenshot to replace screen', 356, 178);
+    } else if (kind === 'device') {
+      // Mobile app hero preview
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(54, 140, dims.w - 108, 380);
+      ctx.fillStyle = accent;
+      ctx.fillRect(54, 560, dims.w - 108, 120);
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(54, 714, dims.w - 108, 180);
+      ctx.fillRect(54, 926, dims.w - 108, 180);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 56px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(title.toUpperCase().slice(0, 12), dims.w * 0.5, 345);
+      ctx.font = '500 26px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillText('Drop your screen image', dims.w * 0.5, 630);
+    } else if (kind === 'mug') {
+      // Clean wrap-around brand mark centered on front of ceramic mug
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, 0, dims.w, 46);
+      ctx.fillRect(0, dims.h - 46, dims.w, 46);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '900 108px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title.toUpperCase().slice(0, 14), dims.w * 0.5, dims.h * 0.48);
+      ctx.fillStyle = accent;
+      ctx.font = '700 32px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.fillText('LIMITED EDITION', dims.w * 0.5, dims.h * 0.66);
+    } else {
+      // Poster editorial composition
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(56, 56, dims.w - 112, dims.h - 112);
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(dims.w * 0.5, dims.h * 0.44, 210, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 92px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(title.toUpperCase().slice(0, 12), dims.w * 0.5, dims.h * 0.78);
+      ctx.font = '500 28px "Plus Jakarta Sans", "Segoe UI", sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillText('EXHIBITION PRINT · 3D STUDIO', dims.w * 0.5, dims.h * 0.85);
+    }
+  }
+
+  const url = c.toDataURL('image/png');
+  if (mockupArtworkCache.size > 16) {
+    const first = mockupArtworkCache.keys().next().value;
+    if (first) mockupArtworkCache.delete(first);
+  }
+  mockupArtworkCache.set(key, url);
+  return url;
 }

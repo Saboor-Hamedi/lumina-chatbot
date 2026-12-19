@@ -4,6 +4,7 @@ import type {
   BevelProfileId,
   MaterialFinishId,
   Object3DKind,
+  ObjectMotionId,
   PhotoAdjustments,
   PhotoCropAspect,
   PhotoFilterId,
@@ -28,8 +29,19 @@ const VALID_FINISHES = new Set<MaterialFinishId>([
   'chrome',
   'copper',
   'glass',
+  'frosted',
   'pearl',
+  'hologram',
   'neon',
+]);
+const VALID_MOTIONS = new Set<ObjectMotionId>([
+  'none',
+  'spin',
+  'float',
+  'pulse',
+  'orbit',
+  'bounce',
+  'sway',
 ]);
 const VALID_BEVELS = new Set<BevelProfileId>(['sharp', 'chamfer', 'round', 'stepped']);
 const VALID_FONTS = new Set<Studio3DFontId>([
@@ -41,6 +53,10 @@ const VALID_FONTS = new Set<Studio3DFontId>([
   'tech-mono',
   'italic-sport',
   'architectural',
+  'script',
+  'cyber',
+  'luxury',
+  'retro',
 ]);
 const VALID_SHAPES = new Set<Shape3DPrimitive>([
   'box',
@@ -80,6 +96,10 @@ const VALID_FRAMES = new Set<PhotoFrameStyle>([
   'gallery',
   'device',
   'circle',
+  'laptop',
+  'tablet',
+  'mug',
+  'poster',
 ]);
 const VALID_CROPS = new Set<PhotoCropAspect>(['original', '1:1', '4:3', '16:9', '9:16']);
 const VALID_BACKDROPS = new Set<SceneBackdropMode>([
@@ -196,6 +216,9 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       rotation: sanitizeVec3(o.rotation, [0, 0, 0], -360, 360),
       scale: sanitizeVec3(o.scale, [1, 1, 1], 0.08, 12),
       color: sanitizeHexColor(o.color, '#2563EB'),
+      gradientColor: o.gradientColor ? sanitizeHexColor(o.gradientColor, '#7C3AED') : undefined,
+      gradientAngle:
+        o.gradientAngle !== undefined ? finiteNum(o.gradientAngle, 135, 0, 360) : undefined,
       sideColor: o.sideColor ? sanitizeHexColor(o.sideColor, '#1E293B') : undefined,
       sideFinish: VALID_FINISHES.has(o.sideFinish as MaterialFinishId)
         ? (o.sideFinish as MaterialFinishId)
@@ -210,10 +233,16 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       lightOn: o.lightOn !== undefined ? Boolean(o.lightOn) : undefined,
       lightIntensity: o.lightIntensity !== undefined ? finiteNum(o.lightIntensity, 3.2, 0.4, 8) : undefined,
       lightRadius: o.lightRadius !== undefined ? finiteNum(o.lightRadius, 12, 4, 24) : undefined,
+      motion: VALID_MOTIONS.has(o.motion as ObjectMotionId)
+        ? (o.motion as ObjectMotionId)
+        : undefined,
+      motionSpeed:
+        o.motionSpeed !== undefined ? finiteNum(o.motionSpeed, 1, 0.25, 3) : undefined,
       text: typeof o.text === 'string' ? o.text.slice(0, 80) : undefined,
       uppercase: o.uppercase !== undefined ? Boolean(o.uppercase) : undefined,
       fontId: VALID_FONTS.has(o.fontId as Studio3DFontId) ? (o.fontId as Studio3DFontId) : undefined,
       letterSpacing: o.letterSpacing !== undefined ? finiteNum(o.letterSpacing, 0, -0.05, 0.4) : undefined,
+      textOutline: o.textOutline !== undefined ? Boolean(o.textOutline) : undefined,
       curveArc: o.curveArc !== undefined ? finiteNum(o.curveArc, 0, -0.8, 0.8) : undefined,
       verticalArch: o.verticalArch !== undefined ? finiteNum(o.verticalArch, 0, -0.6, 0.6) : undefined,
       emblemId: typeof o.emblemId === 'string' ? o.emblemId.slice(0, 40) : undefined,
@@ -279,6 +308,7 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
     showWireframe: Boolean(rawEnv.showWireframe),
     snapToGrid: Boolean(rawEnv.snapToGrid),
     autoSpin: Boolean(rawEnv.autoSpin),
+    motionPlaying: rawEnv.motionPlaying !== undefined ? Boolean(rawEnv.motionPlaying) : true,
   };
 
   return {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Check, Clipboard, Download, Video } from 'lucide-react';
+import { Box, Check, Clipboard, Download, Film, Video } from 'lucide-react';
 import type { ExportFormatId, ExportResolutionId } from './sceneTypes';
 
 const RESOLUTION_OPTIONS: { id: ExportResolutionId; label: string; hint: string }[] = [
@@ -26,6 +26,9 @@ export interface ExportStudioPopoverProps {
   exportBusy: string | null;
   videoProgress?: number;
   copiedOk: boolean;
+  motionMode?: 'turntable' | 'motion';
+  hasSceneMotion?: boolean;
+  onChangeMotionMode?: (mode: 'turntable' | 'motion') => void;
   onChangeResolution: (res: ExportResolutionId) => void;
   onChangeFormat: (fmt: ExportFormatId) => void;
   onChangeTransparent: (transparent: boolean) => void;
@@ -33,6 +36,7 @@ export interface ExportStudioPopoverProps {
   onSaveImage: () => void;
   onCopyImage: () => void;
   onExportVideo: () => void;
+  onExportGif: () => void;
   onExportGlb: () => void;
 }
 
@@ -45,6 +49,9 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   exportBusy,
   videoProgress = 0,
   copiedOk,
+  motionMode = 'turntable',
+  hasSceneMotion = false,
+  onChangeMotionMode,
   onChangeResolution,
   onChangeFormat,
   onChangeTransparent,
@@ -52,6 +59,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   onSaveImage,
   onCopyImage,
   onExportVideo,
+  onExportGif,
   onExportGlb,
 }) => {
   const canAlpha = format !== 'jpeg';
@@ -186,14 +194,34 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
         </span>
       </button>
 
-      {/* Secondary Pro Export Row: Copy, 360° Video, 3D GLB */}
-      <div className="grid grid-cols-3 gap-1 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
+      {/* Motion Loop Mode (when scene objects have motion) */}
+      {hasSceneMotion && onChangeMotionMode && (
+        <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => onChangeMotionMode('turntable')}
+            className={segCls(motionMode === 'turntable')}
+          >
+            360° Turntable
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeMotionMode('motion')}
+            className={segCls(motionMode === 'motion')}
+          >
+            Object Motion
+          </button>
+        </div>
+      )}
+
+      {/* Secondary Pro Export Row: Copy, Video, GIF, 3D GLB */}
+      <div className="grid grid-cols-4 gap-1 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
         <button
           type="button"
           disabled={exportBusy !== null}
           onClick={onCopyImage}
           title="Copy high-res PNG to clipboard"
-          className="h-7 px-1.5 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          className="h-7 px-1 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
           {copiedOk ? (
             <Check className="w-3 h-3 text-emerald-500" />
@@ -206,12 +234,24 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
           type="button"
           disabled={exportBusy !== null}
           onClick={onExportVideo}
-          title="Record 60fps 360° turntable showcase video (.webm)"
-          className="h-7 px-1.5 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          title="Record 60fps looping showcase video (.webm)"
+          className="h-7 px-1 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
           <Video className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
           <span className="tabular-nums">
-            {exportBusy === 'video' ? `${videoProgress}%` : '360° Vid'}
+            {exportBusy === 'video' ? `${videoProgress}%` : 'Video'}
+          </span>
+        </button>
+        <button
+          type="button"
+          disabled={exportBusy !== null}
+          onClick={onExportGif}
+          title="Export infinite-loop animated GIF (.gif)"
+          className="h-7 px-1 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <Film className="w-3 h-3 text-violet-500" />
+          <span className="tabular-nums">
+            {exportBusy === 'gif' ? `${videoProgress}%` : 'GIF'}
           </span>
         </button>
         <button
@@ -219,7 +259,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
           disabled={exportBusy !== null}
           onClick={onExportGlb}
           title="Export 3D scene as .GLB model"
-          className="h-7 px-1.5 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          className="h-7 px-1 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
           <Box className="w-3 h-3 text-[#64748B]" />
           <span>.GLB</span>
@@ -228,3 +268,4 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
     </div>
   );
 };
+

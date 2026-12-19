@@ -34,6 +34,8 @@ const FRAME_FINISH_IDS: MaterialFinishId[] = [
   'gold',
   'chrome',
   'glass',
+  'frosted',
+  'hologram',
 ];
 
 export interface PhotoInspectorPanelProps {
@@ -288,12 +290,12 @@ export const PhotoInspectorPanel: React.FC<PhotoInspectorPanelProps> = ({
   const frameStyle = obj.photoFrame ?? 'card';
   return (
     <div className="space-y-3">
-      {/* 6 3D Photo Frame Styles */}
+      {/* 10 3D Photo Frames & Device/Product Mockups */}
       <div className="space-y-1">
         <div className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-          3D frame
+          3D frame &amp; mockup
         </div>
-        <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+        <div className="grid grid-cols-5 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
           {PHOTO_FRAME_OPTIONS.map((f) => (
             <button
               key={f.id}
@@ -342,7 +344,7 @@ export const PhotoInspectorPanel: React.FC<PhotoInspectorPanelProps> = ({
       </div>
 
       {/* Frame Finish Presets */}
-      <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+      <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
         {FRAME_FINISH_IDS.map((fid) => {
           const fp = FINISH_PRESETS[fid];
           return (
@@ -433,7 +435,7 @@ export const PhotoInspectorPanel: React.FC<PhotoInspectorPanelProps> = ({
             className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
           />
         </label>
-        {frameStyle !== 'circle' && (
+        {!['circle', 'laptop', 'tablet', 'mug', 'poster'].includes(frameStyle) && (
           <label className="block space-y-1 col-span-2">
             <div className="flex justify-between text-[11px] text-[#64748B] dark:text-[#94A3B8]">
               <span>3D curve</span>

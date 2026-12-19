@@ -221,6 +221,9 @@ export const DrawColorPad = memo(function DrawColorPad({
   hsvRef.current = hsv;
   const padRef = useRef<HTMLDivElement>(null);
   const hueRef = useRef<HTMLDivElement>(null);
+  const svThumbRef = useRef<HTMLSpanElement>(null);
+  const hueThumbRef = useRef<HTMLSpanElement>(null);
+  const dragRectRef = useRef<DOMRect | null>(null);
   const rafRef = useRef<number | null>(null);
   const pendingHexRef = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
@@ -244,6 +247,24 @@ export const DrawColorPad = memo(function DrawColorPad({
     };
   }, []);
 
+  const syncDomDirect = useCallback((next: HsvColor) => {
+    const pureHue = hsvToHex(next.h, 1, 1);
+    const curHex = hsvToHex(next.h, next.s, next.v);
+    if (padRef.current) {
+      padRef.current.style.backgroundColor = pureHue;
+    }
+    if (svThumbRef.current) {
+      svThumbRef.current.style.left = `${next.s * 100}%`;
+      svThumbRef.current.style.top = `${(1 - next.v) * 100}%`;
+      svThumbRef.current.style.backgroundColor = curHex;
+    }
+    if (hueThumbRef.current) {
+      hueThumbRef.current.style.left = `${(next.h / 360) * 100}%`;
+      hueThumbRef.current.style.backgroundColor = pureHue;
+    }
+    return curHex;
+  }, []);
+
   const emitHex = useCallback((hex: string) => {
     pendingHexRef.current = hex;
     if (rafRef.current === null) {
@@ -259,34 +280,32 @@ export const DrawColorPad = memo(function DrawColorPad({
 
   const updateSvFromClient = useCallback(
     (clientX: number, clientY: number) => {
-      const el = padRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
+      const rect = dragRectRef.current ?? padRef.current?.getBoundingClientRect();
+      if (!rect) return;
       const s = clamp01((clientX - rect.left) / Math.max(1, rect.width));
       const v = clamp01(1 - (clientY - rect.top) / Math.max(1, rect.height));
       const next: HsvColor = { h: hsvRef.current.h, s, v };
       hsvRef.current = next;
-      setHsv(next);
-      emitHex(hsvToHex(next.h, next.s, next.v));
+      const curHex = syncDomDirect(next);
+      emitHex(curHex);
     },
-    [emitHex]
+    [emitHex, syncDomDirect]
   );
 
   const updateHueFromClient = useCallback(
     (clientX: number) => {
-      const el = hueRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
+      const rect = dragRectRef.current ?? hueRef.current?.getBoundingClientRect();
+      if (!rect) return;
       const ratio = clamp01((clientX - rect.left) / Math.max(1, rect.width));
       const h = ratio * 360;
       const s = hsvRef.current.s < 0.02 && hsvRef.current.v > 0.95 ? 0.78 : hsvRef.current.s;
       const v = hsvRef.current.v < 0.02 ? 0.85 : hsvRef.current.v;
       const next: HsvColor = { h, s, v };
       hsvRef.current = next;
-      setHsv(next);
-      emitHex(hsvToHex(next.h, next.s, next.v));
+      const curHex = syncDomDirect(next);
+      emitHex(curHex);
     },
-    [emitHex]
+    [emitHex, syncDomDirect]
   );
 
   const pureHueHex = hsvToHex(hsv.h, 1, 1);
@@ -304,6 +323,7 @@ export const DrawColorPad = memo(function DrawColorPad({
         onPointerDown={(e) => {
           e.stopPropagation();
           e.currentTarget.setPointerCapture(e.pointerId);
+          dragRectRef.current = e.currentTarget.getBoundingClientRect();
           draggingRef.current = 'sv';
           updateSvFromClient(e.clientX, e.clientY);
         }}
@@ -314,28 +334,35 @@ export const DrawColorPad = memo(function DrawColorPad({
         onPointerUp={(e) => {
           if (draggingRef.current === 'sv') {
             draggingRef.current = null;
+            dragRectRef.current = null;
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
             }
+            setHsv({ ...hsvRef.current });
             const finalHex = hsvToHex(hsvRef.current.h, hsvRef.current.s, hsvRef.current.v);
+            onChangeRef.current(finalHex);
             onCommitHex?.(finalHex);
           }
         }}
         onPointerCancel={() => {
           draggingRef.current = null;
+          dragRectRef.current = null;
+          setHsv({ ...hsvRef.current });
         }}
         style={{
           backgroundColor: pureHueHex,
           backgroundImage:
             'linear-gradient(to top, #000000, transparent), linear-gradient(to right, #ffffff, transparent)',
         }}
-        className="relative w-full h-[98px] rounded-lg overflow-hidden cursor-crosshair ring-1 ring-inset ring-black/12 dark:ring-white/15 touch-none"
+        className="relative w-full h-[96px] rounded-lg overflow-hidden cursor-crosshair ring-1 ring-inset ring-black/12 dark:ring-white/15 touch-none"
       >
         <span
+          ref={svThumbRef}
           style={{
             left: `${hsv.s * 100}%`,
             top: `${(1 - hsv.v) * 100}%`,
             backgroundColor: currentHex,
+            willChange: 'left, top',
           }}
           className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow-[0_1px_4px_rgba(0,0,0,0.45)]"
         />
@@ -368,6 +395,7 @@ export const DrawColorPad = memo(function DrawColorPad({
           onPointerDown={(e) => {
             e.stopPropagation();
             e.currentTarget.setPointerCapture(e.pointerId);
+            dragRectRef.current = e.currentTarget.getBoundingClientRect();
             draggingRef.current = 'hue';
             updateHueFromClient(e.clientX);
           }}
@@ -378,23 +406,30 @@ export const DrawColorPad = memo(function DrawColorPad({
           onPointerUp={(e) => {
             if (draggingRef.current === 'hue') {
               draggingRef.current = null;
+              dragRectRef.current = null;
               if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                 e.currentTarget.releasePointerCapture(e.pointerId);
               }
+              setHsv({ ...hsvRef.current });
               const finalHex = hsvToHex(hsvRef.current.h, hsvRef.current.s, hsvRef.current.v);
+              onChangeRef.current(finalHex);
               onCommitHex?.(finalHex);
             }
           }}
           onPointerCancel={() => {
             draggingRef.current = null;
+            dragRectRef.current = null;
+            setHsv({ ...hsvRef.current });
           }}
           style={{ background: HUE_LINEAR }}
           className="relative flex-1 h-3 rounded-full cursor-pointer ring-1 ring-inset ring-black/12 dark:ring-white/15 touch-none"
         >
           <span
+            ref={hueThumbRef}
             style={{
               left: `${(hsv.h / 360) * 100}%`,
               backgroundColor: pureHueHex,
+              willChange: 'left',
             }}
             className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow-[0_1px_3px_rgba(0,0,0,0.45)]"
           />
@@ -648,7 +683,7 @@ export const DrawColorPicker = memo(function DrawColorPicker({
               transform: pos.flipUp ? 'translateY(-100%)' : undefined,
               width: 208,
             }}
-            className="z-[10000] rounded-xl bg-white/98 dark:bg-[#171b25]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_30px_-6px_rgba(15,23,42,0.2)] dark:shadow-[0_14px_34px_-6px_rgba(0,0,0,0.65)] backdrop-blur-xl p-2.5 space-y-2.5 select-none"
+            className="z-[10000] rounded-xl bg-white dark:bg-[#171b25] border border-black/[0.09] dark:border-white/[0.11] shadow-[0_12px_28px_-6px_rgba(15,23,42,0.18)] dark:shadow-[0_14px_32px_-6px_rgba(0,0,0,0.62)] p-2.5 space-y-2.5 select-none"
           >
             {/* Quick Curated Swatches */}
             <div className="grid grid-cols-7 gap-1.5">

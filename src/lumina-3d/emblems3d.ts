@@ -264,7 +264,7 @@ export interface FontStyleDef {
 }
 
 export const STUDIO3D_FONTS: FontStyleDef[] = [
-  { id: 'geometric', label: 'Geometric', canvasFont: '900 160px "Inter", "Segoe UI", system-ui, sans-serif' },
+  { id: 'geometric', label: 'Geometric', canvasFont: '900 160px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif' },
   { id: 'display', label: 'Impact', canvasFont: '900 162px "Arial Black", "Impact", "Segoe UI", sans-serif' },
   { id: 'editorial', label: 'Serif', canvasFont: '800 162px Georgia, "Times New Roman", serif' },
   { id: 'condensed', label: 'Tall', canvasFont: '900 166px "Arial Narrow", "Roboto Condensed", sans-serif' },
@@ -272,6 +272,10 @@ export const STUDIO3D_FONTS: FontStyleDef[] = [
   { id: 'tech-mono', label: 'Mono', canvasFont: '800 152px "JetBrains Mono", Consolas, monospace' },
   { id: 'italic-sport', label: 'Sport', canvasFont: 'italic 900 158px "Arial Black", "Segoe UI", sans-serif' },
   { id: 'architectural', label: 'Clean', canvasFont: '700 154px "Segoe UI", system-ui, sans-serif' },
+  { id: 'script', label: 'Script', canvasFont: 'italic 700 164px "Brush Script MT", "Segoe Script", Georgia, cursive' },
+  { id: 'cyber', label: 'Cyber', canvasFont: '900 156px "Orbitron", "Eurostile", "Arial Black", sans-serif' },
+  { id: 'luxury', label: 'Luxury', canvasFont: '700 160px "Didot", "Bodoni MT", "Playfair Display", Georgia, serif' },
+  { id: 'retro', label: 'Retro', canvasFont: '900 160px "Rockwell", "Courier New", Georgia, serif' },
 ];
 
 export interface FinishPreset {
@@ -285,6 +289,7 @@ export interface FinishPreset {
   brushed?: boolean;
   transmission?: number;
   defaultColor?: string;
+  defaultGradientColor?: string;
 }
 
 export const FINISH_PRESETS: Record<MaterialFinishId, FinishPreset> = {
@@ -295,10 +300,29 @@ export const FINISH_PRESETS: Record<MaterialFinishId, FinishPreset> = {
   gold: { id: 'gold', label: 'Gold', metalness: 0.96, roughness: 0.18, clearcoat: 0.4, iridescence: 0, emissiveIntensity: 0, brushed: true, defaultColor: '#E5B84B' },
   chrome: { id: 'chrome', label: 'Chrome', metalness: 1.0, roughness: 0.06, clearcoat: 0.9, iridescence: 0, emissiveIntensity: 0, defaultColor: '#E5EBF2' },
   copper: { id: 'copper', label: 'Copper', metalness: 0.94, roughness: 0.22, clearcoat: 0.35, iridescence: 0, emissiveIntensity: 0, brushed: true, defaultColor: '#DF8B72' },
-  glass: { id: 'glass', label: 'Glass', metalness: 0.04, roughness: 0.07, clearcoat: 1.0, iridescence: 0.2, emissiveIntensity: 0.04, transmission: 0.82 },
+  glass: { id: 'glass', label: 'Glass', metalness: 0.04, roughness: 0.06, clearcoat: 1.0, iridescence: 0.22, emissiveIntensity: 0.04, transmission: 0.86 },
+  frosted: { id: 'frosted', label: 'Frost', metalness: 0.04, roughness: 0.38, clearcoat: 0.55, iridescence: 0.12, emissiveIntensity: 0.03, transmission: 0.72 },
   pearl: { id: 'pearl', label: 'Pearl', metalness: 0.48, roughness: 0.14, clearcoat: 1.0, iridescence: 1.0, emissiveIntensity: 0, defaultColor: '#E2E8F0' },
-  neon: { id: 'neon', label: 'Glow', metalness: 0.18, roughness: 0.18, clearcoat: 0.75, iridescence: 0.25, emissiveIntensity: 1.2 },
+  hologram: { id: 'hologram', label: 'Holo', metalness: 0.88, roughness: 0.09, clearcoat: 1.0, iridescence: 1.0, emissiveIntensity: 0.14, defaultColor: '#60A5FA', defaultGradientColor: '#C084FC' },
+  neon: { id: 'neon', label: 'Neon', metalness: 0.18, roughness: 0.18, clearcoat: 0.75, iridescence: 0.25, emissiveIntensity: 1.25 },
 };
+
+export interface GradientPairPreset {
+  id: string;
+  label: string;
+  from: string;
+  to: string;
+  angle: number;
+}
+
+export const GRADIENT_PAIR_PRESETS: GradientPairPreset[] = [
+  { id: 'ocean', label: 'Ocean', from: '#2563EB', to: '#06B6D4', angle: 135 },
+  { id: 'aurora', label: 'Aurora', from: '#7C3AED', to: '#EC4899', angle: 135 },
+  { id: 'sunset', label: 'Sunset', from: '#F97316', to: '#EC4899', angle: 120 },
+  { id: 'gold-rose', label: 'Luxe', from: '#F59E0B', to: '#DF8B72', angle: 135 },
+  { id: 'mint-sky', label: 'Mint', from: '#10B981', to: '#38BDF8', angle: 135 },
+  { id: 'chrome-ice', label: 'Chrome', from: '#F8FAFC', to: '#60A5FA', angle: 160 },
+];
 
 export const QUICK_PALETTE: string[] = [
   '#2563EB', // Lumina Blue

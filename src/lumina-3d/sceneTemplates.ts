@@ -1,5 +1,9 @@
 import { FINISH_PRESETS, STUDIO3D_EMBLEMS } from './emblems3d';
-import { DEFAULT_PHOTO_ADJUSTMENTS, getStudioSamplePhotoUrl } from './photoProcessor';
+import {
+  DEFAULT_PHOTO_ADJUSTMENTS,
+  getMockupArtworkUrl,
+  getStudioSamplePhotoUrl,
+} from './photoProcessor';
 import type {
   MaterialFinishId,
   PhotoFrameStyle,
@@ -41,6 +45,8 @@ export function createObject3D(
     rotation: partial.rotation ?? [0, 0, 0],
     scale: partial.scale ?? [1, 1, 1],
     color: partial.color ?? preset.defaultColor ?? '#2563EB',
+    gradientColor: partial.gradientColor ?? preset.defaultGradientColor,
+    gradientAngle: partial.gradientAngle ?? 45,
     sideColor: partial.sideColor,
     finish,
     metalness: partial.metalness ?? preset.metalness,
@@ -52,12 +58,15 @@ export function createObject3D(
     lightOn: partial.lightOn,
     lightIntensity: partial.lightIntensity,
     lightRadius: partial.lightRadius,
+    motion: partial.motion ?? 'none',
+    motionSpeed: partial.motionSpeed ?? 1,
     text: partial.text,
     uppercase: partial.uppercase ?? false,
     fontId: partial.fontId ?? 'geometric',
     letterSpacing: partial.letterSpacing ?? 0.04,
     curveArc: partial.curveArc ?? 0,
     verticalArch: partial.verticalArch ?? 0,
+    textOutline: partial.textOutline ?? false,
     emblemId: partial.emblemId,
     customSvg: partial.customSvg,
     shape: partial.shape,
@@ -112,6 +121,50 @@ export function createPhotoObject(options: {
     cornerRadius: 0.12,
     curveArc: 0,
   });
+}
+
+export function createMockupObject(
+  kind: 'laptop' | 'device' | 'tablet' | 'mug' | 'poster',
+  options?: {
+    title?: string;
+    accent?: string;
+    position?: [number, number, number];
+    rotation?: [number, number, number];
+  }
+): SceneObject3D {
+  const title = options?.title || 'LUMINA STUDIO';
+  const accent = options?.accent || '#3B82F6';
+  const aspectMap: Record<typeof kind, number> = {
+    laptop: 16 / 10,
+    device: 9 / 16,
+    tablet: 4 / 3,
+    mug: 1.9,
+    poster: 3 / 4,
+  };
+  const labelMap: Record<typeof kind, string> = {
+    laptop: '3D Laptop Mockup',
+    device: '3D Phone Mockup',
+    tablet: '3D Tablet Mockup',
+    mug: '3D Brand Mug',
+    poster: '3D Poster Stand',
+  };
+  const baseObj = createPhotoObject({
+    src: getMockupArtworkUrl(kind, title, accent),
+    name: labelMap[kind],
+    aspect: aspectMap[kind],
+    frame: kind,
+    position: options?.position ?? [0, kind === 'laptop' ? 0.72 : 1.15, 0],
+  });
+  return {
+    ...baseObj,
+    rotation: options?.rotation ?? (kind === 'laptop' ? [8, -16, 0] : [0, -14, 0]),
+    color: kind === 'mug' ? '#F8FAFC' : kind === 'poster' ? '#0F172A' : '#CBD5E1',
+    sideColor: kind === 'mug' ? '#E2E8F0' : kind === 'poster' ? '#E5B84B' : '#475569',
+    finish: kind === 'mug' ? 'ceramic' : kind === 'poster' ? 'matte' : 'metal',
+    metalness: kind === 'mug' ? 0.05 : kind === 'poster' ? 0.12 : 0.88,
+    roughness: kind === 'mug' ? 0.18 : kind === 'poster' ? 0.55 : 0.22,
+    depth: kind === 'device' ? 0.14 : 0.1,
+  };
 }
 
 export function createShapeObject(shape: Shape3DPrimitive, indexOffset = 0): SceneObject3D {
@@ -1426,4 +1479,157 @@ export const SCENE_3D_TEMPLATES: Scene3DTemplate[] = [
       ],
     }),
   },
+  {
+    id: 'laptop-saas-launch',
+    name: 'Laptop SaaS Hero',
+    category: 'Photo',
+    subtitle: 'Floating 3D MacBook-style mockup + 2-color gradient headline',
+    accent: '#3B82F6',
+    secondary: '#06B6D4',
+    emblemId: 'bolt',
+    camera: 'hero',
+    build: () => ({
+      name: 'Laptop SaaS Hero',
+      env: {
+        ...DEFAULT_SCENE_ENV,
+        backdrop: 'dark',
+        lighting: 'cool',
+        stageStyle: 'mirror',
+        showGrid: false,
+      },
+      objects: [
+        {
+          ...createMockupObject('laptop', {
+            title: 'LUMINA PRO',
+            accent: '#3B82F6',
+            position: [-0.8, 0.76, 0.1],
+            rotation: [8, 18, 0],
+          }),
+          motion: 'float',
+          motionSpeed: 0.85,
+        },
+        createObject3D({
+          kind: 'text',
+          name: 'SHIP FAST',
+          text: 'SHIP\nFAST',
+          uppercase: true,
+          fontId: 'geometric',
+          color: '#3B82F6',
+          gradientColor: '#06B6D4',
+          gradientAngle: 35,
+          sideColor: '#1E293B',
+          finish: 'gloss',
+          position: [1.85, 1.38, -0.1],
+          rotation: [0, -14, 0],
+          scale: [0.76, 0.76, 1],
+          depth: 0.36,
+          letterSpacing: 0.08,
+        }),
+      ],
+    }),
+  },
+  {
+    id: 'brand-ceramic-mug',
+    name: 'Brand Merch Mug',
+    category: 'Photo',
+    subtitle: 'Spinning glazed 3D ceramic mug mockup on studio podium',
+    accent: '#F59E0B',
+    secondary: '#F8FAFC',
+    emblemId: 'flame',
+    camera: 'hero',
+    build: () => ({
+      name: 'Brand Merch Mug',
+      env: {
+        ...DEFAULT_SCENE_ENV,
+        lighting: 'warm',
+        stageStyle: 'podium',
+        showGrid: false,
+      },
+      objects: [
+        {
+          ...createMockupObject('mug', {
+            title: 'ROAST LAB',
+            accent: '#F59E0B',
+            position: [0, 1.05, 0],
+            rotation: [0, -18, 0],
+          }),
+          motion: 'sway',
+          motionSpeed: 0.9,
+        },
+        createObject3D({
+          kind: 'text',
+          name: 'MERCH Badge',
+          text: 'LIMITED',
+          uppercase: true,
+          fontId: 'luxury',
+          color: '#E5B84B',
+          sideColor: '#92400E',
+          finish: 'gold',
+          position: [0, 2.28, -0.15],
+          scale: [0.58, 0.58, 1],
+          depth: 0.24,
+          curveArc: 0.22,
+          letterSpacing: 0.12,
+        }),
+      ],
+    }),
+  },
+  {
+    id: 'hologram-neon-outline',
+    name: 'Hologram Neon',
+    category: 'Tech',
+    subtitle: 'Hollow neon-tube 3D letters + floating liquid hologram blob',
+    accent: '#EC4899',
+    secondary: '#22D3EE',
+    emblemId: 'spark',
+    camera: 'hero',
+    build: () => ({
+      name: 'Hologram Neon',
+      env: {
+        ...DEFAULT_SCENE_ENV,
+        backdrop: 'midnight',
+        lighting: 'dramatic',
+        stageStyle: 'mirror',
+        showGrid: false,
+      },
+      objects: [
+        createObject3D({
+          kind: 'text',
+          name: 'NEON Hollow',
+          text: 'HYPER',
+          uppercase: true,
+          fontId: 'cyber',
+          textOutline: true,
+          color: '#22D3EE',
+          gradientColor: '#EC4899',
+          gradientAngle: 20,
+          finish: 'neon',
+          lightOn: true,
+          lightIntensity: 3.6,
+          lightRadius: 14,
+          position: [0, 1.15, 0.2],
+          scale: [1.05, 1.05, 1],
+          depth: 0.34,
+          curveArc: 0.24,
+          letterSpacing: 0.08,
+        }),
+        createObject3D({
+          kind: 'shape',
+          shape: 'blob',
+          name: 'Hologram Orb',
+          color: '#38BDF8',
+          gradientColor: '#F472B6',
+          gradientAngle: 45,
+          finish: 'hologram',
+          blobMorph: 0.34,
+          blobSeed: 27,
+          motion: 'float',
+          motionSpeed: 1,
+          position: [0, 1.35, -1.15],
+          scale: [1.15, 1.15, 1.15],
+        }),
+      ],
+    }),
+  },
 ];
+

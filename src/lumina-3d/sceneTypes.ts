@@ -6,9 +6,15 @@ export type Studio3DFontId =
   | 'rounded'
   | 'tech-mono'
   | 'italic-sport'
-  | 'architectural';
+  | 'architectural'
+  | 'script'
+  | 'cyber'
+  | 'luxury'
+  | 'retro';
 
 export type Object3DKind = 'text' | 'emblem' | 'svg' | 'shape' | 'photo';
+
+export type ObjectMotionId = 'none' | 'spin' | 'float' | 'pulse' | 'orbit' | 'bounce' | 'sway';
 
 export type PhotoFilterId =
   | 'none'
@@ -26,7 +32,11 @@ export type PhotoFrameStyle =
   | 'polaroid'
   | 'gallery'
   | 'device'
-  | 'circle';
+  | 'circle'
+  | 'laptop'
+  | 'tablet'
+  | 'mug'
+  | 'poster';
 
 export type PhotoCropAspect = 'original' | '1:1' | '4:3' | '16:9' | '9:16';
 
@@ -83,7 +93,9 @@ export type MaterialFinishId =
   | 'chrome'
   | 'copper'
   | 'glass'
+  | 'frosted'
   | 'pearl'
+  | 'hologram'
   | 'neon';
 
 export type BevelProfileId = 'sharp' | 'chamfer' | 'round' | 'stepped';
@@ -108,8 +120,10 @@ export interface SceneObject3D {
   position: [number, number, number];
   rotation: [number, number, number];
   scale: [number, number, number];
-  // Material (face + independent edge/rim finish)
+  // Material (face + optional 2-color gradient + independent edge/rim finish)
   color: string;
+  gradientColor?: string;
+  gradientAngle?: number; // 0..360 deg
   sideColor?: string;
   sideFinish?: MaterialFinishId;
   finish: MaterialFinishId;
@@ -123,11 +137,15 @@ export interface SceneObject3D {
   lightOn?: boolean;
   lightIntensity?: number; // 0.5 .. 8
   lightRadius?: number; // 4 .. 24
+  // Live 3D motion preset (non-destructive runtime animation)
+  motion?: ObjectMotionId;
+  motionSpeed?: number; // 0.25 .. 3.0
   // Kind-specific payload & deep geometry controls
   text?: string;
   uppercase?: boolean;
   fontId?: Studio3DFontId;
   letterSpacing?: number;
+  textOutline?: boolean; // Hollow neon outline tube style for 3D text
   curveArc?: number;
   verticalArch?: number;
   emblemId?: string;
@@ -148,7 +166,7 @@ export interface SceneObject3D {
   innerRadius?: number;
   blobMorph?: number; // 0.05 .. 0.65 organic wobble
   blobSeed?: number; // 0 .. 100 organic shape seed
-  // 3D Photo object properties
+  // 3D Photo & Device Mockup properties
   photoSrc?: string;
   photoAspect?: number;
   photoFrame?: PhotoFrameStyle;
@@ -169,6 +187,7 @@ export interface SceneEnvConfig {
   showWireframe: boolean;
   snapToGrid: boolean;
   autoSpin: boolean;
+  motionPlaying?: boolean;
 }
 
 export interface Scene3DDocument {

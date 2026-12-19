@@ -432,14 +432,15 @@ export function textLinesToShapes(
   lines: string[],
   font: TraceFontSpec,
   letterSpacing: number,
-  targetLineHeight = 1.15
+  targetLineHeight = 1.15,
+  outlineOnly = false
 ): { shapes: THREE.Shape[]; width: number; height: number } {
   const cleanLines = lines
     .map((l) => l.trim().slice(0, 26))
     .filter((l) => l.length > 0);
   if (cleanLines.length === 0) return { shapes: [], width: 0, height: 0 };
 
-  const cacheKey = `${cleanLines.join('\n')}|${font.id}|${letterSpacing.toFixed(3)}|${targetLineHeight.toFixed(2)}`;
+  const cacheKey = `${cleanLines.join('\n')}|${font.id}|${letterSpacing.toFixed(3)}|${targetLineHeight.toFixed(2)}|${outlineOnly ? 'out' : 'fill'}`;
   const cached = textShapeCache.get(cacheKey);
   if (cached) return cached;
 
@@ -461,7 +462,7 @@ export function textLinesToShapes(
   });
 
   const maxLineW = Math.max(...measuredLines.map((m) => m.totalW), 72);
-  const pad = 18;
+  const pad = outlineOnly ? 26 : 18;
   const lineGap = fontSize * 1.18;
   const canvasW = Math.min(1500, Math.max(120, Math.ceil(maxLineW + pad * 2 + 16)));
   const canvasH = Math.ceil(
@@ -476,6 +477,10 @@ export function textLinesToShapes(
 
   ctx.clearRect(0, 0, canvasW, canvasH);
   ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(8, fontSize * 0.12);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   ctx.font = fontDecl;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -490,7 +495,11 @@ export function textLinesToShapes(
     let cursorX = -lineObj.totalW * 0.5;
     const y = startY + idx * lineGap;
     for (let i = 0; i < lineObj.chars.length; i++) {
-      ctx.fillText(lineObj.chars[i], cursorX, y);
+      if (outlineOnly) {
+        ctx.strokeText(lineObj.chars[i], cursorX, y);
+      } else {
+        ctx.fillText(lineObj.chars[i], cursorX, y);
+      }
       cursorX += lineObj.advances[i] + trackingPx;
     }
   });
@@ -505,7 +514,7 @@ export function textLinesToShapes(
     cleanLines.length > 1 ? targetLineHeight * (1 + (cleanLines.length - 1) * 0.96) : targetLineHeight;
   const result = loopsToThreeShapes(loops, desiredHeight);
 
-  if (textShapeCache.size > 40) {
+  if (textShapeCache.size > 48) {
     const firstKey = textShapeCache.keys().next().value;
     if (firstKey) textShapeCache.delete(firstKey);
   }
