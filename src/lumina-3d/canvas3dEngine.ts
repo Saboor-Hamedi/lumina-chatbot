@@ -63,8 +63,10 @@ const CAMERA_VIEWS: Record<
 > = {
   hero: { pos: [2.5, 2.3, 6.8], target: [0, 1.0, 0] },
   front: { pos: [0, 1.15, 7.2], target: [0, 1.05, 0] },
+  back: { pos: [0, 1.15, -7.2], target: [0, 1.05, 0] },
   top: { pos: [0, 8.2, 0.01], target: [0, 0.4, 0] },
   side: { pos: [7.2, 1.35, 0], target: [0, 1.0, 0] },
+  left: { pos: [-7.2, 1.35, 0], target: [0, 1.0, 0] },
   iso: { pos: [4.8, 4.4, 5.6], target: [0, 0.9, 0] },
 };
 
@@ -187,6 +189,27 @@ function createBrushedBumpTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
+function createLightGlowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(255,255,255,0.78)');
+    g.addColorStop(0.28, 'rgba(255,255,255,0.34)');
+    g.addColorStop(0.62, 'rgba(255,255,255,0.08)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function applySculptDeform(
   geo: THREE.BufferGeometry,
   arcStrength: number,
@@ -247,6 +270,49 @@ function buildArchShape(innerRatio = 0.61): THREE.Shape {
   s.lineTo(-innerR, -legH);
   s.closePath();
   return s;
+}
+
+function buildOrganicBlobGeometry(
+  morph = 0.28,
+  seed = 12,
+  detail = 5
+): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(0.84, detail);
+  const pos = geo.attributes.position;
+  const s = seed * 0.73;
+  const amp = Math.max(0.04, Math.min(0.65, morph));
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    const nx = x / len;
+    const ny = y / len;
+    const nz = z / len;
+    const w1 =
+      Math.sin(nx * 2.4 + s) *
+      Math.cos(ny * 2.2 - s * 0.6) *
+      Math.sin(nz * 2.1 + s * 0.4);
+    const w2 = Math.sin(nx * 3.1 - ny * 2.7 + s * 1.3) * 0.52;
+    const w3 = Math.cos(ny * 3.6 + nz * 2.9 - s * 0.9) * 0.34;
+    const scale = 1 + amp * (w1 * 0.85 + w2 * 0.48 + w3 * 0.32);
+    pos.setXYZ(i, x * scale, y * scale, z * scale);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function computeMeshOnlyBounds(root: THREE.Object3D, out: THREE.Box3): THREE.Box3 {
+  out.makeEmpty();
+  root.updateMatrixWorld(true);
+  root.traverse((child) => {
+    if (child instanceof THREE.Mesh && !child.userData.isLightAura) {
+      const box = new THREE.Box3().setFromObject(child);
+      if (!box.isEmpty()) out.union(box);
+    }
+  });
+  return out;
 }
 
 function buildRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
@@ -315,6 +381,8 @@ function disposeObjectTree(root: THREE.Object3D): void {
       obj.geometry?.dispose();
       if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
       else obj.material?.dispose();
+    } else if (obj instanceof THREE.Sprite) {
+      obj.material?.dispose();
     }
   });
 }
@@ -333,6 +401,8 @@ interface NodeRecord {
   geoKey: string;
   matKey: string;
   matTopoKey: string;
+  pointLight?: THREE.PointLight;
+  glowSprite?: THREE.Sprite;
   photoSrc?: string;
   photoAdjKey?: string;
   photoCanvas?: HTMLCanvasElement;
@@ -345,6 +415,7 @@ export interface StudioExportOptions {
   resolution: ExportResolutionId;
   format: ExportFormatId;
   transparent: boolean;
+  trimAlpha?: boolean;
   quality?: number; // 0.8 .. 1.0 for jpeg/webp
 }
 
@@ -382,6 +453,7 @@ export interface Canvas3DEngineCallbacks {
     anchor: { x: number; y: number; visible: boolean } | null
   ) => void;
   onGizmoHudChange?: (label: string | null) => void;
+  onCameraOrientationChange?: (yawDeg: number, pitchDeg: number) => void;
   onWheelDepthNudge?: (deltaZ: number) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
@@ -397,6 +469,7 @@ export class Lumina3DCanvasEngine {
   private transformHelper: THREE.Object3D;
   private envTexture: THREE.Texture | null = null;
   private brushedBumpTex: THREE.CanvasTexture;
+  private lightGlowTex: THREE.CanvasTexture;
   private isSoftwareGl: boolean;
   private reducedMotion: boolean;
 
@@ -411,6 +484,8 @@ export class Lumina3DCanvasEngine {
 
   private gridHelper: THREE.GridHelper;
   private shadowFloor: THREE.Mesh;
+  private mirrorFloor: THREE.Mesh;
+  private podiumGroup: THREE.Group;
   private selectionHelper: THREE.Box3Helper;
   private multiPivot: THREE.Group;
   private multiDragStart = new Map<string, THREE.Matrix4>();
@@ -460,6 +535,7 @@ export class Lumina3DCanvasEngine {
   private disposed = false;
   private lastFrameTime = performance.now();
   private lastAnchorEmit = { x: -9999, y: -9999, visible: false };
+  private lastCamOrientEmit = { yaw: -999, pitch: -999 };
   private resizeObserver: ResizeObserver;
   private callbacks: Canvas3DEngineCallbacks;
 
@@ -508,6 +584,7 @@ export class Lumina3DCanvasEngine {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.brushedBumpTex = createBrushedBumpTexture(maxAniso);
+    this.lightGlowTex = createLightGlowTexture();
 
     // OrbitControls
     this.controls = new OrbitControls(this.camera, canvas);
@@ -699,6 +776,68 @@ export class Lumina3DCanvasEngine {
     this.shadowFloor.receiveShadow = true;
     this.scene.add(this.shadowFloor);
 
+    // Glossy Mirror Studio Tabletop (subtle clearcoat sheen floor)
+    const mirrorGeo = new THREE.CircleGeometry(11.5, 64);
+    mirrorGeo.rotateX(-Math.PI / 2);
+    const mirrorMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.35,
+      roughness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.25,
+      transparent: true,
+      opacity: 0.62,
+    });
+    this.mirrorFloor = new THREE.Mesh(mirrorGeo, mirrorMat);
+    this.mirrorFloor.position.y = -0.006;
+    this.mirrorFloor.receiveShadow = true;
+    this.mirrorFloor.visible = false;
+    this.scene.add(this.mirrorFloor);
+
+    // Architectural 3-Part Circular Studio Podium Pedestal (top sits flush at y = 0)
+    this.podiumGroup = new THREE.Group();
+    const deckGeo = new THREE.CylinderGeometry(2.85, 2.95, 0.24, 64);
+    const deckMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.08,
+      roughness: 0.42,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.18,
+    });
+    const deckMesh = new THREE.Mesh(deckGeo, deckMat);
+    deckMesh.position.y = -0.12;
+    deckMesh.receiveShadow = true;
+    deckMesh.castShadow = !this.isSoftwareGl;
+    this.podiumGroup.add(deckMesh);
+
+    const trimGeo = new THREE.TorusGeometry(2.9, 0.04, 18, 72);
+    trimGeo.rotateX(Math.PI / 2);
+    const trimMat = new THREE.MeshPhysicalMaterial({
+      color: 0x3b82f6,
+      metalness: 0.88,
+      roughness: 0.18,
+      clearcoat: 0.9,
+      envMapIntensity: 1.4,
+    });
+    const trimMesh = new THREE.Mesh(trimGeo, trimMat);
+    trimMesh.position.y = -0.035;
+    this.podiumGroup.add(trimMesh);
+
+    const baseGeo = new THREE.CylinderGeometry(3.25, 3.45, 0.26, 64);
+    const baseMat = new THREE.MeshPhysicalMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.25,
+      roughness: 0.55,
+    });
+    const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+    baseMesh.position.y = -0.37;
+    baseMesh.receiveShadow = true;
+    this.podiumGroup.add(baseMesh);
+
+    this.podiumGroup.visible = false;
+    this.scene.add(this.podiumGroup);
+
     // Root container for user objects
     this.sceneRoot = new THREE.Group();
     this.scene.add(this.sceneRoot);
@@ -746,6 +885,7 @@ export class Lumina3DCanvasEngine {
       // Safe fallback if PMREM fails during early restore
     }
     this.brushedBumpTex.needsUpdate = true;
+    this.lightGlowTex.needsUpdate = true;
     for (const rec of this.nodes.values()) {
       rec.geoKey = '';
       rec.matKey = '';
@@ -797,7 +937,9 @@ export class Lumina3DCanvasEngine {
     this.nodes.forEach((rec) => {
       if (rec.group.visible) targets.push(rec.group);
     });
-    const hits = _raycaster.intersectObjects(targets, true);
+    const hits = _raycaster
+      .intersectObjects(targets, true)
+      .filter((h) => !h.object.userData.isLightAura && !(h.object instanceof THREE.Sprite));
     if (hits.length === 0) return null;
     let cur: THREE.Object3D | null = hits[0].object;
     while (cur && !cur.userData.objectId) {
@@ -1118,8 +1260,7 @@ export class Lumina3DCanvasEngine {
   public getObjectTopScreenPos(id: string): { x: number; y: number } | null {
     const rec = this.nodes.get(id);
     if (!rec) return null;
-    rec.group.updateMatrixWorld(true);
-    _tmpBox.setFromObject(rec.group);
+    computeMeshOnlyBounds(rec.group, _tmpBox);
     if (_tmpBox.isEmpty()) {
       _tmpVec.copy(rec.group.position);
     } else {
@@ -1160,8 +1301,7 @@ export class Lumina3DCanvasEngine {
     minZ: number;
     maxZ: number;
   } | null {
-    this.sceneRoot.updateMatrixWorld(true);
-    _tmpBox.setFromObject(this.sceneRoot);
+    computeMeshOnlyBounds(this.sceneRoot, _tmpBox);
     if (_tmpBox.isEmpty()) return null;
     return {
       minX: _tmpBox.min.x,
@@ -1176,8 +1316,7 @@ export class Lumina3DCanvasEngine {
   public computeSitOnFloorY(id: string): number | null {
     const rec = this.nodes.get(id);
     if (!rec) return null;
-    rec.group.updateMatrixWorld(true);
-    _tmpBox.setFromObject(rec.group);
+    computeMeshOnlyBounds(rec.group, _tmpBox);
     if (_tmpBox.isEmpty()) return 0;
     const deltaY = -_tmpBox.min.y;
     return Number((rec.group.position.y + deltaY).toFixed(2));
@@ -1197,8 +1336,7 @@ export class Lumina3DCanvasEngine {
     _othersBox.makeEmpty();
     this.nodes.forEach((rec, id) => {
       if (!rec.group.visible) return;
-      rec.group.updateMatrixWorld(true);
-      _tmpBox.setFromObject(rec.group);
+      computeMeshOnlyBounds(rec.group, _tmpBox);
       if (_tmpBox.isEmpty()) return;
       if (idSet.has(id)) _selBox.union(_tmpBox);
       else _othersBox.union(_tmpBox);
@@ -1548,8 +1686,7 @@ export class Lumina3DCanvasEngine {
     for (const id of this.selectedIds) {
       const rec = this.nodes.get(id);
       if (!rec || !rec.group.visible) continue;
-      rec.group.updateMatrixWorld(true);
-      _tmpBox.setFromObject(rec.group);
+      computeMeshOnlyBounds(rec.group, _tmpBox);
       if (!_tmpBox.isEmpty()) _selBox.union(_tmpBox);
     }
     if (_selBox.isEmpty()) {
@@ -1563,7 +1700,9 @@ export class Lumina3DCanvasEngine {
 
   private applyEnvironment(env: SceneEnvConfig): void {
     this.lastEnv = env;
-    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}`;
+    const stageStyle = env.stageStyle ?? (env.showFloor ? 'shadow' : 'none');
+    const lightAngle = env.lightAngle ?? 0;
+    const envKey = `${this.isDarkTheme}|${env.backdrop}|${env.customBackdropColor ?? ''}|${env.lighting}|${env.exposure ?? 1}|${lightAngle}|${stageStyle}|${env.showGrid}|${env.showFloor}|${env.snapToGrid}|${env.autoSpin}`;
     if (envKey === this.lastEnvKey) return;
     this.lastEnvKey = envKey;
 
@@ -1581,28 +1720,33 @@ export class Lumina3DCanvasEngine {
     let gridCenter = 0xcbd5e1;
     let gridLines = 0xe2e8f0;
     let shadowOpacity = 0.13;
+    let isDarkSurface = false;
 
     if (effectiveMode === 'dark') {
       bgColor = new THREE.Color(0x131620);
       gridCenter = 0x2d3748;
       gridLines = 0x1e2536;
       shadowOpacity = 0.34;
+      isDarkSurface = true;
     } else if (effectiveMode === 'midnight') {
       bgColor = new THREE.Color(0x0b1120);
       gridCenter = 0x1e3a5f;
       gridLines = 0x13223a;
       shadowOpacity = 0.38;
+      isDarkSurface = true;
     } else if (effectiveMode === 'transparent') {
       bgColor = null;
       gridCenter = this.isDarkTheme ? 0x334155 : 0xcbd5e1;
       gridLines = this.isDarkTheme ? 0x1e293b : 0xe2e8f0;
       shadowOpacity = 0.12;
+      isDarkSurface = this.isDarkTheme;
     } else if (effectiveMode === 'custom') {
       bgColor = new THREE.Color(env.customBackdropColor || '#1E293B');
       const luma = bgColor.r * 0.299 + bgColor.g * 0.587 + bgColor.b * 0.114;
-      gridCenter = luma < 0.45 ? 0x334155 : 0xcbd5e1;
-      gridLines = luma < 0.45 ? 0x1e293b : 0xe2e8f0;
-      shadowOpacity = luma < 0.45 ? 0.32 : 0.14;
+      isDarkSurface = luma < 0.45;
+      gridCenter = isDarkSurface ? 0x334155 : 0xcbd5e1;
+      gridLines = isDarkSurface ? 0x1e293b : 0xe2e8f0;
+      shadowOpacity = isDarkSurface ? 0.32 : 0.14;
     }
 
     if (bgColor === null) {
@@ -1629,21 +1773,58 @@ export class Lumina3DCanvasEngine {
     }
     this.gridHelper.visible = env.showGrid && effectiveMode !== 'transparent';
 
+    const showStageGeometry = effectiveMode !== 'transparent';
     (this.shadowFloor.material as THREE.ShadowMaterial).opacity = shadowOpacity;
-    this.shadowFloor.visible = env.showFloor && effectiveMode !== 'transparent';
+    this.shadowFloor.visible = showStageGeometry && (stageStyle === 'shadow' || stageStyle === 'mirror');
+
+    const mirrorMat = this.mirrorFloor.material as THREE.MeshPhysicalMaterial;
+    mirrorMat.color.setHex(isDarkSurface ? 0x181f2e : 0xe8edf5);
+    mirrorMat.opacity = isDarkSurface ? 0.72 : 0.56;
+    this.mirrorFloor.visible = showStageGeometry && stageStyle === 'mirror';
+
+    const podiumDeck = this.podiumGroup.children[0] as THREE.Mesh | undefined;
+    const podiumTrim = this.podiumGroup.children[1] as THREE.Mesh | undefined;
+    const podiumBase = this.podiumGroup.children[2] as THREE.Mesh | undefined;
+    if (podiumDeck?.material instanceof THREE.MeshPhysicalMaterial) {
+      podiumDeck.material.color.setHex(isDarkSurface ? 0x1e2536 : 0xf1f5f9);
+    }
+    if (podiumTrim?.material instanceof THREE.MeshPhysicalMaterial) {
+      podiumTrim.material.color.setHex(env.lighting === 'warm' || env.lighting === 'sunset' ? 0xf59e0b : 0x3b82f6);
+    }
+    if (podiumBase?.material instanceof THREE.MeshPhysicalMaterial) {
+      podiumBase.material.color.setHex(isDarkSurface ? 0x111622 : 0xcbd5e1);
+    }
+    this.podiumGroup.visible = showStageGeometry && stageStyle === 'podium';
 
     const rig = LIGHTING_CONFIGS[env.lighting] ?? LIGHTING_CONFIGS.studio;
+    const rad = lightAngle * DEG2RAD;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+    const rotXZ = (pos: [number, number, number]): [number, number, number] => [
+      pos[0] * cosA - pos[2] * sinA,
+      pos[1],
+      pos[0] * sinA + pos[2] * cosA,
+    ];
+
     this.keyLight.color.setHex(rig.keyColor);
     this.keyLight.intensity = rig.keyInt;
-    this.keyLight.position.set(...rig.keyPos);
+    this.keyLight.position.set(...rotXZ(rig.keyPos));
     this.hemiLight.color.setHex(rig.hemiSky);
     this.hemiLight.groundColor.setHex(rig.hemiGround);
     this.hemiLight.intensity = rig.hemiInt;
     this.rimLight.color.setHex(rig.rimColor);
     this.rimLight.intensity = rig.rimInt;
-    this.rimLight.position.set(...rig.rimPos);
-    if (this.softboxA) this.softboxA.color.setHex(rig.softA);
-    if (this.softboxB) this.softboxB.color.setHex(rig.softB);
+    this.rimLight.position.set(...rotXZ(rig.rimPos));
+    if (this.softboxA) {
+      this.softboxA.color.setHex(rig.softA);
+      this.softboxA.position.set(...rotXZ([-4.5, 5.2, 4.2]));
+      this.softboxA.lookAt(0, 1.0, 0);
+    }
+    if (this.softboxB) {
+      this.softboxB.color.setHex(rig.softB);
+      this.softboxB.position.set(...rotXZ([4.8, 3.6, -4.4]));
+      this.softboxB.lookAt(0, 1.0, 0);
+    }
     this.renderer.toneMappingExposure = rig.exposure * (env.exposure ?? 1);
   }
 
@@ -1654,21 +1835,29 @@ export class Lumina3DCanvasEngine {
   ): void {
     const preset = FINISH_PRESETS[obj.finish] ?? FINISH_PRESETS.ceramic;
     const hex = overrideHex || obj.color;
-    const isNeon = obj.finish === 'neon' || obj.emissiveIntensity > 0.05;
+    const lightActive = Boolean(obj.lightOn);
+    const effectiveEmissive = lightActive
+      ? Math.max(obj.emissiveIntensity, 0.95 + (obj.lightIntensity ?? 3.2) * 0.25)
+      : obj.emissiveIntensity;
+    const isLit = lightActive || obj.finish === 'neon' || effectiveEmissive > 0.05;
     mat.color.set(hex);
     mat.metalness = obj.metalness;
     mat.roughness = Math.max(0.04, obj.roughness);
     mat.clearcoat = obj.clearcoat;
     mat.iridescence = obj.iridescence ?? preset.iridescence;
-    mat.emissive.set(isNeon ? hex : '#000000');
-    mat.emissiveIntensity = obj.emissiveIntensity;
+    mat.emissive.set(isLit ? hex : '#000000');
+    mat.emissiveIntensity = effectiveEmissive;
   }
 
   private buildMaterial(obj: SceneObject3D, overrideHex?: string): THREE.MeshPhysicalMaterial {
     const preset = FINISH_PRESETS[obj.finish] ?? FINISH_PRESETS.ceramic;
     const hex = overrideHex || obj.color;
     const isGlass = obj.finish === 'glass';
-    const isNeon = obj.finish === 'neon' || obj.emissiveIntensity > 0.05;
+    const lightActive = Boolean(obj.lightOn);
+    const effectiveEmissive = lightActive
+      ? Math.max(obj.emissiveIntensity, 0.95 + (obj.lightIntensity ?? 3.2) * 0.25)
+      : obj.emissiveIntensity;
+    const isLit = lightActive || obj.finish === 'neon' || effectiveEmissive > 0.05;
     const useBrushed = Boolean(obj.brushed && obj.metalness >= 0.45 && !isGlass);
     return new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(hex),
@@ -1681,8 +1870,8 @@ export class Lumina3DCanvasEngine {
       transmission: isGlass ? preset.transmission ?? 0.82 : 0,
       ior: isGlass ? 1.56 : 1.5,
       thickness: isGlass ? 0.68 : 0,
-      emissive: isNeon ? new THREE.Color(hex) : new THREE.Color(0x000000),
-      emissiveIntensity: obj.emissiveIntensity,
+      emissive: isLit ? new THREE.Color(hex) : new THREE.Color(0x000000),
+      emissiveIntensity: effectiveEmissive,
       bumpMap: useBrushed ? this.brushedBumpTex : null,
       bumpScale: useBrushed ? 0.008 : 0,
       envMapIntensity: 1.08,
@@ -1913,6 +2102,13 @@ export class Lumina3DCanvasEngine {
     switch (s) {
       case 'sphere':
         geo = new THREE.SphereGeometry(0.75, Math.max(8, segs), Math.max(6, Math.round(segs * 0.75)));
+        break;
+      case 'blob':
+        geo = buildOrganicBlobGeometry(
+          obj.blobMorph ?? 0.28,
+          obj.blobSeed ?? 12,
+          this.isSoftwareGl ? 3 : 5
+        );
         break;
       case 'cylinder':
         geo = new THREE.CylinderGeometry(0.68, 0.68, Math.max(0.3, depth * 3.4), segs);
@@ -2255,6 +2451,59 @@ export class Lumina3DCanvasEngine {
     return out;
   }
 
+  private syncNodeLight(rec: NodeRecord, obj: SceneObject3D): void {
+    const enabled = Boolean(obj.lightOn) && obj.visible;
+    if (!enabled) {
+      if (rec.pointLight) {
+        rec.group.remove(rec.pointLight);
+        rec.pointLight = undefined;
+      }
+      if (rec.glowSprite) {
+        rec.group.remove(rec.glowSprite);
+        rec.glowSprite.material.dispose();
+        rec.glowSprite = undefined;
+      }
+      return;
+    }
+
+    const intensity = Math.max(0.4, Math.min(8, obj.lightIntensity ?? 3.2));
+    const radius = Math.max(4, Math.min(24, obj.lightRadius ?? 12));
+
+    if (!rec.pointLight) {
+      rec.pointLight = new THREE.PointLight(new THREE.Color(obj.color), intensity, radius, 1.45);
+      rec.pointLight.position.set(0, 0, 0.42);
+      rec.pointLight.castShadow = false;
+      rec.group.add(rec.pointLight);
+    } else {
+      rec.pointLight.color.set(obj.color);
+      rec.pointLight.intensity = intensity;
+      rec.pointLight.distance = radius;
+      if (rec.pointLight.parent !== rec.group) rec.group.add(rec.pointLight);
+    }
+
+    if (!rec.glowSprite) {
+      const spriteMat = new THREE.SpriteMaterial({
+        map: this.lightGlowTex,
+        color: new THREE.Color(obj.color),
+        transparent: true,
+        opacity: Math.min(0.72, 0.22 + intensity * 0.08),
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      });
+      const sprite = new THREE.Sprite(spriteMat);
+      sprite.position.set(0, 0, -0.06);
+      sprite.userData.isLightAura = true;
+      rec.glowSprite = sprite;
+      rec.group.add(sprite);
+    } else {
+      rec.glowSprite.material.color.set(obj.color);
+      rec.glowSprite.material.opacity = Math.min(0.72, 0.22 + intensity * 0.08);
+      if (rec.glowSprite.parent !== rec.group) rec.group.add(rec.glowSprite);
+    }
+    const auraSpan = 2.25 + intensity * 0.28;
+    rec.glowSprite.scale.set(auraSpan, auraSpan, 1);
+  }
+
   public syncScene(objects: SceneObject3D[], env: SceneEnvConfig): void {
     this.applyEnvironment(env);
 
@@ -2298,6 +2547,8 @@ export class Lumina3DCanvasEngine {
         radialSegments: obj.radialSegments,
         starPoints: obj.starPoints,
         innerRadius: obj.innerRadius,
+        blobMorph: obj.blobMorph,
+        blobSeed: obj.blobSeed,
         photoAspect: obj.photoAspect,
         photoFrame: obj.photoFrame,
         photoBorder: obj.photoBorder,
@@ -2316,6 +2567,8 @@ export class Lumina3DCanvasEngine {
         iridescence: obj.iridescence,
         emissiveIntensity: obj.emissiveIntensity,
         brushed: obj.brushed,
+        lightOn: Boolean(obj.lightOn),
+        lightIntensity: obj.lightIntensity,
         photoGloss: obj.photoGloss,
       });
 
@@ -2349,7 +2602,9 @@ export class Lumina3DCanvasEngine {
         const isPlate = obj.kind === 'shape' && Boolean(obj.shape?.startsWith('plate-'));
         const isPhoto = obj.kind === 'photo';
         const isStepped = obj.bevelProfile === 'stepped';
-        const firstChild = rec.group.children[0];
+        const primaryMesh = rec.group.children.find(
+          (c): c is THREE.Mesh => c instanceof THREE.Mesh && !c.userData.isLightAura
+        );
         const canPatchInPlace =
           rec.geoKey === geoKey &&
           rec.matTopoKey === matTopoKey &&
@@ -2357,19 +2612,18 @@ export class Lumina3DCanvasEngine {
           !isPhoto &&
           !isStepped &&
           !obj.sideFinish &&
-          firstChild instanceof THREE.Mesh;
+          Boolean(primaryMesh);
 
-        if (canPatchInPlace) {
-          const mesh = firstChild as THREE.Mesh;
-          if (Array.isArray(mesh.material) && mesh.material.length >= 2) {
-            this.patchMaterialInPlace(mesh.material[0] as THREE.MeshPhysicalMaterial, obj);
+        if (canPatchInPlace && primaryMesh) {
+          if (Array.isArray(primaryMesh.material) && primaryMesh.material.length >= 2) {
+            this.patchMaterialInPlace(primaryMesh.material[0] as THREE.MeshPhysicalMaterial, obj);
             this.patchMaterialInPlace(
-              mesh.material[1] as THREE.MeshPhysicalMaterial,
+              primaryMesh.material[1] as THREE.MeshPhysicalMaterial,
               obj,
               obj.sideColor
             );
-          } else if (mesh.material instanceof THREE.MeshPhysicalMaterial) {
-            this.patchMaterialInPlace(mesh.material, obj);
+          } else if (primaryMesh.material instanceof THREE.MeshPhysicalMaterial) {
+            this.patchMaterialInPlace(primaryMesh.material, obj);
           }
           rec.matKey = matKey;
         } else if (
@@ -2377,9 +2631,9 @@ export class Lumina3DCanvasEngine {
           !isPlate &&
           !isPhoto &&
           !isStepped &&
-          firstChild instanceof THREE.Mesh
+          Boolean(primaryMesh)
         ) {
-          const mesh = firstChild as THREE.Mesh;
+          const mesh = primaryMesh!;
           if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
           else mesh.material?.dispose();
           const frontMat = this.buildMaterial(obj);
@@ -2394,6 +2648,13 @@ export class Lumina3DCanvasEngine {
           rec.matKey = matKey;
           rec.matTopoKey = matTopoKey;
         } else {
+          // Detach reusable PointLight before clearing meshes so we don't lose its reference
+          if (rec.pointLight) rec.group.remove(rec.pointLight);
+          if (rec.glowSprite) {
+            rec.group.remove(rec.glowSprite);
+            rec.glowSprite.material.dispose();
+            rec.glowSprite = undefined;
+          }
           disposeObjectTree(rec.group);
           rec.group.clear();
           let meshes: THREE.Object3D[];
@@ -2416,6 +2677,9 @@ export class Lumina3DCanvasEngine {
           rec.matTopoKey = matTopoKey;
         }
       }
+
+      // Sync interactive per-object PointLight & soft glow aura
+      this.syncNodeLight(rec, obj);
 
       if (!(this.isDraggingGizmo && this.selectedIds.includes(obj.id))) {
         rec.group.position.set(obj.position[0], obj.position[1], obj.position[2]);
@@ -2501,6 +2765,8 @@ export class Lumina3DCanvasEngine {
     const prevClearAlpha = this.renderer.getClearAlpha();
     const prevGrid = this.gridHelper.visible;
     const prevFloor = this.shadowFloor.visible;
+    const prevMirror = this.mirrorFloor.visible;
+    const prevPodium = this.podiumGroup.visible;
     const prevSel = this.selectionHelper.visible;
     const prevGizmo = this.transformHelper.visible;
     const prevDpr = this.renderer.getPixelRatio();
@@ -2511,6 +2777,7 @@ export class Lumina3DCanvasEngine {
     const prevShadowH = this.keyLight.shadow.mapSize.height;
 
     const wantAlpha = options.transparent && options.format !== 'jpeg';
+    const shouldTrimAlpha = wantAlpha && options.trimAlpha !== false;
     const { width: targetW, height: targetH } = this.getExportDimensions(options.resolution);
     const promotedRecs: NodeRecord[] = [];
 
@@ -2536,8 +2803,11 @@ export class Lumina3DCanvasEngine {
       this.gridHelper.visible = false;
 
       if (wantAlpha) {
+        // Hide ALL studio stage backdrops/floors/podiums for a 100% clean alpha cutout
         this.scene.background = null;
         this.shadowFloor.visible = false;
+        this.mirrorFloor.visible = false;
+        this.podiumGroup.visible = false;
         this.renderer.setClearColor(0x000000, 0);
       } else if (this.scene.background === null) {
         this.scene.background = new THREE.Color(this.isDarkTheme ? 0x131620 : 0xf4f6fa);
@@ -2554,17 +2824,21 @@ export class Lumina3DCanvasEngine {
       this.camera.updateProjectionMatrix();
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(targetW, targetH, false);
+      if (wantAlpha) {
+        this.renderer.clear(true, true, true);
+      }
       this.renderer.render(this.scene, this.camera);
 
       const src = this.renderer.domElement;
       let outCanvas: HTMLCanvasElement = src;
 
-      if (wantAlpha) {
+      if (shouldTrimAlpha) {
         const crop = document.createElement('canvas');
         crop.width = src.width;
         crop.height = src.height;
         const ctx = crop.getContext('2d', { willReadFrequently: true });
         if (ctx) {
+          ctx.clearRect(0, 0, crop.width, crop.height);
           ctx.drawImage(src, 0, 0);
           const data = ctx.getImageData(0, 0, src.width, src.height).data;
           let minX = src.width;
@@ -2574,7 +2848,7 @@ export class Lumina3DCanvasEngine {
           const stride = src.width > 2400 ? 4 : 2;
           for (let y = 0; y < src.height; y += stride) {
             for (let x = 0; x < src.width; x += stride) {
-              if (data[(y * src.width + x) * 4 + 3] > 8) {
+              if (data[(y * src.width + x) * 4 + 3] > 6) {
                 if (x < minX) minX = x;
                 if (y < minY) minY = y;
                 if (x > maxX) maxX = x;
@@ -2593,6 +2867,7 @@ export class Lumina3DCanvasEngine {
             trimmed.height = sh;
             const tCtx = trimmed.getContext('2d');
             if (tCtx) {
+              tCtx.clearRect(0, 0, sw, sh);
               tCtx.drawImage(crop, sx, sy, sw, sh, 0, 0, sw, sh);
               outCanvas = trimmed;
             }
@@ -2649,6 +2924,8 @@ export class Lumina3DCanvasEngine {
       this.scene.background = prevBg;
       this.gridHelper.visible = prevGrid;
       this.shadowFloor.visible = prevFloor;
+      this.mirrorFloor.visible = prevMirror;
+      this.podiumGroup.visible = prevPodium;
       this.selectionHelper.visible = prevSel;
       this.transformHelper.visible = prevGizmo;
       this.isExporting = false;
@@ -2663,6 +2940,101 @@ export class Lumina3DCanvasEngine {
       transparent: options.transparent,
     });
     return res.blob;
+  }
+
+  /**
+   * Records a smooth, loopable 360° studio turntable showcase video (.webm, up to 60fps).
+   */
+  public async exportTurntableVideo(options?: {
+    durationSec?: number;
+    onProgress?: (pct: number) => void;
+  }): Promise<Blob> {
+    if (this.disposed || this.contextLost) {
+      throw new Error('3D viewport is unavailable right now.');
+    }
+    const canvas = this.renderer.domElement;
+    if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      throw new Error('Video recording is not supported in this browser.');
+    }
+
+    const durationMs = Math.max(2000, Math.min(10000, (options?.durationSec ?? 4) * 1000));
+    const mimeCandidates = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
+    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+
+    this.isExporting = true;
+    const prevSel = this.selectionHelper.visible;
+    const prevGizmo = this.transformHelper.visible;
+    const prevGrid = this.gridHelper.visible;
+    const prevRotY = this.sceneRoot.rotation.y;
+    const prevBg = this.scene.background;
+
+    try {
+      this.selectionHelper.visible = false;
+      this.transformHelper.visible = false;
+      this.gridHelper.visible = false;
+      if (this.scene.background === null) {
+        this.scene.background = new THREE.Color(this.isDarkTheme ? 0x131620 : 0xf4f6fa);
+      }
+
+      const stream = canvas.captureStream(60);
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: 10_000_000,
+      });
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const stopped = new Promise<Blob>((resolve, reject) => {
+        recorder.onstop = () => {
+          stream.getTracks().forEach((t) => t.stop());
+          resolve(new Blob(chunks, { type: mimeType }));
+        };
+        recorder.onerror = () => {
+          stream.getTracks().forEach((t) => t.stop());
+          reject(new Error('360° video encoding failed.'));
+        };
+      });
+
+      recorder.start();
+      const startTime = performance.now();
+
+      await new Promise<void>((resolve) => {
+        const step = () => {
+          if (this.disposed) {
+            resolve();
+            return;
+          }
+          const elapsed = performance.now() - startTime;
+          const t = Math.min(1, elapsed / durationMs);
+          this.sceneRoot.rotation.y = prevRotY + t * Math.PI * 2;
+          this.renderer.render(this.scene, this.camera);
+          options?.onProgress?.(Math.round(t * 100));
+          if (t < 1) {
+            requestAnimationFrame(step);
+          } else {
+            resolve();
+          }
+        };
+        requestAnimationFrame(step);
+      });
+
+      recorder.stop();
+      return await stopped;
+    } finally {
+      this.sceneRoot.rotation.y = prevRotY;
+      this.scene.background = prevBg;
+      this.selectionHelper.visible = prevSel;
+      this.transformHelper.visible = prevGizmo;
+      this.gridHelper.visible = prevGrid;
+      this.isExporting = false;
+      this.requestRender();
+    }
   }
 
   public exportGlbBlob(): Promise<Blob> {
@@ -2786,6 +3158,21 @@ export class Lumina3DCanvasEngine {
         }
       }
 
+      // Emit live camera yaw/pitch for the interactive 3D ViewCube (>1.5° deadzone)
+      if (this.callbacks.onCameraOrientationChange) {
+        _camDir.subVectors(this.camera.position, this.controls.target);
+        const radiusXZ = Math.hypot(_camDir.x, _camDir.z);
+        const yawDeg = Math.round(Math.atan2(_camDir.x, _camDir.z) * RAD2DEG);
+        const pitchDeg = Math.round(Math.atan2(_camDir.y, Math.max(0.0001, radiusXZ)) * RAD2DEG);
+        if (
+          Math.abs(yawDeg - this.lastCamOrientEmit.yaw) >= 2 ||
+          Math.abs(pitchDeg - this.lastCamOrientEmit.pitch) >= 2
+        ) {
+          this.lastCamOrientEmit = { yaw: yawDeg, pitch: pitchDeg };
+          this.callbacks.onCameraOrientationChange(yawDeg, pitchDeg);
+        }
+      }
+
       const finish = () => {
         this.renderBusy = false;
         if (this.disposed) return;
@@ -2830,9 +3217,13 @@ export class Lumina3DCanvasEngine {
     }
     this.shadowFloor.geometry.dispose();
     (this.shadowFloor.material as THREE.Material).dispose();
+    this.mirrorFloor.geometry.dispose();
+    (this.mirrorFloor.material as THREE.Material).dispose();
+    disposeObjectTree(this.podiumGroup);
     this.selectionHelper.dispose();
     this.envTexture?.dispose();
     this.brushedBumpTex.dispose();
+    this.lightGlowTex.dispose();
     this.renderer.dispose();
   }
 }

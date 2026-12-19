@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Check, Clipboard, Download } from 'lucide-react';
+import { Box, Check, Clipboard, Download, Video } from 'lucide-react';
 import type { ExportFormatId, ExportResolutionId } from './sceneTypes';
 
 const RESOLUTION_OPTIONS: { id: ExportResolutionId; label: string; hint: string }[] = [
@@ -21,14 +21,18 @@ export interface ExportStudioPopoverProps {
   resolution: ExportResolutionId;
   format: ExportFormatId;
   transparent: boolean;
+  trimAlpha: boolean;
   pixelDimensions: { width: number; height: number };
   exportBusy: string | null;
+  videoProgress?: number;
   copiedOk: boolean;
   onChangeResolution: (res: ExportResolutionId) => void;
   onChangeFormat: (fmt: ExportFormatId) => void;
   onChangeTransparent: (transparent: boolean) => void;
+  onChangeTrimAlpha: (trim: boolean) => void;
   onSaveImage: () => void;
   onCopyImage: () => void;
+  onExportVideo: () => void;
   onExportGlb: () => void;
 }
 
@@ -36,17 +40,22 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
   resolution,
   format,
   transparent,
+  trimAlpha,
   pixelDimensions,
   exportBusy,
+  videoProgress = 0,
   copiedOk,
   onChangeResolution,
   onChangeFormat,
   onChangeTransparent,
+  onChangeTrimAlpha,
   onSaveImage,
   onCopyImage,
+  onExportVideo,
   onExportGlb,
 }) => {
   const canAlpha = format !== 'jpeg';
+  const effectiveAlpha = canAlpha && transparent;
   const formatMeta = FORMAT_OPTIONS.find((f) => f.id === format)?.note ?? 'Lossless';
   const megapixels = ((pixelDimensions.width * pixelDimensions.height) / 1_000_000).toFixed(1);
 
@@ -62,7 +71,7 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
       {/* Header + clean unboxed pixel readout */}
       <div className="flex items-baseline justify-between gap-2 px-0.5">
         <span className="text-xs font-semibold text-[#181B20] dark:text-[#ECEFF4]">
-          Save Image
+          Export Studio
         </span>
         <span className="text-[11px] font-mono tabular-nums text-[#2563EB] dark:text-[#60A5FA]">
           {pixelDimensions.width} × {pixelDimensions.height} px
@@ -84,14 +93,40 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
         ))}
       </div>
 
-      {/* Format + Transparent toggle */}
+      {/* Background Mode: Stage BG vs Transparent (No Background) */}
+      <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
+        <button
+          type="button"
+          onClick={() => onChangeTransparent(false)}
+          title="Include current studio backdrop and floor"
+          className={segCls(!effectiveAlpha)}
+        >
+          Stage BG
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (format === 'jpeg') onChangeFormat('png');
+            onChangeTransparent(true);
+          }}
+          title="Export clean transparent image with zero background or stage floor"
+          className={segCls(effectiveAlpha)}
+        >
+          No Background
+        </button>
+      </div>
+
+      {/* Format + Optional Tight Crop (for Transparent exports) */}
       <div className="flex items-center gap-1.5">
         <div className="flex-1 grid grid-cols-3 gap-0.5 p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
           {FORMAT_OPTIONS.map((f) => (
             <button
               key={f.id}
               type="button"
-              onClick={() => onChangeFormat(f.id)}
+              onClick={() => {
+                onChangeFormat(f.id);
+                if (f.id === 'jpeg' && transparent) onChangeTransparent(false);
+              }}
               className={segCls(format === f.id)}
             >
               {f.label}
@@ -99,19 +134,24 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
           ))}
         </div>
 
-        <button
-          type="button"
-          disabled={!canAlpha}
-          onClick={() => onChangeTransparent(!transparent)}
-          title={canAlpha ? 'Transparent background (auto-trimmed)' : 'JPG uses solid background'}
-          className={`h-7 px-2 rounded-[8px] border text-[10.5px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-            canAlpha && transparent
-              ? 'border-[#2563EB]/60 bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]'
-              : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
-          }`}
-        >
-          Alpha
-        </button>
+        {effectiveAlpha && (
+          <button
+            type="button"
+            onClick={() => onChangeTrimAlpha(!trimAlpha)}
+            title={
+              trimAlpha
+                ? 'Tight Crop ON — trims empty transparent padding around the 3D subject'
+                : 'Tight Crop OFF — keeps exact full-frame transparent dimensions'
+            }
+            className={`h-7 px-2 rounded-[8px] border text-[10.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              trimAlpha
+                ? 'border-[#2563EB]/60 bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]'
+                : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+            }`}
+          >
+            Trim
+          </button>
+        )}
       </div>
 
       {/* Quiet output spec line */}
@@ -119,10 +159,12 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
         <span>{formatMeta}</span>
         <span aria-hidden="true">·</span>
         <span>{megapixels} MP</span>
-        {canAlpha && transparent && (
+        {effectiveAlpha && (
           <>
             <span aria-hidden="true">·</span>
-            <span>Auto-trim</span>
+            <span className="text-[#2563EB] dark:text-[#60A5FA]">
+              {trimAlpha ? 'Transparent cutout' : 'Full transparent'}
+            </span>
           </>
         )}
       </div>
@@ -136,33 +178,51 @@ export const ExportStudioPopover: React.FC<ExportStudioPopoverProps> = ({
       >
         <Download className="w-3.5 h-3.5" />
         <span>
-          {exportBusy === 'image' ? 'Rendering…' : `Save ${format.toUpperCase()}`}
+          {exportBusy === 'image'
+            ? 'Rendering…'
+            : effectiveAlpha
+              ? `Save Transparent ${format.toUpperCase()}`
+              : `Save ${format.toUpperCase()}`}
         </span>
       </button>
 
-      {/* Secondary compact row: Copy + 3D GLB */}
-      <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
+      {/* Secondary Pro Export Row: Copy, 360° Video, 3D GLB */}
+      <div className="grid grid-cols-3 gap-1 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
         <button
           type="button"
           disabled={exportBusy !== null}
           onClick={onCopyImage}
-          className="h-7 px-2 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+          title="Copy high-res PNG to clipboard"
+          className="h-7 px-1.5 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
           {copiedOk ? (
-            <Check className="w-3.5 h-3.5 text-emerald-500" />
+            <Check className="w-3 h-3 text-emerald-500" />
           ) : (
-            <Clipboard className="w-3.5 h-3.5 text-[#64748B]" />
+            <Clipboard className="w-3 h-3 text-[#64748B]" />
           )}
           <span>{copiedOk ? 'Copied' : 'Copy'}</span>
         </button>
         <button
           type="button"
           disabled={exportBusy !== null}
-          onClick={onExportGlb}
-          className="h-7 px-2 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+          onClick={onExportVideo}
+          title="Record 60fps 360° turntable showcase video (.webm)"
+          className="h-7 px-1.5 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
-          <Box className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-          <span>3D .GLB</span>
+          <Video className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
+          <span className="tabular-nums">
+            {exportBusy === 'video' ? `${videoProgress}%` : '360° Vid'}
+          </span>
+        </button>
+        <button
+          type="button"
+          disabled={exportBusy !== null}
+          onClick={onExportGlb}
+          title="Export 3D scene as .GLB model"
+          className="h-7 px-1.5 rounded-[7px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <Box className="w-3 h-3 text-[#64748B]" />
+          <span>.GLB</span>
         </button>
       </div>
     </div>

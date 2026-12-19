@@ -56,6 +56,7 @@ export type ExportFormatId = 'png' | 'jpeg' | 'webp';
 export type Shape3DPrimitive =
   | 'box'
   | 'sphere'
+  | 'blob'
   | 'cylinder'
   | 'cone'
   | 'torus'
@@ -89,11 +90,13 @@ export type BevelProfileId = 'sharp' | 'chamfer' | 'round' | 'stepped';
 
 export type TransformToolMode = 'select' | 'orbit' | 'translate' | 'rotate' | 'scale';
 
-export type CameraViewId = 'hero' | 'front' | 'top' | 'side' | 'iso';
+export type CameraViewId = 'hero' | 'front' | 'back' | 'top' | 'side' | 'left' | 'iso';
 
 export type SceneBackdropMode = 'auto' | 'light' | 'dark' | 'midnight' | 'transparent' | 'custom';
 
 export type SceneLightingMode = 'studio' | 'warm' | 'cool' | 'dramatic' | 'sunset';
+
+export type StageFloorStyle = 'shadow' | 'mirror' | 'podium' | 'none';
 
 export interface SceneObject3D {
   id: string;
@@ -116,6 +119,10 @@ export interface SceneObject3D {
   iridescence?: number;
   emissiveIntensity: number;
   brushed?: boolean;
+  // Interactive live light emitter (turn light icons/objects ON/OFF to illuminate the 3D scene)
+  lightOn?: boolean;
+  lightIntensity?: number; // 0.5 .. 8
+  lightRadius?: number; // 4 .. 24
   // Kind-specific payload & deep geometry controls
   text?: string;
   uppercase?: boolean;
@@ -131,7 +138,7 @@ export interface SceneObject3D {
   bevelThickness?: number;
   bevelSize?: number;
   bevelSegments?: number;
-  // Parametric shape & badge rim controls
+  // Parametric shape, organic blob & badge rim controls
   cornerRadius?: number;
   rimWidth?: number;
   rimRaise?: number;
@@ -139,6 +146,8 @@ export interface SceneObject3D {
   radialSegments?: number;
   starPoints?: number;
   innerRadius?: number;
+  blobMorph?: number; // 0.05 .. 0.65 organic wobble
+  blobSeed?: number; // 0 .. 100 organic shape seed
   // 3D Photo object properties
   photoSrc?: string;
   photoAspect?: number;
@@ -153,6 +162,8 @@ export interface SceneEnvConfig {
   customBackdropColor?: string;
   lighting: SceneLightingMode;
   exposure?: number;
+  lightAngle?: number; // 0..360 deg orbit of key/rim studio lights
+  stageStyle?: StageFloorStyle;
   showGrid: boolean;
   showFloor: boolean;
   showWireframe: boolean;

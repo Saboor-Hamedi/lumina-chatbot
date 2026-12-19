@@ -17,6 +17,7 @@ import {
   Copy,
   Cylinder,
   Download,
+  Droplet,
   Edit3,
   Eye,
   EyeOff,
@@ -26,10 +27,12 @@ import {
   Globe,
   Grid,
   Hand,
+  HelpCircle,
   Hexagon,
   ImagePlus,
   Layers,
   LayoutGrid,
+  Lightbulb,
   Lock,
   LockOpen,
   Magnet,
@@ -44,9 +47,11 @@ import {
   RotateCw,
   Save,
   Scale3d,
+  Search,
   SendToBack,
   Shapes,
   Shield,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -78,13 +83,18 @@ import {
   createPhotoObject,
   createShapeObject,
   createTextObject,
-  DEFAULT_SCENE_ENV,
   next3DId,
   offsetObjectsForInsert,
   SCENE_3D_TEMPLATES,
 } from './sceneTemplates';
 import { sanitizeSceneDocument } from './sceneValidation';
+import {
+  Studio3DCommandPalette,
+  type Studio3DCommandItem,
+} from './Studio3DCommandPalette';
 import { Studio3DErrorBoundary } from './Studio3DErrorBoundary';
+import { Studio3DShortcutsModal } from './Studio3DShortcutsModal';
+import { Studio3DViewCube } from './Studio3DViewCube';
 import type {
   BevelProfileId,
   CameraViewId,
@@ -98,6 +108,7 @@ import type {
   SceneLightingMode,
   SceneObject3D,
   Shape3DPrimitive,
+  StageFloorStyle,
   TemplateCategory,
   TransformToolMode,
 } from './sceneTypes';
@@ -138,6 +149,7 @@ const BADGE_SHAPE_OPTIONS: { id: Shape3DPrimitive; label: string }[] = [
 const SOLID_SHAPE_OPTIONS: { id: Shape3DPrimitive; label: string }[] = [
   { id: 'box', label: 'Cube' },
   { id: 'sphere', label: 'Sphere' },
+  { id: 'blob', label: 'Blob' },
   { id: 'cylinder', label: 'Cyl' },
   { id: 'cone', label: 'Cone' },
   { id: 'torus', label: 'Ring' },
@@ -148,6 +160,21 @@ const SOLID_SHAPE_OPTIONS: { id: Shape3DPrimitive; label: string }[] = [
   { id: 'star3d', label: 'Star' },
   { id: 'arch', label: 'Arch' },
   { id: 'pedestal', label: 'Base' },
+];
+
+const BLOB_QUICK_ICON_IDS = [
+  'bulb',
+  'spark',
+  'sun',
+  'moon',
+  'bolt',
+  'heart',
+  'music',
+  'play',
+  'cloud',
+  'crown',
+  'rocket',
+  'trophy',
 ];
 
 function supportsDualEdge(obj: SceneObject3D): boolean {
@@ -165,6 +192,7 @@ function supportsExtrudeBevel(obj: SceneObject3D): boolean {
 }
 
 const SHAPE_FLYOUT_ITEMS: { id: Shape3DPrimitive; label: string; group: '3D Solids' | 'Logo Badges' }[] = [
+  { id: 'blob', label: 'Organic Blob', group: '3D Solids' },
   { id: 'box', label: 'Rounded Cube', group: '3D Solids' },
   { id: 'sphere', label: 'Sphere', group: '3D Solids' },
   { id: 'cylinder', label: 'Cylinder', group: '3D Solids' },
@@ -251,6 +279,8 @@ function slugify(raw: string): string {
 
 function shapeIcon(shape: Shape3DPrimitive): React.ReactNode {
   switch (shape) {
+    case 'blob':
+      return <Droplet className="w-3.5 h-3.5" strokeWidth={1.8} />;
     case 'sphere':
     case 'torus':
     case 'plate-circle':
@@ -334,9 +364,22 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
   const [exportResolution, setExportResolution] = useState<ExportResolutionId>('4k');
   const [exportFormat, setExportFormat] = useState<ExportFormatId>('png');
   const [exportTransparent, setExportTransparent] = useState<boolean>(false);
+  const [exportTrimAlpha, setExportTrimAlpha] = useState<boolean>(true);
+  const [emblemCategory, setEmblemCategory] = useState<
+    'all' | 'light' | 'brand' | 'media' | 'organic'
+  >('all');
+  const [blobIconMode, setBlobIconMode] = useState<'convert' | 'mount'>('convert');
   const [copiedExportOk, setCopiedExportOk] = useState<boolean>(false);
+  const [videoProgress, setVideoProgress] = useState<number>(0);
   const [isDragOverPhoto, setIsDragOverPhoto] = useState<boolean>(false);
   const [cleanView, setCleanView] = useState<boolean>(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [viewCubeOpen, setViewCubeOpen] = useState<boolean>(true);
+  const [cameraOrient, setCameraOrient] = useState<{ yaw: number; pitch: number }>({
+    yaw: 20,
+    pitch: 18,
+  });
   const gizmoSpaceRef = useRef<'world' | 'local'>('world');
   gizmoSpaceRef.current = gizmoSpace;
 
@@ -856,6 +899,110 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     [applyTransformSnapshots]
   );
 
+  const handleToggleLight = useCallback(
+    (targetIds?: string[]) => {
+      const ids = targetIds ?? selectedIdsRef.current;
+      if (ids.length === 0) return;
+      const targets = docRef.current.objects.filter((o) => ids.includes(o.id));
+      const anyOn = targets.some((o) => Boolean(o.lightOn));
+      const nextOn = !anyOn;
+      updateObjectsByIds(
+        ids,
+        nextOn
+          ? { lightOn: true, lightIntensity: targets[0]?.lightIntensity ?? 3.4, lightRadius: 12 }
+          : { lightOn: false },
+        false
+      );
+    },
+    [updateObjectsByIds]
+  );
+
+  const handleTurnBlobIntoIcon = useCallback(
+    (emblemId: string, mode: 'convert' | 'mount') => {
+      const target = docRef.current.objects.find((o) => o.id === selectedIdsRef.current[0]);
+      const em = STUDIO3D_EMBLEMS.find((e) => e.id === emblemId);
+      if (!target || !em) return;
+
+      if (mode === 'convert') {
+        updateObjectsByIds(
+          [target.id],
+          {
+            kind: 'emblem',
+            emblemId: em.id,
+            shape: undefined,
+            customSvg: undefined,
+            name: em.label,
+            depth: target.depth ?? 0.32,
+            bevelThickness: target.bevelThickness ?? 0.045,
+            bevelSize: target.bevelSize ?? 0.028,
+            bevelSegments: target.bevelSegments ?? 4,
+            ...(em.defaultLight
+              ? { lightOn: true, lightIntensity: target.lightIntensity ?? 3.4, lightRadius: 12 }
+              : {}),
+          },
+          false
+        );
+        return;
+      }
+
+      // Mount icon cleanly onto the front of the 3D Blob badge!
+      const isLightIcon = Boolean(em.defaultLight);
+      const mounted = createObject3D({
+        kind: 'emblem',
+        emblemId: em.id,
+        name: em.label,
+        color: isLightIcon ? em.defaultColor ?? '#FBBF24' : '#F8FAFC',
+        sideColor: target.color,
+        finish: isLightIcon ? 'gloss' : 'ceramic',
+        lightOn: isLightIcon ? true : undefined,
+        lightIntensity: isLightIcon ? 3.2 : undefined,
+        lightRadius: isLightIcon ? 12 : undefined,
+        position: [
+          target.position[0],
+          target.position[1],
+          Number((target.position[2] + Math.max(0.55, target.scale[2] * 0.74)).toFixed(2)),
+        ],
+        rotation: [...target.rotation],
+        scale: [
+          Number((target.scale[0] * 0.62).toFixed(2)),
+          Number((target.scale[1] * 0.62).toFixed(2)),
+          1,
+        ],
+        depth: 0.22,
+      });
+      commitDoc((prev) => ({ ...prev, objects: [...prev.objects, mounted] }), false);
+      setSelectedIds([mounted.id]);
+    },
+    [commitDoc, updateObjectsByIds]
+  );
+
+  const handleWrapIconInBlob = useCallback(() => {
+    const target = docRef.current.objects.find((o) => o.id === selectedIdsRef.current[0]);
+    if (!target) return;
+    const blobBg = createObject3D({
+      kind: 'shape',
+      shape: 'blob',
+      name: 'Blob Badge',
+      color: target.color === '#F8FAFC' ? '#7C3AED' : '#1E293B',
+      finish: 'pearl',
+      blobMorph: 0.26,
+      blobSeed: Math.floor(Math.random() * 80) + 5,
+      position: [
+        target.position[0],
+        target.position[1],
+        Number((target.position[2] - 0.56).toFixed(2)),
+      ],
+      rotation: [...target.rotation],
+      scale: [
+        Number((target.scale[0] * 1.25).toFixed(2)),
+        Number((target.scale[1] * 1.22).toFixed(2)),
+        0.58,
+      ],
+    });
+    commitDoc((prev) => ({ ...prev, objects: [...prev.objects, blobBg] }), false);
+    setSelectedIds([blobBg.id, target.id]);
+  }, [commitDoc]);
+
   // Track responsive stage width so panels never crowd narrow windows
   useEffect(() => {
     const el = stageRef.current;
@@ -944,6 +1091,9 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
       },
       onGizmoHudChange: (label) => {
         setGizmoHud(label);
+      },
+      onCameraOrientationChange: (yaw, pitch) => {
+        setCameraOrient({ yaw, pitch });
       },
       onWheelDepthNudge: (deltaZ) => {
         handleNudgeDepth(deltaZ, true);
@@ -1088,6 +1238,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         setSelectedIds(docRef.current.objects.filter((o) => o.visible).map((o) => o.id));
         return;
       }
+      if (mod && k === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
       if (mod && k === 'd' && selectedIdsRef.current.length > 0) {
         e.preventDefault();
         handleDuplicateSelected();
@@ -1109,6 +1264,22 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         return;
       }
       if (mod || e.altKey) return;
+
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (e.key === '/' && !e.shiftKey) {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+        return;
+      }
+      if (e.shiftKey && k === 'm') {
+        e.preventDefault();
+        setViewCubeOpen((v) => !v);
+        return;
+      }
 
       // Arrow-key nudging (Shift+Up/Down nudges Y height!)
       if (
@@ -1209,6 +1380,8 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         handleAddObject(createShapeObject('sphere', docRef.current.objects.length));
       } else if (e.key === 'Escape') {
         setCleanView(false);
+        setShortcutsOpen(false);
+        setCommandPaletteOpen(false);
         setSelectedIds([]);
         setOpenMenu(null);
         setContextMenu(null);
@@ -1397,32 +1570,38 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     [loadProjectFromText]
   );
 
-  const handleSaveStudioImage = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || exportBusy) return;
-    setExportBusy('image');
-    try {
-      const res = await engine.exportStudioImage({
-        resolution: exportResolution,
-        format: exportFormat,
-        transparent: exportTransparent && exportFormat !== 'jpeg',
-        quality: 0.98,
-      });
-      const ext = exportFormat === 'jpeg' ? 'jpg' : exportFormat;
-      const suffix = exportTransparent && exportFormat !== 'jpeg' ? '-alpha' : `-${exportResolution}`;
-      downloadBlob(res.blob, `${slugify(doc.name)}${suffix}.${ext}`);
-      setOpenMenu(null);
-      onNotify?.(
-        'Saved High-Res Image',
-        `${res.width} × ${res.height} px (${ext.toUpperCase()})`,
-        'info'
-      );
-    } catch (err) {
-      onNotify?.('Export failed', err instanceof Error ? err.message : 'Image render error', 'error');
-    } finally {
-      setExportBusy(null);
-    }
-  }, [doc.name, exportBusy, exportFormat, exportResolution, exportTransparent, onNotify]);
+  const handleSaveStudioImage = useCallback(
+    async (override?: { transparent?: boolean; format?: ExportFormatId }) => {
+      const engine = engineRef.current;
+      if (!engine || exportBusy) return;
+      const fmt = override?.format ?? exportFormat;
+      const wantAlpha = (override?.transparent ?? exportTransparent) && fmt !== 'jpeg';
+      setExportBusy('image');
+      try {
+        const res = await engine.exportStudioImage({
+          resolution: exportResolution,
+          format: fmt,
+          transparent: wantAlpha,
+          trimAlpha: exportTrimAlpha,
+          quality: 0.98,
+        });
+        const ext = fmt === 'jpeg' ? 'jpg' : fmt;
+        const suffix = wantAlpha ? '-transparent' : `-${exportResolution}`;
+        downloadBlob(res.blob, `${slugify(doc.name)}${suffix}.${ext}`);
+        setOpenMenu(null);
+        onNotify?.(
+          wantAlpha ? 'Saved Transparent Image' : 'Saved High-Res Image',
+          `${res.width} × ${res.height} px (${ext.toUpperCase()})`,
+          'info'
+        );
+      } catch (err) {
+        onNotify?.('Export failed', err instanceof Error ? err.message : 'Image render error', 'error');
+      } finally {
+        setExportBusy(null);
+      }
+    },
+    [doc.name, exportBusy, exportFormat, exportResolution, exportTransparent, exportTrimAlpha, onNotify]
+  );
 
   const handleCopyStudioImage = useCallback(async () => {
     const engine = engineRef.current;
@@ -1433,6 +1612,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
         resolution: exportResolution === '4k-square' ? '2k' : exportResolution,
         format: 'png',
         transparent: exportTransparent,
+        trimAlpha: exportTrimAlpha,
       });
       if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': res.blob })]);
@@ -1446,7 +1626,32 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
     } finally {
       setExportBusy(null);
     }
-  }, [doc.name, exportBusy, exportResolution, exportTransparent, onNotify]);
+  }, [doc.name, exportBusy, exportResolution, exportTransparent, exportTrimAlpha, onNotify]);
+
+  const handleExportVideo = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine || exportBusy) return;
+    setOpenMenu(null);
+    setExportBusy('video');
+    setVideoProgress(0);
+    try {
+      const blob = await engine.exportTurntableVideo({
+        durationSec: 4,
+        onProgress: (pct) => setVideoProgress(pct),
+      });
+      downloadBlob(blob, `${slugify(doc.name)}-360.webm`);
+      onNotify?.('Saved 360° Video', 'Smooth 60fps turntable showcase ready.', 'info');
+    } catch (err) {
+      onNotify?.(
+        'Video export failed',
+        err instanceof Error ? err.message : 'Unable to record 360° turntable video.',
+        'error'
+      );
+    } finally {
+      setExportBusy(null);
+      setVideoProgress(0);
+    }
+  }, [doc.name, exportBusy, onNotify]);
 
   const handleExportGlb = useCallback(async () => {
     const engine = engineRef.current;
@@ -1462,6 +1667,273 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
       setExportBusy(null);
     }
   }, [doc.name, exportBusy, onNotify]);
+
+  const studioCommands = useMemo<Studio3DCommandItem[]>(() => {
+    const applyFinishPreset = (fid: MaterialFinishId) => {
+      const fp = FINISH_PRESETS[fid];
+      updateSelected(
+        {
+          finish: fid,
+          metalness: fp.metalness,
+          roughness: fp.roughness,
+          clearcoat: fp.clearcoat,
+          iridescence: fp.iridescence,
+          emissiveIntensity: fp.emissiveIntensity,
+          brushed: Boolean(fp.brushed),
+        },
+        false
+      );
+    };
+
+    return [
+      {
+        id: 'add-text',
+        label: 'Add 3D Text',
+        category: 'Create',
+        shortcut: 'T',
+        keywords: 'typography title logo headline',
+        run: () => handleAddObject(createTextObject('YOUR TEXT', 0.9), true),
+      },
+      {
+        id: 'add-photo',
+        label: 'Add 3D Photo',
+        category: 'Create',
+        shortcut: 'P',
+        keywords: 'image picture mockup polaroid card',
+        run: () => {
+          replacePhotoTargetIdRef.current = null;
+          photoInputRef.current?.click();
+        },
+      },
+      {
+        id: 'add-label',
+        label: 'Add 3D Label Badge',
+        category: 'Create',
+        keywords: 'plate tag text combo',
+        run: handleAddLabelBadge,
+      },
+      {
+        id: 'add-bulb',
+        label: 'Add Light Bulb (Live Light)',
+        category: 'Create',
+        keywords: 'lamp glow emitter icon neon bulb',
+        run: () => handleAddObject(createEmblemObject('bulb', 'Light Bulb')),
+      },
+      {
+        id: 'add-blob',
+        label: 'Add Organic 3D Blob',
+        category: 'Create',
+        keywords: 'liquid morph shape organic fluid',
+        run: () => handleAddObject(createShapeObject('blob', docRef.current.objects.length)),
+      },
+      {
+        id: 'toggle-obj-light',
+        label: 'Toggle Selected Light ON / OFF',
+        category: 'Lighting',
+        keywords: 'lamp glow turn on off bulb sun',
+        run: () => handleToggleLight(),
+      },
+      {
+        id: 'add-cube',
+        label: 'Add 3D Cube',
+        category: 'Create',
+        shortcut: 'B',
+        run: () => handleAddObject(createShapeObject('box', docRef.current.objects.length)),
+      },
+      {
+        id: 'add-sphere',
+        label: 'Add 3D Sphere',
+        category: 'Create',
+        shortcut: 'O',
+        run: () => handleAddObject(createShapeObject('sphere', docRef.current.objects.length)),
+      },
+      {
+        id: 'add-star',
+        label: 'Add 3D Star',
+        category: 'Create',
+        run: () => handleAddObject(createShapeObject('star3d', docRef.current.objects.length)),
+      },
+      {
+        id: 'add-shield',
+        label: 'Add Shield Badge',
+        category: 'Create',
+        run: () => handleAddObject(createShapeObject('plate-shield', docRef.current.objects.length)),
+      },
+      {
+        id: 'add-svg',
+        label: 'Import Custom .SVG Logo',
+        category: 'Create',
+        run: () => svgInputRef.current?.click(),
+      },
+      {
+        id: 'stage-podium',
+        label: 'Stage Floor: Studio Podium',
+        category: 'Stage',
+        keywords: 'pedestal turntable product showcase',
+        run: () => updateEnv({ stageStyle: 'podium', showFloor: true }),
+      },
+      {
+        id: 'stage-mirror',
+        label: 'Stage Floor: Reflective Mirror',
+        category: 'Stage',
+        keywords: 'glass glossy reflection table',
+        run: () => updateEnv({ stageStyle: 'mirror', showFloor: true }),
+      },
+      {
+        id: 'stage-shadow',
+        label: 'Stage Floor: Soft Shadow',
+        category: 'Stage',
+        run: () => updateEnv({ stageStyle: 'shadow', showFloor: true }),
+      },
+      {
+        id: 'light-studio',
+        label: 'Lighting: Clean Studio',
+        category: 'Lighting',
+        run: () => updateEnv({ lighting: 'studio' }),
+      },
+      {
+        id: 'light-gold',
+        label: 'Lighting: Warm Gold',
+        category: 'Lighting',
+        run: () => updateEnv({ lighting: 'warm' }),
+      },
+      {
+        id: 'light-dramatic',
+        label: 'Lighting: Dramatic Contrast',
+        category: 'Lighting',
+        run: () => updateEnv({ lighting: 'dramatic' }),
+      },
+      {
+        id: 'light-sunset',
+        label: 'Lighting: Sunset Rim',
+        category: 'Lighting',
+        run: () => updateEnv({ lighting: 'sunset' }),
+      },
+      {
+        id: 'mat-gold',
+        label: 'Material: Brushed Gold',
+        category: 'Material',
+        run: () => applyFinishPreset('gold'),
+      },
+      {
+        id: 'mat-chrome',
+        label: 'Material: Mirror Chrome',
+        category: 'Material',
+        run: () => applyFinishPreset('chrome'),
+      },
+      {
+        id: 'mat-glass',
+        label: 'Material: Optical Glass',
+        category: 'Material',
+        run: () => applyFinishPreset('glass'),
+      },
+      {
+        id: 'mat-neon',
+        label: 'Material: Neon Glow',
+        category: 'Material',
+        run: () => applyFinishPreset('neon'),
+      },
+      {
+        id: 'mat-matte',
+        label: 'Material: Soft Matte',
+        category: 'Material',
+        run: () => applyFinishPreset('matte'),
+      },
+      {
+        id: 'cam-hero',
+        label: 'Camera: Hero 3/4 View',
+        category: 'Camera',
+        run: () => {
+          setCameraView('hero');
+          engineRef.current?.setCameraView('hero');
+        },
+      },
+      {
+        id: 'cam-front',
+        label: 'Camera: Front View',
+        category: 'Camera',
+        run: () => {
+          setCameraView('front');
+          engineRef.current?.setCameraView('front');
+        },
+      },
+      {
+        id: 'cam-top',
+        label: 'Camera: Top View',
+        category: 'Camera',
+        run: () => {
+          setCameraView('top');
+          engineRef.current?.setCameraView('top');
+        },
+      },
+      {
+        id: 'cam-iso',
+        label: 'Camera: Isometric View',
+        category: 'Camera',
+        run: () => {
+          setCameraView('iso');
+          engineRef.current?.setCameraView('iso');
+        },
+      },
+      {
+        id: 'export-transparent-png',
+        label: 'Save Transparent PNG (No Background)',
+        category: 'Export',
+        keywords: 'alpha cutout no bg transparent png sticker',
+        run: () => void handleSaveStudioImage({ transparent: true, format: 'png' }),
+      },
+      {
+        id: 'export-4k',
+        label: 'Save High-Res Image (4K)',
+        category: 'Export',
+        keywords: 'png jpg webp screenshot download',
+        run: () => void handleSaveStudioImage(),
+      },
+      {
+        id: 'export-video',
+        label: 'Record 360° Turntable Video (.webm)',
+        category: 'Export',
+        keywords: 'spin mp4 animation showcase',
+        run: () => void handleExportVideo(),
+      },
+      {
+        id: 'export-glb',
+        label: 'Export 3D Model (.GLB)',
+        category: 'Export',
+        run: () => void handleExportGlb(),
+      },
+      {
+        id: 'toggle-viewcube',
+        label: 'Toggle 3D ViewCube',
+        category: 'View',
+        shortcut: 'Shift + M',
+        run: () => setViewCubeOpen((v) => !v),
+      },
+      {
+        id: 'toggle-clean',
+        label: 'Toggle Clean View (Hide UI)',
+        category: 'View',
+        shortcut: 'U',
+        run: () => setCleanView((v) => !v),
+      },
+      {
+        id: 'open-shortcuts',
+        label: 'Show Keyboard Shortcuts',
+        category: 'Help',
+        shortcut: '?',
+        run: () => setShortcutsOpen(true),
+      },
+    ];
+  }, [
+    handleAddLabelBadge,
+    handleAddObject,
+    handleExportGlb,
+    handleExportVideo,
+    handleSaveStudioImage,
+    handleToggleLight,
+    updateEnv,
+    updateSelected,
+  ]);
 
   const handleSendToWhiteboard = useCallback(async () => {
     const engine = engineRef.current;
@@ -2050,6 +2522,41 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                   }}
                 />
               )}
+              {selectedObj && selectedObj.kind !== 'photo' && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleLight()}
+                  title={
+                    selectedObj.lightOn
+                      ? 'Turn Light OFF'
+                      : 'Turn Light ON (illuminates nearby 3D objects)'
+                  }
+                  className={`h-5 w-5 rounded-[5px] inline-flex items-center justify-center cursor-pointer transition-colors ${
+                    selectedObj.lightOn
+                      ? 'bg-amber-400/25 text-amber-500 dark:text-amber-300'
+                      : 'hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-[#475569] dark:text-[#CBD5E1]'
+                  }`}
+                >
+                  <Lightbulb className="w-3 h-3" />
+                </button>
+              )}
+              {selectedObjects.length === 1 &&
+                selectedObj &&
+                (selectedObj.shape === 'blob' ||
+                  (selectedObj.kind === 'emblem' && selectedObj.emblemId === 'blob')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectorOpen(true);
+                      setInspectorTab('style');
+                    }}
+                    title="Turn Blob into 3D Icon or mount icon on Blob"
+                    className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-semibold inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="w-2.5 h-2.5" />
+                    <span>Icon</span>
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={() => handleSitOnFloor(selectedIds)}
@@ -2167,7 +2674,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               ref={shapesBtnRef}
               type="button"
               onClick={() => setOpenMenu((m) => (m === 'shapes' ? null : 'shapes'))}
-              data-lumina-tooltip="More 3D Shapes & Dual-Rim Badges"
+              data-lumina-tooltip="More 3D Shapes, Organic Blob & Badges"
               aria-label="More 3D shapes"
               className={`h-8 px-1.5 shrink-0 rounded-lg flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                 openMenu === 'shapes'
@@ -2210,16 +2717,17 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               ref={emblemsBtnRef}
               type="button"
               onClick={() => setOpenMenu((m) => (m === 'emblems' ? null : 'emblems'))}
-              data-lumina-tooltip="Add 3D Vector Emblem or Upload SVG"
-              aria-label="Add 3D emblem or SVG"
-              className={`h-8 px-1.5 shrink-0 rounded-lg flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              data-lumina-tooltip="3D Icons, Lights, Blobs & Upload SVG"
+              aria-label="3D Icons, Lights, Blobs & SVG"
+              className={`h-8 px-2 shrink-0 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer ${
                 openMenu === 'emblems'
                   ? 'bg-black/[0.07] dark:bg-white/[0.1] text-[#181B20] dark:text-[#ECEFF4]'
                   : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
               }`}
             >
-              <Sparkles className="w-4 h-4" strokeWidth={1.8} />
-              <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+              <Sparkles className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+              <span className="text-[11px] font-medium hidden sm:inline">Icons</span>
+              <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
             </button>
 
             <div className="w-px h-5 shrink-0 bg-black/[0.08] dark:bg-white/[0.08] mx-0.5" />
@@ -2448,7 +2956,11 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             aria-label="3D Properties"
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className={`absolute right-3 top-[58px] max-h-[calc(100%-74px)] z-20 w-[238px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-3 space-y-2.5 ${floatingCardCls}`}
+            className={`absolute right-3 top-[58px] ${
+              viewCubeOpen && !isNarrowStage
+                ? 'max-h-[calc(100%-194px)]'
+                : 'max-h-[calc(100%-74px)]'
+            } z-20 w-[238px] max-w-[calc(100vw-24px)] overflow-y-auto island-scroll rounded-[14px] p-3 space-y-2.5 ${floatingCardCls}`}
           >
             {selectedObj ? (
               <>
@@ -2627,27 +3139,38 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {/* All 20 Emblems Swapper + Replace .SVG */}
+                    {/* All 36 Emblems Swapper + Blob Backing + Replace .SVG */}
                     {selectedObjects.length === 1 &&
                       (selectedObj.kind === 'emblem' || selectedObj.kind === 'svg') && (
                         <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-1">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
                               Icon
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                replaceSvgTargetIdRef.current = selectedObj.id;
-                                svgInputRef.current?.click();
-                              }}
-                              className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Upload className="w-2.5 h-2.5" />
-                              <span>.SVG</span>
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={handleWrapIconInBlob}
+                                title="Place a sculpted 3D Organic Blob behind this icon"
+                                className="h-5 px-1.5 rounded-[5px] bg-black/[0.05] dark:bg-white/[0.07] hover:bg-[#2563EB]/15 hover:text-[#2563EB] text-[10px] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                              >
+                                <Droplet className="w-2.5 h-2.5" />
+                                <span>+ Blob</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  replaceSvgTargetIdRef.current = selectedObj.id;
+                                  svgInputRef.current?.click();
+                                }}
+                                className="h-5 px-1.5 rounded-[5px] bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] dark:text-[#60A5FA] text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Upload className="w-2.5 h-2.5" />
+                                <span>.SVG</span>
+                              </button>
+                            </div>
                           </div>
-                          <div className="grid grid-cols-5 gap-1 max-h-[116px] overflow-y-auto island-scroll pr-0.5">
+                          <div className="grid grid-cols-6 gap-1 max-h-[126px] overflow-y-auto island-scroll pr-0.5">
                             {STUDIO3D_EMBLEMS.map((em) => (
                               <button
                                 key={em.id}
@@ -2663,7 +3186,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                                     false
                                   )
                                 }
-                                title={em.label}
+                                title={em.defaultLight ? `${em.label} (Light ready)` : em.label}
                                 className={`h-7 rounded-[6px] border flex items-center justify-center cursor-pointer transition-colors ${
                                   selectedObj.kind === 'emblem' && selectedObj.emblemId === em.id
                                     ? 'border-[#2563EB] bg-[#2563EB]/12 text-[#2563EB]'
@@ -2680,7 +3203,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                         </div>
                       )}
 
-                    {/* Shape / Badge Swapper (all 6 badges + all 12 solids) */}
+                    {/* Shape / Badge Swapper (all 6 badges + all 13 solids incl. Organic Blob) */}
                     {selectedObjects.length === 1 && selectedObj.kind === 'shape' && (
                       <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
                         <div className="flex items-center justify-between">
@@ -2712,7 +3235,20 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                             <button
                               key={sh.id}
                               type="button"
-                              onClick={() => updateSelected({ shape: sh.id }, false)}
+                              onClick={() =>
+                                updateSelected(
+                                  {
+                                    shape: sh.id,
+                                    ...(sh.id === 'blob'
+                                      ? {
+                                          blobMorph: selectedObj.blobMorph ?? 0.28,
+                                          blobSeed: selectedObj.blobSeed ?? 12,
+                                        }
+                                      : {}),
+                                  },
+                                  false
+                                )
+                              }
                               className={miniSegCls(selectedObj.shape === sh.id)}
                             >
                               {sh.label}
@@ -2721,6 +3257,67 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {/* Turn Blob into Icon (OR Mount 3D Icon onto Blob front!) */}
+                    {selectedObjects.length === 1 &&
+                      (selectedObj.shape === 'blob' ||
+                        (selectedObj.kind === 'emblem' && selectedObj.emblemId === 'blob')) && (
+                        <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                              Blob → Icon
+                            </span>
+                            <div className="grid grid-cols-2 gap-0.5 p-0.5 rounded-[6px] bg-black/[0.04] dark:bg-white/[0.05]">
+                              <button
+                                type="button"
+                                onClick={() => setBlobIconMode('convert')}
+                                className={`h-4 px-1.5 rounded-[4px] text-[9.5px] font-medium cursor-pointer transition-colors ${
+                                  blobIconMode === 'convert'
+                                    ? 'bg-[#2563EB] text-white'
+                                    : 'text-[#64748B] dark:text-[#94A3B8]'
+                                }`}
+                              >
+                                Convert
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setBlobIconMode('mount')}
+                                className={`h-4 px-1.5 rounded-[4px] text-[9.5px] font-medium cursor-pointer transition-colors ${
+                                  blobIconMode === 'mount'
+                                    ? 'bg-[#2563EB] text-white'
+                                    : 'text-[#64748B] dark:text-[#94A3B8]'
+                                }`}
+                              >
+                                + Mount
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-6 gap-1">
+                            {BLOB_QUICK_ICON_IDS.map((id) => {
+                              const em = STUDIO3D_EMBLEMS.find((e) => e.id === id);
+                              if (!em) return null;
+                              return (
+                                <button
+                                  key={em.id}
+                                  type="button"
+                                  onClick={() => handleTurnBlobIntoIcon(em.id, blobIconMode)}
+                                  title={
+                                    blobIconMode === 'convert'
+                                      ? `Turn blob into ${em.label} icon`
+                                      : `Mount ${em.label} icon onto blob`
+                                  }
+                                  className="h-7 rounded-[6px] border border-black/[0.07] dark:border-white/[0.08] hover:border-[#2563EB] hover:bg-[#2563EB]/10 hover:text-[#2563EB] flex items-center justify-center cursor-pointer transition-colors"
+                                >
+                                  <span
+                                    className="w-3.5 h-3.5 block [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
+                                    dangerouslySetInnerHTML={{ __html: em.svg }}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                     {/* Colors via Shared Canvas DrawColorPicker (Face + Edge/Rim) */}
                     <div className="space-y-1.5 pb-2 border-b border-black/[0.06] dark:border-white/[0.07]">
@@ -2901,17 +3498,53 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                         </label>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => updateSelected({ brushed: !selectedObj.brushed }, false)}
-                        className={`w-full h-6 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
-                          selectedObj.brushed
-                            ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
-                            : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-                        }`}
-                      >
-                        Brushed · {selectedObj.brushed ? 'ON' : 'OFF'}
-                      </button>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleLight()}
+                          className={`h-6 rounded-[6px] border text-[10.5px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                            selectedObj.lightOn
+                              ? 'border-amber-400/70 bg-amber-400/18 text-amber-600 dark:text-amber-300'
+                              : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          <Lightbulb className="w-3 h-3" />
+                          <span>Light · {selectedObj.lightOn ? 'ON' : 'OFF'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateSelected({ brushed: !selectedObj.brushed }, false)}
+                          className={`h-6 rounded-[6px] border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                            selectedObj.brushed
+                              ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                              : 'border-black/[0.08] dark:border-white/[0.1] text-[#64748B] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          Brushed · {selectedObj.brushed ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      {selectedObj.lightOn && (
+                        <label className="block space-y-0.5 pt-1 border-t border-black/[0.06] dark:border-white/[0.07]">
+                          <div className="flex justify-between text-[10px] text-amber-600 dark:text-amber-300 font-medium">
+                            <span>Light Brightness</span>
+                            <span className="font-mono tabular-nums">
+                              {(selectedObj.lightIntensity ?? 3.4).toFixed(1)}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.6}
+                            max={7.5}
+                            step={0.2}
+                            value={selectedObj.lightIntensity ?? 3.4}
+                            onChange={(e) =>
+                              updateSelected({ lightIntensity: parseFloat(e.target.value) })
+                            }
+                            className="w-full h-1.5 accent-amber-500 cursor-pointer"
+                          />
+                        </label>
+                      )}
                     </div>
                   </div>
                 )}
@@ -3441,6 +4074,64 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                               className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
                             />
                           </label>
+                        )}
+
+                        {selectedObj.shape === 'blob' && (
+                          <>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Wobble</span>
+                                <span className="font-mono tabular-nums">
+                                  {Math.round((selectedObj.blobMorph ?? 0.28) * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.06}
+                                max={0.58}
+                                step={0.02}
+                                value={selectedObj.blobMorph ?? 0.28}
+                                onChange={(e) =>
+                                  updateSelected({ blobMorph: parseFloat(e.target.value) })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                            <label className="block space-y-0.5">
+                              <div className="flex justify-between text-[10px] text-[#64748B]">
+                                <span>Organic</span>
+                                <span className="font-mono tabular-nums">
+                                  #{Math.round(selectedObj.blobSeed ?? 12)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={99}
+                                step={1}
+                                value={selectedObj.blobSeed ?? 12}
+                                onChange={(e) =>
+                                  updateSelected({
+                                    blobSeed: Math.round(parseFloat(e.target.value)),
+                                  })
+                                }
+                                className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSelected(
+                                  { blobSeed: Math.floor(Math.random() * 99) },
+                                  false
+                                )
+                              }
+                              className="col-span-2 h-6 rounded-[6px] border border-black/[0.08] dark:border-white/[0.1] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <Shuffle className="w-3 h-3 text-[#2563EB]" />
+                              <span>Morph New Blob</span>
+                            </button>
+                          </>
                         )}
 
                         {selectedObj.shape === 'octahedron' && (
@@ -4008,22 +4699,66 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
                     />
                   </label>
+                  <label className="block space-y-0.5 pt-0.5">
+                    <div className="flex justify-between text-[10px] text-[#64748B]">
+                      <span>Light Angle</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round(doc.env.lightAngle ?? 0)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={360}
+                      step={5}
+                      value={doc.env.lightAngle ?? 0}
+                      onChange={(e) => updateEnv({ lightAngle: parseFloat(e.target.value) })}
+                      onDoubleClick={() => updateEnv({ lightAngle: 0 })}
+                      title="Orbit studio lights 360° (double-click to reset)"
+                      className="w-full h-1.5 accent-[#2563EB] cursor-pointer"
+                    />
+                  </label>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+                {/* Pro Stage Floor / Pedestal Selector */}
+                <div className="space-y-1.5 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+                    Stage Floor
+                  </div>
+                  <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                    {(
+                      [
+                        { id: 'shadow', label: 'Soft' },
+                        { id: 'mirror', label: 'Mirror' },
+                        { id: 'podium', label: 'Podium' },
+                        { id: 'none', label: 'None' },
+                      ] as { id: StageFloorStyle; label: string }[]
+                    ).map((st) => {
+                      const activeStage =
+                        doc.env.stageStyle ?? (doc.env.showFloor ? 'shadow' : 'none');
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() =>
+                            updateEnv({ stageStyle: st.id, showFloor: st.id !== 'none' })
+                          }
+                          className={miniSegCls(activeStage === st.id)}
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
                   <button
                     type="button"
                     onClick={() => updateEnv({ showGrid: !doc.env.showGrid })}
                     className={miniSegCls(doc.env.showGrid)}
                   >
                     Grid
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateEnv({ showFloor: !doc.env.showFloor })}
-                    className={miniSegCls(doc.env.showFloor)}
-                  >
-                    Shadow
                   </button>
                   <button
                     type="button"
@@ -4043,6 +4778,33 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               </>
             )}
           </aside>
+        )}
+
+        {/* Live 360° Video Recording Indicator */}
+        {exportBusy === 'video' && (
+          <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30">
+            <div className={`px-3 py-1.5 rounded-[10px] text-xs font-medium tabular-nums flex items-center gap-2 ${floatingCardCls}`}>
+              <span className="text-[#2563EB] dark:text-[#60A5FA] font-semibold">
+                Recording 360° Video
+              </span>
+              <span className="font-mono">{videoProgress}%</span>
+            </div>
+          </div>
+        )}
+
+        {/* Interactive 3D ViewCube Minimap (bottom-right directly above the dock, matching Canvas Minimap!) */}
+        {!cleanView && viewCubeOpen && !isNarrowStage && (
+          <div className="pointer-events-none absolute right-3 bottom-[52px] z-20">
+            <Studio3DViewCube
+              yawDeg={cameraOrient.yaw}
+              pitchDeg={cameraOrient.pitch}
+              activeView={cameraView}
+              onSelectView={(v) => {
+                setCameraView(v);
+                engineRef.current?.setCameraView(v);
+              }}
+            />
+          </div>
         )}
 
         {/* 6. Floating Bottom-Left Undo/Redo + Camera Dock (or Minimal Clean View Exit) */}
@@ -4121,6 +4883,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
           <div className={`pointer-events-auto flex items-center gap-0.5 px-1 py-1 rounded-[11px] ${floatingCardCls}`}>
             <button
               type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              data-lumina-tooltip="Command Palette"
+              data-tooltip-shortcut="/"
+              aria-label="Command Palette"
+              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 const order: SceneLightingMode[] = ['studio', 'warm', 'cool', 'dramatic', 'sunset'];
                 const next = order[(order.indexOf(doc.env.lighting) + 1) % order.length];
@@ -4145,14 +4917,47 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
             >
               <RotateCw className="w-3.5 h-3.5" />
             </button>
+            {!isNarrowStage && (
+              <button
+                type="button"
+                onClick={() => setViewCubeOpen((v) => !v)}
+                data-lumina-tooltip={viewCubeOpen ? 'Hide 3D ViewCube' : 'Show 3D ViewCube'}
+                data-tooltip-shortcut="Shift + M"
+                aria-label="Toggle 3D ViewCube"
+                aria-pressed={viewCubeOpen}
+                className={`w-7 h-7 rounded-[7px] flex items-center justify-center cursor-pointer transition-colors ${
+                  viewCubeOpen
+                    ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
+                    : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setCleanView(true)}
-              data-lumina-tooltip="Clean View — hide panels (U)"
+              data-lumina-tooltip="Clean View"
+              data-tooltip-shortcut="U"
               aria-label="Clean View"
               className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
             >
               <EyeOff className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen((v) => !v)}
+              data-lumina-tooltip="3D Studio shortcuts"
+              data-tooltip-shortcut="?"
+              aria-label="3D Studio keyboard shortcuts"
+              aria-pressed={shortcutsOpen}
+              className={`w-7 h-7 rounded-[7px] flex items-center justify-center cursor-pointer transition-colors ${
+                shortcutsOpen
+                  ? 'bg-[#2563EB]/14 text-[#2563EB] dark:bg-[#60A5FA]/18 dark:text-[#60A5FA]'
+                  : 'text-[#475569] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -4206,6 +5011,23 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                       >
                         <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
                         <span>Replace Photo</span>
+                      </button>
+                    )}
+                    {target.kind !== 'photo' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          handleToggleLight([target.id]);
+                        }}
+                        className={menuItemCls}
+                      >
+                        <Lightbulb
+                          className={`w-3.5 h-3.5 ${
+                            target.lightOn ? 'text-amber-500' : 'text-[#64748B]'
+                          }`}
+                        />
+                        <span>{target.lightOn ? 'Turn Light OFF' : 'Turn Light ON'}</span>
                       </button>
                     )}
                     <button
@@ -4529,6 +5351,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                 resolution={exportResolution}
                 format={exportFormat}
                 transparent={exportTransparent}
+                trimAlpha={exportTrimAlpha}
                 pixelDimensions={
                   engineRef.current?.getExportDimensions(exportResolution) ?? {
                     width: 3840,
@@ -4536,12 +5359,15 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                   }
                 }
                 exportBusy={exportBusy}
+                videoProgress={videoProgress}
                 copiedOk={copiedExportOk}
                 onChangeResolution={setExportResolution}
                 onChangeFormat={setExportFormat}
                 onChangeTransparent={setExportTransparent}
+                onChangeTrimAlpha={setExportTrimAlpha}
                 onSaveImage={() => void handleSaveStudioImage()}
                 onCopyImage={() => void handleCopyStudioImage()}
+                onExportVideo={() => void handleExportVideo()}
                 onExportGlb={() => void handleExportGlb()}
               />
             )}
@@ -4589,7 +5415,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
               <div className="space-y-2 p-1">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
-                    20 Vector Emblems
+                    {STUDIO3D_EMBLEMS.length} Vector Icons
                   </span>
                   <button
                     type="button"
@@ -4603,8 +5429,30 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                     <span>Upload .SVG</span>
                   </button>
                 </div>
-                <div className="grid grid-cols-4 gap-1 max-h-[260px] overflow-y-auto island-scroll">
-                  {STUDIO3D_EMBLEMS.map((em) => (
+                <div className="grid grid-cols-5 gap-0.5 p-0.5 rounded-[7px] bg-black/[0.04] dark:bg-white/[0.05]">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'light', label: 'Lights' },
+                      { id: 'brand', label: 'Brand' },
+                      { id: 'media', label: 'Media' },
+                      { id: 'organic', label: 'Blob' },
+                    ] as const
+                  ).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setEmblemCategory(c.id)}
+                      className={miniSegCls(emblemCategory === c.id)}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-4 gap-1 max-h-[268px] overflow-y-auto island-scroll">
+                  {STUDIO3D_EMBLEMS.filter(
+                    (em) => emblemCategory === 'all' || em.category === emblemCategory
+                  ).map((em) => (
                     <button
                       key={em.id}
                       type="button"
@@ -4612,8 +5460,16 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
                         setOpenMenu(null);
                         handleAddObject(createEmblemObject(em.id, em.label));
                       }}
-                      className="h-12 rounded-[8px] border border-black/[0.06] dark:border-white/[0.08] hover:border-[#2563EB]/50 hover:bg-[#2563EB]/[0.06] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
+                      title={
+                        em.defaultLight
+                          ? `${em.label} — live light icon (can turn ON/OFF)`
+                          : em.label
+                      }
+                      className="relative h-12 rounded-[8px] border border-black/[0.06] dark:border-white/[0.08] hover:border-[#2563EB]/50 hover:bg-[#2563EB]/[0.06] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
                     >
+                      {em.defaultLight && (
+                        <Lightbulb className="w-2.5 h-2.5 text-amber-500 absolute top-1 right-1" />
+                      )}
                       <span
                         className="w-4 h-4 text-[#181B20] dark:text-[#ECEFF4] [&>svg]:w-full [&>svg]:h-full [&>svg]:fill-current"
                         dangerouslySetInnerHTML={{ __html: em.svg }}
@@ -4630,6 +5486,19 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = ({
           </div>,
           document.body
         )}
+
+      {/* 3D Studio Keyboard Shortcuts Modal (exact Lumina Canvas modal convention) */}
+      <Studio3DShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
+
+      {/* 3D Studio Pro Command Palette (/ or Ctrl+K) */}
+      <Studio3DCommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        commands={studioCommands}
+      />
     </div>
   );
 };

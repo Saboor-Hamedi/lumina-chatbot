@@ -14,6 +14,7 @@ import type {
   SceneLightingMode,
   SceneObject3D,
   Shape3DPrimitive,
+  StageFloorStyle,
   Studio3DFontId,
 } from './sceneTypes';
 
@@ -44,6 +45,7 @@ const VALID_FONTS = new Set<Studio3DFontId>([
 const VALID_SHAPES = new Set<Shape3DPrimitive>([
   'box',
   'sphere',
+  'blob',
   'cylinder',
   'cone',
   'torus',
@@ -95,6 +97,7 @@ const VALID_LIGHTING = new Set<SceneLightingMode>([
   'dramatic',
   'sunset',
 ]);
+const VALID_STAGE_STYLES = new Set<StageFloorStyle>(['shadow', 'mirror', 'podium', 'none']);
 
 function finiteNum(val: unknown, fallback: number, min: number, max: number): number {
   const n = typeof val === 'number' ? val : Number(val);
@@ -204,6 +207,9 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       iridescence: o.iridescence !== undefined ? finiteNum(o.iridescence, 0, 0, 1) : undefined,
       emissiveIntensity: finiteNum(o.emissiveIntensity, 0, 0, 2),
       brushed: Boolean(o.brushed),
+      lightOn: o.lightOn !== undefined ? Boolean(o.lightOn) : undefined,
+      lightIntensity: o.lightIntensity !== undefined ? finiteNum(o.lightIntensity, 3.2, 0.4, 8) : undefined,
+      lightRadius: o.lightRadius !== undefined ? finiteNum(o.lightRadius, 12, 4, 24) : undefined,
       text: typeof o.text === 'string' ? o.text.slice(0, 80) : undefined,
       uppercase: o.uppercase !== undefined ? Boolean(o.uppercase) : undefined,
       fontId: VALID_FONTS.has(o.fontId as Studio3DFontId) ? (o.fontId as Studio3DFontId) : undefined,
@@ -230,6 +236,8 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       radialSegments: o.radialSegments !== undefined ? Math.round(finiteNum(o.radialSegments, 32, 3, 64)) : undefined,
       starPoints: o.starPoints !== undefined ? Math.round(finiteNum(o.starPoints, 5, 3, 12)) : undefined,
       innerRadius: o.innerRadius !== undefined ? finiteNum(o.innerRadius, 0.48, 0.15, 0.9) : undefined,
+      blobMorph: o.blobMorph !== undefined ? finiteNum(o.blobMorph, 0.28, 0.05, 0.65) : undefined,
+      blobSeed: o.blobSeed !== undefined ? finiteNum(o.blobSeed, 12, 0, 100) : undefined,
       photoSrc:
         typeof o.photoSrc === 'string' &&
         (o.photoSrc.startsWith('data:image/') || o.photoSrc.startsWith('blob:'))
@@ -262,6 +270,10 @@ export function sanitizeSceneDocument(raw: unknown, fallbackName = 'Untitled 3D 
       ? (rawEnv.lighting as SceneLightingMode)
       : DEFAULT_SCENE_ENV.lighting,
     exposure: finiteNum(rawEnv.exposure, 1.0, 0.6, 1.55),
+    lightAngle: finiteNum(rawEnv.lightAngle, 0, 0, 360),
+    stageStyle: VALID_STAGE_STYLES.has(rawEnv.stageStyle as StageFloorStyle)
+      ? (rawEnv.stageStyle as StageFloorStyle)
+      : undefined,
     showGrid: rawEnv.showGrid !== undefined ? Boolean(rawEnv.showGrid) : DEFAULT_SCENE_ENV.showGrid,
     showFloor: rawEnv.showFloor !== undefined ? Boolean(rawEnv.showFloor) : DEFAULT_SCENE_ENV.showFloor,
     showWireframe: Boolean(rawEnv.showWireframe),
