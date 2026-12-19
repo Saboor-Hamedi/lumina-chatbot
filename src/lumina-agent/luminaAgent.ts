@@ -1123,8 +1123,15 @@ export class LuminaAgent {
       ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 4))
       : '';
 
+    // Prioritize PDF & Presentation Deck Studio intent before general single-image detection
+    // so prompts like "create a 10-slide PDF about AI with images" always build a full deck!
+    const isExplicitMediaSlash = /^\/(image|img|gif|video|vid)\b/i.test(lastUserMessage.trim());
+    const detectedSlideIntent =
+      !req.mediaRequest && !isExplicitMediaSlash ? detectSlideDeckIntent(lastUserMessage) : null;
+
     // Multi-provider Image (1..4), Animated GIF, and Borderless Cinema Video generation
-    const detectedMedia = !req.mediaRequest ? detectMediaGenerationIntent(lastUserMessage) : null;
+    const detectedMedia =
+      !req.mediaRequest && !detectedSlideIntent ? detectMediaGenerationIntent(lastUserMessage) : null;
     const activeMediaReq: MediaGenerationRequest | null =
       req.mediaRequest ??
       (detectedMedia
@@ -1165,8 +1172,7 @@ export class LuminaAgent {
       }
     }
 
-    // Interactive PDF & Presentation Deck Studio generation (3..25 slides, 20 templates)
-    const detectedSlideIntent = !activeMediaReq ? detectSlideDeckIntent(lastUserMessage) : null;
+    // Interactive PDF & Presentation Deck Studio generation (3..25 slides, 20 templates, slide visuals)
     let slideDeckPromptBlock = '';
     if (detectedSlideIntent) {
       emit({

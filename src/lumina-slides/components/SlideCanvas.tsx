@@ -1,6 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  ImagePlus,
+  Maximize2,
+  Minimize2,
+  MoveHorizontal,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { getSlideTemplate } from '../data/slideTemplates';
-import type { SlideItem, SlideTemplateId, SlideTemplateSpec } from '../slideTypes';
+import type {
+  SlideImagePosition,
+  SlideItem,
+  SlideTemplateId,
+  SlideTemplateSpec,
+} from '../slideTypes';
+import { buildEditorialSlideVisualUrl } from '../utils/slideVisualArt';
 
 interface SlideCanvasProps {
   slide: SlideItem;
@@ -12,11 +26,15 @@ interface SlideCanvasProps {
   totalSlides: number;
   editable?: boolean;
   onChangeSlide?: (patch: Partial<SlideItem>) => void;
+  onRequestAiImage?: () => void;
+  onUploadImageFile?: (file: File) => void;
+  isGeneratingImage?: boolean;
   className?: string;
 }
 
 const LOGICAL_W = 960;
 const LOGICAL_H = 540;
+const POSITION_CYCLE: SlideImagePosition[] = ['right', 'left', 'top', 'background'];
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
@@ -155,10 +173,154 @@ function SlideMotifOverlay({ tpl }: { tpl: SlideTemplateSpec }) {
   }
 }
 
+interface SlideImageFrameProps {
+  url: string;
+  fallbackUrl: string;
+  alt: string;
+  caption?: string;
+  fit: 'cover' | 'contain';
+  position: SlideImagePosition;
+  tpl: SlideTemplateSpec;
+  editable: boolean;
+  isGeneratingImage: boolean;
+  onCyclePosition: () => void;
+  onToggleFit: () => void;
+  onRequestAiImage?: () => void;
+  onTriggerUpload: () => void;
+  onRemoveImage: () => void;
+  onChangeCaption?: (caption: string) => void;
+}
+
+function SlideImageFrame({
+  url,
+  fallbackUrl,
+  alt,
+  caption,
+  fit,
+  position,
+  tpl,
+  editable,
+  isGeneratingImage,
+  onCyclePosition,
+  onToggleFit,
+  onRequestAiImage,
+  onTriggerUpload,
+  onRemoveImage,
+  onChangeCaption,
+}: SlideImageFrameProps) {
+  const [srcFailed, setSrcFailed] = useState(false);
+
+  useEffect(() => {
+    setSrcFailed(false);
+  }, [url]);
+
+  const effectiveUrl = srcFailed ? fallbackUrl : url;
+
+  return (
+    <div className="group/img relative w-full h-full flex flex-col min-h-0">
+      <div
+        className="relative flex-1 min-h-0 rounded-xl overflow-hidden"
+        style={{
+          backgroundColor: tpl.surface,
+          border: `1px solid ${tpl.surfaceBorder}`,
+        }}
+      >
+        <img
+          src={effectiveUrl}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          onError={() => setSrcFailed(true)}
+          className={`w-full h-full ${fit === 'contain' ? 'object-contain p-2' : 'object-cover'}`}
+        />
+
+        {isGeneratingImage && (
+          <div className="absolute inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center">
+            <span className="px-3 py-1.5 rounded-lg bg-black/75 text-white text-[12px] font-medium">
+              Creating visual…
+            </span>
+          </div>
+        )}
+
+        {editable && !isGeneratingImage && (
+          <div className="absolute top-2.5 right-2.5 flex items-center gap-1 opacity-0 group-hover/img:opacity-100 focus-within:opacity-100 transition-opacity bg-[#0F131B]/82 backdrop-blur-md text-white p-1 rounded-[8px] border border-white/15">
+            <button
+              type="button"
+              onClick={onCyclePosition}
+              title={`Image position: ${position} (click to switch)`}
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center hover:bg-white/15 transition-colors cursor-pointer"
+            >
+              <MoveHorizontal className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleFit}
+              title={fit === 'cover' ? 'Switch to Fit (contain)' : 'Switch to Fill (cover)'}
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center hover:bg-white/15 transition-colors cursor-pointer"
+            >
+              {fit === 'cover' ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onTriggerUpload}
+              title="Replace with local image"
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center hover:bg-white/15 transition-colors cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+            </button>
+            {onRequestAiImage && (
+              <button
+                type="button"
+                onClick={onRequestAiImage}
+                title="Generate AI visual for this slide"
+                className="w-7 h-7 rounded-[6px] flex items-center justify-center hover:bg-white/15 text-[#93C5FD] transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onRemoveImage}
+              title="Remove image"
+              className="w-7 h-7 rounded-[6px] flex items-center justify-center hover:bg-rose-500/30 text-rose-300 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {(caption || editable) && (
+        <div className="mt-1.5">
+          {editable ? (
+            <input
+              type="text"
+              value={caption ?? ''}
+              placeholder="Optional caption"
+              onChange={(e) => onChangeCaption?.(e.target.value)}
+              className="w-full bg-transparent text-[10.5px] border border-transparent hover:border-current/20 focus:border-current/40 focus:outline-none rounded px-1 -mx-1"
+              style={{ color: tpl.mutedColor }}
+            />
+          ) : (
+            caption && (
+              <div className="text-[10.5px] truncate" style={{ color: tpl.mutedColor }}>
+                {caption}
+              </div>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Exact 16:9 responsive presentation slide canvas scaled smoothly via ResizeObserver
- * from a fixed 960x540 logical frame so thumbnails, main stage, and fullscreen present
- * mode render with identical typographic proportions and zero overflow.
+ * from a fixed 960x540 logical frame so thumbnails, main stage, fullscreen present,
+ * and HiDPI PDF exports share identical visual geometry and crisp image framing.
  */
 export function SlideCanvas({
   slide,
@@ -170,11 +332,21 @@ export function SlideCanvas({
   totalSlides,
   editable = false,
   onChangeSlide,
+  onRequestAiImage,
+  onUploadImageFile,
+  isGeneratingImage = false,
   className = '',
 }: SlideCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const [scale, setScale] = useState(1);
+  const [dragOver, setDragOver] = useState(false);
+  const [bgFailed, setBgFailed] = useState(false);
   const tpl = getSlideTemplate(templateId);
+
+  useEffect(() => {
+    setBgFailed(false);
+  }, [slide.image?.url]);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -191,6 +363,37 @@ export function SlideCanvas({
     return () => ro.disconnect();
   }, []);
 
+  const fallbackArtUrl = useMemo(
+    () => buildEditorialSlideVisualUrl(slide.image?.prompt || slide.title || deckTitle, templateId),
+    [slide.image?.prompt, slide.title, deckTitle, templateId]
+  );
+
+  const effectiveImage = useMemo(() => {
+    if (slide.image?.url) return slide.image;
+    if (slide.layout === 'visual') {
+      return {
+        url: fallbackArtUrl,
+        alt: slide.title,
+        position: 'right' as SlideImagePosition,
+        fit: 'cover' as const,
+      };
+    }
+    return null;
+  }, [slide.image, slide.layout, slide.title, fallbackArtUrl]);
+
+  const hasBgImage = effectiveImage?.position === 'background';
+  const hasSplitImage =
+    Boolean(effectiveImage) &&
+    (effectiveImage!.position === 'right' || effectiveImage!.position === 'left') &&
+    (slide.layout === 'title' ||
+      slide.layout === 'visual' ||
+      slide.layout === 'bullets' ||
+      slide.layout === 'closing');
+  const hasTopImage =
+    Boolean(effectiveImage) &&
+    effectiveImage!.position === 'top' &&
+    (slide.layout === 'visual' || slide.layout === 'bullets' || slide.layout === 'closing');
+
   const inputBase =
     'bg-transparent border border-transparent hover:border-current/20 focus:border-current/45 focus:outline-none rounded px-1 -mx-1 transition-colors w-full resize-none';
 
@@ -198,14 +401,170 @@ export function SlideCanvas({
     ? new Date(deckUpdatedAt).toLocaleDateString()
     : new Date().toLocaleDateString();
 
+  const handleCyclePosition = () => {
+    if (!effectiveImage) return;
+    const nextIdx = (POSITION_CYCLE.indexOf(effectiveImage.position) + 1) % POSITION_CYCLE.length;
+    onChangeSlide?.({
+      image: {
+        ...effectiveImage,
+        position: POSITION_CYCLE[nextIdx],
+      },
+    });
+  };
+
+  const handleToggleFit = () => {
+    if (!effectiveImage) return;
+    onChangeSlide?.({
+      image: {
+        ...effectiveImage,
+        fit: effectiveImage.fit === 'contain' ? 'cover' : 'contain',
+      },
+    });
+  };
+
+  const handleRemoveImage = () => {
+    onChangeSlide?.({
+      image: undefined,
+      layout: slide.layout === 'visual' ? 'bullets' : slide.layout,
+    });
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!editable || !onUploadImageFile) return;
+    e.preventDefault();
+    setDragOver(true);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!editable || !onUploadImageFile) return;
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      onUploadImageFile(file);
+    }
+  };
+
+  const renderImageFrame = () => {
+    if (!effectiveImage) return null;
+    return (
+      <SlideImageFrame
+        url={effectiveImage.url}
+        fallbackUrl={fallbackArtUrl}
+        alt={effectiveImage.alt || slide.title}
+        caption={effectiveImage.caption}
+        fit={effectiveImage.fit ?? 'cover'}
+        position={effectiveImage.position}
+        tpl={tpl}
+        editable={editable}
+        isGeneratingImage={isGeneratingImage}
+        onCyclePosition={handleCyclePosition}
+        onToggleFit={handleToggleFit}
+        onRequestAiImage={onRequestAiImage}
+        onTriggerUpload={() => uploadInputRef.current?.click()}
+        onRemoveImage={handleRemoveImage}
+        onChangeCaption={(caption) =>
+          onChangeSlide?.({
+            image: { ...effectiveImage, caption },
+          })
+        }
+      />
+    );
+  };
+
+  const renderBulletsColumn = (compact = false) => (
+    <div className="flex flex-col justify-between h-full py-0.5 min-h-0">
+      <ul className={compact ? 'space-y-2.5' : 'space-y-3.5'}>
+        {(slide.bullets ?? []).map((item, idx) => (
+          <li key={idx} className="flex items-start gap-3.5">
+            <span
+              className="text-[12px] font-bold tabular-nums pt-[3px] shrink-0 w-5"
+              style={{ color: tpl.accent }}
+            >
+              {String(idx + 1).padStart(2, '0')}
+            </span>
+            {editable ? (
+              <input
+                type="text"
+                value={item}
+                onChange={(e) => {
+                  const next = (slide.bullets ?? []).map((b, bi) =>
+                    bi === idx ? e.target.value : b
+                  );
+                  onChangeSlide?.({ bullets: next });
+                }}
+                className={`${inputBase} ${compact ? 'text-[14px]' : 'text-[15.5px]'} leading-snug`}
+                style={{ color: tpl.textColor }}
+              />
+            ) : (
+              <span className={`${compact ? 'text-[14px]' : 'text-[15.5px]'} leading-snug`}>
+                {item}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {(slide.callout || editable) && (
+        <div
+          className="mt-4 rounded-xl px-4 py-3"
+          style={{
+            backgroundColor: hexToRgba(tpl.accent, tpl.isDark ? 0.14 : 0.08),
+            border: `1px solid ${hexToRgba(tpl.accent, 0.3)}`,
+          }}
+        >
+          {editable ? (
+            <input
+              type="text"
+              value={slide.callout ?? ''}
+              placeholder="Optional takeaway"
+              onChange={(e) => onChangeSlide?.({ callout: e.target.value })}
+              className={`${inputBase} text-[12.5px] font-semibold`}
+              style={{ color: tpl.titleColor }}
+            />
+          ) : (
+            <div className="text-[12.5px] font-semibold" style={{ color: tpl.titleColor }}>
+              {slide.callout}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={hostRef}
+      onDragOver={handleDragOver}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={handleDrop}
       className={`relative w-full aspect-video overflow-hidden select-none ${className}`}
       style={{
         background: `linear-gradient(135deg, ${tpl.bg} 0%, ${tpl.bgSecondary} 100%)`,
       }}
     >
+      {editable && onUploadImageFile && (
+        <input
+          ref={uploadInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) onUploadImageFile(file);
+          }}
+        />
+      )}
+
+      {dragOver && (
+        <div className="absolute inset-0 z-30 bg-[#2563EB]/20 backdrop-blur-[2px] border-2 border-dashed border-[#2563EB] flex items-center justify-center pointer-events-none">
+          <div className="px-4 py-2 rounded-[10px] bg-[#0F131B]/85 text-white text-[13px] font-medium">
+            Drop image onto Slide {slideIndex + 1}
+          </div>
+        </div>
+      )}
+
       <div
         className="absolute top-0 left-0 origin-top-left"
         style={{
@@ -216,77 +575,134 @@ export function SlideCanvas({
           color: tpl.textColor,
         }}
       >
+        {/* Optional Full-Bleed Background Image + Measured Contrast Scrim */}
+        {hasBgImage && effectiveImage && (
+          <>
+            <img
+              src={bgFailed ? fallbackArtUrl : effectiveImage.url}
+              alt={effectiveImage.alt || slide.title}
+              referrerPolicy="no-referrer"
+              onError={() => setBgFailed(true)}
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+            />
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background: `linear-gradient(110deg, ${hexToRgba(tpl.bg, 0.92)} 0%, ${hexToRgba(
+                  tpl.bg,
+                  0.76
+                )} 56%, ${hexToRgba(tpl.bgSecondary, 0.56)} 100%)`,
+              }}
+            />
+          </>
+        )}
+
         <SlideMotifOverlay tpl={tpl} />
 
-        <div className="relative z-10 w-full h-full flex flex-col px-14 pt-12 pb-8">
+        {/* Subtle background image quick controls when editing */}
+        {editable && hasBgImage && (
+          <div className="absolute top-4 right-5 z-20 flex items-center gap-1 bg-[#0F131B]/78 backdrop-blur-md text-white p-1 rounded-[8px] border border-white/15">
+            <button
+              type="button"
+              onClick={handleCyclePosition}
+              title="Switch image position (Split / Top / Backdrop)"
+              className="px-2 h-6 rounded-[6px] text-[10.5px] font-medium hover:bg-white/15 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <MoveHorizontal className="w-3 h-3" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRemoveImage}
+              title="Remove background image"
+              className="w-6 h-6 rounded-[6px] flex items-center justify-center hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        <div className="relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7">
           {slide.layout === 'title' ? (
-            <div className="flex-1 flex flex-col justify-center max-w-[820px]">
-              {(slide.kicker || editable) && (
-                <div className="mb-3">
-                  {editable ? (
-                    <input
-                      type="text"
-                      value={slide.kicker ?? ''}
-                      placeholder="Add kicker label"
-                      onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
-                      className={`${inputBase} text-[13px] font-semibold tracking-wide`}
-                      style={{ color: tpl.accent }}
-                    />
-                  ) : (
-                    <div className="text-[13px] font-semibold tracking-wide" style={{ color: tpl.accent }}>
-                      {slide.kicker}
-                    </div>
-                  )}
-                </div>
-              )}
+            <div
+              className={`flex-1 min-h-0 flex items-center gap-10 ${
+                hasSplitImage && effectiveImage?.position === 'left' ? 'flex-row-reverse' : 'flex-row'
+              }`}
+            >
+              <div className={`flex flex-col justify-center ${hasSplitImage ? 'w-[54%]' : 'max-w-[820px]'}`}>
+                {(slide.kicker || editable) && (
+                  <div className="mb-3">
+                    {editable ? (
+                      <input
+                        type="text"
+                        value={slide.kicker ?? ''}
+                        placeholder="Section label"
+                        onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
+                        className={`${inputBase} text-[13px] font-semibold tracking-wide`}
+                        style={{ color: tpl.accent }}
+                      />
+                    ) : (
+                      <div className="text-[13px] font-semibold tracking-wide" style={{ color: tpl.accent }}>
+                        {slide.kicker}
+                      </div>
+                    )}
+                  </div>
+                )}
 
-              {editable ? (
-                <textarea
-                  rows={2}
-                  value={slide.title}
-                  onChange={(e) => onChangeSlide?.({ title: e.target.value })}
-                  className={`${inputBase} text-[44px] leading-[1.12] font-bold tracking-tight`}
-                  style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
-                />
-              ) : (
-                <h1
-                  className="text-[44px] leading-[1.12] font-bold tracking-tight"
-                  style={{
-                    color: tpl.titleColor,
-                    fontFamily: tpl.displayFont,
-                    textWrap: 'balance',
-                  }}
-                >
-                  {slide.title}
-                </h1>
-              )}
-
-              <div className="w-14 h-[3px] my-5" style={{ backgroundColor: tpl.accent }} />
-
-              {(slide.subtitle || editable) &&
-                (editable ? (
+                {editable ? (
                   <textarea
                     rows={2}
-                    value={slide.subtitle ?? ''}
-                    placeholder="Add subtitle framing..."
-                    onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
-                    className={`${inputBase} text-[17px] leading-relaxed max-w-[700px]`}
-                    style={{ color: tpl.textColor }}
+                    value={slide.title}
+                    onChange={(e) => onChangeSlide?.({ title: e.target.value })}
+                    className={`${inputBase} ${
+                      hasSplitImage ? 'text-[38px]' : 'text-[44px]'
+                    } leading-[1.12] font-bold tracking-tight`}
+                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
                   />
                 ) : (
-                  <p className="text-[17px] leading-relaxed max-w-[700px]" style={{ color: tpl.textColor }}>
-                    {slide.subtitle}
-                  </p>
-                ))}
+                  <h1
+                    className={`${
+                      hasSplitImage ? 'text-[38px]' : 'text-[44px]'
+                    } leading-[1.12] font-bold tracking-tight`}
+                    style={{
+                      color: tpl.titleColor,
+                      fontFamily: tpl.displayFont,
+                      textWrap: 'balance',
+                    }}
+                  >
+                    {slide.title}
+                  </h1>
+                )}
 
-              <div className="mt-10 text-[12px] font-medium" style={{ color: tpl.mutedColor }}>
-                {deckAuthor || 'Lumina Workspace'} · {dateLabel}
+                <div className="w-14 h-[3px] my-5" style={{ backgroundColor: tpl.accent }} />
+
+                {(slide.subtitle || editable) &&
+                  (editable ? (
+                    <textarea
+                      rows={2}
+                      value={slide.subtitle ?? ''}
+                      placeholder="Add subtitle framing..."
+                      onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
+                      className={`${inputBase} text-[16px] leading-relaxed max-w-[680px]`}
+                      style={{ color: tpl.textColor }}
+                    />
+                  ) : (
+                    <p className="text-[16px] leading-relaxed max-w-[680px]" style={{ color: tpl.textColor }}>
+                      {slide.subtitle}
+                    </p>
+                  ))}
+
+                <div className="mt-8 text-[12px] font-medium" style={{ color: tpl.mutedColor }}>
+                  {deckAuthor || 'Lumina Workspace'} · {dateLabel}
+                </div>
               </div>
+
+              {hasSplitImage && <div className="w-[46%] h-[340px] shrink-0">{renderImageFrame()}</div>}
             </div>
           ) : (
             <div className="flex-1 flex flex-col min-h-0">
               {/* Slide Header */}
-              <div className="mb-5">
+              <div className="mb-4">
                 {(slide.kicker || editable) &&
                   (editable ? (
                     <input
@@ -294,12 +710,12 @@ export function SlideCanvas({
                       value={slide.kicker ?? ''}
                       placeholder="Section label"
                       onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
-                      className={`${inputBase} text-[11px] font-semibold tracking-wide mb-1`}
+                      className={`${inputBase} text-[11px] font-semibold tracking-wide mb-0.5`}
                       style={{ color: tpl.accent }}
                     />
                   ) : (
                     <div
-                      className="text-[11px] font-semibold tracking-wide mb-1"
+                      className="text-[11px] font-semibold tracking-wide mb-0.5"
                       style={{ color: tpl.accent }}
                     >
                       {slide.kicker}
@@ -311,12 +727,12 @@ export function SlideCanvas({
                     type="text"
                     value={slide.title}
                     onChange={(e) => onChangeSlide?.({ title: e.target.value })}
-                    className={`${inputBase} text-[28px] leading-tight font-bold tracking-tight`}
+                    className={`${inputBase} text-[27px] leading-tight font-bold tracking-tight`}
                     style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
                   />
                 ) : (
                   <h2
-                    className="text-[28px] leading-tight font-bold tracking-tight"
+                    className="text-[27px] leading-tight font-bold tracking-tight"
                     style={{
                       color: tpl.titleColor,
                       fontFamily: tpl.displayFont,
@@ -332,13 +748,13 @@ export function SlideCanvas({
                     <input
                       type="text"
                       value={slide.subtitle ?? ''}
-                      placeholder="Optional subtitle..."
+                      placeholder="Optional subtitle"
                       onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
-                      className={`${inputBase} text-[13.5px] mt-1`}
+                      className={`${inputBase} text-[13px] mt-0.5`}
                       style={{ color: tpl.mutedColor }}
                     />
                   ) : (
-                    <p className="text-[13.5px] mt-1 line-clamp-2" style={{ color: tpl.mutedColor }}>
+                    <p className="text-[13px] mt-0.5 line-clamp-2" style={{ color: tpl.mutedColor }}>
                       {slide.subtitle}
                     </p>
                   ))}
@@ -347,7 +763,7 @@ export function SlideCanvas({
               {/* Layout Body */}
               <div className="flex-1 min-h-0 flex flex-col justify-center">
                 {slide.layout === 'metrics' && slide.metrics && slide.metrics.length > 0 ? (
-                  <div className="space-y-5">
+                  <div className="space-y-4">
                     <div
                       className="grid gap-4"
                       style={{
@@ -357,7 +773,7 @@ export function SlideCanvas({
                       {slide.metrics.map((m, i) => (
                         <div
                           key={i}
-                          className="rounded-xl p-5 flex flex-col justify-between min-h-[176px]"
+                          className="rounded-xl p-5 flex flex-col justify-between min-h-[172px]"
                           style={{
                             backgroundColor: tpl.surface,
                             border: `1px solid ${tpl.surfaceBorder}`,
@@ -437,7 +853,7 @@ export function SlideCanvas({
                     )}
                   </div>
                 ) : slide.layout === 'two-column' && slide.columns ? (
-                  <div className="grid grid-cols-2 gap-5 h-full max-h-[290px]">
+                  <div className="grid grid-cols-2 gap-5 h-full max-h-[296px]">
                     {slide.columns.map((col, ci) => (
                       <div
                         key={ci}
@@ -661,63 +1077,24 @@ export function SlideCanvas({
                       )}
                     </div>
                   </div>
-                ) : (
-                  /* Bullets or Closing */
-                  <div className="flex flex-col justify-between h-full py-1">
-                    <ul className="space-y-3.5">
-                      {(slide.bullets ?? []).map((item, idx) => (
-                        <li key={idx} className="flex items-start gap-4">
-                          <span
-                            className="text-[12px] font-bold tabular-nums pt-[3px] shrink-0 w-5"
-                            style={{ color: tpl.accent }}
-                          >
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          {editable ? (
-                            <input
-                              type="text"
-                              value={item}
-                              onChange={(e) => {
-                                const next = (slide.bullets ?? []).map((b, bi) =>
-                                  bi === idx ? e.target.value : b
-                                );
-                                onChangeSlide?.({ bullets: next });
-                              }}
-                              className={`${inputBase} text-[15.5px] leading-snug`}
-                              style={{ color: tpl.textColor }}
-                            />
-                          ) : (
-                            <span className="text-[15.5px] leading-snug">{item}</span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-
-                    {(slide.callout || editable) && (
-                      <div
-                        className="mt-5 rounded-xl px-5 py-3.5"
-                        style={{
-                          backgroundColor: hexToRgba(tpl.accent, tpl.isDark ? 0.14 : 0.08),
-                          border: `1px solid ${hexToRgba(tpl.accent, 0.3)}`,
-                        }}
-                      >
-                        {editable ? (
-                          <input
-                            type="text"
-                            value={slide.callout ?? ''}
-                            placeholder="Optional bottom takeaway..."
-                            onChange={(e) => onChangeSlide?.({ callout: e.target.value })}
-                            className={`${inputBase} text-[13px] font-semibold`}
-                            style={{ color: tpl.titleColor }}
-                          />
-                        ) : (
-                          <div className="text-[13px] font-semibold" style={{ color: tpl.titleColor }}>
-                            {slide.callout}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                ) : hasSplitImage ? (
+                  <div
+                    className={`flex items-stretch gap-7 h-full max-h-[316px] ${
+                      effectiveImage?.position === 'left' ? 'flex-row-reverse' : 'flex-row'
+                    }`}
+                  >
+                    <div className="w-[54%] min-w-0 flex flex-col justify-center">
+                      {renderBulletsColumn(true)}
+                    </div>
+                    <div className="w-[46%] shrink-0 min-h-0">{renderImageFrame()}</div>
                   </div>
+                ) : hasTopImage ? (
+                  <div className="flex flex-col gap-3.5 h-full max-h-[320px]">
+                    <div className="h-[154px] shrink-0">{renderImageFrame()}</div>
+                    <div className="flex-1 min-h-0 overflow-hidden">{renderBulletsColumn(true)}</div>
+                  </div>
+                ) : (
+                  renderBulletsColumn(false)
                 )}
               </div>
             </div>
@@ -725,7 +1102,7 @@ export function SlideCanvas({
 
           {/* Subtle Footer */}
           <div
-            className="pt-3 mt-auto flex items-center justify-between text-[10.5px] font-medium"
+            className="pt-2.5 mt-auto flex items-center justify-between text-[10.5px] font-medium"
             style={{ color: tpl.mutedColor }}
           >
             <span className="truncate max-w-[680px]">{deckTitle}</span>

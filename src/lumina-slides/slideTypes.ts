@@ -1,12 +1,24 @@
 export type SlideLayoutId =
   | 'title'
   | 'bullets'
+  | 'visual'
   | 'two-column'
   | 'metrics'
   | 'timeline'
   | 'comparison'
   | 'quote'
   | 'closing';
+
+export type SlideImagePosition = 'right' | 'left' | 'background' | 'top';
+
+export interface SlideImageSpec {
+  url: string;
+  alt?: string;
+  caption?: string;
+  prompt?: string;
+  position: SlideImagePosition;
+  fit?: 'cover' | 'contain';
+}
 
 export type SlideTemplateCategory = 'Executive' | 'Minimal' | 'Editorial' | 'Tech' | 'Creative';
 
@@ -109,6 +121,7 @@ export interface SlideItem {
     author: string;
     role?: string;
   };
+  image?: SlideImageSpec;
   notes?: string;
 }
 
@@ -131,8 +144,9 @@ export const SLIDE_LAYOUT_OPTIONS: Array<{
   label: string;
   description: string;
 }> = [
-  { id: 'title', label: 'Cover', description: 'Hero title slide with subtitle & metadata' },
-  { id: 'bullets', label: 'Key Points', description: 'Structured talking points with highlight' },
+  { id: 'title', label: 'Cover', description: 'Hero title slide with subtitle & visual' },
+  { id: 'bullets', label: 'Key Points', description: 'Structured talking points with takeaway' },
+  { id: 'visual', label: 'Image & Copy', description: 'Split narrative paired with a hero image' },
   { id: 'two-column', label: 'Two Columns', description: 'Side-by-side themes or architecture split' },
   { id: 'metrics', label: 'KPI Metrics', description: 'Big quantitative figures with context' },
   { id: 'timeline', label: 'Roadmap', description: 'Phased execution timeline & milestones' },
@@ -144,6 +158,7 @@ export const SLIDE_LAYOUT_OPTIONS: Array<{
 const VALID_LAYOUTS = new Set<SlideLayoutId>([
   'title',
   'bullets',
+  'visual',
   'two-column',
   'metrics',
   'timeline',
@@ -151,6 +166,8 @@ const VALID_LAYOUTS = new Set<SlideLayoutId>([
   'quote',
   'closing',
 ]);
+
+const VALID_IMAGE_POSITIONS = new Set<SlideImagePosition>(['right', 'left', 'background', 'top']);
 
 const VALID_TEMPLATE_IDS = new Set<SlideTemplateId>([
   'obsidian-executive',
@@ -286,6 +303,32 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     }
   }
 
+  let image: SlideImageSpec | undefined;
+  if (src.image && typeof src.image === 'object') {
+    const img = src.image as Record<string, unknown>;
+    const rawUrl = typeof img.url === 'string' ? img.url.trim() : '';
+    const isSafeUrl =
+      rawUrl.startsWith('/api/media/') ||
+      rawUrl.startsWith('data:image/') ||
+      rawUrl.startsWith('blob:') ||
+      rawUrl.startsWith('https://') ||
+      rawUrl.startsWith('http://');
+    if (isSafeUrl && rawUrl.length <= 2_500_000) {
+      const position: SlideImagePosition = VALID_IMAGE_POSITIONS.has(img.position as SlideImagePosition)
+        ? (img.position as SlideImagePosition)
+        : 'right';
+      const fit: 'cover' | 'contain' = img.fit === 'contain' ? 'contain' : 'cover';
+      image = {
+        url: rawUrl,
+        alt: cleanOptStr(img.alt, 140),
+        caption: cleanOptStr(img.caption, 140),
+        prompt: cleanOptStr(img.prompt, 260),
+        position,
+        fit,
+      };
+    }
+  }
+
   return {
     id,
     layout,
@@ -299,6 +342,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     timeline: timeline && timeline.length > 0 ? timeline : undefined,
     comparison,
     quote,
+    image,
     notes: cleanOptStr(src.notes, 600),
   };
 }
@@ -346,6 +390,21 @@ export function createSlideForLayout(layout: SlideLayoutId, index: number): Slid
         title: 'Strategic Overview',
         subtitle: 'Clear narrative, measurable outcomes, and execution roadmap.',
         notes: 'Introduce the core objective and set expectations for the session.',
+      };
+    case 'visual':
+      return {
+        id,
+        layout,
+        kicker: `Visual Focus ${String(index + 1).padStart(2, '0')}`,
+        title: 'Architecture & System Vision',
+        subtitle: 'Pair a crisp narrative with high-impact visual storytelling.',
+        bullets: [
+          'Anchor complex ideas with a clear diagram or editorial photograph.',
+          'Keep copy tightly scoped to three concise, scannable insights.',
+          'Generate an AI visual or drop any local image straight onto this frame.',
+        ],
+        callout: 'Click the visual frame to upload, reposition, or generate with AI.',
+        notes: 'Let the visual carry the story while highlighting the three supporting points.',
       };
     case 'two-column':
       return {
@@ -490,7 +549,7 @@ export function createStarterSlideDeck(
         subtitle: 'A structured narrative covering vision, measurable impact, and execution milestones.',
         notes: 'Open with the core thesis and frame the three decisions needed today.',
       },
-      createSlideForLayout('bullets', 1),
+      createSlideForLayout('visual', 1),
       createSlideForLayout('metrics', 2),
       createSlideForLayout('two-column', 3),
       createSlideForLayout('timeline', 4),

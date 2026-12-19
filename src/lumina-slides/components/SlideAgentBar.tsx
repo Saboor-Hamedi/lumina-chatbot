@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowUp, Layers, Loader2, Sparkles, Square } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowUp, Loader2, Sparkles } from 'lucide-react';
 import type { SlideAgentScope } from '../slideTypes';
 
 interface SlideAgentBarProps {
@@ -10,23 +10,23 @@ interface SlideAgentBarProps {
   onSubmit: (instruction: string, scope: SlideAgentScope) => Promise<void>;
 }
 
-const SINGLE_SUGGESTIONS = [
-  'Convert this slide to KPI metrics',
-  'Make copy sharper and more executive',
-  'Turn into a 4-step roadmap',
-  'Split into a two-column comparison',
+const SINGLE_IDEAS = [
+  'Add a visual illustration to this slide',
+  'Convert this slide into 3 KPI metrics',
+  'Make the copy sharper and more executive',
+  'Turn this into a 4-step roadmap',
 ];
 
-const ALL_SUGGESTIONS = [
-  'Expand deck to 15 detailed slides',
-  'Make the entire deck more concise',
-  'Add concrete metrics and examples',
-  'Rewrite for an investor audience',
+const ALL_IDEAS = [
+  'Add visuals across key slides in this deck',
+  'Make the entire presentation more concise',
+  'Expand this deck to 15 detailed slides',
+  'Rewrite the whole deck for investors',
 ];
 
 /**
- * Docked AI Slide Agent prompt bar allowing the user to update either the
- * currently selected slide OR the entire presentation deck in one request.
+ * Sleek single-row AI command dock aligned cleanly directly beneath the 16:9 slide canvas.
+ * Lets the user update either the active slide or the entire deck without visual clutter.
  */
 export function SlideAgentBar({
   activeSlideNumber,
@@ -37,107 +37,130 @@ export function SlideAgentBar({
 }: SlideAgentBarProps) {
   const [scope, setScope] = useState<SlideAgentScope>('single');
   const [instruction, setInstruction] = useState('');
+  const [showIdeas, setShowIdeas] = useState(false);
+  const ideasRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showIdeas) return;
+    const onDown = (e: MouseEvent) => {
+      if (ideasRef.current && !ideasRef.current.contains(e.target as Node)) {
+        setShowIdeas(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [showIdeas]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const clean = instruction.trim();
     if (!clean || isBusy) return;
     setInstruction('');
+    setShowIdeas(false);
     await onSubmit(clean, scope);
   };
 
-  const quickPrompts = scope === 'single' ? SINGLE_SUGGESTIONS : ALL_SUGGESTIONS;
+  const ideas = scope === 'single' ? SINGLE_IDEAS : ALL_IDEAS;
 
   return (
-    <div className="border-t border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#161A24] px-4 py-3">
-      <div className="max-w-[920px] mx-auto space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06]">
-            <button
-              type="button"
-              onClick={() => setScope('single')}
-              disabled={isBusy}
-              className={`px-2.5 py-1 rounded-[6px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                scope === 'single'
-                  ? 'bg-white dark:bg-[#23293A] text-[#181B20] dark:text-[#F8FAFC] shadow-xs'
-                  : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
-              }`}
-            >
-              <Square className="w-3 h-3" />
-              <span>This Slide (#{activeSlideNumber})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setScope('all')}
-              disabled={isBusy}
-              className={`px-2.5 py-1 rounded-[6px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                scope === 'all'
-                  ? 'bg-white dark:bg-[#23293A] text-[#181B20] dark:text-[#F8FAFC] shadow-xs'
-                  : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
-              }`}
-            >
-              <Layers className="w-3 h-3" />
-              <span>All Slides ({totalSlides})</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {quickPrompts.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                disabled={isBusy}
-                onClick={() => void onSubmit(chip, scope)}
-                className="px-2 py-1 rounded-[6px] text-[11px] text-[#525A69] dark:text-[#9CA3B4] hover:text-[#181B20] dark:hover:text-white bg-black/[0.035] dark:bg-white/[0.05] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-              >
-                {chip}
-              </button>
-            ))}
-          </div>
+    <div className="w-full space-y-1.5">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full flex items-center gap-2 p-1.5 rounded-[12px] bg-white dark:bg-[#171B26] border border-black/[0.08] dark:border-white/[0.1] shadow-[0_8px_24px_rgba(15,23,42,0.07)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.34)] focus-within:border-[#2563EB]/60 dark:focus-within:border-[#60A5FA]/60 transition-colors"
+      >
+        {/* Compact scope switcher */}
+        <div className="inline-flex items-center p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06] shrink-0">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => setScope('single')}
+            className={`h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+              scope === 'single'
+                ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-[#F8FAFC] shadow-xs'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
+            }`}
+          >
+            Slide {activeSlideNumber}
+          </button>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => setScope('all')}
+            className={`h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+              scope === 'all'
+                ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-[#F8FAFC] shadow-xs'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
+            }`}
+          >
+            All ({totalSlides})
+          </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
-          <div className="flex-1 flex items-center gap-2 px-3 py-2 rounded-[10px] border border-black/[0.1] dark:border-white/[0.11] bg-[#F8FAFC] dark:bg-[#11151E] focus-within:border-[#2563EB] dark:focus-within:border-[#60A5FA] transition-colors">
-            <Sparkles className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
-            <input
-              type="text"
-              value={instruction}
-              disabled={isBusy}
-              onChange={(e) => setInstruction(e.target.value)}
-              placeholder={
-                scope === 'single'
-                  ? `Ask Lumina Agent to update Slide ${activeSlideNumber} (e.g., "add 3 revenue metrics" or "make this a comparison table")...`
-                  : `Ask Lumina Agent to update all ${totalSlides} slides (e.g., "expand to 20 slides" or "tighten for an executive boardroom")...`
-              }
-              className="flex-1 bg-transparent text-[13px] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#64748B] dark:placeholder:text-[#7E8696] focus:outline-none"
-            />
-          </div>
+        {/* Clean single-line prompt input */}
+        <input
+          type="text"
+          value={instruction}
+          disabled={isBusy}
+          onChange={(e) => setInstruction(e.target.value)}
+          placeholder={
+            scope === 'single'
+              ? `Ask AI to edit Slide ${activeSlideNumber} or add an image…`
+              : `Ask AI to update all ${totalSlides} slides…`
+          }
+          className="flex-1 min-w-0 bg-transparent px-1.5 text-[13px] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#7A8291] dark:placeholder:text-[#7D8596] focus:outline-none"
+        />
 
+        {/* Quiet upward popover for quick ideas (zero clutter when closed) */}
+        <div className="relative shrink-0" ref={ideasRef}>
           <button
-            type="submit"
-            disabled={isBusy || !instruction.trim()}
-            className="h-9 px-4 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-45 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            type="button"
+            disabled={isBusy}
+            onClick={() => setShowIdeas((v) => !v)}
+            title="Quick AI actions"
+            className={`w-8 h-8 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer ${
+              showIdeas
+                ? 'bg-[#2563EB]/10 dark:bg-[#3B82F6]/20 text-[#2563EB] dark:text-[#60A5FA]'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+            }`}
           >
-            {isBusy ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Updating…</span>
-              </>
-            ) : (
-              <>
-                <ArrowUp className="w-3.5 h-3.5" />
-                <span>Apply</span>
-              </>
-            )}
+            <Sparkles className="w-3.5 h-3.5" />
           </button>
-        </form>
 
-        {lastSummary && (
-          <div className="text-[11.5px] text-[#525A69] dark:text-[#94A3B8] truncate">
-            {lastSummary}
-          </div>
-        )}
-      </div>
+          {showIdeas && (
+            <div className="absolute right-0 bottom-10 z-40 w-64 p-1 rounded-[10px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl">
+              {ideas.map((idea) => (
+                <button
+                  key={idea}
+                  type="button"
+                  onClick={() => {
+                    setShowIdeas(false);
+                    void onSubmit(idea, scope);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-[7px] text-[12px] text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors cursor-pointer"
+                >
+                  {idea}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Clean submit button */}
+        <button
+          type="submit"
+          disabled={isBusy || !instruction.trim()}
+          title="Apply AI edit"
+          className="w-8 h-8 rounded-[8px] bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-35 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+        >
+          {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUp className="w-3.5 h-3.5" />}
+        </button>
+      </form>
+
+      {lastSummary && (
+        <div className="px-2 text-[11px] text-[#64748B] dark:text-[#8E95A5] truncate">
+          {lastSummary}
+        </div>
+      )}
     </div>
   );
 }

@@ -7,10 +7,13 @@ import {
   sanitizeSlideItem,
   type SlideAgentScope,
   type SlideDeckDocument,
+  type SlideImagePosition,
   type SlideItem,
   type SlideLayoutId,
   type SlideTemplateId,
 } from '../lumina-slides/slideTypes.ts';
+import { buildEditorialSlideVisualUrl } from '../lumina-slides/utils/slideVisualArt.ts';
+import { orchestrateMediaGeneration } from './luminaAgentMedia.ts';
 
 export interface DetectedSlideDeckIntent {
   topic: string;
@@ -19,11 +22,11 @@ export interface DetectedSlideDeckIntent {
 }
 
 const SLIDE_CREATION_VERB_RE =
-  /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft)\b/i;
+  /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft|give\s+me|need|want|export|turn\s+.+\s+into|convert\s+.+\s+to)\b/i;
 const SLIDE_NOUN_RE =
-  /\b(pdf|pdfs|slide|slides|slide\s*deck|deck|presentation|pitch\s*deck|keynote|powerpoint|pptx)\b/i;
+  /\b(pdf|pdfs|slide|slides|slide\s*deck|deck|presentation|pitch\s*deck|keynote|powerpoint|pptx|pdf\s+report|pdf\s+document)\b/i;
 const NON_CREATION_PDF_RE =
-  /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+pdf|open\s+(this|the|my)\s+pdf|in\s+python|in\s+node|code\s+to\s+(parse|read|extract))\b/i;
+  /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+pdf|open\s+(this|the|my)\s+pdf|in\s+python|in\s+node|code\s+to\s+(parse|read|extract)|from\s+(this|the|my)\s+pdf)\b/i;
 
 function pickTemplateFromPrompt(prompt: string): SlideTemplateId | undefined {
   const p = prompt.toLowerCase();
@@ -63,8 +66,11 @@ export function detectSlideDeckIntent(prompt: string): DetectedSlideDeckIntent |
 
   const topic = body
     .replace(/\b\d{1,2}\s*[-–]?\s*(slides?|pages?|cards?)\b/gi, '')
-    .replace(/^(please\s+)?(create|make|build|generate|design|draft|prepare|produce|write|craft)\s+(me\s+)?(a\s+|an\s+)?/i, '')
-    .replace(/\b(pdf|slide\s*deck|slides|deck|presentation|pitch\s*deck|keynote|powerpoint|pptx)\b/gi, '')
+    .replace(
+      /^(please\s+)?(can\s+you\s+)?(create|make|build|generate|design|draft|prepare|produce|write|craft|give\s+me)\s+(me\s+)?(a\s+|an\s+)?/i,
+      ''
+    )
+    .replace(/\b(pdf\s+report|pdf\s+document|pdf|slide\s*deck|slides|deck|presentation|pitch\s*deck|keynote|powerpoint|pptx)\b/gi, '')
     .replace(/^\s*(about|on|for|regarding|covering)\s+/i, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -103,12 +109,14 @@ JSON schema:
   "templateId": "obsidian-executive|swiss-atelier|nordic-frost|editorial-broadsheet|midnight-keynote|emerald-ledger|copper-foundry|cobalt-blueprint|ivory-monograph|carbon-terminal|royal-boardroom|sandstone-studio|monochrome-gallery|aurora-slate|forest-summit|terracotta-press|titanium-pro|velvet-plum|oceanic-strategy|graphite-minimal",
   "slides": [
     {
-      "layout": "title|bullets|two-column|metrics|timeline|comparison|quote|closing",
+      "layout": "title|bullets|visual|two-column|metrics|timeline|comparison|quote|closing",
       "kicker": "Short 2-4 word label",
       "title": "Crisp slide headline (max 9 words)",
       "subtitle": "Optional 1-sentence framing",
       "bullets": ["Concise point 1", "Concise point 2", "Concise point 3"],
       "callout": "Optional concise bottom takeaway",
+      "imagePrompt": "Optional short editorial visual description for visual/title slides (no text overlays)",
+      "imagePosition": "right|left|background|top",
       "metrics": [{ "value": "3.4x", "label": "Metric Name", "detail": "Short context" }],
       "columns": [
         { "heading": "Left Heading", "points": ["Point A", "Point B", "Point C"] },
@@ -128,8 +136,8 @@ JSON schema:
 
 DESIGN RULES:
 - Slide 1 MUST use layout "title". Final slide MUST use layout "closing".
-- Vary middle slide layouts deliberately across "bullets", "metrics", "two-column", "timeline", "comparison", and "quote" so the presentation looks bespoke and visually rhythmic.
-- Populate ONLY the structured fields matching each slide's chosen layout (e.g. "metrics" for metrics slides, "columns" for two-column, "timeline" for timeline, "comparison" for comparison, "quote" for quote, "bullets" for bullets/closing).
+- Include 2-4 "visual" layout slides (with crisp bullets + an "imagePrompt") alongside "metrics", "two-column", "timeline", "comparison", "bullets", and "quote" so the deck is visually varied and editorial.
+- Populate ONLY the structured fields matching each slide's chosen layout.
 - Keep every slide crisp, scannable, and concrete with real domain substance (no generic filler, no walls of text).
 - Generate the EXACT requested number of slides.`;
 
@@ -138,12 +146,14 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-10 word summary of what changed",
   "slide": {
-    "layout": "title|bullets|two-column|metrics|timeline|comparison|quote|closing",
+    "layout": "title|bullets|visual|two-column|metrics|timeline|comparison|quote|closing",
     "kicker": "...",
     "title": "...",
     "subtitle": "...",
     "bullets": [...],
     "callout": "...",
+    "imagePrompt": "Optional visual description ONLY when user asks to add or change an image/visual",
+    "imagePosition": "right|left|background|top",
     "metrics": [...],
     "columns": [...],
     "timeline": [...],
@@ -155,7 +165,7 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
 Populate the fields matching the slide's layout cleanly and concisely.`;
 
 const UPDATE_ALL_SLIDES_PROMPT = `You are a Presentation Director updating an ENTIRE slide deck based on the user's request.
-You may rewrite slides, adjust tone, change layouts, add or remove slides, or update templateId when asked.
+You may rewrite slides, adjust tone, change layouts, add visuals ("visual" layout + "imagePrompt"), add or remove slides, or update templateId when asked.
 Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-12 word summary of the deck update",
@@ -166,7 +176,7 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "slides": [ ... ]
   }
 }
-Every slide must follow the valid layout schema (title|bullets|two-column|metrics|timeline|comparison|quote|closing) with crisp, scannable content.`;
+Every slide must follow the valid layout schema (title|bullets|visual|two-column|metrics|timeline|comparison|quote|closing) with crisp, scannable content.`;
 
 async function callOpenAiCompatibleJson(params: {
   url: string;
@@ -247,18 +257,25 @@ async function callGeminiJson(params: {
   try {
     if (!params.apiKey) return null;
     const ai = new GoogleGenAI({ apiKey: params.apiKey });
-    const res = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: params.userPrompt,
-      config: {
-        systemInstruction: params.systemPrompt,
-        temperature: 0.4,
-        maxOutputTokens: params.maxTokens,
-        responseMimeType: 'application/json',
-      },
-    });
-    const parsed = res.text ? extractJsonObject(res.text) : null;
-    return parsed ? { json: parsed, engine: 'gemini' } : null;
+    for (const modelName of ['gemini-4-hydrogen', 'gemini-2.5-flash']) {
+      try {
+        const res = await ai.models.generateContent({
+          model: modelName,
+          contents: params.userPrompt,
+          config: {
+            systemInstruction: params.systemPrompt,
+            temperature: 0.4,
+            maxOutputTokens: params.maxTokens,
+            responseMimeType: 'application/json',
+          },
+        });
+        const parsed = res.text ? extractJsonObject(res.text) : null;
+        if (parsed) return { json: parsed, engine: 'gemini' };
+      } catch {
+        // Try fallback Gemini model
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -321,7 +338,7 @@ async function invokeMultiProviderSlideJson(params: {
     deepseek: () =>
       deepSeekKey
         ? callOpenAiCompatibleJson({
-            url: 'https://api.deepseek.com/v1/chat/completions',
+            url: 'https://api.deepseek.com/chat/completions',
             apiKey: deepSeekKey,
             model: active === 'deepseek' && params.preferredModel ? params.preferredModel : 'deepseek-chat',
             systemPrompt: params.systemPrompt,
@@ -358,6 +375,140 @@ async function invokeMultiProviderSlideJson(params: {
   return null;
 }
 
+/**
+ * Generates a high-impact visual for a slide using native raster AI image APIs
+ * (OpenAI / OpenRouter via Lumina Media Studio) when configured, and falls back
+ * seamlessly to a bespoke template-matched editorial SVG artwork so every visual
+ * renders crisply offline and in 1920x1080 PDF exports.
+ */
+export async function generateSlideImageWithAgent(params: {
+  prompt: string;
+  templateId?: SlideTemplateId;
+  provider?: AIProviderId;
+  model?: string;
+}): Promise<{ url: string; alt: string; engine: string }> {
+  const cleanPrompt = params.prompt.trim().slice(0, 420) || 'Executive strategic visual';
+  const tplId: SlideTemplateId = params.templateId ?? 'obsidian-executive';
+  const savedKeys = getAppSettings().apiKeys;
+  const hasRasterKey = Boolean(
+    process.env.OPENAI_API_KEY ||
+      savedKeys.openai ||
+      process.env.OPENROUTER_API_KEY ||
+      savedKeys.openrouter
+  );
+
+  if (hasRasterKey) {
+    try {
+      const item = await orchestrateMediaGeneration({
+        prompt: `${cleanPrompt}. Clean editorial presentation photography or architectural illustration, refined lighting, zero text overlays, zero watermarks.`,
+        request: {
+          kind: 'image',
+          aspectRatio: '4:3',
+          enginePreference: 'auto',
+          count: 1,
+        },
+        provider: params.provider ?? getAppSettings().selectedProvider,
+        model: params.model ?? getAppSettings().selectedModel,
+        quality: 'medium',
+      });
+      if (item?.url) {
+        return {
+          url: item.url,
+          alt: item.title || cleanPrompt.slice(0, 80),
+          engine: item.engine || 'ai-image',
+        };
+      }
+    } catch {
+      // Fall back to bespoke editorial SVG artwork below
+    }
+  }
+
+  return {
+    url: buildEditorialSlideVisualUrl(cleanPrompt, tplId),
+    alt: cleanPrompt.slice(0, 80),
+    engine: 'editorial-vector',
+  };
+}
+
+function normalizeImagePosition(raw: unknown, fallback: SlideImagePosition = 'right'): SlideImagePosition {
+  if (raw === 'left' || raw === 'right' || raw === 'background' || raw === 'top') return raw;
+  return fallback;
+}
+
+/**
+ * Attaches crisp visuals to 'visual' slides (and any slide carrying an AI `imagePrompt`).
+ * Uses up to 2 parallel native raster AI images when an image key is configured, and
+ * template-harmonised editorial SVG art for remaining visual slots so generation stays fast.
+ */
+async function hydrateDeckSlideImages(
+  deck: SlideDeckDocument,
+  rawSlides: Array<Record<string, unknown>> | undefined,
+  provider?: AIProviderId,
+  model?: string
+): Promise<SlideDeckDocument> {
+  const savedKeys = getAppSettings().apiKeys;
+  const hasRasterKey = Boolean(
+    process.env.OPENAI_API_KEY ||
+      savedKeys.openai ||
+      process.env.OPENROUTER_API_KEY ||
+      savedKeys.openrouter
+  );
+
+  let rasterBudget = hasRasterKey ? 2 : 0;
+
+  const updatedSlides = await Promise.all(
+    deck.slides.map(async (slide, idx) => {
+      if (slide.image?.url) return slide;
+      const raw = rawSlides?.[idx];
+      const aiPrompt =
+        typeof raw?.imagePrompt === 'string' && raw.imagePrompt.trim()
+          ? raw.imagePrompt.trim()
+          : '';
+      const wantsVisual = slide.layout === 'visual' || Boolean(aiPrompt);
+      if (!wantsVisual) return slide;
+
+      const visualPrompt = aiPrompt || `${deck.title}: ${slide.title}`;
+      const pos = normalizeImagePosition(
+        raw?.imagePosition,
+        slide.layout === 'title' ? 'background' : idx % 2 === 1 ? 'right' : 'left'
+      );
+
+      if (rasterBudget > 0) {
+        rasterBudget -= 1;
+        const generated = await generateSlideImageWithAgent({
+          prompt: visualPrompt,
+          templateId: deck.templateId,
+          provider,
+          model,
+        });
+        return {
+          ...slide,
+          image: {
+            url: generated.url,
+            alt: generated.alt,
+            prompt: visualPrompt,
+            position: pos,
+            fit: 'cover' as const,
+          },
+        };
+      }
+
+      return {
+        ...slide,
+        image: {
+          url: buildEditorialSlideVisualUrl(visualPrompt, deck.templateId),
+          alt: slide.title,
+          prompt: visualPrompt,
+          position: pos,
+          fit: 'cover' as const,
+        },
+      };
+    })
+  );
+
+  return { ...deck, slides: updatedSlides };
+}
+
 function toTitleCase(input: string): string {
   const clean = input.replace(/\s+/g, ' ').trim();
   if (!clean) return 'Strategic Presentation';
@@ -384,7 +535,7 @@ function buildDeterministicFallbackDeck(
   const middleBlueprints: Array<(idx: number) => SlideItem> = [
     (i) => ({
       id: makeSlideId(`s${i}`),
-      layout: 'bullets',
+      layout: 'visual',
       kicker: 'Executive Context',
       title: `Why ${title} Matters Now`,
       subtitle: 'Core drivers shaping strategy and execution across the landscape.',
@@ -394,6 +545,13 @@ function buildDeterministicFallbackDeck(
         'Prioritize high-leverage initiatives that compound value over the next 12 months.',
       ],
       callout: `Focused execution on ${title} delivers faster time-to-value with lower operational risk.`,
+      image: {
+        url: buildEditorialSlideVisualUrl(`${title} architecture vision`, chosenTemplate),
+        alt: `${title} visual overview`,
+        prompt: `${title} strategic architecture visual`,
+        position: 'right',
+        fit: 'cover',
+      },
       notes: 'Anchor the room on why acting now creates a durable advantage.',
     }),
     (i) => ({
@@ -407,7 +565,7 @@ function buildDeterministicFallbackDeck(
         { value: '99.2%', label: 'Reliability Target', detail: 'Measured across core workflows' },
         { value: '42%', label: 'Cost Efficiency', detail: 'Reduction in operational overhead' },
       ],
-      callout: 'Replace placeholders with live internal metrics using the AI Slide Agent.',
+      callout: 'Refine any figure directly on the slide or with the AI bar below.',
       notes: 'Walk through each figure and link it directly to operational priorities.',
     }),
     (i) => ({
@@ -486,6 +644,13 @@ function buildDeterministicFallbackDeck(
       kicker: `Presentation · ${new Date().getFullYear()}`,
       title,
       subtitle: `A ${clamped}-slide structured briefing covering vision, benchmarks, trade-offs, and execution roadmap.`,
+      image: {
+        url: buildEditorialSlideVisualUrl(`${title} cover orbital`, chosenTemplate),
+        alt: `${title} cover visual`,
+        prompt: `${title} cover visual`,
+        position: 'right',
+        fit: 'cover',
+      },
       notes: `Welcome stakeholders and introduce the goals for ${title}.`,
     },
   ];
@@ -530,7 +695,8 @@ function buildDeterministicFallbackDeck(
 }
 
 /**
- * Generates a full presentation slide deck using the active AI provider (with offline fallback).
+ * Generates a full presentation slide deck using the active AI provider (with offline fallback)
+ * and hydrates visual slides with bespoke artwork or native AI images.
  */
 export async function generateSlideDeckWithAgent(params: {
   prompt: string;
@@ -541,13 +707,15 @@ export async function generateSlideDeckWithAgent(params: {
 }): Promise<{ deck: SlideDeckDocument; engine: string }> {
   const slideCount = Math.max(3, Math.min(25, Math.round(params.slideCount ?? 10)));
   const preferredTemplate = params.templateId ?? pickTemplateFromPrompt(params.prompt);
-  const maxTokens = Math.min(7200, Math.max(2400, slideCount * 320));
+  const maxTokens = Math.min(7200, Math.max(2400, slideCount * 330));
 
   const userPrompt = [
     `Topic & Requirements: ${params.prompt}`,
     `Exact number of slides required: ${slideCount}`,
-    preferredTemplate ? `Preferred templateId: ${preferredTemplate}` : 'Choose the single best matching templateId from the allowed list.',
-    'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual variety in between.',
+    preferredTemplate
+      ? `Preferred templateId: ${preferredTemplate}`
+      : 'Choose the single best matching templateId from the allowed list.',
+    'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with 2-4 "visual" layout slides carrying concise "imagePrompt" fields alongside metrics, comparison, timeline, and two-column slides.',
   ].join('\n');
 
   const res = await invokeMultiProviderSlideJson({
@@ -559,14 +727,18 @@ export async function generateSlideDeckWithAgent(params: {
   });
 
   if (res?.json && Array.isArray(res.json.slides) && res.json.slides.length > 0) {
-    const deck = sanitizeSlideDeck(
+    const rawSlides = res.json.slides.filter(
+      (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object')
+    );
+    const sanitized = sanitizeSlideDeck(
       {
         ...res.json,
         templateId: preferredTemplate ?? res.json.templateId,
       },
       toTitleCase(params.prompt)
     );
-    return { deck, engine: res.engine };
+    const hydrated = await hydrateDeckSlideImages(sanitized, rawSlides, params.provider, params.model);
+    return { deck: hydrated, engine: res.engine };
   }
 
   return {
@@ -575,12 +747,17 @@ export async function generateSlideDeckWithAgent(params: {
   };
 }
 
-function applyDeterministicLocalUpdate(
+const WANTS_IMAGE_RE =
+  /\b(image|photo|picture|visual|illustration|artwork|graphic|diagram|background|banner)\b/i;
+
+async function applyDeterministicLocalUpdate(
   deck: SlideDeckDocument,
   instruction: string,
   scope: SlideAgentScope,
-  activeSlideIndex: number
-): { deck: SlideDeckDocument; summary: string } {
+  activeSlideIndex: number,
+  provider?: AIProviderId,
+  model?: string
+): Promise<{ deck: SlideDeckDocument; summary: string }> {
   const lower = instruction.toLowerCase();
   const nextTemplate = pickTemplateFromPrompt(instruction);
   const updatedAt = new Date().toISOString();
@@ -594,11 +771,40 @@ function applyDeterministicLocalUpdate(
     else if (/\b(compare|comparison|table|matrix|vs)\b/.test(lower)) layout = 'comparison';
     else if (/\b(two.?col|split|columns)\b/.test(lower)) layout = 'two-column';
     else if (/\b(quote|testimonial)\b/.test(lower)) layout = 'quote';
+    else if (WANTS_IMAGE_RE.test(lower)) layout = current.layout === 'title' ? 'title' : 'visual';
+
+    let nextImage = current.image;
+    if (/\b(remove|delete|clear)\s+(the\s+)?(image|photo|visual|picture)\b/.test(lower)) {
+      nextImage = undefined;
+      if (layout === 'visual') layout = 'bullets';
+    } else if (WANTS_IMAGE_RE.test(lower)) {
+      const pos: SlideImagePosition = /\bbackground|backdrop\b/.test(lower)
+        ? 'background'
+        : /\bleft\b/.test(lower)
+          ? 'left'
+          : /\btop|banner\b/.test(lower)
+            ? 'top'
+            : 'right';
+      const gen = await generateSlideImageWithAgent({
+        prompt: `${current.title} — ${instruction}`,
+        templateId: deck.templateId,
+        provider,
+        model,
+      });
+      nextImage = {
+        url: gen.url,
+        alt: gen.alt,
+        prompt: instruction,
+        position: pos,
+        fit: 'cover',
+      };
+    }
 
     const updatedSlide: SlideItem = {
       ...current,
       layout,
-      callout: instruction.length <= 160 ? instruction : current.callout,
+      image: nextImage,
+      callout: !WANTS_IMAGE_RE.test(lower) && instruction.length <= 160 ? instruction : current.callout,
       metrics:
         layout === 'metrics' && !current.metrics
           ? [
@@ -621,7 +827,33 @@ function applyDeterministicLocalUpdate(
     const slides = deck.slides.map((s, i) => (i === idx ? updatedSlide : s));
     return {
       deck: { ...deck, slides, updatedAt },
-      summary: `Updated Slide ${idx + 1} locally (${layout} layout). Configure an AI provider key for full copy generation.`,
+      summary: WANTS_IMAGE_RE.test(lower)
+        ? `Updated visual on Slide ${idx + 1}.`
+        : `Updated Slide ${idx + 1} (${layout} layout).`,
+    };
+  }
+
+  if (WANTS_IMAGE_RE.test(lower)) {
+    const slides = deck.slides.map((s, i) => {
+      if (s.image?.url) return s;
+      if (i === 0 || s.layout === 'bullets' || s.layout === 'visual') {
+        return {
+          ...s,
+          layout: s.layout === 'bullets' ? ('visual' as SlideLayoutId) : s.layout,
+          image: {
+            url: buildEditorialSlideVisualUrl(`${deck.title} ${s.title}`, deck.templateId),
+            alt: s.title,
+            prompt: `${deck.title}: ${s.title}`,
+            position: (i % 2 === 0 ? 'right' : 'left') as SlideImagePosition,
+            fit: 'cover' as const,
+          },
+        };
+      }
+      return s;
+    });
+    return {
+      deck: { ...deck, templateId: nextTemplate ?? deck.templateId, slides, updatedAt },
+      summary: `Added visuals across key slides in "${deck.title}".`,
     };
   }
 
@@ -638,7 +870,8 @@ function applyDeterministicLocalUpdate(
 }
 
 /**
- * Updates either a single slide or the entire slide deck via the active AI provider.
+ * Updates either a single slide or the entire slide deck via the active AI provider,
+ * including automatic image generation/removal when visual changes are requested.
  */
 export async function updateSlideDeckWithAgent(params: {
   deck: SlideDeckDocument;
@@ -651,6 +884,7 @@ export async function updateSlideDeckWithAgent(params: {
   const cleanDeck = sanitizeSlideDeck(params.deck);
   const idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex));
   const now = new Date().toISOString();
+  const wantsImage = WANTS_IMAGE_RE.test(params.instruction);
 
   if (params.scope === 'single') {
     const targetSlide = cleanDeck.slides[idx];
@@ -658,10 +892,22 @@ export async function updateSlideDeckWithAgent(params: {
       .map((s, i) => `${i + 1}. [${s.layout}] ${s.title}`)
       .join('\n');
 
+    // Strip huge base64 data URLs before sending JSON to LLM so token usage stays tiny
+    const compactTarget = {
+      ...targetSlide,
+      image: targetSlide.image
+        ? {
+            alt: targetSlide.image.alt,
+            position: targetSlide.image.position,
+            caption: targetSlide.image.caption,
+          }
+        : undefined,
+    };
+
     const userPrompt = [
       `Deck Title: ${cleanDeck.title}`,
       `Deck Outline:\n${outline}`,
-      `Target Slide (#${idx + 1} of ${cleanDeck.slides.length}) JSON:\n${JSON.stringify(targetSlide, null, 2)}`,
+      `Target Slide (#${idx + 1} of ${cleanDeck.slides.length}) JSON:\n${JSON.stringify(compactTarget, null, 2)}`,
       `User Request for Slide #${idx + 1}: ${params.instruction}`,
     ].join('\n\n');
 
@@ -674,10 +920,36 @@ export async function updateSlideDeckWithAgent(params: {
     });
 
     if (res?.json?.slide && typeof res.json.slide === 'object') {
-      const updatedSlide = sanitizeSlideItem(
-        { ...(res.json.slide as Record<string, unknown>), id: targetSlide.id },
-        idx
-      );
+      const rawSlide = res.json.slide as Record<string, unknown>;
+      const updatedSlide = sanitizeSlideItem({ ...rawSlide, id: targetSlide.id }, idx);
+
+      // Preserve existing image unless user explicitly requested a new visual or removal
+      if (/\b(remove|delete|clear)\s+(the\s+)?(image|photo|visual|picture)\b/i.test(params.instruction)) {
+        updatedSlide.image = undefined;
+      } else if (
+        (typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim()) ||
+        wantsImage
+      ) {
+        const promptForImg =
+          (typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim()) ||
+          `${updatedSlide.title} — ${params.instruction}`;
+        const gen = await generateSlideImageWithAgent({
+          prompt: promptForImg,
+          templateId: cleanDeck.templateId,
+          provider: params.provider,
+          model: params.model,
+        });
+        updatedSlide.image = {
+          url: gen.url,
+          alt: gen.alt,
+          prompt: promptForImg,
+          position: normalizeImagePosition(rawSlide.imagePosition, targetSlide.image?.position ?? 'right'),
+          fit: targetSlide.image?.fit ?? 'cover',
+        };
+      } else if (!updatedSlide.image && targetSlide.image) {
+        updatedSlide.image = targetSlide.image;
+      }
+
       const slides = cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s));
       return {
         deck: { ...cleanDeck, slides, updatedAt: now },
@@ -689,16 +961,26 @@ export async function updateSlideDeckWithAgent(params: {
       };
     }
 
-    const fallback = applyDeterministicLocalUpdate(cleanDeck, params.instruction, 'single', idx);
+    const fallback = await applyDeterministicLocalUpdate(
+      cleanDeck,
+      params.instruction,
+      'single',
+      idx,
+      params.provider,
+      params.model
+    );
     return { ...fallback, engine: 'local' };
   }
 
-  // Whole-deck update
+  // Whole-deck update (strip large data URLs before sending to LLM, then re-attach by index/id)
   const compactDeck = {
     title: cleanDeck.title,
     subtitle: cleanDeck.subtitle,
     templateId: cleanDeck.templateId,
-    slides: cleanDeck.slides,
+    slides: cleanDeck.slides.map((s) => ({
+      ...s,
+      image: s.image ? { alt: s.image.alt, position: s.image.position } : undefined,
+    })),
   };
   const userPrompt = [
     `Current Deck JSON (${cleanDeck.slides.length} slides):\n${JSON.stringify(compactDeck)}`,
@@ -721,7 +1003,10 @@ export async function updateSlideDeckWithAgent(params: {
         : null;
 
   if (candidateDeck && Array.isArray(candidateDeck.slides) && candidateDeck.slides.length > 0) {
-    const nextDeck = sanitizeSlideDeck(
+    const rawSlides = candidateDeck.slides.filter(
+      (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object')
+    );
+    const baseDeck = sanitizeSlideDeck(
       {
         ...cleanDeck,
         ...candidateDeck,
@@ -731,16 +1016,41 @@ export async function updateSlideDeckWithAgent(params: {
       },
       cleanDeck.title
     );
+
+    // Re-attach existing images where preserved by slide id or index
+    const mergedImages: SlideDeckDocument = {
+      ...baseDeck,
+      slides: baseDeck.slides.map((s, i) => {
+        if (s.image?.url) return s;
+        const prev = cleanDeck.slides.find((p) => p.id === s.id) ?? cleanDeck.slides[i];
+        return prev?.image ? { ...s, image: prev.image } : s;
+      }),
+    };
+
+    const hydrated = await hydrateDeckSlideImages(
+      mergedImages,
+      rawSlides,
+      params.provider,
+      params.model
+    );
+
     return {
-      deck: nextDeck,
+      deck: hydrated,
       summary:
         typeof res?.json?.summary === 'string' && res.json.summary.trim()
           ? res.json.summary.trim()
-          : `Updated all ${nextDeck.slides.length} slides`,
+          : `Updated all ${hydrated.slides.length} slides`,
       engine: res?.engine ?? 'ai',
     };
   }
 
-  const fallback = applyDeterministicLocalUpdate(cleanDeck, params.instruction, 'all', idx);
+  const fallback = await applyDeterministicLocalUpdate(
+    cleanDeck,
+    params.instruction,
+    'all',
+    idx,
+    params.provider,
+    params.model
+  );
   return { ...fallback, engine: 'local' };
 }

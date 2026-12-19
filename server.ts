@@ -21,6 +21,7 @@ import { isPublicHttpUrl } from './src/lumina-agent/luminaAgentScraper.ts';
 import { directStudio3DScene } from './src/lumina-agent/luminaAgentStudio3D.ts';
 import {
   generateSlideDeckWithAgent,
+  generateSlideImageWithAgent,
   updateSlideDeckWithAgent,
 } from './src/lumina-agent/luminaAgentSlides.ts';
 import type { SlideAgentScope, SlideDeckDocument, SlideTemplateId } from './src/lumina-slides/slideTypes.ts';
@@ -1689,6 +1690,31 @@ async function startServer() {
     } catch (error) {
       logError('Slide deck update failed:', error);
       res.status(500).json({ error: 'Unable to update slide deck.' });
+    }
+  });
+
+  app.post('/api/slides/generate-image', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt ?? '').trim().slice(0, 600);
+      if (!prompt) return res.status(400).json({ error: 'Visual prompt is required.' });
+      const templateId =
+        typeof req.body?.templateId === 'string'
+          ? (req.body.templateId as SlideTemplateId)
+          : undefined;
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+      const result = await generateSlideImageWithAgent({
+        prompt,
+        templateId,
+        provider,
+        model,
+      });
+      res.json(result);
+    } catch (error) {
+      logError('Slide image generation failed:', error);
+      res.status(500).json({ error: 'Unable to generate slide visual.' });
     }
   });
 

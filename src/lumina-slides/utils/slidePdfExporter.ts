@@ -1,5 +1,6 @@
 import { getSlideTemplate } from '../data/slideTemplates';
 import type { SlideDeckDocument, SlideItem, SlideTemplateSpec } from '../slideTypes';
+import { buildEditorialSlideVisualUrl } from './slideVisualArt';
 
 const CANVAS_W = 1920;
 const CANVAS_H = 1080;
@@ -34,6 +35,61 @@ function drawRoundedRect(
   ctx.arcTo(x, y + h, x, y, radius);
   ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
+}
+
+function loadImageElement(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = window.setTimeout(() => resolve(null), 7000);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+function drawFittedImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  fit: 'cover' | 'contain',
+  surfaceColor: string,
+  borderColor: string
+) {
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.fillStyle = surfaceColor;
+  ctx.fill();
+  ctx.clip();
+
+  const iw = img.naturalWidth || img.width || 1200;
+  const ih = img.naturalHeight || img.height || 900;
+  const scale = fit === 'contain' ? Math.min(w / iw, h / ih) : Math.max(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = x + (w - dw) / 2;
+  const dy = y + (h - dh) / 2;
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.restore();
+
+  if (radius > 0) {
+    ctx.save();
+    drawRoundedRect(ctx, x, y, w, h, radius);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 function wrapTextLines(
@@ -218,12 +274,52 @@ function drawTemplateBackdrop(ctx: CanvasRenderingContext2D, tpl: SlideTemplateS
   ctx.restore();
 }
 
-function renderSlideToCanvas(
+function drawBulletsList(
+  ctx: CanvasRenderingContext2D,
+  tpl: SlideTemplateSpec,
+  slide: SlideItem,
+  x: number,
+  startY: number,
+  width: number,
+  compact: boolean
+) {
+  const items = slide.bullets ?? [];
+  let py = startY + 8;
+  const fontSize = compact ? 26 : 29;
+  const lineH = compact ? 36 : 42;
+  const gap = compact ? 20 : 26;
+
+  items.slice(0, 6).forEach((item, idx) => {
+    ctx.fillStyle = tpl.accent;
+    ctx.font = `700 22px ${tpl.bodyFont}`;
+    ctx.fillText(String(idx + 1).padStart(2, '0'), x, py + 4);
+
+    ctx.fillStyle = tpl.textColor;
+    ctx.font = `400 ${fontSize}px ${tpl.bodyFont}`;
+    py = drawWrappedText(ctx, item, x + 56, py, width - 64, lineH, 3) + gap;
+  });
+
+  if (slide.callout) {
+    const boxY = Math.min(CANVAS_H - 210, Math.max(py + 12, CANVAS_H - 230));
+    drawRoundedRect(ctx, x, boxY, width, 88, 16);
+    ctx.fillStyle = hexToRgba(tpl.accent, tpl.isDark ? 0.16 : 0.1);
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(tpl.accent, 0.35);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = tpl.titleColor;
+    ctx.font = `600 24px ${tpl.bodyFont}`;
+    drawWrappedText(ctx, slide.callout, x + 28, boxY + 26, width - 56, 32, 2);
+  }
+}
+
+async function renderSlideToCanvas(
   deck: SlideDeckDocument,
   slide: SlideItem,
   index: number,
   total: number
-): HTMLCanvasElement {
+): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
   canvas.width = CANVAS_W;
   canvas.height = CANVAS_H;
@@ -233,47 +329,127 @@ function renderSlideToCanvas(
   const tpl = getSlideTemplate(deck.templateId);
   drawTemplateBackdrop(ctx, tpl);
 
+  // Resolve slide image (explicit image or default editorial visual for 'visual' layout)
+  const fallbackArtUrl = buildEditorialSlideVisualUrl(
+    slide.image?.prompt || slide.title || deck.title,
+    deck.templateId
+  );
+  const effectiveImage =
+    slide.image?.url
+      ? slide.image
+      : slide.layout === 'visual'
+        ? { url: fallbackArtUrl, position: 'right' as const, fit: 'cover' as const }
+        : null;
+
+  let loadedImg: HTMLImageElement | null = null;
+  if (effectiveImage) {
+    loadedImg =
+      (await loadImageElement(effectiveImage.url)) || (await loadImageElement(fallbackArtUrl));
+  }
+
+  // Full-bleed background image + measured contrast scrim
+  if (effectiveImage?.position === 'background' && loadedImg) {
+    drawFittedImage(ctx, loadedImg, 0, 0, CANVAS_W, CANVAS_H, 0, 'cover', tpl.bg, tpl.bg);
+    const scrim = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H * 0.4);
+    scrim.addColorStop(0, hexToRgba(tpl.bg, 0.92));
+    scrim.addColorStop(0.56, hexToRgba(tpl.bg, 0.76));
+    scrim.addColorStop(1, hexToRgba(tpl.bgSecondary, 0.56));
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    drawTemplateBackdropOverlayAccent(ctx, tpl);
+  }
+
   const padX = 112;
   const contentW = CANVAS_W - padX * 2;
   ctx.textBaseline = 'top';
 
+  const hasSplitImage =
+    Boolean(effectiveImage && loadedImg) &&
+    (effectiveImage!.position === 'right' || effectiveImage!.position === 'left') &&
+    (slide.layout === 'title' ||
+      slide.layout === 'visual' ||
+      slide.layout === 'bullets' ||
+      slide.layout === 'closing');
+  const hasTopImage =
+    Boolean(effectiveImage && loadedImg) &&
+    effectiveImage!.position === 'top' &&
+    (slide.layout === 'visual' || slide.layout === 'bullets' || slide.layout === 'closing');
+
   if (slide.layout === 'title') {
-    let cursorY = 260;
+    const gap = 72;
+    const textW = hasSplitImage ? Math.round((contentW - gap) * 0.54) : contentW * 0.88;
+    const imgW = contentW - gap - textW;
+    const textX =
+      hasSplitImage && effectiveImage?.position === 'left' ? padX + imgW + gap : padX;
+    const imgX =
+      hasSplitImage && effectiveImage?.position === 'left' ? padX : padX + textW + gap;
+
+    let cursorY = 250;
     if (slide.kicker) {
       ctx.fillStyle = tpl.accent;
       ctx.font = `600 24px ${tpl.bodyFont}`;
-      ctx.fillText(slide.kicker, padX, cursorY);
-      cursorY += 54;
+      ctx.fillText(slide.kicker, textX, cursorY);
+      cursorY += 52;
     }
 
     ctx.fillStyle = tpl.titleColor;
-    ctx.font = `700 88px ${tpl.displayFont}`;
-    cursorY = drawWrappedText(ctx, slide.title, padX, cursorY, contentW * 0.88, 102, 3);
+    ctx.font = `700 ${hasSplitImage ? 74 : 88}px ${tpl.displayFont}`;
+    cursorY = drawWrappedText(
+      ctx,
+      slide.title,
+      textX,
+      cursorY,
+      textW,
+      hasSplitImage ? 88 : 102,
+      3
+    );
     cursorY += 26;
 
     ctx.fillStyle = tpl.accent;
-    ctx.fillRect(padX, cursorY, 112, 6);
-    cursorY += 36;
+    ctx.fillRect(textX, cursorY, 112, 6);
+    cursorY += 34;
 
     if (slide.subtitle) {
       ctx.fillStyle = tpl.textColor;
-      ctx.font = `400 32px ${tpl.bodyFont}`;
-      drawWrappedText(ctx, slide.subtitle, padX, cursorY, contentW * 0.78, 48, 3);
+      ctx.font = `400 30px ${tpl.bodyFont}`;
+      drawWrappedText(ctx, slide.subtitle, textX, cursorY, textW * 0.96, 44, 3);
     }
 
-    // Cover metadata line
-    const metaParts = [deck.author || 'Lumina Workspace', new Date(deck.updatedAt).toLocaleDateString()].filter(Boolean);
+    const metaParts = [
+      deck.author || 'Lumina Workspace',
+      new Date(deck.updatedAt).toLocaleDateString(),
+    ].filter(Boolean);
     ctx.fillStyle = tpl.mutedColor;
     ctx.font = `500 22px ${tpl.bodyFont}`;
-    ctx.fillText(metaParts.join('  ·  '), padX, CANVAS_H - 136);
+    ctx.fillText(metaParts.join('  ·  '), textX, CANVAS_H - 136);
+
+    if (hasSplitImage && loadedImg && effectiveImage) {
+      drawFittedImage(
+        ctx,
+        loadedImg,
+        imgX,
+        196,
+        imgW,
+        660,
+        24,
+        effectiveImage.fit ?? 'cover',
+        tpl.surface,
+        tpl.surfaceBorder
+      );
+      if (effectiveImage.caption) {
+        ctx.fillStyle = tpl.mutedColor;
+        ctx.font = `400 20px ${tpl.bodyFont}`;
+        ctx.fillText(effectiveImage.caption, imgX, 874, imgW);
+      }
+    }
   } else {
     // Standard slide header
-    let cursorY = 104;
+    let cursorY = 98;
     if (slide.kicker) {
       ctx.fillStyle = tpl.accent;
       ctx.font = `600 22px ${tpl.bodyFont}`;
       ctx.fillText(slide.kicker, padX, cursorY);
-      cursorY += 42;
+      cursorY += 40;
     }
 
     ctx.fillStyle = tpl.titleColor;
@@ -281,13 +457,13 @@ function renderSlideToCanvas(
     cursorY = drawWrappedText(ctx, slide.title, padX, cursorY, contentW, 64, 2);
 
     if (slide.subtitle) {
-      cursorY += 12;
+      cursorY += 10;
       ctx.fillStyle = tpl.mutedColor;
-      ctx.font = `400 26px ${tpl.bodyFont}`;
-      cursorY = drawWrappedText(ctx, slide.subtitle, padX, cursorY, contentW * 0.88, 36, 2);
+      ctx.font = `400 25px ${tpl.bodyFont}`;
+      cursorY = drawWrappedText(ctx, slide.subtitle, padX, cursorY, contentW * 0.88, 34, 2);
     }
 
-    cursorY += 34;
+    cursorY += 32;
 
     if (slide.layout === 'metrics' && slide.metrics && slide.metrics.length > 0) {
       const count = slide.metrics.length;
@@ -479,33 +655,49 @@ function renderSlideToCanvas(
         ctx.font = `400 21px ${tpl.bodyFont}`;
         ctx.fillText(slide.quote.role, padX + 76, Math.min(cursorY + 402, afterQuote + 62));
       }
-    } else {
-      // Bullets or Closing layout
-      const items = slide.bullets ?? [];
-      let py = cursorY + 8;
-      items.slice(0, 6).forEach((item, idx) => {
-        ctx.fillStyle = tpl.accent;
-        ctx.font = `700 22px ${tpl.bodyFont}`;
-        ctx.fillText(String(idx + 1).padStart(2, '0'), padX, py + 4);
+    } else if (hasSplitImage && loadedImg && effectiveImage) {
+      const gap = 56;
+      const textW = Math.round((contentW - gap) * 0.54);
+      const imgW = contentW - gap - textW;
+      const imgH = Math.min(590, CANVAS_H - cursorY - 126);
+      const textX = effectiveImage.position === 'left' ? padX + imgW + gap : padX;
+      const imgX = effectiveImage.position === 'left' ? padX : padX + textW + gap;
 
-        ctx.fillStyle = tpl.textColor;
-        ctx.font = `400 29px ${tpl.bodyFont}`;
-        py = drawWrappedText(ctx, item, padX + 58, py, contentW - 72, 42, 3) + 26;
-      });
-
-      if (slide.callout) {
-        const boxY = Math.min(CANVAS_H - 210, Math.max(py + 18, CANVAS_H - 230));
-        drawRoundedRect(ctx, padX, boxY, contentW, 92, 16);
-        ctx.fillStyle = hexToRgba(tpl.accent, tpl.isDark ? 0.16 : 0.1);
-        ctx.fill();
-        ctx.strokeStyle = hexToRgba(tpl.accent, 0.35);
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.fillStyle = tpl.titleColor;
-        ctx.font = `600 25px ${tpl.bodyFont}`;
-        drawWrappedText(ctx, slide.callout, padX + 32, boxY + 28, contentW - 64, 34, 2);
+      drawBulletsList(ctx, tpl, slide, textX, cursorY, textW, true);
+      drawFittedImage(
+        ctx,
+        loadedImg,
+        imgX,
+        cursorY,
+        imgW,
+        imgH,
+        22,
+        effectiveImage.fit ?? 'cover',
+        tpl.surface,
+        tpl.surfaceBorder
+      );
+      if (effectiveImage.caption) {
+        ctx.fillStyle = tpl.mutedColor;
+        ctx.font = `400 20px ${tpl.bodyFont}`;
+        ctx.fillText(effectiveImage.caption, imgX, cursorY + imgH + 14, imgW);
       }
+    } else if (hasTopImage && loadedImg && effectiveImage) {
+      const bannerH = 290;
+      drawFittedImage(
+        ctx,
+        loadedImg,
+        padX,
+        cursorY,
+        contentW,
+        bannerH,
+        20,
+        effectiveImage.fit ?? 'cover',
+        tpl.surface,
+        tpl.surfaceBorder
+      );
+      drawBulletsList(ctx, tpl, slide, padX, cursorY + bannerH + 28, contentW, true);
+    } else {
+      drawBulletsList(ctx, tpl, slide, padX, cursorY, contentW, false);
     }
   }
 
@@ -519,6 +711,13 @@ function renderSlideToCanvas(
   ctx.fillText(pageLabel, CANVAS_W - padX - labelW, CANVAS_H - 64);
 
   return canvas;
+}
+
+function drawTemplateBackdropOverlayAccent(ctx: CanvasRenderingContext2D, tpl: SlideTemplateSpec) {
+  ctx.save();
+  ctx.fillStyle = tpl.accent;
+  ctx.fillRect(0, 0, CANVAS_W, 6);
+  ctx.restore();
 }
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
@@ -552,19 +751,12 @@ function buildMultiPagePdfFromJpegs(pages: Array<{ bytes: Uint8Array; width: num
 
   pushStr('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
 
-  // Object allocation:
-  // 1 = Catalog, 2 = Pages, then for each page i (0..n-1):
-  //   pageObj = 3 + i*3
-  //   contentObj = 4 + i*3
-  //   imageObj = 5 + i*3
   const totalObjects = 2 + pages.length * 3;
   const offsets: number[] = new Array(totalObjects + 1).fill(0);
 
-  // 1: Catalog
   offsets[1] = offset;
   pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
 
-  // 2: Pages
   offsets[2] = offset;
   const kidsRefs = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
   pushStr(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pages.length} >>\nendobj\n`);
@@ -574,7 +766,6 @@ function buildMultiPagePdfFromJpegs(pages: Array<{ bytes: Uint8Array; width: num
     const contentId = 4 + i * 3;
     const imageId = 5 + i * 3;
 
-    // Page object
     offsets[pageId] = offset;
     pushStr(
       `${pageId} 0 obj\n` +
@@ -583,7 +774,6 @@ function buildMultiPagePdfFromJpegs(pages: Array<{ bytes: Uint8Array; width: num
         `endobj\n`
     );
 
-    // Content stream drawing the slide full-bleed across the 16:9 widescreen page
     const streamCmd = `q\n${PDF_PAGE_W} 0 0 ${PDF_PAGE_H} 0 0 cm\n/Im${i} Do\nQ\n`;
     const streamBytes = encoder.encode(streamCmd);
     offsets[contentId] = offset;
@@ -591,7 +781,6 @@ function buildMultiPagePdfFromJpegs(pages: Array<{ bytes: Uint8Array; width: num
     pushBytes(streamBytes);
     pushStr('endstream\nendobj\n');
 
-    // JPEG Image XObject
     offsets[imageId] = offset;
     pushStr(
       `${imageId} 0 obj\n` +
@@ -660,14 +849,13 @@ export async function exportSlideDeckToPdf(
 
   for (let i = 0; i < total; i++) {
     onProgress?.(i + 1, total);
-    const canvas = renderSlideToCanvas(deck, deck.slides[i], i, total);
+    const canvas = await renderSlideToCanvas(deck, deck.slides[i], i, total);
     const jpegUrl = canvas.toDataURL('image/jpeg', 0.94);
     pages.push({
       bytes: dataUrlToUint8Array(jpegUrl),
       width: CANVAS_W,
       height: CANVAS_H,
     });
-    // Yield briefly so UI progress bar paints smoothly for 15–20+ slide decks
     if (i % 3 === 2) {
       await new Promise((r) => window.setTimeout(r, 8));
     }
@@ -680,10 +868,13 @@ export async function exportSlideDeckToPdf(
   triggerDownload(blob, safeFilename(deck.title, 'pdf'));
 }
 
-export function exportSingleSlideToPng(deck: SlideDeckDocument, slideIndex: number): void {
+export async function exportSingleSlideToPng(
+  deck: SlideDeckDocument,
+  slideIndex: number
+): Promise<void> {
   const slide = deck.slides[slideIndex];
   if (!slide) return;
-  const canvas = renderSlideToCanvas(deck, slide, slideIndex, deck.slides.length);
+  const canvas = await renderSlideToCanvas(deck, slide, slideIndex, deck.slides.length);
   canvas.toBlob((blob) => {
     if (!blob) return;
     triggerDownload(blob, safeFilename(`${deck.title}-slide-${slideIndex + 1}`, 'png'));
