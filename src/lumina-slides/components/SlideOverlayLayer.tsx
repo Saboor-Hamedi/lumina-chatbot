@@ -1,34 +1,28 @@
 /**
  * SlideOverlayLayer
- * Advanced freeform visual editor layer rendered on top of the 16:9 SlideCanvas.
- * Supports draggable/resizable Labels, Text Boxes, Shapes (rect, rounded, pill,
- * circle, triangle, diamond, callout), Lines, Arrows, Icons, Freehand Pen Strokes,
- * and 3D Studio Models, plus a sleek floating contextual inspector toolbar.
+ * Freeform visual editor layer rendered on top of the 16:9 SlideCanvas.
+ * Supports draggable/resizable Labels, multi-line Text Boxes, Shapes, Lines, Arrows,
+ * Icons, Freehand Pen Strokes, Videos, Images, and 3D Studio Models.
+ * Floating inspector and pen toolbars live in `SlideOverlayInspector.tsx`.
  *
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Award,
   BookOpen,
   Box,
   CheckCircle2,
-  Copy,
   Cpu,
   Flame,
   Globe,
   Lightbulb,
-  Minus,
   Pause,
   Play,
-  Plus,
   Shield,
   Star,
   Target,
-  Trash2,
   TrendingUp,
   Volume2,
   VolumeX,
@@ -41,6 +35,7 @@ import {
   type SlideTemplateSpec,
 } from '../slideTypes';
 import { Slide3DOverlayRenderer } from './Slide3DOverlayRenderer';
+import { SlideDrawToolbar, SlideOverlayInspector } from './SlideOverlayInspector';
 
 const OVERLAY_ICON_MAP = {
   star: Star,
@@ -56,16 +51,6 @@ const OVERLAY_ICON_MAP = {
   cpu: Cpu,
   flame: Flame,
 } as const;
-
-const QUICK_COLORS = [
-  '#2563EB',
-  '#10B981',
-  '#F59E0B',
-  '#EF4444',
-  '#8B5CF6',
-  '#0F172A',
-  '#FFFFFF',
-];
 
 export type OverlayResizeDir = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -91,6 +76,12 @@ interface SlideOverlayLayerProps {
   onPasteOverlay?: (ov: SlideOverlayElement) => void;
   drawMode?: boolean;
   drawColor?: string;
+  drawStrokeWidth?: number;
+  onChangeDrawColor?: (color: string) => void;
+  onChangeDrawStrokeWidth?: (width: number) => void;
+  onExitDrawMode?: () => void;
+  onUndoLastStroke?: () => void;
+  onOpen3DScene?: (vaultPath: string) => void;
   onCommitFreehandOverlay?: (ov: SlideOverlayElement) => void;
 }
 
@@ -130,6 +121,12 @@ export function SlideOverlayLayer({
   onPasteOverlay,
   drawMode = false,
   drawColor = '#2563EB',
+  drawStrokeWidth = 3,
+  onChangeDrawColor,
+  onChangeDrawStrokeWidth,
+  onExitDrawMode,
+  onUndoLastStroke,
+  onOpen3DScene,
   onCommitFreehandOverlay,
 }: SlideOverlayLayerProps) {
   const [liveStroke, setLiveStroke] = useState<Array<{ x: number; y: number }>>([]);
@@ -153,12 +150,10 @@ export function SlideOverlayLayer({
     return () => window.removeEventListener('lumina-pause-editor-videos', onPauseAll);
   }, [editable]);
 
-  // Reset subpanel when selection changes
   useEffect(() => {
     setOpenSubpanel(null);
   }, [selectedOverlayId]);
 
-  // Keep multiIds pruned to existing overlays
   useEffect(() => {
     const idSet = new Set(overlays.map((o) => o.id));
     setMultiIds((prev) => {
@@ -167,13 +162,18 @@ export function SlideOverlayLayer({
     });
   }, [overlays]);
 
-  // Keyboard shortcuts: Delete/Backspace, Esc, and Ctrl+C / Ctrl+V exact-position copy/paste across slides
+  // Keyboard shortcuts: Esc (exit Draw Mode or clear selection), Delete/Backspace, Ctrl+A/C/V
   useEffect(() => {
     if (!editable || hideInspector) return;
     const pool = allOverlays ?? overlays;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.key === 'Escape' && drawMode && onExitDrawMode) {
+        e.preventDefault();
+        onExitDrawMode();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && pool.length > 0) {
@@ -212,7 +212,19 @@ export function SlideOverlayLayer({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editable, hideInspector, allOverlays, overlays, selectedOverlayId, multiIds, onDeleteOverlay, onSelectOverlay, onPasteOverlay]);
+  }, [
+    editable,
+    hideInspector,
+    drawMode,
+    onExitDrawMode,
+    allOverlays,
+    overlays,
+    selectedOverlayId,
+    multiIds,
+    onDeleteOverlay,
+    onSelectOverlay,
+    onPasteOverlay,
+  ]);
 
   const alignSelected = (mode: 'left' | 'center' | 'right' | 'top' | 'distribute') => {
     const items = overlays.filter((o) => multiIds.includes(o.id));
@@ -300,7 +312,7 @@ export function SlideOverlayLayer({
           w: Math.round(bw * 10) / 10,
           h: Math.round(bh * 10) / 10,
           color: drawColor,
-          borderWidth: 3,
+          borderWidth: drawStrokeWidth,
           opacity: 1,
           points: normPts,
         });
@@ -314,523 +326,48 @@ export function SlideOverlayLayer({
     !hideInspector && editable && !drawMode && selectedOverlayId && multiIds.length < 2
       ? inspectorPool.find((o) => o.id === selectedOverlayId) ?? null
       : null;
+  const hasFreehandStrokes = inspectorPool.some((o) => o.kind === 'freehand');
 
   return (
     <>
-      {/* Compact Top-Center Layer Inspector with Clean Subpanels (Color/Style, 3D, Layer Order) */}
-      {selectedOverlay && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          className="absolute top-2 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5 pointer-events-auto"
-        >
-          {/* Compact Primary Pill Bar */}
-          <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-[#0F172A]/95 text-white shadow-xl border border-white/15 whitespace-nowrap backdrop-blur-md">
-            {/* Video / Image Full-Slide toggle */}
-            {(selectedOverlay.kind === 'video' || selectedOverlay.kind === 'image') && (
-              <button
-                type="button"
-                title={
-                  selectedOverlay.w >= 98 && selectedOverlay.h >= 98
-                    ? 'Exit full slide'
-                    : 'Fit media to full slide'
-                }
-                onClick={() => {
-                  const isFull = selectedOverlay.w >= 98 && selectedOverlay.h >= 98;
-                  onUpdateOverlay(
-                    selectedOverlay.id,
-                    isFull
-                      ? { x: 24, y: 22, w: 52, h: 52 }
-                      : { x: 0, y: 0, w: 100, h: 100 }
-                  );
-                }}
-                className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 text-[10.5px] font-semibold cursor-pointer"
-              >
-                {selectedOverlay.w >= 98 && selectedOverlay.h >= 98 ? 'Windowed' : 'Full Slide'}
-              </button>
-            )}
-
-            {/* Direct 1-click Font Size A- / A+ for any text, label, badge, textbox, shape, or 3D text */}
-            {(selectedOverlay.kind === 'text' ||
-              selectedOverlay.kind === 'textbox' ||
-              selectedOverlay.kind === 'label' ||
-              selectedOverlay.kind === 'badge' ||
-              selectedOverlay.kind === 'shape' ||
-              selectedOverlay.kind === '3d-text' ||
-              selectedOverlay.kind === 'icon') && (
-              <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-white/8">
-                <button
-                  type="button"
-                  title="Decrease font size"
-                  onClick={() =>
-                    onUpdateOverlay(selectedOverlay.id, {
-                      fontSize: Math.max(8, (selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)) - 2),
-                    })
-                  }
-                  className="px-1.5 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 cursor-pointer"
-                >
-                  A-
-                </button>
-                <span className="text-[10px] tabular-nums text-white/75 min-w-[20px] text-center">
-                  {selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)}
-                </span>
-                <button
-                  type="button"
-                  title="Increase font size"
-                  onClick={() =>
-                    onUpdateOverlay(selectedOverlay.id, {
-                      fontSize: Math.min(96, (selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)) + 2),
-                    })
-                  }
-                  className="px-1.5 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 cursor-pointer"
-                >
-                  A+
-                </button>
-              </div>
-            )}
-
-            {/* Color / Style subpanel trigger */}
-            {selectedOverlay.kind !== '3d-model' && selectedOverlay.kind !== 'video' && selectedOverlay.kind !== 'image' && (
-              <button
-                type="button"
-                title="Color, size & opacity"
-                onClick={() => setOpenSubpanel((p) => (p === 'style' ? null : 'style'))}
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
-                  openSubpanel === 'style' ? 'bg-white/20 text-white' : 'hover:bg-white/12 text-white/90'
-                }`}
-              >
-                <span
-                  className="w-3 h-3 rounded-full border border-white/40 shrink-0"
-                  style={{
-                    backgroundColor:
-                      selectedOverlay.kind === 'line' ||
-                      selectedOverlay.kind === 'arrow' ||
-                      selectedOverlay.kind === 'freehand' ||
-                      selectedOverlay.kind === 'icon' ||
-                      selectedOverlay.kind === '3d-text' ||
-                      selectedOverlay.kind === '3d-shape'
-                        ? selectedOverlay.color || tpl.accent
-                        : selectedOverlay.bgColor || tpl.accent,
-                  }}
-                />
-                <span>Style</span>
-              </button>
-            )}
-
-            {/* 3D subpanel trigger */}
-            {(selectedOverlay.kind === '3d-text' || selectedOverlay.kind === '3d-shape') && (
-              <button
-                type="button"
-                title="3D Finish, Tilt & Depth"
-                onClick={() => setOpenSubpanel((p) => (p === '3d' ? null : '3d'))}
-                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer transition-colors ${
-                  openSubpanel === '3d'
-                    ? 'bg-sky-500 text-white'
-                    : 'bg-sky-500/20 text-sky-300 hover:bg-sky-500/30'
-                }`}
-              >
-                3D
-              </button>
-            )}
-
-            {/* Behind / Front + Layer Order subpanel */}
-            <button
-              type="button"
-              title="Layer order & Behind Text"
-              onClick={() => setOpenSubpanel((p) => (p === 'order' ? null : 'order'))}
-              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
-                openSubpanel === 'order'
-                  ? 'bg-white/20 text-white'
-                  : selectedOverlay.behindText
-                    ? 'bg-sky-500/20 text-sky-300'
-                    : 'hover:bg-white/12 text-white/85'
-              }`}
-            >
-              {selectedOverlay.behindText ? 'Behind' : 'Layer'}
-            </button>
-
-            <span className="w-px h-3.5 bg-white/15 mx-0.5" />
-
-            <button
-              type="button"
-              title="Copy (Ctrl+C / Ctrl+V to paste at same position on another slide)"
-              onClick={() => {
-                copiedSlideOverlay = { ...selectedOverlay };
-              }}
-              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-medium hover:bg-white/15 text-white/85 cursor-pointer"
-            >
-              Copy
-            </button>
-
-            <button
-              type="button"
-              title="Duplicate"
-              onClick={() => onDuplicateOverlay(selectedOverlay)}
-              className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
-            >
-              <Copy className="w-3 h-3" />
-            </button>
-
-            <button
-              type="button"
-              title="Delete (Del)"
-              onClick={() => onDeleteOverlay(selectedOverlay.id)}
-              className="p-1 rounded-full text-rose-400 hover:bg-rose-500/20 cursor-pointer"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-
-            <button
-              type="button"
-              title="Close (Esc)"
-              onClick={() => onSelectOverlay(null)}
-              className="p-1 rounded-full text-white/70 hover:text-white hover:bg-white/15 cursor-pointer"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-
-          {/* Subpanel: Style (Transparent + Colors, Border toggle, Size, Opacity) */}
-          {openSubpanel === 'style' && selectedOverlay.kind !== '3d-model' && selectedOverlay.kind !== 'video' && (
-            <div className="px-3 py-2 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2 min-w-[235px]">
-              <div className="flex items-center justify-between gap-1.5">
-                {/* Transparent (No Fill) swatch for labels, textboxes, shapes */}
-                {(selectedOverlay.kind === 'label' ||
-                  selectedOverlay.kind === 'badge' ||
-                  selectedOverlay.kind === 'textbox' ||
-                  selectedOverlay.kind === 'shape') && (
-                  <button
-                    type="button"
-                    title="Transparent background (No fill)"
-                    onClick={() =>
-                      onUpdateOverlay(selectedOverlay.id, {
-                        bgColor: 'transparent',
-                        color:
-                          selectedOverlay.color === '#FFFFFF' ? tpl.titleColor : selectedOverlay.color,
-                      })
-                    }
-                    className={`w-4 h-4 rounded-full border cursor-pointer transition-transform hover:scale-110 relative overflow-hidden ${
-                      selectedOverlay.bgColor === 'transparent'
-                        ? 'ring-2 ring-sky-400 border-white'
-                        : 'border-white/40'
-                    }`}
-                    style={{
-                      background:
-                        'repeating-conic-gradient(#94A3B8 0% 25%, #FFFFFF 0% 50%) 50% / 6px 6px',
-                    }}
-                  />
-                )}
-                {QUICK_COLORS.map((hex) => {
-                  const targetProp =
-                    selectedOverlay.kind === 'line' ||
-                    selectedOverlay.kind === 'arrow' ||
-                    selectedOverlay.kind === 'freehand' ||
-                    selectedOverlay.kind === 'icon' ||
-                    selectedOverlay.kind === '3d-text' ||
-                    selectedOverlay.kind === '3d-shape'
-                      ? 'color'
-                      : 'bgColor';
-                  const currentVal = targetProp === 'color' ? selectedOverlay.color : selectedOverlay.bgColor;
-                  return (
-                    <button
-                      key={hex}
-                      type="button"
-                      title={`Set color ${hex}`}
-                      onClick={() => onUpdateOverlay(selectedOverlay.id, { [targetProp]: hex })}
-                      className={`w-4 h-4 rounded-full border cursor-pointer transition-transform hover:scale-110 ${
-                        currentVal === hex ? 'ring-2 ring-sky-400 border-white' : 'border-white/30'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  );
-                })}
-              </div>
-              <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/10 text-[10px]">
-                <button
-                  type="button"
-                  title="Cycle corner radius (Sharp / Soft / Round / Pill)"
-                  onClick={() => {
-                    const steps = [0, 8, 16, 999];
-                    const cur = selectedOverlay.borderRadius ?? 8;
-                    const idx = steps.indexOf(cur);
-                    onUpdateOverlay(selectedOverlay.id, { borderRadius: steps[(idx + 1) % steps.length] });
-                  }}
-                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                >
-                  Radius:{selectedOverlay.borderRadius === 0 ? '0' : selectedOverlay.borderRadius === 999 ? 'Pill' : `${selectedOverlay.borderRadius ?? 8}px`}
-                </button>
-                <button
-                  type="button"
-                  title="Cycle shadow (Flat / Soft / Lifted)"
-                  onClick={() => {
-                    const order = ['none', 'soft', 'lifted'] as const;
-                    const cur = selectedOverlay.shadow ?? 'soft';
-                    onUpdateOverlay(selectedOverlay.id, { shadow: order[(order.indexOf(cur) + 1) % order.length] });
-                  }}
-                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 capitalize cursor-pointer"
-                >
-                  {selectedOverlay.shadow ?? 'soft'}
-                </button>
-                <button
-                  type="button"
-                  title="Rotate -15° / 0° / +15°"
-                  onClick={() => {
-                    const cur = selectedOverlay.rotation ?? 0;
-                    const next = cur === 0 ? 15 : cur > 0 ? -15 : 0;
-                    onUpdateOverlay(selectedOverlay.id, { rotation: next });
-                  }}
-                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer"
-                >
-                  {selectedOverlay.rotation ? `${selectedOverlay.rotation}°` : '0°'}
-                </button>
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[10.5px]">
-                <div className="flex items-center gap-1">
-                  <span className="text-white/60">Size</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (
-                        selectedOverlay.kind === 'line' ||
-                        selectedOverlay.kind === 'arrow' ||
-                        selectedOverlay.kind === 'freehand'
-                      ) {
-                        onUpdateOverlay(selectedOverlay.id, {
-                          borderWidth: Math.max(1, (selectedOverlay.borderWidth ?? 3) - 1),
-                        });
-                      } else {
-                        onUpdateOverlay(selectedOverlay.id, {
-                          fontSize: Math.max(10, (selectedOverlay.fontSize ?? 14) - 2),
-                        });
-                      }
-                    }}
-                    className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="tabular-nums w-6 text-center">
-                    {selectedOverlay.kind === 'line' ||
-                    selectedOverlay.kind === 'arrow' ||
-                    selectedOverlay.kind === 'freehand'
-                      ? `${selectedOverlay.borderWidth ?? 3}p`
-                      : selectedOverlay.fontSize ?? 14}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (
-                        selectedOverlay.kind === 'line' ||
-                        selectedOverlay.kind === 'arrow' ||
-                        selectedOverlay.kind === 'freehand'
-                      ) {
-                        onUpdateOverlay(selectedOverlay.id, {
-                          borderWidth: Math.min(10, (selectedOverlay.borderWidth ?? 3) + 1),
-                        });
-                      } else {
-                        onUpdateOverlay(selectedOverlay.id, {
-                          fontSize: Math.min(64, (selectedOverlay.fontSize ?? 14) + 2),
-                        });
-                      }
-                    }}
-                    className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  title="Toggle border"
-                  onClick={() =>
-                    onUpdateOverlay(selectedOverlay.id, {
-                      borderWidth: (selectedOverlay.borderWidth ?? 1) === 0 ? 1 : 0,
-                    })
-                  }
-                  className={`px-2 py-0.5 rounded cursor-pointer ${
-                    (selectedOverlay.borderWidth ?? 1) === 0
-                      ? 'bg-sky-500/25 text-sky-300'
-                      : 'bg-white/10 hover:bg-white/20'
-                  }`}
-                >
-                  {(selectedOverlay.borderWidth ?? 1) === 0 ? 'No Border' : 'Border'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const cur = selectedOverlay.opacity ?? 1;
-                    const next = cur > 0.85 ? 0.7 : cur > 0.45 ? 0.35 : 1;
-                    onUpdateOverlay(selectedOverlay.id, { opacity: next });
-                  }}
-                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer"
-                >
-                  {Math.round((selectedOverlay.opacity ?? 1) * 100)}%
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Subpanel: 3D Finish, Tilt & Depth */}
-          {openSubpanel === '3d' &&
-            (selectedOverlay.kind === '3d-text' || selectedOverlay.kind === '3d-shape') && (
-              <div className="px-3 py-2 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2 min-w-[230px] text-[10.5px]">
-                <div className="flex items-center gap-1 flex-wrap">
-                  {(['metallic', 'glossy', 'neon', 'glass', 'matte'] as const).map((fin) => (
-                    <button
-                      key={fin}
-                      type="button"
-                      onClick={() =>
-                        onUpdateOverlay(selectedOverlay.id, {
-                          style3d: { ...(selectedOverlay.style3d ?? {}), finish: fin },
-                        })
-                      }
-                      className={`px-2 py-0.5 rounded-md capitalize cursor-pointer transition-colors ${
-                        (selectedOverlay.style3d?.finish ?? 'metallic') === fin
-                          ? 'bg-sky-500 text-white font-semibold'
-                          : 'bg-white/10 text-white/80 hover:bg-white/20'
-                      }`}
-                    >
-                      {fin}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-                  <div className="flex items-center gap-1">
-                    <span className="text-white/60">Tilt</span>
-                    {(
-                      [
-                        { label: 'L', rx: 12, ry: -14 },
-                        { label: '0°', rx: 0, ry: 0 },
-                        { label: 'R', rx: 12, ry: 14 },
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.label}
-                        type="button"
-                        onClick={() =>
-                          onUpdateOverlay(selectedOverlay.id, {
-                            style3d: { ...(selectedOverlay.style3d ?? {}), rotateX: t.rx, rotateY: t.ry },
-                          })
-                        }
-                        className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span className="text-white/60">Depth</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateOverlay(selectedOverlay.id, {
-                          style3d: {
-                            ...(selectedOverlay.style3d ?? {}),
-                            depth: Math.max(2, (selectedOverlay.style3d?.depth ?? 8) - 2),
-                          },
-                        })
-                      }
-                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                    >
-                      <Minus className="w-3 h-3" />
-                    </button>
-                    <span className="tabular-nums w-4 text-center">{selectedOverlay.style3d?.depth ?? 8}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateOverlay(selectedOverlay.id, {
-                          style3d: {
-                            ...(selectedOverlay.style3d ?? {}),
-                            depth: Math.min(20, (selectedOverlay.style3d?.depth ?? 8) + 2),
-                          },
-                        })
-                      }
-                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-          {/* Subpanel: Layer Z-Order & Behind Text */}
-          {openSubpanel === 'order' && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex items-center gap-1.5 text-[10.5px]">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateOverlay(selectedOverlay.id, { behindText: !selectedOverlay.behindText })
-                }
-                className={`px-2 py-0.5 rounded-md font-medium cursor-pointer ${
-                  selectedOverlay.behindText
-                    ? 'bg-sky-500 text-white'
-                    : 'bg-white/10 hover:bg-white/20 text-white/85'
-                }`}
-              >
-                {selectedOverlay.behindText ? 'Bring In Front of Text' : 'Send Behind Text'}
-              </button>
-              <button
-                type="button"
-                title="Bring forward"
-                onClick={() => onReorderOverlay(selectedOverlay.id, 'forward')}
-                className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                <ArrowUp className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                title="Send backward"
-                onClick={() => onReorderOverlay(selectedOverlay.id, 'back')}
-                className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                <ArrowDown className="w-3 h-3" />
-              </button>
-            </div>
-          )}
-        </div>
+      {/* Floating Pen Toolbar during Draw Mode */}
+      {!hideInspector && editable && drawMode && (
+        <SlideDrawToolbar
+          drawColor={drawColor}
+          drawStrokeWidth={drawStrokeWidth}
+          canUndoStroke={hasFreehandStrokes}
+          onChangeDrawColor={onChangeDrawColor}
+          onChangeDrawStrokeWidth={onChangeDrawStrokeWidth}
+          onUndoLastStroke={onUndoLastStroke}
+          onExitDrawMode={onExitDrawMode}
+        />
       )}
 
-      {/* Multi-Select Alignment & Batch Delete Bar (Shift+Click 2+ layers) */}
-      {editable && multiIds.length >= 2 && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-          className="absolute top-2 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/95 text-white text-[10.5px] font-medium shadow-xl border border-white/15 pointer-events-auto"
-        >
-          <span className="text-sky-300 font-semibold pr-1.5 border-r border-white/15 tabular-nums">
-            {multiIds.length} selected
-          </span>
-          {(
-            [
-              { id: 'left', label: 'Left' },
-              { id: 'center', label: 'Center' },
-              { id: 'right', label: 'Right' },
-              { id: 'top', label: 'Top' },
-              { id: 'distribute', label: 'Distribute' },
-            ] as const
-          ).map((btn) => (
-            <button
-              key={btn.id}
-              type="button"
-              onClick={() => alignSelected(btn.id)}
-              className="px-1.5 py-0.5 rounded hover:bg-white/15 cursor-pointer"
-            >
-              {btn.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            title="Delete all selected"
-            onClick={() => {
-              for (const id of multiIds) onDeleteOverlay(id);
-              setMultiIds([]);
-              onSelectOverlay(null);
-            }}
-            className="ml-0.5 px-1.5 py-0.5 rounded text-rose-400 hover:bg-rose-500/20 cursor-pointer inline-flex items-center gap-0.5"
-          >
-            <Trash2 className="w-3 h-3" />
-            <span>Delete</span>
-          </button>
-        </div>
+      {/* Floating Single-Layer & Multi-Select Inspector */}
+      {!hideInspector && (
+        <SlideOverlayInspector
+          selectedOverlay={selectedOverlay}
+          multiIds={multiIds}
+          editable={editable}
+          tpl={tpl}
+          openSubpanel={openSubpanel}
+          onToggleSubpanel={(panel) => setOpenSubpanel((p) => (p === panel ? null : panel))}
+          onUpdateOverlay={onUpdateOverlay}
+          onDeleteOverlay={onDeleteOverlay}
+          onDuplicateOverlay={onDuplicateOverlay}
+          onReorderOverlay={onReorderOverlay}
+          onCopyOverlay={(ov) => {
+            copiedSlideOverlay = { ...ov };
+          }}
+          onSelectOverlay={onSelectOverlay}
+          onAlignSelected={alignSelected}
+          onDeleteMulti={() => {
+            for (const id of multiIds) onDeleteOverlay(id);
+            setMultiIds([]);
+            onSelectOverlay(null);
+          }}
+          onOpen3DScene={onOpen3DScene}
+        />
       )}
 
       {/* Existing Overlay Layers */}
@@ -871,20 +408,17 @@ export function SlideOverlayLayer({
               ov.kind === '3d-shape' ||
               ov.kind === 'video' ||
               ov.kind === 'image' ||
-              (ov.kind === 'shape' && (ov.shape === 'triangle' || ov.shape === 'diamond' || ov.shape === 'callout'));
+              (ov.kind === 'shape' &&
+                (ov.shape === 'triangle' || ov.shape === 'diamond' || ov.shape === 'callout'));
 
             const radiusClass =
-              ov.kind === 'badge' || ov.shape === 'pill'
+              ov.kind === 'badge' || ov.shape === 'pill' || ov.shape === 'circle'
                 ? 'rounded-full'
-                : ov.shape === 'circle'
-                  ? 'rounded-full'
-                  : ov.kind === 'label'
-                    ? 'rounded-md'
-                    : ov.shape === 'rect' && ov.kind === 'shape'
-                      ? 'rounded-[3px]'
-                      : 'rounded-xl';
-
-            const showToolbarBelow = ov.y < 14;
+                : ov.kind === 'label'
+                  ? 'rounded-md'
+                  : ov.shape === 'rect' && ov.kind === 'shape'
+                    ? 'rounded-[3px]'
+                    : 'rounded-xl';
 
             const isThumbnail = !editable && !presentMode;
             return (
@@ -923,27 +457,30 @@ export function SlideOverlayLayer({
                   transform: ov.rotation ? `rotate(${ov.rotation}deg)` : undefined,
                   backgroundColor:
                     isVectorOnly || ov.bgColor === 'transparent' ? 'transparent' : fillHex,
-                  border: isSelected || multiIds.includes(ov.id)
-                    ? '1.5px solid #2563EB'
-                    : isVectorOnly || ov.borderWidth === 0
-                      ? 'none'
-                      : ov.borderWidth && ov.borderColor
-                        ? `${ov.borderWidth}px solid ${ov.borderColor}`
-                        : ov.kind === 'textbox'
-                          ? `1px solid ${ov.borderColor || 'rgba(15,23,42,0.14)'}`
-                          : ov.kind === 'label' || ov.kind === 'shape'
-                            ? ov.bgColor === 'transparent'
-                              ? 'none'
-                              : '1px solid rgba(255,255,255,0.18)'
-                            : 'none',
-                  borderRadius:
-                    ov.borderRadius !== undefined ? `${ov.borderRadius}px` : undefined,
+                  border:
+                    isSelected || multiIds.includes(ov.id)
+                      ? '1.5px solid #2563EB'
+                      : isVectorOnly || ov.borderWidth === 0
+                        ? 'none'
+                        : ov.borderWidth && ov.borderColor
+                          ? `${ov.borderWidth}px solid ${ov.borderColor}`
+                          : ov.kind === 'textbox'
+                            ? `1px solid ${ov.borderColor || 'rgba(15,23,42,0.14)'}`
+                            : ov.kind === 'label' || ov.kind === 'shape'
+                              ? ov.bgColor === 'transparent'
+                                ? 'none'
+                                : '1px solid rgba(255,255,255,0.18)'
+                              : 'none',
+                  borderRadius: ov.borderRadius !== undefined ? `${ov.borderRadius}px` : undefined,
                   boxShadow:
                     isVectorOnly || ov.bgColor === 'transparent' || ov.shadow === 'none'
                       ? undefined
                       : ov.shadow === 'lifted'
                         ? '0 14px 32px rgba(15,23,42,0.26), 0 4px 10px rgba(15,23,42,0.12)'
-                        : ov.kind === 'shape' || ov.kind === 'label' || ov.kind === 'badge' || ov.kind === 'textbox'
+                        : ov.kind === 'shape' ||
+                            ov.kind === 'label' ||
+                            ov.kind === 'badge' ||
+                            ov.kind === 'textbox'
                           ? '0 4px 14px rgba(15,23,42,0.10)'
                           : undefined,
                   color: inkHex,
@@ -954,7 +491,9 @@ export function SlideOverlayLayer({
                   isThumbnail ? (
                     <div
                       className="relative w-full h-full overflow-hidden bg-gradient-to-br from-[#0F172A] to-[#1E293B] border border-white/15 flex flex-col items-center justify-center gap-1"
-                      style={{ borderRadius: ov.borderRadius !== undefined ? `${ov.borderRadius}px` : '8px' }}
+                      style={{
+                        borderRadius: ov.borderRadius !== undefined ? `${ov.borderRadius}px` : '8px',
+                      }}
                     >
                       <div className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center text-white">
                         <Play className="w-4 h-4 fill-current ml-0.5" />
@@ -964,180 +503,180 @@ export function SlideOverlayLayer({
                       </span>
                     </div>
                   ) : (
-                  <div
-                    className="relative w-full h-full overflow-hidden bg-[#080B12] border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.42)] flex items-center justify-center group/vid"
-                    style={{ borderRadius: ov.borderRadius !== undefined ? `${ov.borderRadius}px` : '10px' }}
-                  >
-                    {ov.imageUrl ? (
-                      <>
-                        <video
-                          ref={(el) => {
-                            videoRefs.current[ov.id] = el;
-                          }}
-                          src={ov.imageUrl}
-                          autoPlay={presentMode}
-                          controls={presentMode}
-                          playsInline
-                          loop
-                          muted={!editable && !presentMode ? true : Boolean(mutedVideos[ov.id])}
-                          preload={presentMode || editable ? 'auto' : 'metadata'}
-                          onLoadedMetadata={(e) => {
-                            const v = e.currentTarget;
-                            setVideoTimes((prev) => ({
-                              ...prev,
-                              [ov.id]: { cur: v.currentTime || 0, dur: v.duration || 0 },
-                            }));
-                          }}
-                          onTimeUpdate={(e) => {
-                            const v = e.currentTarget;
-                            setVideoTimes((prev) => ({
-                              ...prev,
-                              [ov.id]: { cur: v.currentTime || 0, dur: v.duration || 0 },
-                            }));
-                          }}
-                          onPlay={() => setPlayingVideos((p) => ({ ...p, [ov.id]: true }))}
-                          onPause={() => setPlayingVideos((p) => ({ ...p, [ov.id]: false }))}
-                          onEnded={() => setPlayingVideos((p) => ({ ...p, [ov.id]: false }))}
-                          className={`w-full h-full object-cover select-none ${
-                            presentMode ? 'pointer-events-auto' : 'pointer-events-none'
-                          }`}
-                        />
-                        {/* Center Play button when paused in editor so 1 click always starts playback */}
-                        {editable && !playingVideos[ov.id] && (
-                          <button
-                            type="button"
-                            title="Play video"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const v = videoRefs.current[ov.id];
-                              if (!v) return;
-                              if (v.readyState === 0) v.load();
-                              v.play().catch(() => {
-                                v.muted = true;
-                                setMutedVideos((m) => ({ ...m, [ov.id]: true }));
-                                void v.play().catch(() => {});
-                              });
+                    <div
+                      className="relative w-full h-full overflow-hidden bg-[#080B12] border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.42)] flex items-center justify-center group/vid"
+                      style={{
+                        borderRadius: ov.borderRadius !== undefined ? `${ov.borderRadius}px` : '10px',
+                      }}
+                    >
+                      {ov.imageUrl ? (
+                        <>
+                          <video
+                            ref={(el) => {
+                              videoRefs.current[ov.id] = el;
                             }}
-                            className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-black/65 hover:bg-black/80 text-white flex items-center justify-center shadow-xl backdrop-blur-sm border border-white/20 cursor-pointer z-10 transition-transform hover:scale-105"
-                          >
-                            <Play className="w-5 h-5 fill-current ml-0.5" />
-                          </button>
-                        )}
-                        {/* Friendly Interactive Editor Controls: Play/Pause, -5s/+5s Seek, Timeline Scrubber, Mute */}
-                        {editable && (
-                          <div
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => e.stopPropagation()}
-                            className={`absolute bottom-2 left-2 right-2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/80 text-white backdrop-blur-md border border-white/15 shadow-lg transition-opacity ${
-                              playingVideos[ov.id] && !isSelected
-                                ? 'opacity-0 group-hover/vid:opacity-100'
-                                : 'opacity-100'
+                            src={ov.imageUrl}
+                            autoPlay={presentMode}
+                            controls={presentMode}
+                            playsInline
+                            loop
+                            muted={!editable && !presentMode ? true : Boolean(mutedVideos[ov.id])}
+                            preload={presentMode || editable ? 'auto' : 'metadata'}
+                            onLoadedMetadata={(e) => {
+                              const v = e.currentTarget;
+                              setVideoTimes((prev) => ({
+                                ...prev,
+                                [ov.id]: { cur: v.currentTime || 0, dur: v.duration || 0 },
+                              }));
+                            }}
+                            onTimeUpdate={(e) => {
+                              const v = e.currentTarget;
+                              setVideoTimes((prev) => ({
+                                ...prev,
+                                [ov.id]: { cur: v.currentTime || 0, dur: v.duration || 0 },
+                              }));
+                            }}
+                            onPlay={() => setPlayingVideos((p) => ({ ...p, [ov.id]: true }))}
+                            onPause={() => setPlayingVideos((p) => ({ ...p, [ov.id]: false }))}
+                            onEnded={() => setPlayingVideos((p) => ({ ...p, [ov.id]: false }))}
+                            className={`w-full h-full object-cover select-none ${
+                              presentMode ? 'pointer-events-auto' : 'pointer-events-none'
                             }`}
-                          >
+                          />
+                          {editable && !playingVideos[ov.id] && (
                             <button
                               type="button"
-                              title={playingVideos[ov.id] ? 'Pause' : 'Play'}
-                              onClick={() => {
+                              title="Play video"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 const v = videoRefs.current[ov.id];
                                 if (!v) return;
-                                if (v.paused) {
-                                  v.play().catch(() => {
-                                    v.muted = true;
-                                    setMutedVideos((m) => ({ ...m, [ov.id]: true }));
-                                    void v.play().catch(() => {});
-                                  });
-                                } else {
-                                  v.pause();
-                                }
+                                if (v.readyState === 0) v.load();
+                                v.play().catch(() => {
+                                  v.muted = true;
+                                  setMutedVideos((m) => ({ ...m, [ov.id]: true }));
+                                  void v.play().catch(() => {});
+                                });
                               }}
-                              className="p-1 rounded-full hover:bg-white/20 cursor-pointer shrink-0"
+                              className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-black/65 hover:bg-black/80 text-white flex items-center justify-center shadow-xl backdrop-blur-sm border border-white/20 cursor-pointer z-10 transition-transform hover:scale-105"
                             >
-                              {playingVideos[ov.id] ? (
-                                <Pause className="w-3.5 h-3.5 fill-current" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5 fill-current" />
-                              )}
+                              <Play className="w-5 h-5 fill-current ml-0.5" />
                             </button>
+                          )}
+                          {editable && (
+                            <div
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => e.stopPropagation()}
+                              className={`absolute bottom-2 left-2 right-2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/80 text-white backdrop-blur-md border border-white/15 shadow-lg transition-opacity ${
+                                playingVideos[ov.id] && !isSelected
+                                  ? 'opacity-0 group-hover/vid:opacity-100'
+                                  : 'opacity-100'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                title={playingVideos[ov.id] ? 'Pause' : 'Play'}
+                                onClick={() => {
+                                  const v = videoRefs.current[ov.id];
+                                  if (!v) return;
+                                  if (v.paused) {
+                                    v.play().catch(() => {
+                                      v.muted = true;
+                                      setMutedVideos((m) => ({ ...m, [ov.id]: true }));
+                                      void v.play().catch(() => {});
+                                    });
+                                  } else {
+                                    v.pause();
+                                  }
+                                }}
+                                className="p-1 rounded-full hover:bg-white/20 cursor-pointer shrink-0"
+                              >
+                                {playingVideos[ov.id] ? (
+                                  <Pause className="w-3.5 h-3.5 fill-current" />
+                                ) : (
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                title="Rewind 5s"
+                                onClick={() => {
+                                  const v = videoRefs.current[ov.id];
+                                  if (v) v.currentTime = Math.max(0, v.currentTime - 5);
+                                }}
+                                className="px-1 py-0.5 rounded text-[9.5px] font-semibold hover:bg-white/20 cursor-pointer shrink-0"
+                              >
+                                -5s
+                              </button>
+                              <input
+                                type="range"
+                                min={0}
+                                max={Math.max(0.1, videoTimes[ov.id]?.dur || 0)}
+                                step={0.1}
+                                value={videoTimes[ov.id]?.cur || 0}
+                                onChange={(e) => {
+                                  const v = videoRefs.current[ov.id];
+                                  const nextT = Number(e.target.value);
+                                  if (v && Number.isFinite(nextT)) v.currentTime = nextT;
+                                }}
+                                className="flex-1 min-w-0 h-1 accent-sky-400 cursor-pointer"
+                              />
+                              <button
+                                type="button"
+                                title="Fast forward 5s"
+                                onClick={() => {
+                                  const v = videoRefs.current[ov.id];
+                                  if (v && Number.isFinite(v.duration)) {
+                                    v.currentTime = Math.min(v.duration, v.currentTime + 5);
+                                  }
+                                }}
+                                className="px-1 py-0.5 rounded text-[9.5px] font-semibold hover:bg-white/20 cursor-pointer shrink-0"
+                              >
+                                +5s
+                              </button>
+                              <span className="text-[9.5px] tabular-nums text-white/75 shrink-0">
+                                {Math.floor((videoTimes[ov.id]?.cur || 0) / 60)}:
+                                {String(Math.floor((videoTimes[ov.id]?.cur || 0) % 60)).padStart(2, '0')}
+                              </span>
+                              <button
+                                type="button"
+                                title={mutedVideos[ov.id] ? 'Unmute' : 'Mute'}
+                                onClick={() => {
+                                  const nextMuted = !mutedVideos[ov.id];
+                                  setMutedVideos((m) => ({ ...m, [ov.id]: nextMuted }));
+                                  const v = videoRefs.current[ov.id];
+                                  if (v) v.muted = nextMuted;
+                                }}
+                                className="p-1 rounded-full hover:bg-white/20 cursor-pointer shrink-0"
+                              >
+                                {mutedVideos[ov.id] ? (
+                                  <VolumeX className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+                          {editable && !drawMode && (
                             <button
                               type="button"
-                              title="Rewind 5s"
-                              onClick={() => {
-                                const v = videoRefs.current[ov.id];
-                                if (v) v.currentTime = Math.max(0, v.currentTime - 5);
+                              title="Remove video"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteOverlay(ov.id);
                               }}
-                              className="px-1 py-0.5 rounded text-[9.5px] font-semibold hover:bg-white/20 cursor-pointer shrink-0"
+                              className="absolute top-1.5 right-1.5 z-20 w-6 h-6 rounded-full bg-black/70 hover:bg-rose-500 text-white flex items-center justify-center opacity-0 group-hover/vid:opacity-100 transition-opacity cursor-pointer"
                             >
-                              -5s
+                              <X className="w-3.5 h-3.5" />
                             </button>
-                            <input
-                              type="range"
-                              min={0}
-                              max={Math.max(0.1, videoTimes[ov.id]?.dur || 0)}
-                              step={0.1}
-                              value={videoTimes[ov.id]?.cur || 0}
-                              onChange={(e) => {
-                                const v = videoRefs.current[ov.id];
-                                const nextT = Number(e.target.value);
-                                if (v && Number.isFinite(nextT)) v.currentTime = nextT;
-                              }}
-                              className="flex-1 min-w-0 h-1 accent-sky-400 cursor-pointer"
-                            />
-                            <button
-                              type="button"
-                              title="Fast forward 5s"
-                              onClick={() => {
-                                const v = videoRefs.current[ov.id];
-                                if (v && Number.isFinite(v.duration)) {
-                                  v.currentTime = Math.min(v.duration, v.currentTime + 5);
-                                }
-                              }}
-                              className="px-1 py-0.5 rounded text-[9.5px] font-semibold hover:bg-white/20 cursor-pointer shrink-0"
-                            >
-                              +5s
-                            </button>
-                            <span className="text-[9.5px] tabular-nums text-white/75 shrink-0">
-                              {Math.floor((videoTimes[ov.id]?.cur || 0) / 60)}:
-                              {String(Math.floor((videoTimes[ov.id]?.cur || 0) % 60)).padStart(2, '0')}
-                            </span>
-                            <button
-                              type="button"
-                              title={mutedVideos[ov.id] ? 'Unmute' : 'Mute'}
-                              onClick={() => {
-                                const nextMuted = !mutedVideos[ov.id];
-                                setMutedVideos((m) => ({ ...m, [ov.id]: nextMuted }));
-                                const v = videoRefs.current[ov.id];
-                                if (v) v.muted = nextMuted;
-                              }}
-                              className="p-1 rounded-full hover:bg-white/20 cursor-pointer shrink-0"
-                            >
-                              {mutedVideos[ov.id] ? (
-                                <VolumeX className="w-3.5 h-3.5" />
-                              ) : (
-                                <Volume2 className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        )}
-                        {editable && !drawMode && (
-                          <button
-                            type="button"
-                            title="Remove video"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteOverlay(ov.id);
-                            }}
-                            className="absolute top-1.5 right-1.5 z-20 w-6 h-6 rounded-full bg-black/70 hover:bg-rose-500 text-white flex items-center justify-center opacity-0 group-hover/vid:opacity-100 transition-opacity cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <span className="text-xs text-white/70">Video</span>
-                    )}
-                  </div>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-xs text-white/70">Video</span>
+                      )}
+                    </div>
                   )
                 ) : ov.kind === 'image' ? (
                   <div className="relative w-full h-full rounded-xl overflow-hidden shadow-md flex items-center justify-center group/img">
@@ -1304,6 +843,37 @@ export function SlideOverlayLayer({
                         </span>
                       ) : null)}
                   </div>
+                ) : ov.kind === 'textbox' ? (
+                  editable ? (
+                    <textarea
+                      value={ov.text ?? ''}
+                      placeholder="Type note…"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onFocus={() => onSelectOverlay(ov.id)}
+                      onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
+                      className={`w-full h-full bg-transparent px-2.5 py-1.5 text-left outline-none resize-none leading-snug ${
+                        ov.fontWeight === 'normal'
+                          ? 'font-normal'
+                          : ov.fontWeight === 'bold'
+                            ? 'font-bold'
+                            : 'font-medium'
+                      }`}
+                      style={{
+                        fontSize: `${ov.fontSize ?? 14}px`,
+                        color: inkHex,
+                      }}
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full px-2.5 py-1.5 text-left leading-snug whitespace-pre-wrap overflow-hidden font-medium"
+                      style={{
+                        fontSize: `${ov.fontSize ?? 14}px`,
+                        color: inkHex,
+                      }}
+                    >
+                      {ov.text}
+                    </div>
+                  )
                 ) : editable ? (
                   <input
                     type="text"
@@ -1381,7 +951,7 @@ export function SlideOverlayLayer({
                 d={buildSvgPathFromPoints(liveStroke)}
                 fill="none"
                 stroke={drawColor}
-                strokeWidth={3}
+                strokeWidth={drawStrokeWidth}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"

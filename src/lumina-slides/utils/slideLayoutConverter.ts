@@ -403,12 +403,26 @@ export function applyDesignTemplateToSlide(
     return ov;
   });
 
+  const baseOoxml = slide.originalOoxmlScene ?? slide.ooxmlScene;
+
   return {
     ...slide,
     templateId: clearOverride ? undefined : templateId,
     overlays: rethemedOverlays,
-    ooxmlScene: slide.ooxmlScene
-      ? rethemeOoxmlSceneDesignOnly(slide.ooxmlScene, templateId)
-      : undefined,
+    originalOoxmlScene: baseOoxml,
+    ooxmlScene: baseOoxml ? rethemeOoxmlSceneDesignOnly(baseOoxml, templateId) : undefined,
+  };
+}
+
+/**
+ * Clears a slide's per-slide design override and restores the original imported OOXML scene
+ * (including any original background artwork) when available.
+ */
+export function resetSlideDesignOverride(slide: SlideItem): SlideItem {
+  return {
+    ...slide,
+    templateId: undefined,
+    ooxmlScene: slide.originalOoxmlScene ?? slide.ooxmlScene,
+    originalOoxmlScene: undefined,
   };
 }

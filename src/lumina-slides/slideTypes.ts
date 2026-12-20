@@ -361,6 +361,8 @@ export interface SlideItem {
   notes?: string;
   /** Exact-position OOXML scene preserved when importing external .pptx files */
   ooxmlScene?: OoxmlSlideScene;
+  /** Original untouched OOXML scene snapshot so repeated Design theme changes never drift or lose backgrounds */
+  originalOoxmlScene?: OoxmlSlideScene;
 }
 
 export type SlideOutputFormat = 'pptx' | 'pdf' | 'docx' | 'xlsx' | 'slides';
@@ -1014,6 +1016,12 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
       Array.isArray((src.ooxmlScene as OoxmlSlideScene).elements)
         ? (src.ooxmlScene as OoxmlSlideScene)
         : undefined,
+    originalOoxmlScene:
+      src.originalOoxmlScene &&
+      typeof src.originalOoxmlScene === 'object' &&
+      Array.isArray((src.originalOoxmlScene as OoxmlSlideScene).elements)
+        ? (src.originalOoxmlScene as OoxmlSlideScene)
+        : undefined,
   };
 }
 
@@ -1065,8 +1073,23 @@ export function sanitizeSlideDeck(
         ? m.slideNumberStyle
         : undefined;
     const headerText = cleanOptStr(m.headerText, 80);
-    if (displayFont || bodyFont || accentColor || texture || slideNumberStyle || headerText) {
-      master = { displayFont, bodyFont, accentColor, texture, slideNumberStyle, headerText };
+    const cornerRadius: SlideMasterTheme['cornerRadius'] =
+      m.cornerRadius === 'none' ||
+      m.cornerRadius === 'sm' ||
+      m.cornerRadius === 'md' ||
+      m.cornerRadius === 'lg'
+        ? m.cornerRadius
+        : undefined;
+    if (displayFont || bodyFont || accentColor || texture || slideNumberStyle || headerText || cornerRadius) {
+      master = {
+        displayFont,
+        bodyFont,
+        accentColor,
+        texture,
+        slideNumberStyle,
+        headerText,
+        cornerRadius,
+      };
     }
   }
 

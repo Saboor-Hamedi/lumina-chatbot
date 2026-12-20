@@ -21,31 +21,9 @@ import {
   type SlideTemplateId,
 } from '../slideTypes';
 import { compressImageFileToDataUrl } from '../utils/slideWorkspaceMedia';
+import type { SlideAgentStep, SlideStreamSseEvent } from '../slideStreamTypes';
 
-export interface SlideAgentStep {
-  id: string;
-  label: string;
-  detail?: string;
-  status: 'running' | 'done' | 'error';
-}
-
-interface SlideStreamSseEvent {
-  type: 'step' | 'thinking' | 'status' | 'message_delta' | 'preview_slide' | 'done' | 'error';
-  step?: SlideAgentStep;
-  text?: string;
-  label?: string;
-  slide?: SlideItem;
-  index?: number;
-  action?: 'insert' | 'replace';
-  totalHint?: number;
-  deck?: SlideDeckDocument;
-  summary?: string;
-  reply?: string;
-  modified?: boolean;
-  focusIndex?: number;
-  engine?: string;
-  message?: string;
-}
+export type { SlideAgentStep };
 
 interface UseSlideAgentActionsOptions {
   deck: SlideDeckDocument;
@@ -100,13 +78,18 @@ export function useSlideAgentActions({
   const agentHistoryRef = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const userStoppedRef = useRef<boolean>(false);
+  const activeRunIdRef = useRef<number>(0);
   const lastDeckIdRef = useRef<string>(deck.id);
 
   // Reset inline conversation context when switching presentations
   useEffect(() => {
     if (lastDeckIdRef.current !== deck.id) {
       lastDeckIdRef.current = deck.id;
+      activeRunIdRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       agentHistoryRef.current = [];
+      setIsAgentBusy(false);
       setStreamStatus(null);
       setStreamSteps([]);
       setStreamThinking('');
@@ -114,17 +97,19 @@ export function useSlideAgentActions({
       setStreamSlideCount(0);
       setStreamStartedAt(null);
     }
-  }, [deck.id]);
+  }, [deck.id, setIsAgentBusy]);
 
   // Abort any in-flight stream on unmount
   useEffect(() => {
     return () => {
+      activeRunIdRef.current += 1;
       abortControllerRef.current?.abort();
     };
   }, []);
 
   const handleStopAgentStream = useCallback(() => {
     userStoppedRef.current = true;
+    activeRunIdRef.current += 1;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setIsAgentBusy(false);
@@ -298,6 +283,9 @@ export function useSlideAgentActions({
           : `Working on ${baseDeck.slides.length} slides…`
     );
 
+    const runId = ++activeRunIdRef.current;
+    const isCurrentRun = () => activeRunIdRef.current === runId;
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     let timedOutByWatchdog = false;
@@ -305,6 +293,7 @@ export function useSlideAgentActions({
     const armWatchdog = (ms = 60_000) => {
       if (watchdogTimer) clearTimeout(watchdogTimer);
       watchdogTimer = setTimeout(() => {
+        if (!isCurrentRun()) return;
         timedOutByWatchdog = true;
         controller.abort();
       }, ms);
@@ -386,6 +375,7 @@ export function useSlideAgentActions({
       let sseBuffer = '';
 
       const processEvent = (evt: SlideStreamSseEvent) => {
+        if (!isCurrentRun()) return;
         receivedAnyEvent = true;
         armWatchdog(60_000);
         if (evt.type === 'step' && evt.step) {
@@ -470,7 +460,6 @@ export function useSlideAgentActions({
       if (controller.signal.aborted) {
         // KEEP every slide already generated/streamed before Stop or timeout!
         if (pushedUndoForPreview) {
-          setCanRevertAgentEdit(true);
           const partialDeck: SlideDeckDocument = {
             ...baseDeck,
             slides: previewSlides,
@@ -480,6 +469,10 @@ export function useSlideAgentActions({
           void syncDeckToWorkspace(partialDeck).catch(() => {
             // Non-fatal background mirror
           });
+        }
+        if (!isCurrentRun()) return;
+        if (pushedUndoForPreview) {
+          setCanRevertAgentEdit(true);
         }
         setStreamStatus(null);
         if (timedOutByWatchdog && !userStoppedRef.current) {
@@ -500,6 +493,8 @@ export function useSlideAgentActions({
         }
         return;
       }
+
+      if (!isCurrentRun()) return;
 
       // Graceful fallback to non-streaming endpoint if stream failed before first event
       if (!receivedAnyEvent) {
@@ -522,6 +517,7 @@ export function useSlideAgentActions({
               model: activeModel,
             }),
           });
+          if (!isCurrentRun()) return;
           if (resp?.deck) {
             applyFinalResult(resp.deck, resp.summary || 'Presentation updated.', resp.summary || '', true);
             return;
@@ -531,6 +527,7 @@ export function useSlideAgentActions({
         }
       }
 
+      if (!isCurrentRun()) return;
       preAgentDeckRef.current = null;
       const msg = err instanceof Error ? err.message : 'Unable to update slides right now.';
       setLastAgentSummary(msg);
@@ -538,9 +535,11 @@ export function useSlideAgentActions({
       onNotify?.('Slide Agent error', msg, 'error');
     } finally {
       if (watchdogTimer) clearTimeout(watchdogTimer);
-      abortControllerRef.current = null;
-      setStreamStatus(null);
-      setIsAgentBusy(false);
+      if (isCurrentRun()) {
+        abortControllerRef.current = null;
+        setStreamStatus(null);
+        setIsAgentBusy(false);
+      }
     }
   };
 

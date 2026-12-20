@@ -326,7 +326,8 @@ export async function renderSlideToCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  const tpl = resolveSlideTemplate(deck.templateId, deck.brand, deck.master);
+  const effectiveTemplateId = slide.templateId ?? deck.templateId;
+  const tpl = resolveSlideTemplate(effectiveTemplateId, deck.brand, deck.master);
   drawTemplateBackdrop(ctx, tpl);
 
   // Optional Slide Master subtle texture overlay
@@ -383,7 +384,7 @@ export async function renderSlideToCanvas(
   // Resolve slide image (explicit image or default editorial visual for 'visual' layout)
   const fallbackArtUrl = buildEditorialSlideVisualUrl(
     slide.image?.prompt || slide.title || deck.title,
-    deck.templateId
+    effectiveTemplateId
   );
   const effectiveImage =
     slide.image?.url

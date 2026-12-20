@@ -70,7 +70,7 @@ export function SlidePresentOverview({
                     deckTitle={deck.title}
                     deckAuthor={deck.author}
                     deckUpdatedAt={deck.updatedAt}
-                    templateId={deck.templateId}
+                    templateId={item.templateId ?? deck.templateId}
                     brand={deck.brand}
                     master={deck.master}
                     direction={deck.direction}

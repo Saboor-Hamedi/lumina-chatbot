@@ -45,6 +45,7 @@ import { analyzeSlideDensity, splitDenseSlide } from './utils/slideDensityGuard'
 import {
   applyDesignTemplateToSlide,
   convertSlideLayoutPreservingContent,
+  resetSlideDesignOverride,
 } from './utils/slideLayoutConverter';
 import { exportSlideDeckToJson } from './utils/slidePdfExporter';
 
@@ -65,6 +66,7 @@ interface LuminaSlidesWorkspaceProps {
   onToggleFullscreen?: () => void;
   activeProvider?: AIProviderId;
   activeModel?: string;
+  onOpen3DScene?: (vaultPath: string) => void;
   onNotify?: (title: string, message: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -82,6 +84,7 @@ export function LuminaSlidesWorkspace({
   onToggleFullscreen,
   activeProvider,
   activeModel,
+  onOpen3DScene,
   onNotify,
 }: LuminaSlidesWorkspaceProps) {
   const [deck, setDeck] = useState<SlideDeckDocument>(() => externalDeck ?? createStarterSlideDeck());
@@ -95,6 +98,10 @@ export function LuminaSlidesWorkspace({
   const [ribbonPinned, setRibbonPinned] = useState(true);
   const [showNotes, setShowNotes] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
+  const [drawColor, setDrawColor] = useState<string>(
+    () => externalDeck?.brand?.accentOverride || '#2563EB'
+  );
+  const [drawStrokeWidth, setDrawStrokeWidth] = useState<number>(3);
 
   // Load persisted ribbon pin preference from OS app-data settings.json
   useEffect(() => {
@@ -334,9 +341,14 @@ export function LuminaSlidesWorkspace({
         } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
           e.preventDefault();
           setActiveIndex((i) => Math.max(0, i - 1));
-        } else if (e.key === 'Escape' && onClose) {
-          e.preventDefault();
-          onClose();
+        } else if (e.key === 'Escape') {
+          if (drawMode) {
+            e.preventDefault();
+            setDrawMode(false);
+          } else if (onClose) {
+            e.preventDefault();
+            onClose();
+          }
         }
       }
     };
@@ -344,6 +356,7 @@ export function LuminaSlidesWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     deck.slides.length,
+    drawMode,
     generateModalState.open,
     handleRedo,
     handleUndo,
@@ -643,6 +656,18 @@ export function LuminaSlidesWorkspace({
           );
           onNotify?.('Style synced', `Applied Slide ${safeIndex + 1}'s style to all ${deck.slides.length} slides.`, 'info');
         }}
+        onResetSlideTemplate={() => {
+          const restored = resetSlideDesignOverride(activeSlide);
+          handleUpdateActiveSlide(
+            {
+              templateId: restored.templateId,
+              ooxmlScene: restored.ooxmlScene,
+              originalOoxmlScene: restored.originalOoxmlScene,
+            },
+            true
+          );
+          onNotify?.('Theme reset', `Restored Slide ${safeIndex + 1} to the deck theme.`, 'info');
+        }}
         onInsertOverlay={handleInsertOverlay}
         onToggleDrawMode={() => setDrawMode((v) => !v)}
         onSaveBrandKit={handleSaveBrandKit}
@@ -767,7 +792,24 @@ export function LuminaSlidesWorkspace({
                     totalSlides={deck.slides.length}
                     editable
                     drawMode={drawMode}
-                    drawColor={deck.brand?.accentOverride || '#2563EB'}
+                    drawColor={drawColor}
+                    drawStrokeWidth={drawStrokeWidth}
+                    onChangeDrawColor={setDrawColor}
+                    onChangeDrawStrokeWidth={setDrawStrokeWidth}
+                    onExitDrawMode={() => setDrawMode(false)}
+                    onUndoLastStroke={() => {
+                      const list = activeSlide.overlays ?? [];
+                      for (let i = list.length - 1; i >= 0; i -= 1) {
+                        if (list[i].kind === 'freehand') {
+                          handleUpdateActiveSlide(
+                            { overlays: [...list.slice(0, i), ...list.slice(i + 1)] },
+                            true
+                          );
+                          return;
+                        }
+                      }
+                    }}
+                    onOpen3DScene={onOpen3DScene}
                     isGeneratingImage={isGeneratingImage}
                     onChangeSlide={(patch, pushUndo) => handleUpdateActiveSlide(patch, pushUndo ?? false)}
                     onRequestAiImage={() => void handleGenerateAiSlideImage()}

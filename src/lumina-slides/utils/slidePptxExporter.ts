@@ -623,7 +623,38 @@ function renderOverlayShape(
     </p:sp>`;
   }
   if (ov.kind === 'freehand') {
-    return makeRectShape(sb, x, y + h / 2 - 0.02, w, 0.04, ov.color || tpl.accent, true);
+    const pts = ov.points && ov.points.length >= 2 ? ov.points : null;
+    if (!pts) {
+      return makeRectShape(sb, x, y + h / 2 - 0.02, w, 0.04, ov.color || tpl.accent, true);
+    }
+    const id = sb.nextId();
+    const strokeHex = hex6(ov.color || tpl.accent);
+    const strokeWidthEmu = Math.max(12700, Math.round((ov.borderWidth ?? 3) * 9525));
+    const pathCommands = pts
+      .map((pt, idx) => {
+        const px = Math.max(0, Math.min(1000, Math.round(pt.x * 10)));
+        const py = Math.max(0, Math.min(1000, Math.round(pt.y * 10)));
+        return idx === 0
+          ? `<a:moveTo><a:pt x="${px}" y="${py}"/></a:moveTo>`
+          : `<a:lnTo><a:pt x="${px}" y="${py}"/></a:lnTo>`;
+      })
+      .join('');
+    return `<p:sp>
+      <p:nvSpPr><p:cNvPr id="${id}" name="Freehand ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr>
+        <a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>
+        <a:custGeom>
+          <a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>
+          <a:rect l="l" t="t" r="r" b="b"/>
+          <a:pathLst><a:path w="1000" h="1000" fill="none">${pathCommands}</a:path></a:pathLst>
+        </a:custGeom>
+        <a:noFill/>
+        <a:ln w="${strokeWidthEmu}" cap="rnd">
+          <a:solidFill><a:srgbClr val="${strokeHex}"/></a:solidFill>
+          <a:round/>
+        </a:ln>
+      </p:spPr>
+    </p:sp>`;
   }
   const isTag = ov.kind === 'badge' || ov.kind === 'label';
   return makeTextBox(sb, {
@@ -1523,11 +1554,15 @@ export async function buildPptxArchiveBytes(
       );
     }
 
+    const slideTpl = slide.templateId
+      ? resolveSlideTemplate(slide.templateId, deck.brand, deck.master)
+      : tpl;
+
     let chartRelId: string | undefined;
     if (slide.layout === 'chart' && slide.chart && slide.chart.data.length > 0) {
       const chartIdx = chartCounter++;
       chartRelId = `rId${nextRel++}`;
-      addText(`ppt/charts/chart${chartIdx}.xml`, buildChartXml(slide.chart, tpl));
+      addText(`ppt/charts/chart${chartIdx}.xml`, buildChartXml(slide.chart, slideTpl));
       slideRels.push(
         `<Relationship Id="${chartRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${chartIdx}.xml"/>`
       );
@@ -1554,6 +1589,26 @@ export async function buildPptxArchiveBytes(
       contentTypeOverrides.push(
         `<Override PartName="/ppt/notesSlides/notesSlide${slideNum}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`
       );
+    }
+
+    // Resolve overlay image/3D/video relationships once so BOTH imported OOXML slides and native slides preserve overlays
+    const overlayImageRels = new Map<string, string>();
+    for (const ov of slide.overlays ?? []) {
+      if ((ov.kind === '3d-model' || ov.kind === 'image' || ov.kind === 'video') && ov.imageUrl) {
+        const ovBytes =
+          ov.kind === 'video'
+            ? await resolveVideoPosterAsPng(ov.imageUrl)
+            : await resolveImageAsPng(ov.imageUrl);
+        if (ovBytes) {
+          const mediaName = `image${mediaCounter++}.png`;
+          entries.push({ path: `ppt/media/${mediaName}`, data: ovBytes });
+          const relId = `rId${nextRel++}`;
+          overlayImageRels.set(ov.id, relId);
+          slideRels.push(
+            `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaName}"/>`
+          );
+        }
+      }
     }
 
     if (slide.ooxmlScene && slide.ooxmlScene.elements.length > 0) {
@@ -1584,32 +1639,20 @@ export async function buildPptxArchiveBytes(
           );
         }
       }
+      let nextOverlaySpId = slide.ooxmlScene.elements.length + 12;
+      const overlaySb: ShapeBuilder = {
+        nextId: () => nextOverlaySpId++,
+        rtl: deck.direction === 'rtl',
+      };
+      const ooxmlBodyFont = (slideTpl.bodyFont.split(',')[0] || 'Segoe UI').replace(/['"]/g, '').trim();
+      const extraShapesXml = (slide.overlays ?? []).map((ov) =>
+        renderOverlayShape(overlaySb, ov, slideTpl, ooxmlBodyFont, overlayImageRels.get(ov.id))
+      );
       addText(
         `ppt/slides/slide${slideNum}.xml`,
-        buildOoxmlSceneSlideXml(slide.ooxmlScene, ooxmlImageRels, ooxmlBgRelId)
+        buildOoxmlSceneSlideXml(slide.ooxmlScene, ooxmlImageRels, ooxmlBgRelId, extraShapesXml)
       );
     } else {
-      const slideTpl = slide.templateId
-        ? resolveSlideTemplate(slide.templateId, deck.brand, deck.master)
-        : tpl;
-      const overlayImageRels = new Map<string, string>();
-      for (const ov of slide.overlays ?? []) {
-        if ((ov.kind === '3d-model' || ov.kind === 'image' || ov.kind === 'video') && ov.imageUrl) {
-          const ovBytes =
-            ov.kind === 'video'
-              ? await resolveVideoPosterAsPng(ov.imageUrl)
-              : await resolveImageAsPng(ov.imageUrl);
-          if (ovBytes) {
-            const mediaName = `image${mediaCounter++}.png`;
-            entries.push({ path: `ppt/media/${mediaName}`, data: ovBytes });
-            const relId = `rId${nextRel++}`;
-            overlayImageRels.set(ov.id, relId);
-            slideRels.push(
-              `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaName}"/>`
-            );
-          }
-        }
-      }
       addText(
         `ppt/slides/slide${slideNum}.xml`,
         buildSlideXml(deck, slide, i, total, slideTpl, imageRelId, logoRelId, chartRelId, overlayImageRels)

@@ -256,7 +256,8 @@ function buildTableElementXml(el: OoxmlTableElement, spId: number): string {
 export function buildOoxmlSceneSlideXml(
   scene: OoxmlSlideScene,
   imageRelByIndex: Map<number, string>,
-  bgImageRelId?: string
+  bgImageRelId?: string,
+  extraShapesXml: string[] = []
 ): string {
   const bgCol = parseCssColor(scene.backgroundColor) ?? { hex: 'FFFFFF' };
   const bgXml = bgImageRelId
@@ -264,8 +265,8 @@ export function buildOoxmlSceneSlideXml(
     : `<p:bg><p:bgPr><a:solidFill>${buildSrgbClrXml(bgCol)}</a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
 
   let nextId = 2;
-  const shapesXml = scene.elements
-    .map((el, idx) => {
+  const shapesXml = [
+    ...scene.elements.map((el, idx) => {
       const spId = nextId++;
       if (el.kind === 'shape') return buildShapeElementXml(el, spId);
       if (el.kind === 'image') {
@@ -274,7 +275,9 @@ export function buildOoxmlSceneSlideXml(
       }
       if (el.kind === 'table') return buildTableElementXml(el, spId);
       return '';
-    })
+    }),
+    ...extraShapesXml,
+  ]
     .filter(Boolean)
     .join('\n');
 

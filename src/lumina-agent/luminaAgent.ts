@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Type } from '@google/genai';
 import { getServerGeminiClient } from '../services/embeddings.ts';
+import { normalizeProviderModel } from '../services/llmProviderConfig.ts';
 import { getAppSettings } from '../services/appSettingsStore.ts';
 import { formatMemoryForPrompt, getUserMemory, learnFromUserMessage } from './luminaAgentMemory.ts';
 import { formatBrainForPrompt, queryLuminaBrain } from './luminaAgentBrain.ts';
@@ -1749,12 +1750,13 @@ export class LuminaAgent {
       }
     };
 
-    let response = await doRequest(opts.model);
-    // Automatic fallback if a newer DeepSeek alias (e.g. deepseek-flash) is unavailable on the user's tier
+    const initialModel = normalizeProviderModel(opts.providerLabel, opts.model);
+    let response = await doRequest(initialModel);
+    // Automatic fallback if a newer DeepSeek alias is unavailable on the user's tier
     if (
       !response.ok &&
       opts.providerLabel === 'DeepSeek' &&
-      opts.model !== 'deepseek-chat' &&
+      initialModel !== 'deepseek-chat' &&
       (response.status === 400 || response.status === 404)
     ) {
       response = await doRequest('deepseek-chat');

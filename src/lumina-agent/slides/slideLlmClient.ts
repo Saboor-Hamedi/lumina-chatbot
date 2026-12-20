@@ -7,7 +7,12 @@
  */
 
 import { getServerGeminiClient } from '../../services/embeddings.ts';
-import { getAppSettings } from '../../services/appSettingsStore.ts';
+import {
+  clampProviderMaxTokens,
+  normalizeProviderModel,
+  resolveConfiguredProviders,
+  resolveGeminiCandidates,
+} from '../../services/llmProviderConfig.ts';
 import type { AIProviderId } from '../../types/lumina.ts';
 
 export function extractJsonObject(raw: string): Record<string, unknown> | null {
@@ -38,7 +43,6 @@ export function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-
 export async function callOpenAiCompatibleJson(params: {
   url: string;
   apiKey?: string;
@@ -58,32 +62,25 @@ export async function callOpenAiCompatibleJson(params: {
       headers.Authorization = `Bearer ${params.apiKey}`;
     }
 
+    const effectiveModel = normalizeProviderModel(params.engine, params.model);
     const bodyPayload: Record<string, unknown> = {
-      model: params.model,
-      max_tokens: params.maxTokens,
+      model: effectiveModel,
+      max_tokens: clampProviderMaxTokens(params.engine, effectiveModel, params.maxTokens),
       messages: [
         { role: 'system', content: params.systemPrompt },
         { role: 'user', content: params.userPrompt },
       ],
     };
-    // Avoid temperature param on reasoning models that reject it
-    if (!/^(o1|o3|o4|deepseek-reasoner)/i.test(params.model)) {
+    if (!/^(o1|o3|o4|deepseek-reasoner)/i.test(effectiveModel)) {
       bodyPayload.temperature = 0.45;
-      // Encourage strict JSON object output on DeepSeek / OpenAI chat models
       if (params.engine === 'deepseek' || params.engine === 'openai') {
         bodyPayload.response_format = { type: 'json_object' };
       }
     }
 
     const sendReq = async (modelName: string) => {
-      const normalized =
-        params.engine === 'deepseek' && !/^(deepseek-chat|deepseek-reasoner)$/i.test(modelName)
-          ? 'deepseek-chat'
-          : modelName;
-      const effectiveMax =
-        params.engine === 'deepseek' && /deepseek-chat/i.test(normalized)
-          ? Math.min(8192, params.maxTokens)
-          : params.maxTokens;
+      const normalized = normalizeProviderModel(params.engine, modelName);
+      const effectiveMax = clampProviderMaxTokens(params.engine, normalized, params.maxTokens);
       const payload: Record<string, unknown> = {
         ...bodyPayload,
         model: normalized,
@@ -97,11 +94,11 @@ export async function callOpenAiCompatibleJson(params: {
       });
     };
 
-    let res = await sendReq(params.model);
+    let res = await sendReq(effectiveModel);
     if (
       !res.ok &&
       params.engine === 'deepseek' &&
-      params.model !== 'deepseek-chat' &&
+      effectiveModel !== 'deepseek-chat' &&
       (res.status === 400 || res.status === 404)
     ) {
       res = await sendReq('deepseek-chat');
@@ -137,6 +134,8 @@ export async function callAnthropicJson(params: {
   maxTokens: number;
 }): Promise<{ json: Record<string, unknown>; engine: string } | null> {
   try {
+    const modelName =
+      params.model && params.model.startsWith('claude-') ? params.model : 'claude-3-5-haiku-latest';
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -146,8 +145,8 @@ export async function callAnthropicJson(params: {
       },
       signal: AbortSignal.timeout(55000),
       body: JSON.stringify({
-        model: params.model && params.model.startsWith('claude-') ? params.model : 'claude-3-5-haiku-latest',
-        max_tokens: params.maxTokens,
+        model: modelName,
+        max_tokens: clampProviderMaxTokens('anthropic', modelName, params.maxTokens),
         system: params.systemPrompt,
         messages: [{ role: 'user', content: params.userPrompt }],
       }),
@@ -177,18 +176,7 @@ export async function callGeminiJson(params: {
     const ai = getServerGeminiClient();
     if (!ai) return null;
 
-    const candidates = Array.from(
-      new Set(
-        [
-          params.preferredModel && params.preferredModel.startsWith('gemini-')
-            ? params.preferredModel
-            : null,
-          'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-2.0-flash',
-        ].filter((m): m is string => Boolean(m))
-      )
-    );
+    const candidates = resolveGeminiCandidates(params.preferredModel);
 
     for (const modelName of candidates) {
       try {
@@ -224,19 +212,9 @@ export async function invokeMultiProviderSlideJson(params: {
   preferredProvider?: AIProviderId;
   preferredModel?: string;
 }): Promise<{ json: Record<string, unknown>; engine: string } | null> {
-  const settings = getAppSettings();
-  const keys = settings.apiKeys;
-  const active = params.preferredProvider ?? settings.selectedProvider;
-
-  const geminiAvailable = Boolean(
-    (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY') ||
-      keys.gemini
-  );
-  const openAiKey = process.env.OPENAI_API_KEY || keys.openai || '';
-  const anthropicKey = process.env.ANTHROPIC_API_KEY || keys.anthropic || '';
-  const deepSeekKey = process.env.DEEPSEEK_API_KEY || keys.deepseek || '';
-  const openRouterKey = process.env.OPENROUTER_API_KEY || keys.openrouter || '';
-  const localBaseUrl = (process.env.LOCAL_LLM_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
+  const cfg = resolveConfiguredProviders(params.preferredProvider);
+  const active = cfg.activeProvider;
+  const { geminiAvailable, openAiKey, anthropicKey, deepSeekKey, openRouterKey, localBaseUrl } = cfg;
 
   const runners: Record<string, () => Promise<{ json: Record<string, unknown>; engine: string } | null>> = {
     anthropic: () =>

@@ -2183,6 +2183,9 @@ function LuminaWorkspace() {
                   onVaultSaved={refreshSlideVault}
                   activeProvider={selectedProvider}
                   activeModel={selectedModel}
+                  onOpen3DScene={(vaultPath) => {
+                    void handleOpenVault3DFileFromUi({ relativePath: vaultPath });
+                  }}
                   onNotify={notify}
                 />
               </Suspense>
@@ -2226,6 +2229,11 @@ function LuminaWorkspace() {
                   onToggleFullscreen={() => setSlideOverlayFullscreen((v) => !v)}
                   activeProvider={selectedProvider}
                   activeModel={selectedModel}
+                  onOpen3DScene={(vaultPath) => {
+                    setSlideOverlayFullscreen(false);
+                    setSlideOverlayOpen(false);
+                    void handleOpenVault3DFileFromUi({ relativePath: vaultPath });
+                  }}
                   onNotify={notify}
                 />
               </Suspense>

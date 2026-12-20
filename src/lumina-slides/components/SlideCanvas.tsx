@@ -60,6 +60,12 @@ interface SlideCanvasProps {
   isGeneratingImage?: boolean;
   drawMode?: boolean;
   drawColor?: string;
+  drawStrokeWidth?: number;
+  onChangeDrawColor?: (color: string) => void;
+  onChangeDrawStrokeWidth?: (width: number) => void;
+  onExitDrawMode?: () => void;
+  onUndoLastStroke?: () => void;
+  onOpen3DScene?: (vaultPath: string) => void;
   className?: string;
 }
 
@@ -401,6 +407,12 @@ export function SlideCanvas({
   isGeneratingImage = false,
   drawMode = false,
   drawColor = '#2563EB',
+  drawStrokeWidth = 3,
+  onChangeDrawColor,
+  onChangeDrawStrokeWidth,
+  onExitDrawMode,
+  onUndoLastStroke,
+  onOpen3DScene,
   className = '',
 }: SlideCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -949,6 +961,12 @@ export function SlideCanvas({
             }}
             drawMode={drawMode}
             drawColor={drawColor}
+            drawStrokeWidth={drawStrokeWidth}
+            onChangeDrawColor={onChangeDrawColor}
+            onChangeDrawStrokeWidth={onChangeDrawStrokeWidth}
+            onExitDrawMode={onExitDrawMode}
+            onUndoLastStroke={onUndoLastStroke}
+            onOpen3DScene={onOpen3DScene}
             onCommitFreehandOverlay={commitFreehandOverlay}
           />
         </div>

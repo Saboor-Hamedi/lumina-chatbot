@@ -1,369 +1,343 @@
 /**
- * Multi-Provider Streaming LLM Client for Inline Slide Agent
- * Streams real token deltas + reasoning/thinking traces from OpenAI-compatible
- * (DeepSeek, OpenAI, OpenRouter, Ollama/Local), Anthropic, and Gemini APIs.
- *
- * Guarantees strict per-provider connection & inactivity timeouts, automatic
- * DeepSeek `deepseek-flash` -> `deepseek-chat` fallback, and immediate AbortSignal
- * cancellation so the inline agent can never hang indefinitely.
+ * Streaming Multi-Provider LLM Client for Lumina Slides Inline Agent
+ * Streams real tokens (including DeepSeek `reasoning_content` / thinking deltas)
+ * from OpenAI-compatible (DeepSeek, OpenAI, OpenRouter, Ollama), Anthropic, or Gemini
+ * with strict per-chunk timeouts, a single shared end-to-end deadline, instant
+ * abort propagation (including Gemini `abortSignal`), and structured server telemetry.
  *
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
-import { getAppSettings } from '../../services/appSettingsStore.ts';
 import { getServerGeminiClient } from '../../services/embeddings.ts';
+import {
+  clampProviderMaxTokens,
+  createLinkedTimeoutSignal,
+  normalizeProviderModel,
+  raceWithTimeout,
+  resolveConfiguredProviders,
+  resolveGeminiCandidates,
+} from '../../services/llmProviderConfig.ts';
 import type { AIProviderId } from '../../types/lumina.ts';
 
 export interface ProviderAttemptEvent {
   provider: string;
   model: string;
-  status: 'connecting' | 'streaming' | 'fallback' | 'failed';
-  detail?: string;
+  status: 'connecting' | 'streaming' | 'failed' | 'fallback';
+  reason?: string;
 }
 
-export interface StreamSlideLlmCallbacks {
+export interface StreamLlmCallbacks {
   onThinking?: (chunk: string) => void;
   onContent?: (chunk: string) => void;
   onProviderAttempt?: (info: ProviderAttemptEvent) => void;
 }
 
-export interface StreamSlideLlmResult {
+export interface StreamLlmResult {
   text: string;
   thinking: string;
   engine: string;
 }
 
-interface StreamChatMessage {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
+interface ProviderAttemptLog {
+  provider: string;
+  model: string;
+  ms: number;
+  outcome: 'ok' | 'failed' | 'aborted' | 'deadline';
+  reason?: string;
 }
 
-/**
- * Combines a parent user-cancellation AbortSignal with a hard timeout so
- * network requests ALWAYS enforce timeouts even when a parent signal exists.
- */
-function createLinkedTimeoutSignal(
-  parent: AbortSignal | undefined,
-  timeoutMs: number
-): { signal: AbortSignal; clear: () => void; isTimedOut: () => boolean } {
-  const controller = new AbortController();
-  let timedOut = false;
+const CONNECT_TIMEOUT_MS = 18_000;
+const FIRST_TOKEN_TIMEOUT_MS = 24_000;
+const CHUNK_IDLE_TIMEOUT_MS = 22_000;
+const DEFAULT_DEADLINE_MS = 54_000;
 
-  const onParentAbort = () => controller.abort();
-  if (parent) {
-    if (parent.aborted) {
-      controller.abort();
-    } else {
-      parent.addEventListener('abort', onParentAbort, { once: true });
-    }
-  }
-
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-
-  return {
-    signal: controller.signal,
-    isTimedOut: () => timedOut,
-    clear: () => {
-      clearTimeout(timer);
-      if (parent) parent.removeEventListener('abort', onParentAbort);
-    },
-  };
+function formatErrorReason(err: unknown): string {
+  if (err instanceof Error) return err.message.slice(0, 140);
+  return String(err ?? 'Unknown error').slice(0, 140);
 }
 
-/** Races an async chunk read against an inactivity timeout + parent abort signal. */
-function raceWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  parent?: AbortSignal
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    if (parent?.aborted) {
-      reject(new Error('Aborted'));
-      return;
-    }
-    const timer = setTimeout(() => reject(new Error('Stream inactivity timeout')), timeoutMs);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error('Aborted'));
-    };
-    parent?.addEventListener('abort', onAbort, { once: true });
-
-    promise.then(
-      (val) => {
-        clearTimeout(timer);
-        parent?.removeEventListener('abort', onAbort);
-        resolve(val);
-      },
-      (err) => {
-        clearTimeout(timer);
-        parent?.removeEventListener('abort', onAbort);
-        reject(err);
-      }
-    );
-  });
+function getRemainingMs(deadlineAt: number): number {
+  return Math.max(0, deadlineAt - Date.now());
 }
 
 async function streamOpenAiCompatible(params: {
   url: string;
   apiKey?: string;
   model: string;
-  messages: StreamChatMessage[];
+  systemPrompt: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  userPrompt: string;
   maxTokens: number;
   engine: string;
   jsonMode?: boolean;
   extraHeaders?: Record<string, string>;
-  callbacks: StreamSlideLlmCallbacks;
+  callbacks: StreamLlmCallbacks;
   signal?: AbortSignal;
-}): Promise<StreamSlideLlmResult | null> {
-  if (params.signal?.aborted) return null;
+  deadlineAt: number;
+  onFirstToken?: () => void;
+}): Promise<StreamLlmResult | null> {
+  const effectiveModel = normalizeProviderModel(params.engine, params.model);
+  const effectiveMaxTokens = clampProviderMaxTokens(params.engine, effectiveModel, params.maxTokens);
 
-  const normalizeModelForEngine = (m: string) => {
-    // DeepSeek official API only accepts 'deepseek-chat' or 'deepseek-reasoner' (not 'deepseek-flash')
-    if (params.engine === 'deepseek' && !/^(deepseek-chat|deepseek-reasoner)$/i.test(m)) {
-      return 'deepseek-chat';
-    }
-    return m;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(params.extraHeaders ?? {}),
   };
+  if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
 
-  const clampMaxTokensForModel = (m: string, requested: number) => {
-    if (params.engine === 'deepseek' && /deepseek-chat/i.test(m)) {
-      return Math.min(8192, requested);
-    }
-    return requested;
-  };
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: params.systemPrompt },
+    ...(params.history ?? []).slice(-6).map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, 900),
+    })),
+    { role: 'user', content: params.userPrompt },
+  ];
 
-  const attemptModel = async (
-    modelName: string,
-    maxTokensOverride?: number,
-    useJsonFormat = true
-  ): Promise<Response | null> => {
-    const linked = createLinkedTimeoutSignal(params.signal, 30_000);
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(params.extraHeaders ?? {}),
-      };
-      if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
+  const isReasoningModel = /^(o1|o3|o4|deepseek-reasoner)/i.test(effectiveModel);
 
-      const effectiveMaxTokens = clampMaxTokensForModel(
-        modelName,
-        maxTokensOverride ?? params.maxTokens
-      );
-      const bodyPayload: Record<string, unknown> = {
-        model: modelName,
-        max_tokens: effectiveMaxTokens,
-        stream: true,
-        messages: params.messages,
-      };
-      const isReasoningModel = /^(o1|o3|o4|deepseek-reasoner)/i.test(modelName);
-      if (!isReasoningModel) {
-        bodyPayload.temperature = 0.35;
-        if (
-          useJsonFormat &&
-          params.jsonMode &&
-          (params.engine === 'deepseek' || params.engine === 'openai')
-        ) {
-          bodyPayload.response_format = { type: 'json_object' };
-        }
-        if (params.jsonMode && params.engine === 'openrouter') {
-          // Prevent OpenRouter free reasoning models from burning 20k tokens on thinking before emitting JSON
-          bodyPayload.reasoning = { effort: 'low' };
-        }
+  const sendReq = async (modelName: string, allowJsonMode: boolean) => {
+    const remaining = getRemainingMs(params.deadlineAt);
+    if (remaining < 1200) return null;
+
+    const modelTokens = clampProviderMaxTokens(params.engine, modelName, effectiveMaxTokens);
+    const bodyPayload: Record<string, unknown> = {
+      model: modelName,
+      stream: true,
+      max_tokens: modelTokens,
+      messages,
+    };
+    if (!isReasoningModel) {
+      bodyPayload.temperature = 0.35;
+      if (allowJsonMode && params.jsonMode && (params.engine === 'deepseek' || params.engine === 'openai')) {
+        bodyPayload.response_format = { type: 'json_object' };
       }
+    }
 
-      const res = await fetch(params.url, {
+    const linked = createLinkedTimeoutSignal(Math.min(CONNECT_TIMEOUT_MS, remaining), params.signal);
+    try {
+      return await fetch(params.url, {
         method: 'POST',
         headers,
         signal: linked.signal,
         body: JSON.stringify(bodyPayload),
       });
-      return res;
-    } catch (err) {
-      console.warn(`[SlidesStream:${params.engine}] Fetch error:`, err instanceof Error ? err.message : err);
-      return null;
     } finally {
       linked.clear();
     }
   };
 
+  let res: Response | null = null;
+  let activeModel = effectiveModel;
   try {
-    let activeModel = normalizeModelForEngine(params.model);
-    params.callbacks.onProviderAttempt?.({
-      provider: params.engine,
-      model: activeModel,
-      status: 'connecting',
-    });
-
-    let res = await attemptModel(activeModel);
-
-    // If a provider rejects max_tokens > 8192 or response_format with HTTP 400, retry cleanly
-    if (res && !res.ok && res.status === 400) {
-      const errPreview = await res.clone().text().catch(() => '');
-      console.warn(`[SlidesStream:${params.engine}] HTTP 400 (${activeModel}): ${errPreview.slice(0, 220)}`);
-      res = await attemptModel(activeModel, Math.min(8192, params.maxTokens), false);
+    res = await sendReq(activeModel, true);
+    if (!res) {
+      params.callbacks.onProviderAttempt?.({
+        provider: params.engine,
+        model: activeModel,
+        status: 'failed',
+        reason: 'Request deadline reached',
+      });
+      return null;
     }
-
+    if (!res.ok && params.jsonMode && res.status === 400 && !params.signal?.aborted) {
+      res = await sendReq(activeModel, false);
+    }
     if (
       res &&
       !res.ok &&
       params.engine === 'deepseek' &&
       activeModel !== 'deepseek-chat' &&
-      (res.status === 400 || res.status === 404)
+      (res.status === 400 || res.status === 404) &&
+      !params.signal?.aborted
     ) {
-      params.callbacks.onProviderAttempt?.({
-        provider: params.engine,
-        model: 'deepseek-chat',
-        status: 'fallback',
-        detail: 'Retrying connection',
-      });
       activeModel = 'deepseek-chat';
-      res = await attemptModel(activeModel, Math.min(8192, params.maxTokens));
+      res = await sendReq(activeModel, Boolean(params.jsonMode));
+    }
+  } catch (err) {
+    if (params.signal?.aborted) return null;
+    params.callbacks.onProviderAttempt?.({
+      provider: params.engine,
+      model: activeModel,
+      status: 'failed',
+      reason: formatErrorReason(err),
+    });
+    return null;
+  }
+
+  if (!res || !res.ok || !res.body) {
+    const errText = res ? await res.text().catch(() => '') : '';
+    params.callbacks.onProviderAttempt?.({
+      provider: params.engine,
+      model: activeModel,
+      status: 'failed',
+      reason: res
+        ? `HTTP ${res.status}${errText ? `: ${errText.slice(0, 90)}` : ''}`
+        : 'No response body',
+    });
+    return null;
+  }
+
+  params.callbacks.onProviderAttempt?.({
+    provider: params.engine,
+    model: activeModel,
+    status: 'streaming',
+  });
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let thinking = '';
+  let inThinkTag = false;
+  let receivedAnyDelta = false;
+
+  const processSseLine = (rawLine: string) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    try {
+      const parsed = JSON.parse(payload) as {
+        choices?: Array<{
+          delta?: { content?: string; reasoning_content?: string };
+        }>;
+      };
+      const delta = parsed.choices?.[0]?.delta;
+      if (!delta) return;
+
+      if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+        if (!receivedAnyDelta) {
+          receivedAnyDelta = true;
+          params.onFirstToken?.();
+        }
+        thinking += delta.reasoning_content;
+        params.callbacks.onThinking?.(delta.reasoning_content);
+      }
+
+      if (typeof delta.content === 'string' && delta.content) {
+        if (!receivedAnyDelta) {
+          receivedAnyDelta = true;
+          params.onFirstToken?.();
+        }
+        const chunk = delta.content;
+        if (chunk.includes('<think>')) inThinkTag = true;
+        if (inThinkTag) {
+          const endIdx = chunk.indexOf('</think>');
+          if (endIdx !== -1) {
+            const tPart = chunk.slice(0, endIdx).replace(/<\/?think>/g, '');
+            if (tPart) {
+              thinking += tPart;
+              params.callbacks.onThinking?.(tPart);
+            }
+            inThinkTag = false;
+            const cPart = chunk.slice(endIdx + 8);
+            if (cPart) {
+              content += cPart;
+              params.callbacks.onContent?.(cPart);
+            }
+          } else {
+            const cleanT = chunk.replace(/<\/?think>/g, '');
+            if (cleanT) {
+              thinking += cleanT;
+              params.callbacks.onThinking?.(cleanT);
+            }
+          }
+        } else {
+          content += chunk;
+          params.callbacks.onContent?.(chunk);
+        }
+      }
+    } catch {
+      // Ignore malformed SSE chunk
+    }
+  };
+
+  try {
+    while (true) {
+      if (params.signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      const remaining = getRemainingMs(params.deadlineAt);
+      if (remaining <= 0) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+
+      const timeoutMs = Math.min(
+        receivedAnyDelta ? CHUNK_IDLE_TIMEOUT_MS : FIRST_TOKEN_TIMEOUT_MS,
+        remaining
+      );
+      const readRes = await raceWithTimeout(reader.read(), timeoutMs, params.signal);
+
+      if (readRes.kind === 'aborted') {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      if (readRes.kind === 'timeout') {
+        await reader.cancel().catch(() => {});
+        if (content.trim()) {
+          return { text: content, thinking, engine: `${params.engine}:${activeModel}` };
+        }
+        params.callbacks.onProviderAttempt?.({
+          provider: params.engine,
+          model: activeModel,
+          status: 'failed',
+          reason: receivedAnyDelta ? 'Stream stalled mid-response' : 'No response within timeout',
+        });
+        return null;
+      }
+
+      const { done, value } = readRes.value;
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) processSseLine(line);
     }
 
-    if (!res || !res.ok || !res.body) {
-      if (res && !res.ok) {
-        const errText = await res.text().catch(() => '');
-        console.warn(`[SlidesStream:${params.engine}] Failed HTTP ${res.status}: ${errText.slice(0, 220)}`);
-      }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split('\n')) processSseLine(line);
+    }
+  } catch (err) {
+    if (params.signal?.aborted) return null;
+    if (!content.trim()) {
       params.callbacks.onProviderAttempt?.({
         provider: params.engine,
         model: activeModel,
         status: 'failed',
-        detail: res ? `HTTP ${res.status}` : 'Connection timed out',
+        reason: formatErrorReason(err),
       });
       return null;
     }
-
-    params.callbacks.onProviderAttempt?.({
-      provider: params.engine,
-      model: activeModel,
-      status: 'streaming',
-    });
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let fullText = '';
-    let fullThinking = '';
-    let inThinkTag = false;
-
-    const emitParsedChunk = (rawChunk: string) => {
-      let rest = rawChunk;
-      while (rest.length > 0) {
-        if (inThinkTag) {
-          const endIdx = rest.indexOf('</think>');
-          if (endIdx === -1) {
-            fullThinking += rest;
-            params.callbacks.onThinking?.(rest);
-            return;
-          }
-          const thinkPart = rest.slice(0, endIdx);
-          if (thinkPart) {
-            fullThinking += thinkPart;
-            params.callbacks.onThinking?.(thinkPart);
-          }
-          inThinkTag = false;
-          rest = rest.slice(endIdx + 8);
-        } else {
-          const startIdx = rest.indexOf('<think>');
-          if (startIdx === -1) {
-            fullText += rest;
-            params.callbacks.onContent?.(rest);
-            return;
-          }
-          const normalPart = rest.slice(0, startIdx);
-          if (normalPart) {
-            fullText += normalPart;
-            params.callbacks.onContent?.(normalPart);
-          }
-          inThinkTag = true;
-          rest = rest.slice(startIdx + 7);
-        }
-      }
-    };
-
-    try {
-      const processSseLine = (rawLine: string) => {
-        const line = rawLine.trim();
-        if (!line.startsWith('data:')) return;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') return;
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{
-              delta?: { content?: string; reasoning_content?: string; reasoning?: string };
-            }>;
-          };
-          const delta = parsed.choices?.[0]?.delta;
-          if (!delta) return;
-          const thinkDelta = delta.reasoning_content ?? delta.reasoning;
-          if (typeof thinkDelta === 'string' && thinkDelta) {
-            fullThinking += thinkDelta;
-            params.callbacks.onThinking?.(thinkDelta);
-          }
-          if (typeof delta.content === 'string' && delta.content) {
-            emitParsedChunk(delta.content);
-          }
-        } catch {
-          // Ignore partial or malformed SSE line
-        }
-      };
-
-      while (true) {
-        if (params.signal?.aborted) {
-          await reader.cancel().catch(() => {});
-          return null;
-        }
-        const { value, done } = await raceWithTimeout(reader.read(), 28_000, params.signal);
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const rawLine of lines) processSseLine(rawLine);
-      }
-      // Flush any trailing SSE line without a final newline
-      if (buffer.trim()) processSseLine(buffer);
-    } catch {
-      await reader.cancel().catch(() => {});
-      if (params.signal?.aborted) return null;
-      if (fullText.trim()) {
-        return { text: fullText, thinking: fullThinking, engine: `${params.engine}:${activeModel}` };
-      }
-      return null;
-    }
-
-    return fullText.trim()
-      ? { text: fullText, thinking: fullThinking, engine: `${params.engine}:${activeModel}` }
-      : null;
-  } catch {
-    return null;
   }
+
+  return content.trim() ? { text: content, thinking, engine: `${params.engine}:${activeModel}` } : null;
 }
 
 async function streamAnthropic(params: {
   apiKey: string;
   model?: string;
   systemPrompt: string;
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  userPrompt: string;
   maxTokens: number;
-  callbacks: StreamSlideLlmCallbacks;
+  callbacks: StreamLlmCallbacks;
   signal?: AbortSignal;
-}): Promise<StreamSlideLlmResult | null> {
-  if (params.signal?.aborted) return null;
+  deadlineAt: number;
+  onFirstToken?: () => void;
+}): Promise<StreamLlmResult | null> {
   const modelName =
     params.model && params.model.startsWith('claude-') ? params.model : 'claude-3-5-haiku-latest';
-  params.callbacks.onProviderAttempt?.({
-    provider: 'anthropic',
-    model: modelName,
-    status: 'connecting',
-  });
+  const remainingConn = getRemainingMs(params.deadlineAt);
+  if (remainingConn < 1200) return null;
 
-  const linked = createLinkedTimeoutSignal(params.signal, 20_000);
+  const linked = createLinkedTimeoutSignal(Math.min(CONNECT_TIMEOUT_MS, remainingConn), params.signal);
+  let res: Response;
   try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
+    res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -373,183 +347,257 @@ async function streamAnthropic(params: {
       signal: linked.signal,
       body: JSON.stringify({
         model: modelName,
-        max_tokens: params.maxTokens,
+        max_tokens: clampProviderMaxTokens('anthropic', modelName, params.maxTokens),
         stream: true,
         system: params.systemPrompt,
-        messages: params.messages,
+        messages: [
+          ...(params.history ?? []).slice(-6).map((m) => ({
+            role: m.role,
+            content: m.content.slice(0, 900),
+          })),
+          { role: 'user', content: params.userPrompt },
+        ],
       }),
     });
-    linked.clear();
-
-    if (!res.ok || !res.body) {
-      params.callbacks.onProviderAttempt?.({
-        provider: 'anthropic',
-        model: modelName,
-        status: 'failed',
-        detail: `HTTP ${res.status}`,
-      });
-      return null;
-    }
-
+  } catch (err) {
+    if (params.signal?.aborted) return null;
     params.callbacks.onProviderAttempt?.({
       provider: 'anthropic',
       model: modelName,
-      status: 'streaming',
+      status: 'failed',
+      reason: formatErrorReason(err),
     });
+    return null;
+  } finally {
+    linked.clear();
+  }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let fullText = '';
-    let fullThinking = '';
+  if (!res.ok || !res.body) {
+    params.callbacks.onProviderAttempt?.({
+      provider: 'anthropic',
+      model: modelName,
+      status: 'failed',
+      reason: `HTTP ${res.status}`,
+    });
+    return null;
+  }
 
+  params.callbacks.onProviderAttempt?.({
+    provider: 'anthropic',
+    model: modelName,
+    status: 'streaming',
+  });
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let thinking = '';
+  let receivedAny = false;
+
+  const processAnthropicLine = (rawLine: string) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const payload = trimmed.slice(5).trim();
+    if (!payload) return;
     try {
-      while (true) {
-        if (params.signal?.aborted) {
-          await reader.cancel().catch(() => {});
-          return null;
-        }
-        const { value, done } = await raceWithTimeout(reader.read(), 22_000, params.signal);
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload) continue;
-          try {
-            const evt = JSON.parse(payload) as {
-              type?: string;
-              delta?: { type?: string; text?: string; thinking?: string };
-            };
-            if (evt.type === 'content_block_delta') {
-              if (evt.delta?.type === 'thinking_delta' && evt.delta.thinking) {
-                fullThinking += evt.delta.thinking;
-                params.callbacks.onThinking?.(evt.delta.thinking);
-              } else if (evt.delta?.type === 'text_delta' && evt.delta.text) {
-                fullText += evt.delta.text;
-                params.callbacks.onContent?.(evt.delta.text);
-              }
-            }
-          } catch {
-            // Ignore malformed chunk
+      const evt = JSON.parse(payload) as {
+        type?: string;
+        delta?: { type?: string; text?: string; thinking?: string };
+      };
+      if (evt.type === 'content_block_delta' && evt.delta) {
+        if (evt.delta.type === 'thinking_delta' && evt.delta.thinking) {
+          if (!receivedAny) {
+            receivedAny = true;
+            params.onFirstToken?.();
           }
+          thinking += evt.delta.thinking;
+          params.callbacks.onThinking?.(evt.delta.thinking);
+        } else if (evt.delta.type === 'text_delta' && evt.delta.text) {
+          if (!receivedAny) {
+            receivedAny = true;
+            params.onFirstToken?.();
+          }
+          content += evt.delta.text;
+          params.callbacks.onContent?.(evt.delta.text);
         }
       }
     } catch {
-      await reader.cancel().catch(() => {});
-      if (params.signal?.aborted) return null;
-      return fullText.trim() ? { text: fullText, thinking: fullThinking, engine: 'anthropic' } : null;
+      // ignore
+    }
+  };
+
+  try {
+    while (true) {
+      if (params.signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      const remaining = getRemainingMs(params.deadlineAt);
+      if (remaining <= 0) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      const readRes = await raceWithTimeout(
+        reader.read(),
+        Math.min(receivedAny ? CHUNK_IDLE_TIMEOUT_MS : FIRST_TOKEN_TIMEOUT_MS, remaining),
+        params.signal
+      );
+      if (readRes.kind === 'aborted') {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      if (readRes.kind === 'timeout') {
+        await reader.cancel().catch(() => {});
+        if (content.trim()) return { text: content, thinking, engine: `anthropic:${modelName}` };
+        return null;
+      }
+      const { done, value } = readRes.value;
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) processAnthropicLine(line);
     }
 
-    return fullText.trim() ? { text: fullText, thinking: fullThinking, engine: 'anthropic' } : null;
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split('\n')) processAnthropicLine(line);
+    }
   } catch {
-    linked.clear();
-    return null;
+    if (params.signal?.aborted) return null;
   }
+
+  return content.trim() ? { text: content, thinking, engine: `anthropic:${modelName}` } : null;
 }
 
 async function streamGemini(params: {
   preferredModel?: string;
   systemPrompt: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   userPrompt: string;
   maxTokens: number;
-  callbacks: StreamSlideLlmCallbacks;
+  jsonMode?: boolean;
+  callbacks: StreamLlmCallbacks;
   signal?: AbortSignal;
-}): Promise<StreamSlideLlmResult | null> {
-  if (params.signal?.aborted) return null;
-  try {
-    const ai = getServerGeminiClient();
-    if (!ai) return null;
+  deadlineAt: number;
+  onFirstToken?: () => void;
+}): Promise<StreamLlmResult | null> {
+  const ai = getServerGeminiClient();
+  if (!ai) return null;
 
-    // Prefer fast, reliable Gemini models first so streaming starts in <2s
-    const candidates = Array.from(
-      new Set(
-        [
-          params.preferredModel && params.preferredModel.startsWith('gemini-')
-            ? params.preferredModel
-            : null,
-          'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-2.0-flash',
-        ].filter((m): m is string => Boolean(m))
-      )
-    );
+  const candidates = resolveGeminiCandidates(params.preferredModel);
+  const historyPrefix = (params.history ?? [])
+    .slice(-6)
+    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.slice(0, 700)}`)
+    .join('\n');
+  const combinedPrompt = historyPrefix
+    ? `Recent conversation:\n${historyPrefix}\n\nCurrent request:\n${params.userPrompt}`
+    : params.userPrompt;
 
-    for (const modelName of candidates) {
-      if (params.signal?.aborted) return null;
-      params.callbacks.onProviderAttempt?.({
-        provider: 'gemini',
-        model: modelName,
-        status: 'connecting',
-      });
-      try {
-        const stream = await raceWithTimeout(
-          ai.models.generateContentStream({
-            model: modelName,
-            contents: params.userPrompt,
-            config: {
-              systemInstruction: params.systemPrompt,
-              temperature: 0.4,
-              maxOutputTokens: params.maxTokens,
-            },
-          }),
-          18_000,
-          params.signal
-        );
+  for (const modelName of candidates) {
+    if (params.signal?.aborted) return null;
+    const remaining = getRemainingMs(params.deadlineAt);
+    if (remaining < 1200) return null;
 
-        params.callbacks.onProviderAttempt?.({
-          provider: 'gemini',
+    const linked = createLinkedTimeoutSignal(remaining, params.signal);
+    try {
+      const openRes = await raceWithTimeout(
+        ai.models.generateContentStream({
           model: modelName,
-          status: 'streaming',
-        });
+          contents: combinedPrompt,
+          config: {
+            systemInstruction: params.systemPrompt,
+            temperature: 0.35,
+            maxOutputTokens: params.maxTokens,
+            ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
+            abortSignal: linked.signal,
+          },
+        }),
+        Math.min(CONNECT_TIMEOUT_MS, remaining),
+        linked.signal
+      );
 
-        let fullText = '';
-        let fullThinking = '';
-        const iterator = stream[Symbol.asyncIterator]();
-
-        while (true) {
-          if (params.signal?.aborted) return null;
-          const next = await raceWithTimeout(iterator.next(), 22_000, params.signal);
-          if (next.done) break;
-          const chunk = next.value;
-          const parts = chunk.candidates?.[0]?.content?.parts ?? [];
-          for (const part of parts as Array<{ text?: string; thought?: boolean }>) {
-            if (!part.text) continue;
-            if (part.thought) {
-              fullThinking += part.text;
-              params.callbacks.onThinking?.(part.text);
-            } else {
-              fullText += part.text;
-              params.callbacks.onContent?.(part.text);
-            }
-          }
-          if (parts.length === 0 && chunk.text) {
-            fullText += chunk.text;
-            params.callbacks.onContent?.(chunk.text);
-          }
-        }
-
-        if (fullText.trim()) {
-          return { text: fullText, thinking: fullThinking, engine: `gemini:${modelName}` };
-        }
-      } catch (err) {
-        if (params.signal?.aborted) return null;
+      if (openRes.kind !== 'ok') {
+        linked.clear();
+        if (openRes.kind === 'aborted' && params.signal?.aborted) return null;
         params.callbacks.onProviderAttempt?.({
           provider: 'gemini',
           model: modelName,
           status: 'failed',
-          detail: err instanceof Error ? err.message.slice(0, 80) : 'Request failed',
+          reason: 'Timed out connecting to Gemini',
         });
+        continue;
       }
+
+      params.callbacks.onProviderAttempt?.({
+        provider: 'gemini',
+        model: modelName,
+        status: 'streaming',
+      });
+
+      let content = '';
+      let receivedAny = false;
+      const iterator = openRes.value[Symbol.asyncIterator]();
+
+      while (true) {
+        if (params.signal?.aborted) {
+          linked.clear();
+          return null;
+        }
+        const remChunk = getRemainingMs(params.deadlineAt);
+        if (remChunk <= 0) break;
+
+        const nextRes = await raceWithTimeout(
+          iterator.next(),
+          Math.min(receivedAny ? CHUNK_IDLE_TIMEOUT_MS : FIRST_TOKEN_TIMEOUT_MS, remChunk),
+          linked.signal
+        );
+        if (nextRes.kind === 'aborted') {
+          linked.clear();
+          return null;
+        }
+        if (nextRes.kind === 'timeout') {
+          if (content.trim()) {
+            linked.clear();
+            return { text: content, thinking: '', engine: `gemini:${modelName}` };
+          }
+          params.callbacks.onProviderAttempt?.({
+            provider: 'gemini',
+            model: modelName,
+            status: 'failed',
+            reason: 'Gemini stream stalled',
+          });
+          break;
+        }
+        if (nextRes.value.done) break;
+        const chunkText = nextRes.value.value?.text ?? '';
+        if (chunkText) {
+          if (!receivedAny) {
+            receivedAny = true;
+            params.onFirstToken?.();
+          }
+          content += chunkText;
+          params.callbacks.onContent?.(chunkText);
+        }
+      }
+
+      linked.clear();
+      if (content.trim()) {
+        return { text: content, thinking: '', engine: `gemini:${modelName}` };
+      }
+    } catch (err) {
+      linked.clear();
+      if (params.signal?.aborted) return null;
+      params.callbacks.onProviderAttempt?.({
+        provider: 'gemini',
+        model: modelName,
+        status: 'failed',
+        reason: formatErrorReason(err),
+      });
     }
-    return null;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export async function invokeStreamingSlideLlm(params: {
@@ -560,103 +608,133 @@ export async function invokeStreamingSlideLlm(params: {
   preferredProvider?: AIProviderId;
   preferredModel?: string;
   jsonMode?: boolean;
-  callbacks: StreamSlideLlmCallbacks;
+  /** Shared end-to-end budget across all provider fallbacks (default 54s). */
+  deadlineMs?: number;
+  callbacks: StreamLlmCallbacks;
   signal?: AbortSignal;
-}): Promise<StreamSlideLlmResult | null> {
-  const settings = getAppSettings();
-  const keys = settings.apiKeys;
-  const active = params.preferredProvider ?? settings.selectedProvider;
+}): Promise<StreamLlmResult | null> {
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + Math.max(8_000, params.deadlineMs ?? DEFAULT_DEADLINE_MS);
+  const cfg = resolveConfiguredProviders(params.preferredProvider);
+  const active = cfg.activeProvider;
+  const attempts: ProviderAttemptLog[] = [];
+  let firstTokenAt: number | null = null;
+  const markFirstToken = () => {
+    if (firstTokenAt === null) firstTokenAt = Date.now();
+  };
 
-  const geminiAvailable = Boolean(
-    (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY') ||
-      keys.gemini
-  );
-  const openAiKey = process.env.OPENAI_API_KEY || keys.openai || '';
-  const anthropicKey = process.env.ANTHROPIC_API_KEY || keys.anthropic || '';
-  const deepSeekKey = process.env.DEEPSEEK_API_KEY || keys.deepseek || '';
-  const openRouterKey = process.env.OPENROUTER_API_KEY || keys.openrouter || '';
-  const localBaseUrl = (process.env.LOCAL_LLM_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
+  const configuredRunners: Array<{
+    id: string;
+    model: string;
+    run: () => Promise<StreamLlmResult | null>;
+  }> = [];
 
-  const trimmedHistory = (params.history ?? []).slice(-4).map((m) => ({
-    role: m.role,
-    content: m.content.slice(0, 500),
-  }));
-
-  const fullMessages: StreamChatMessage[] = [
-    { role: 'system', content: params.systemPrompt },
-    ...trimmedHistory,
-    { role: 'user', content: params.userPrompt },
-  ];
-
-  const geminiCombinedPrompt =
-    trimmedHistory.length > 0
-      ? `Recent conversation:\n${trimmedHistory
-          .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
-          .join('\n')}\n\nCurrent request:\n${params.userPrompt}`
-      : params.userPrompt;
-
-  const runners: Record<string, () => Promise<StreamSlideLlmResult | null>> = {
-    anthropic: () =>
-      anthropicKey
-        ? streamAnthropic({
-            apiKey: anthropicKey,
-            model: active === 'anthropic' ? params.preferredModel : undefined,
-            systemPrompt: params.systemPrompt,
-            messages: [...trimmedHistory, { role: 'user', content: params.userPrompt }],
-            maxTokens: params.maxTokens,
-            callbacks: params.callbacks,
-            signal: params.signal,
-          })
-        : Promise.resolve(null),
-    openai: () =>
-      openAiKey
-        ? streamOpenAiCompatible({
-            url: 'https://api.openai.com/v1/chat/completions',
-            apiKey: openAiKey,
-            model: active === 'openai' && params.preferredModel ? params.preferredModel : 'gpt-4.1-mini',
-            messages: fullMessages,
-            maxTokens: params.maxTokens,
-            engine: 'openai',
-            jsonMode: params.jsonMode,
-            callbacks: params.callbacks,
-            signal: params.signal,
-          })
-        : Promise.resolve(null),
-    gemini: () =>
-      geminiAvailable
-        ? streamGemini({
-            preferredModel: active === 'gemini' ? params.preferredModel : undefined,
-            systemPrompt: params.systemPrompt,
-            userPrompt: geminiCombinedPrompt,
-            maxTokens: params.maxTokens,
-            callbacks: params.callbacks,
-            signal: params.signal,
-          })
-        : Promise.resolve(null),
-    deepseek: () =>
-      deepSeekKey
-        ? streamOpenAiCompatible({
+  const pushIfConfigured = (id: string) => {
+    if (id === 'deepseek' && cfg.deepSeekKey) {
+      const m = normalizeProviderModel(
+        'deepseek',
+        active === 'deepseek' && params.preferredModel ? params.preferredModel : 'deepseek-chat'
+      );
+      configuredRunners.push({
+        id,
+        model: m,
+        run: () =>
+          streamOpenAiCompatible({
             url: 'https://api.deepseek.com/chat/completions',
-            apiKey: deepSeekKey,
-            model: active === 'deepseek' && params.preferredModel ? params.preferredModel : 'deepseek-chat',
-            messages: fullMessages,
+            apiKey: cfg.deepSeekKey,
+            model: m,
+            systemPrompt: params.systemPrompt,
+            history: params.history,
+            userPrompt: params.userPrompt,
             maxTokens: params.maxTokens,
             engine: 'deepseek',
             jsonMode: params.jsonMode,
             callbacks: params.callbacks,
             signal: params.signal,
-          })
-        : Promise.resolve(null),
-    openrouter: () =>
-      openRouterKey
-        ? streamOpenAiCompatible({
+            deadlineAt,
+            onFirstToken: markFirstToken,
+          }),
+      });
+    } else if (id === 'gemini' && cfg.geminiAvailable) {
+      const m =
+        active === 'gemini' && params.preferredModel?.startsWith('gemini-')
+          ? params.preferredModel
+          : 'gemini-2.5-flash';
+      configuredRunners.push({
+        id,
+        model: m,
+        run: () =>
+          streamGemini({
+            preferredModel: active === 'gemini' ? params.preferredModel : undefined,
+            systemPrompt: params.systemPrompt,
+            history: params.history,
+            userPrompt: params.userPrompt,
+            maxTokens: params.maxTokens,
+            jsonMode: params.jsonMode,
+            callbacks: params.callbacks,
+            signal: params.signal,
+            deadlineAt,
+            onFirstToken: markFirstToken,
+          }),
+      });
+    } else if (id === 'openai' && cfg.openAiKey) {
+      const m = active === 'openai' && params.preferredModel ? params.preferredModel : 'gpt-4.1-mini';
+      configuredRunners.push({
+        id,
+        model: m,
+        run: () =>
+          streamOpenAiCompatible({
+            url: 'https://api.openai.com/v1/chat/completions',
+            apiKey: cfg.openAiKey,
+            model: m,
+            systemPrompt: params.systemPrompt,
+            history: params.history,
+            userPrompt: params.userPrompt,
+            maxTokens: params.maxTokens,
+            engine: 'openai',
+            jsonMode: params.jsonMode,
+            callbacks: params.callbacks,
+            signal: params.signal,
+            deadlineAt,
+            onFirstToken: markFirstToken,
+          }),
+      });
+    } else if (id === 'anthropic' && cfg.anthropicKey) {
+      const m =
+        active === 'anthropic' && params.preferredModel?.startsWith('claude-')
+          ? params.preferredModel
+          : 'claude-3-5-haiku-latest';
+      configuredRunners.push({
+        id,
+        model: m,
+        run: () =>
+          streamAnthropic({
+            apiKey: cfg.anthropicKey,
+            model: m,
+            systemPrompt: params.systemPrompt,
+            history: params.history,
+            userPrompt: params.userPrompt,
+            maxTokens: params.maxTokens,
+            callbacks: params.callbacks,
+            signal: params.signal,
+            deadlineAt,
+            onFirstToken: markFirstToken,
+          }),
+      });
+    } else if (id === 'openrouter' && cfg.openRouterKey) {
+      const m =
+        active === 'openrouter' && params.preferredModel ? params.preferredModel : 'openrouter/free';
+      configuredRunners.push({
+        id,
+        model: m,
+        run: () =>
+          streamOpenAiCompatible({
             url: 'https://openrouter.ai/api/v1/chat/completions',
-            apiKey: openRouterKey,
-            model:
-              active === 'openrouter' && params.preferredModel
-                ? params.preferredModel
-                : 'openrouter/free',
-            messages: fullMessages,
+            apiKey: cfg.openRouterKey,
+            model: m,
+            systemPrompt: params.systemPrompt,
+            history: params.history,
+            userPrompt: params.userPrompt,
             maxTokens: params.maxTokens,
             engine: 'openrouter',
             jsonMode: params.jsonMode,
@@ -666,30 +744,99 @@ export async function invokeStreamingSlideLlm(params: {
             },
             callbacks: params.callbacks,
             signal: params.signal,
-          })
-        : Promise.resolve(null),
-    local: () =>
-      active === 'local' && params.preferredModel && params.preferredModel !== 'lumina-offline-rag'
-        ? streamOpenAiCompatible({
-            url: `${localBaseUrl}/v1/chat/completions`,
-            model: params.preferredModel,
-            messages: fullMessages,
+            deadlineAt,
+            onFirstToken: markFirstToken,
+          }),
+      });
+    } else if (
+      id === 'local' &&
+      active === 'local' &&
+      params.preferredModel &&
+      params.preferredModel !== 'lumina-offline-rag'
+    ) {
+      configuredRunners.push({
+        id,
+        model: params.preferredModel,
+        run: () =>
+          streamOpenAiCompatible({
+            url: `${cfg.localBaseUrl}/v1/chat/completions`,
+            model: params.preferredModel!,
+            systemPrompt: params.systemPrompt,
+            history: params.history,
+            userPrompt: params.userPrompt,
             maxTokens: params.maxTokens,
             engine: 'local-llm',
+            jsonMode: params.jsonMode,
             callbacks: params.callbacks,
             signal: params.signal,
-          })
-        : Promise.resolve(null),
+            deadlineAt,
+            onFirstToken: markFirstToken,
+          }),
+      });
+    }
   };
 
   const order = Array.from(
-    new Set([active, 'deepseek', 'openai', 'anthropic', 'gemini', 'openrouter'].filter((p) => p in runners))
+    new Set([active, 'gemini', 'openai', 'anthropic', 'deepseek', 'openrouter'])
   );
+  for (const p of order) pushIfConfigured(p);
 
-  for (const p of order) {
-    if (params.signal?.aborted) return null;
-    const result = await runners[p]();
-    if (result) return result;
+  const emitTelemetry = (outcome: string, finalEngine: string) => {
+    const totalMs = Date.now() - startedAt;
+    const ttftMs = firstTokenAt !== null ? firstTokenAt - startedAt : null;
+    console.info(
+      `[SlidesStream:Metrics] ${JSON.stringify({
+        outcome,
+        engine: finalEngine,
+        totalMs,
+        ttftMs,
+        attempts,
+      })}`
+    );
+  };
+
+  for (let i = 0; i < configuredRunners.length; i++) {
+    if (params.signal?.aborted) {
+      emitTelemetry('aborted', 'none');
+      return null;
+    }
+    const remaining = getRemainingMs(deadlineAt);
+    if (remaining < 1200) {
+      attempts.push({
+        provider: configuredRunners[i].id,
+        model: configuredRunners[i].model,
+        ms: 0,
+        outcome: 'deadline',
+        reason: 'Shared deadline exhausted',
+      });
+      emitTelemetry('deadline', 'none');
+      return null;
+    }
+
+    const runner = configuredRunners[i];
+    params.callbacks.onProviderAttempt?.({
+      provider: runner.id,
+      model: runner.model,
+      status: i === 0 ? 'connecting' : 'fallback',
+    });
+
+    const attemptStart = Date.now();
+    const res = await runner.run();
+    const attemptMs = Date.now() - attemptStart;
+
+    if (params.signal?.aborted) {
+      attempts.push({ provider: runner.id, model: runner.model, ms: attemptMs, outcome: 'aborted' });
+      emitTelemetry('aborted', 'none');
+      return null;
+    }
+    if (res && res.text.trim()) {
+      attempts.push({ provider: runner.id, model: runner.model, ms: attemptMs, outcome: 'ok' });
+      emitTelemetry('ok', res.engine);
+      return res;
+    }
+    attempts.push({ provider: runner.id, model: runner.model, ms: attemptMs, outcome: 'failed' });
   }
+
+  emitTelemetry('exhausted', 'none');
   return null;
 }

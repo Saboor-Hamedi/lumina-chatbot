@@ -1,6 +1,23 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { Bookmark, Copy, Plus, Trash2 } from 'lucide-react';
-import { SLIDE_LAYOUT_OPTIONS, type SlideDeckDocument, type SlideLayoutId } from '../slideTypes';
+/**
+ * SlideThumbnailsRail
+ * Slim PowerPoint-style left slide rail with memoized 16:9 previews,
+ * on-demand pointer drag-and-drop reordering, quiet chapter labels,
+ * custom per-slide theme badges, and hover-only actions.
+ *
+ * Module guideline: Keep this file focused and strictly under 700 lines of code.
+ */
+
+import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { Bookmark, Copy, Palette, Plus, Trash2 } from 'lucide-react';
+import {
+  SLIDE_LAYOUT_OPTIONS,
+  type SlideBrandKit,
+  type SlideDeckDocument,
+  type SlideItem,
+  type SlideLayoutId,
+  type SlideMasterTheme,
+  type SlideTemplateId,
+} from '../slideTypes';
 import { SlideCanvas } from './SlideCanvas';
 
 interface SlideThumbnailsRailProps {
@@ -14,13 +31,49 @@ interface SlideThumbnailsRailProps {
   onUpdateSlideSection?: (index: number, section: string | undefined) => void;
 }
 
+interface SlideThumbnailPreviewProps {
+  slide: SlideItem;
+  deckTitle: string;
+  deckAuthor?: string;
+  deckUpdatedAt?: string;
+  templateId: SlideTemplateId;
+  brand?: SlideBrandKit;
+  master?: SlideMasterTheme;
+  direction?: 'ltr' | 'rtl';
+  slideIndex: number;
+  totalSlides: number;
+}
+
+const SlideThumbnailPreview = memo(function SlideThumbnailPreview({
+  slide,
+  deckTitle,
+  deckAuthor,
+  deckUpdatedAt,
+  templateId,
+  brand,
+  master,
+  direction,
+  slideIndex,
+  totalSlides,
+}: SlideThumbnailPreviewProps) {
+  return (
+    <SlideCanvas
+      slide={slide}
+      deckTitle={deckTitle}
+      deckAuthor={deckAuthor}
+      deckUpdatedAt={deckUpdatedAt}
+      templateId={templateId}
+      brand={brand}
+      master={master}
+      direction={direction}
+      slideIndex={slideIndex}
+      totalSlides={totalSlides}
+    />
+  );
+});
+
 const DRAG_THRESHOLD_PX = 5;
 
-/**
- * Slim PowerPoint-style left slide rail with live 16:9 previews, smooth
- * pointer-based drag-and-drop reordering (works reliably in Tauri WebView2,
- * mouse, trackpad & touch), quiet chapter labels, and hover-only actions.
- */
 export function SlideThumbnailsRail({
   deck,
   activeIndex,
@@ -32,6 +85,7 @@ export function SlideThumbnailsRail({
   onUpdateSlideSection,
 }: SlideThumbnailsRailProps) {
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [isPointerTracking, setIsPointerTracking] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
@@ -50,6 +104,9 @@ export function SlideThumbnailsRail({
   } | null>(null);
   const suppressClickRef = useRef(false);
 
+  const latestRef = useRef({ slideCount: deck.slides.length, onMoveSlide });
+  latestRef.current = { slideCount: deck.slides.length, onMoveSlide };
+
   useEffect(() => {
     if (!showAddMenu) return;
     const onDown = (e: MouseEvent) => {
@@ -61,46 +118,51 @@ export function SlideThumbnailsRail({
     return () => document.removeEventListener('mousedown', onDown);
   }, [showAddMenu]);
 
-  const computeDropIndex = (clientY: number, fromIndex: number): number => {
-    const nodes = itemRefs.current;
-    let target = fromIndex;
-    for (let i = 0; i < deck.slides.length; i += 1) {
-      const el = nodes[i];
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      const midY = rect.top + rect.height / 2;
-      if (clientY >= rect.top && clientY <= rect.bottom) {
-        if (i > fromIndex) return clientY >= midY ? i : Math.max(fromIndex, i - 1);
-        if (i < fromIndex) return clientY <= midY ? i : Math.min(fromIndex, i + 1);
-        return fromIndex;
-      }
-      if (clientY < rect.top) {
-        target = i === 0 ? 0 : Math.max(0, i - (i > fromIndex ? 1 : 0));
-        return target;
-      }
-      target = i;
-    }
-    return Math.max(0, Math.min(deck.slides.length - 1, target));
-  };
-
-  const endPointerDrag = (commit: boolean) => {
-    const state = pointerStateRef.current;
-    pointerStateRef.current = null;
-    if (state?.dragging) {
-      suppressClickRef.current = true;
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
-      if (commit && state.targetIndex !== state.fromIndex) {
-        onMoveSlide(state.fromIndex, state.targetIndex);
-      }
-    }
-    setDragIndex(null);
-    setDropTargetIndex(null);
-    setDragOffsetY(0);
-  };
-
+  // Attach window pointer listeners ONLY while a pointer down/drag gesture is active
   useEffect(() => {
+    if (!isPointerTracking) return;
+
+    const computeDropIndex = (clientY: number, fromIndex: number): number => {
+      const slideCount = latestRef.current.slideCount;
+      const nodes = itemRefs.current;
+      let target = fromIndex;
+      for (let i = 0; i < slideCount; i += 1) {
+        const el = nodes[i];
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        if (clientY >= rect.top && clientY <= rect.bottom) {
+          if (i > fromIndex) return clientY >= midY ? i : Math.max(fromIndex, i - 1);
+          if (i < fromIndex) return clientY <= midY ? i : Math.min(fromIndex, i + 1);
+          return fromIndex;
+        }
+        if (clientY < rect.top) {
+          target = i === 0 ? 0 : Math.max(0, i - (i > fromIndex ? 1 : 0));
+          return target;
+        }
+        target = i;
+      }
+      return Math.max(0, Math.min(slideCount - 1, target));
+    };
+
+    const endPointerDrag = (commit: boolean) => {
+      const state = pointerStateRef.current;
+      pointerStateRef.current = null;
+      setIsPointerTracking(false);
+      if (state?.dragging) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+        if (commit && state.targetIndex !== state.fromIndex) {
+          latestRef.current.onMoveSlide(state.fromIndex, state.targetIndex);
+        }
+      }
+      setDragIndex(null);
+      setDropTargetIndex(null);
+      setDragOffsetY(0);
+    };
+
     const onMove = (e: PointerEvent) => {
       const state = pointerStateRef.current;
       if (!state || e.pointerId !== state.pointerId) return;
@@ -115,7 +177,6 @@ export function SlideThumbnailsRail({
       e.preventDefault();
       setDragOffsetY(deltaY);
 
-      // Gentle edge auto-scroll inside the rail when dragging near top/bottom
       const rail = listRef.current;
       if (rail) {
         const railRect = rail.getBoundingClientRect();
@@ -153,7 +214,7 @@ export function SlideThumbnailsRail({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
     };
-  });
+  }, [isPointerTracking]);
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>, idx: number) => {
     if (e.button !== 0 || deck.slides.length < 2) return;
@@ -165,6 +226,7 @@ export function SlideThumbnailsRail({
       dragging: false,
       targetIndex: idx,
     };
+    setIsPointerTracking(true);
   };
 
   const commitSection = (idx: number) => {
@@ -219,15 +281,13 @@ export function SlideThumbnailsRail({
         {deck.slides.map((slide, idx) => {
           const isActive = idx === activeIndex;
           const isDragging = dragIndex === idx;
-          const isDropBefore =
-            dropTargetIndex === idx && dragIndex !== null && dragIndex > idx;
-          const isDropAfter =
-            dropTargetIndex === idx && dragIndex !== null && dragIndex < idx;
+          const isDropBefore = dropTargetIndex === idx && dragIndex !== null && dragIndex > idx;
+          const isDropAfter = dropTargetIndex === idx && dragIndex !== null && dragIndex < idx;
           const isEditingSection = editingSectionIdx === idx;
+          const hasCustomTheme = Boolean(slide.templateId && slide.templateId !== deck.templateId);
 
           return (
             <div key={slide.id} className="space-y-1">
-              {/* Quiet Chapter Section Label */}
               {isEditingSection ? (
                 <input
                   type="text"
@@ -298,19 +358,29 @@ export function SlideThumbnailsRail({
                   }`}
                 >
                   <div className="flex items-start gap-1.5">
-                    <span
-                      className={`w-3.5 text-right text-[10px] font-medium tabular-nums pt-0.5 shrink-0 ${
-                        isActive
-                          ? 'text-[#2563EB] dark:text-[#60A5FA]'
-                          : 'text-[#848D9C] dark:text-[#6E7787]'
-                      }`}
-                    >
-                      {idx + 1}
-                    </span>
+                    <div className="w-3.5 flex flex-col items-end gap-1 pt-0.5 shrink-0">
+                      <span
+                        className={`text-[10px] font-medium tabular-nums leading-none ${
+                          isActive
+                            ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                            : 'text-[#848D9C] dark:text-[#6E7787]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      {hasCustomTheme && (
+                        <span
+                          title="Custom slide theme"
+                          className="text-indigo-500 dark:text-indigo-400"
+                        >
+                          <Palette className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                    </div>
 
                     <div className="flex-1 min-w-0">
                       <div className="rounded-[5px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] pointer-events-none">
-                        <SlideCanvas
+                        <SlideThumbnailPreview
                           slide={slide}
                           deckTitle={deck.title}
                           deckAuthor={deck.author}

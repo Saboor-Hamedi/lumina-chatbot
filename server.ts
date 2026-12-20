@@ -32,7 +32,7 @@ import {
   updateSlideDeckWithAgent,
 } from './src/lumina-agent/luminaAgentSlides.ts';
 import { streamSlideAgentUpdate } from './src/lumina-agent/slides/slideStreamAgent.ts';
-import { listVaultVisualAssets } from './src/services/vaultAssetsService.ts';
+import { listVaultVisualAssetsAsync } from './src/services/vaultAssetsService.ts';
 import { AI_TTS_VOICES, synthesizeSlideSpeechWithAi } from './src/lumina-agent/luminaAgentTts.ts';
 import {
   deleteSlideVaultDeck,
@@ -2295,10 +2295,10 @@ async function startServer() {
     }
   });
 
-  app.get('/api/vault/assets', (req, res) => {
+  app.get('/api/vault/assets', async (req, res) => {
     try {
       const limit = Math.max(1, Math.min(60, Math.round(Number(req.query?.limit) || 36)));
-      res.json({ assets: listVaultVisualAssets(limit) });
+      res.json({ assets: await listVaultVisualAssetsAsync(limit) });
     } catch (error) {
       logError('Failed to list vault visual assets:', error);
       res.status(500).json({ error: 'Unable to scan vault visual assets.' });

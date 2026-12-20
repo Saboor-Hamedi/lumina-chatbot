@@ -8,7 +8,15 @@
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   ArrowLeft,
   BarChart3,
@@ -42,6 +50,7 @@ import {
   Presentation,
   Printer,
   Redo2,
+  RotateCcw,
   Shapes,
   SlidersHorizontal,
   Sparkles,
@@ -140,6 +149,7 @@ export interface SlideWorkspaceHeaderProps {
   onSwitchLayout: (layout: SlideLayoutId) => void;
   onChangeFontScale?: (delta: number | 'reset') => void;
   onSelectTemplate: (templateId: SlideTemplateId, applyTo: 'slide' | 'deck') => void;
+  onResetSlideTemplate?: () => void;
   onApplyStyleToAll?: () => void;
   onInsertOverlay?: (ov: SlideOverlayElement) => void;
   onToggleDrawMode?: () => void;
@@ -265,7 +275,7 @@ function RibbonTile({
   tint: string;
   active?: boolean;
   disabled?: boolean;
-  onClick: () => void;
+  onClick: (e: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <button
@@ -320,6 +330,7 @@ export function SlideWorkspaceHeader({
   onSwitchLayout,
   onChangeFontScale,
   onSelectTemplate,
+  onResetSlideTemplate,
   onApplyStyleToAll,
   onInsertOverlay,
   onToggleDrawMode,
@@ -605,20 +616,17 @@ export function SlideWorkspaceHeader({
                     })
                   }
                 />
-                <div
+                <RibbonTile
+                  icon={<Shapes className="w-3.5 h-3.5" />}
+                  label="Shapes"
+                  tint="bg-violet-500/12 text-violet-600 dark:text-violet-400"
+                  active={Boolean(shapesAnchor)}
                   onClick={(e) => {
                     setModels3dAnchor(null);
-                    setShapesAnchor((prev) => (prev ? null : (e.currentTarget as HTMLElement)));
+                    const anchor = e.currentTarget;
+                    setShapesAnchor((prev) => (prev ? null : anchor));
                   }}
-                >
-                  <RibbonTile
-                    icon={<Shapes className="w-3.5 h-3.5" />}
-                    label="Shapes"
-                    tint="bg-violet-500/12 text-violet-600 dark:text-violet-400"
-                    active={Boolean(shapesAnchor)}
-                    onClick={() => {}}
-                  />
-                </div>
+                />
                 <RibbonTile
                   icon={<Pencil className="w-3.5 h-3.5" />}
                   label={drawMode ? 'Stop Draw' : 'Draw'}
@@ -630,20 +638,17 @@ export function SlideWorkspaceHeader({
                   active={drawMode}
                   onClick={() => onToggleDrawMode?.()}
                 />
-                <div
+                <RibbonTile
+                  icon={<Box className="w-3.5 h-3.5" />}
+                  label="3D Model"
+                  tint="bg-indigo-500/14 text-indigo-600 dark:text-indigo-400"
+                  active={Boolean(models3dAnchor)}
                   onClick={(e) => {
                     setShapesAnchor(null);
-                    setModels3dAnchor((prev) => (prev ? null : (e.currentTarget as HTMLElement)));
+                    const anchor = e.currentTarget;
+                    setModels3dAnchor((prev) => (prev ? null : anchor));
                   }}
-                >
-                  <RibbonTile
-                    icon={<Box className="w-3.5 h-3.5" />}
-                    label="3D Model"
-                    tint="bg-indigo-500/14 text-indigo-600 dark:text-indigo-400"
-                    active={Boolean(models3dAnchor)}
-                    onClick={() => {}}
-                  />
-                </div>
+                />
                 <RibbonDivider />
                 {INSERT_TILES.map(({ layout, label, icon: Icon, tint }) => (
                   <RibbonTile
@@ -729,21 +734,17 @@ export function SlideWorkspaceHeader({
                   }}
                 />
                 <RibbonDivider />
-                <div
-                  className="shrink-0"
+                <RibbonTile
+                  icon={<Box className="w-3.5 h-3.5" />}
+                  label="3D Studio"
+                  tint="bg-indigo-500/14 text-indigo-600 dark:text-indigo-400"
+                  active={Boolean(models3dAnchor)}
                   onClick={(e) => {
                     setShapesAnchor(null);
-                    setModels3dAnchor((prev) => (prev ? null : (e.currentTarget as HTMLElement)));
+                    const anchor = e.currentTarget;
+                    setModels3dAnchor((prev) => (prev ? null : anchor));
                   }}
-                >
-                  <RibbonTile
-                    icon={<Box className="w-3.5 h-3.5" />}
-                    label="3D Studio"
-                    tint="bg-indigo-500/14 text-indigo-600 dark:text-indigo-400"
-                    active={Boolean(models3dAnchor)}
-                    onClick={() => {}}
-                  />
-                </div>
+                />
                 <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8] px-2 whitespace-nowrap">
                   Or drag &amp; drop any image, GIF, or video onto the slide
                 </span>
@@ -781,13 +782,21 @@ export function SlideWorkspaceHeader({
                     </button>
                   </div>
                 </div>
+                {Boolean(activeSlide?.templateId) && onResetSlideTemplate && (
+                  <RibbonTile
+                    icon={<RotateCcw className="w-3.5 h-3.5" />}
+                    label="Reset"
+                    tint="bg-amber-500/12 text-amber-600 dark:text-amber-400"
+                    onClick={() => onResetSlideTemplate()}
+                  />
+                )}
                 {onApplyStyleToAll && (
                   <>
                     <RibbonTile
                       icon={<Sparkles className="w-3.5 h-3.5" />}
                       label="Sync Style"
                       tint="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400"
-                      onClick={onApplyStyleToAll}
+                      onClick={() => onApplyStyleToAll()}
                     />
                     <RibbonDivider />
                   </>

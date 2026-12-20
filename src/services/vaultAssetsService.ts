@@ -1,14 +1,14 @@
 /**
  * Cross-Workspace Vault Asset Indexer
  * Scans the active desktop vault for saved 3D Studio projects (`lumina-3d/*.lumina3d.json`)
- * and Whiteboard drawings (`*.lumina.json`). Synthesizes crisp isometric vector previews
- * whenever a 3D Studio scene has not yet saved a raster thumbnail so 3D texts and models
- * are always discoverable by Slides Studio and the Inline Slide Agent.
+ * and Whiteboard drawings (`*.lumina.json`). Uses async fs + an mtime-keyed cache so
+ * listing never blocks the Express event loop even when scenes contain large thumbnails.
  *
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
 import fs from 'fs';
+import fsp from 'fs/promises';
 import path from 'path';
 import { getActiveVaultRoot, LUMINA_3D_FOLDER } from './drawVaultService.ts';
 
@@ -23,25 +23,15 @@ export interface VaultVisualAsset {
   objectsSummary?: string;
 }
 
-function collectFilesRecursive(dir: string, suffix: string, out: string[], maxFiles: number, depth = 0): void {
-  if (depth > 3 || out.length >= maxFiles || !fs.existsSync(dir)) return;
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (out.length >= maxFiles) break;
-    if (entry.name.startsWith('.')) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectFilesRecursive(full, suffix, out, maxFiles, depth + 1);
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(suffix)) {
-      out.push(full);
-    }
-  }
+interface CachedVaultEntry {
+  mtimeMs: number;
+  size: number;
+  vaultRoot: string;
+  asset: VaultVisualAsset | null;
 }
+
+const vaultAssetCache = new Map<string, CachedVaultEntry>();
+const MAX_VAULT_FILE_BYTES = 14 * 1024 * 1024;
 
 function escapeXml(str: string): string {
   return str
@@ -64,9 +54,7 @@ function buildFallback3DPreviewSvg(
   const secondary = colors[1] && /^#[0-9a-fA-F]{6}$/.test(colors[1]) ? colors[1] : '#38bdf8';
   const headline = escapeXml((textLabels[0] || title || '3D Scene').slice(0, 26));
   const sub = escapeXml(
-    objectCount > 0
-      ? `${objectCount} 3D object${objectCount === 1 ? '' : 's'}`
-      : 'Lumina 3D Studio'
+    objectCount > 0 ? `${objectCount} 3D object${objectCount === 1 ? '' : 's'}` : 'Lumina 3D Studio'
   );
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
@@ -98,14 +86,14 @@ function buildFallback3DPreviewSvg(
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-function inspectVaultJson(
+function parseVaultAssetContent(
+  raw: string,
   absPath: string,
+  vaultRoot: string,
+  mtimeIso: string,
   kind: '3d' | 'draw'
-): { title?: string; thumbnail?: string; objectsSummary?: string } {
+): VaultVisualAsset | null {
   try {
-    const stat = fs.statSync(absPath);
-    if (stat.size > 14 * 1024 * 1024) return {};
-    const raw = fs.readFileSync(absPath, 'utf8');
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const scene =
       parsed.scene && typeof parsed.scene === 'object'
@@ -127,6 +115,8 @@ function inspectVaultJson(
         : typeof parsed.name === 'string' && parsed.name.trim()
           ? parsed.name.trim()
           : undefined;
+
+    const rel = path.relative(vaultRoot, absPath).replace(/\\/g, '/');
 
     if (kind === '3d') {
       const rawObjects = Array.isArray(scene.objects)
@@ -150,7 +140,10 @@ function inspectVaultJson(
               ? rec.textContent.trim()
               : '';
         if (textVal) textLabels.push(textVal.slice(0, 40));
-        const mat = rec.material && typeof rec.material === 'object' ? (rec.material as Record<string, unknown>) : null;
+        const mat =
+          rec.material && typeof rec.material === 'object'
+            ? (rec.material as Record<string, unknown>)
+            : null;
         const col =
           (mat && typeof mat.color === 'string' ? mat.color : undefined) ||
           (typeof rec.color === 'string' ? rec.color : undefined);
@@ -175,70 +168,223 @@ function inspectVaultJson(
             : undefined;
 
       return {
-        title,
+        id: `3d-${rel}`,
+        kind: '3d',
+        name: fallbackName,
+        relativePath: rel,
+        updatedAt: mtimeIso,
         thumbnail: thumb || buildFallback3DPreviewSvg(fallbackName, textLabels, colors, rawObjects.length, bg),
         objectsSummary,
       };
     }
 
-    return { title, thumbnail: thumb };
+    if (!thumb) return null;
+    return {
+      id: `draw-${rel}`,
+      kind: 'draw',
+      name: title || path.basename(absPath).replace(/\.lumina\.json$/i, ''),
+      relativePath: rel,
+      updatedAt: mtimeIso,
+      thumbnail: thumb,
+    };
   } catch {
-    return {};
+    return null;
+  }
+}
+
+async function collectFilesRecursiveAsync(
+  dir: string,
+  suffix: string,
+  out: string[],
+  maxFiles: number,
+  depth = 0
+): Promise<void> {
+  if (depth > 3 || out.length >= maxFiles) return;
+  let entries: fs.Dirent[];
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (out.length >= maxFiles) break;
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectFilesRecursiveAsync(full, suffix, out, maxFiles, depth + 1);
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(suffix)) {
+      out.push(full);
+    }
+  }
+}
+
+async function readOrGetCachedAssetAsync(
+  absPath: string,
+  vaultRoot: string,
+  kind: '3d' | 'draw'
+): Promise<VaultVisualAsset | null> {
+  const cacheKey = `${kind}:${path.normalize(absPath)}`;
+  try {
+    const stat = await fsp.stat(absPath);
+    if (stat.size > MAX_VAULT_FILE_BYTES) return null;
+    const cached = vaultAssetCache.get(cacheKey);
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size &&
+      cached.vaultRoot === vaultRoot
+    ) {
+      return cached.asset;
+    }
+    const raw = await fsp.readFile(absPath, 'utf8');
+    const asset = parseVaultAssetContent(raw, absPath, vaultRoot, stat.mtime.toISOString(), kind);
+    vaultAssetCache.set(cacheKey, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      vaultRoot,
+      asset,
+    });
+    return asset;
+  } catch {
+    vaultAssetCache.delete(cacheKey);
+    return null;
   }
 }
 
 /**
- * Lists saved 3D Studio scenes (including 3D texts & models) and Whiteboard drawings
- * from the active local vault, newest first.
+ * Non-blocking async listing of saved 3D Studio scenes and Whiteboard drawings
+ * from the active local vault, backed by an mtime-keyed cache.
  */
-export function listVaultVisualAssets(limit = 36): VaultVisualAsset[] {
+export async function listVaultVisualAssetsAsync(limit = 36): Promise<VaultVisualAsset[]> {
   const vaultRoot = getActiveVaultRoot();
-  const assets: VaultVisualAsset[] = [];
-
-  // 1. Saved 3D Studio scenes (`lumina-3d/` + root)
   const studio3dFiles: string[] = [];
-  collectFilesRecursive(path.join(vaultRoot, LUMINA_3D_FOLDER), '.lumina3d.json', studio3dFiles, 40);
-  collectFilesRecursive(vaultRoot, '.lumina3d.json', studio3dFiles, 40, 2);
+  await collectFilesRecursiveAsync(path.join(vaultRoot, LUMINA_3D_FOLDER), '.lumina3d.json', studio3dFiles, 40);
+  await collectFilesRecursiveAsync(vaultRoot, '.lumina3d.json', studio3dFiles, 40, 2);
+
+  const drawFiles: string[] = [];
+  await collectFilesRecursiveAsync(vaultRoot, '.lumina.json', drawFiles, 40, 2);
+
   const seenPaths = new Set<string>();
+  const activeCacheKeys = new Set<string>();
+  const jobs: Array<Promise<VaultVisualAsset | null>> = [];
 
   for (const abs of studio3dFiles) {
     const norm = path.normalize(abs);
     if (seenPaths.has(norm)) continue;
     seenPaths.add(norm);
-    const { title, thumbnail, objectsSummary } = inspectVaultJson(abs, '3d');
-    if (!thumbnail) continue;
-    const rel = path.relative(vaultRoot, abs).replace(/\\/g, '/');
-    const mtime = fs.statSync(abs).mtime.toISOString();
-    assets.push({
-      id: `3d-${rel}`,
-      kind: '3d',
-      name: title || path.basename(abs).replace(/\.lumina3d\.json$/i, ''),
-      relativePath: rel,
-      updatedAt: mtime,
-      thumbnail,
-      objectsSummary,
-    });
+    activeCacheKeys.add(`3d:${norm}`);
+    jobs.push(readOrGetCachedAssetAsync(abs, vaultRoot, '3d'));
   }
 
-  // 2. Saved Whiteboard drawings (`*.lumina.json`) that have embedded thumbnails
-  const drawFiles: string[] = [];
-  collectFilesRecursive(vaultRoot, '.lumina.json', drawFiles, 40, 2);
   for (const abs of drawFiles) {
     const norm = path.normalize(abs);
     if (seenPaths.has(norm)) continue;
     seenPaths.add(norm);
-    const { title, thumbnail } = inspectVaultJson(abs, 'draw');
-    if (!thumbnail) continue;
-    const rel = path.relative(vaultRoot, abs).replace(/\\/g, '/');
-    const mtime = fs.statSync(abs).mtime.toISOString();
-    assets.push({
-      id: `draw-${rel}`,
-      kind: 'draw',
-      name: title || path.basename(abs).replace(/\.lumina\.json$/i, ''),
-      relativePath: rel,
-      updatedAt: mtime,
-      thumbnail,
+    activeCacheKeys.add(`draw:${norm}`);
+    jobs.push(readOrGetCachedAssetAsync(abs, vaultRoot, 'draw'));
+  }
+
+  // Prune stale cache entries from deleted files or previous vault roots
+  for (const key of vaultAssetCache.keys()) {
+    if (!activeCacheKeys.has(key)) {
+      vaultAssetCache.delete(key);
+    }
+  }
+
+  const resolved = await Promise.all(jobs);
+  const assets = resolved.filter((a): a is VaultVisualAsset => Boolean(a));
+  assets.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return assets.slice(0, Math.max(1, Math.min(60, limit)));
+}
+
+function collectFilesRecursiveSync(
+  dir: string,
+  suffix: string,
+  out: string[],
+  maxFiles: number,
+  depth = 0
+): void {
+  if (depth > 3 || out.length >= maxFiles || !fs.existsSync(dir)) return;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (out.length >= maxFiles) break;
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesRecursiveSync(full, suffix, out, maxFiles, depth + 1);
+    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(suffix)) {
+      out.push(full);
+    }
+  }
+}
+
+function readOrGetCachedAssetSync(
+  absPath: string,
+  vaultRoot: string,
+  kind: '3d' | 'draw'
+): VaultVisualAsset | null {
+  const cacheKey = `${kind}:${path.normalize(absPath)}`;
+  try {
+    const stat = fs.statSync(absPath);
+    if (stat.size > MAX_VAULT_FILE_BYTES) return null;
+    const cached = vaultAssetCache.get(cacheKey);
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size &&
+      cached.vaultRoot === vaultRoot
+    ) {
+      return cached.asset;
+    }
+    const raw = fs.readFileSync(absPath, 'utf8');
+    const asset = parseVaultAssetContent(raw, absPath, vaultRoot, stat.mtime.toISOString(), kind);
+    vaultAssetCache.set(cacheKey, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      vaultRoot,
+      asset,
     });
+    return asset;
+  } catch {
+    vaultAssetCache.delete(cacheKey);
+    return null;
+  }
+}
+
+/**
+ * Synchronous wrapper retained for callers that cannot await; shares the same mtime cache.
+ */
+export function listVaultVisualAssets(limit = 36): VaultVisualAsset[] {
+  const vaultRoot = getActiveVaultRoot();
+  const studio3dFiles: string[] = [];
+  collectFilesRecursiveSync(path.join(vaultRoot, LUMINA_3D_FOLDER), '.lumina3d.json', studio3dFiles, 40);
+  collectFilesRecursiveSync(vaultRoot, '.lumina3d.json', studio3dFiles, 40, 2);
+
+  const drawFiles: string[] = [];
+  collectFilesRecursiveSync(vaultRoot, '.lumina.json', drawFiles, 40, 2);
+
+  const seenPaths = new Set<string>();
+  const assets: VaultVisualAsset[] = [];
+
+  for (const abs of studio3dFiles) {
+    const norm = path.normalize(abs);
+    if (seenPaths.has(norm)) continue;
+    seenPaths.add(norm);
+    const asset = readOrGetCachedAssetSync(abs, vaultRoot, '3d');
+    if (asset) assets.push(asset);
+  }
+
+  for (const abs of drawFiles) {
+    const norm = path.normalize(abs);
+    if (seenPaths.has(norm)) continue;
+    seenPaths.add(norm);
+    const asset = readOrGetCachedAssetSync(abs, vaultRoot, 'draw');
+    if (asset) assets.push(asset);
   }
 
   assets.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
