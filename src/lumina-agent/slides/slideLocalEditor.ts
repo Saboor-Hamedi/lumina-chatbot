@@ -246,11 +246,11 @@ export async function applyDeterministicLocalUpdate(
   }
 
   if (
-    /\b(create|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*(?:(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\s+)?slides?\b/.test(
+    /\b(create|make|generate|build|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*(?:(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\s+)?slides?\b/.test(
       lower
     )
   ) {
-    const countMatch = lower.match(/\b(?:create|insert|add)\s+(\d{1,2})\b/);
+    const countMatch = lower.match(/\b(?:create|make|generate|build|insert|add)\s+(\d{1,2})\b/);
     const requestedCount = countMatch ? Math.max(1, Math.min(12, parseInt(countMatch[1], 10) || 1)) : 1;
     const afterMatch = lower.match(/after\s+slide\s+#?(\d{1,2})/);
     const beforeMatch = lower.match(/before\s+slide\s+#?(\d{1,2})/);

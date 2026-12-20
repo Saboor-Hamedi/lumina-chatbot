@@ -1,18 +1,29 @@
 /**
  * Slide Workspace Media Helpers
- * Compresses user-uploaded images into browser data URLs consistently across Windows, macOS, and Linux.
+ * Preserves animated GIFs and video files untouched (never flattening them to
+ * static canvas frames) while compressing large static images into data URLs
+ * consistently across Windows, macOS, and Linux.
  *
- * Module guideline: Keep this file focused and strictly under 700 lines of code
- * (comments excluded). Split into a sibling module if it grows.
+ * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
+
+export function isVideoMediaUrl(url?: string): boolean {
+  if (!url) return false;
+  return /^data:video\//i.test(url) || /\.(mp4|webm|mov|ogg|m4v)(\?|#|$)/i.test(url);
+}
 
 export function compressImageFileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.onerror = () => reject(new Error('Could not read media file.'));
     reader.onload = () => {
       const rawUrl = String(reader.result ?? '');
-      if (file.type === 'image/svg+xml') {
+      // Preserve SVG, animated GIF, and video files untouched so animation/playback works.
+      if (
+        file.type === 'image/svg+xml' ||
+        file.type === 'image/gif' ||
+        file.type.startsWith('video/')
+      ) {
         resolve(rawUrl);
         return;
       }

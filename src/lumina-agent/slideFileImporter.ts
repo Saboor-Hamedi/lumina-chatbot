@@ -10,6 +10,11 @@
 
 import zlib from 'zlib';
 import type { SlideItem } from '../lumina-slides/slideTypes.ts';
+import {
+  buildOoxmlSlideScene,
+  parseSlideSizeEmu,
+  parseThemeColors,
+} from './ooxmlSceneParser.ts';
 
 export interface ParsedPresentationImport {
   title: string;
@@ -184,12 +189,16 @@ function readZipEntries(buffer: Buffer): Map<string, Buffer> {
     cursor = nameEnd + extraLen + commentLen;
 
     const keep =
+      /^ppt\/presentation\.xml$/i.test(entryName) ||
+      /^ppt\/theme\/theme1\.xml$/i.test(entryName) ||
       /^ppt\/slides\/slide\d+\.xml$/i.test(entryName) ||
       /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/i.test(entryName) ||
       /^ppt\/notesSlides\/notesSlide\d+\.xml$/i.test(entryName) ||
-      /^ppt\/media\/.+\.(png|jpg|jpeg|webp)$/i.test(entryName);
+      /^ppt\/media\/.+\.(png|jpg|jpeg|webp|gif|mp4|webm|mov|ogg)$/i.test(entryName);
     if (!keep) continue;
-    if (uncompSize > 6 * 1024 * 1024 || inflatedTotal + uncompSize > MAX_INFLATED_TOTAL) continue;
+    const isVideo = /\.(mp4|webm|mov|ogg)$/i.test(entryName);
+    const maxEntry = isVideo ? 16 * 1024 * 1024 : 6 * 1024 * 1024;
+    if (uncompSize > maxEntry || inflatedTotal + uncompSize > MAX_INFLATED_TOTAL) continue;
     if (localHeaderOffset + 30 > buffer.length) continue;
     if (buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) continue;
 
@@ -230,6 +239,8 @@ export function parsePptxBuffer(
   }
 
   const entries = readZipEntries(buffer);
+  const { widthEmu, heightEmu } = parseSlideSizeEmu(entries.get('ppt/presentation.xml')?.toString('utf8'));
+  const themeColors = parseThemeColors(entries.get('ppt/theme/theme1.xml')?.toString('utf8'));
   const slideNums = Array.from(entries.keys())
     .map((k) => k.match(/^ppt\/slides\/slide(\d+)\.xml$/i)?.[1])
     .filter((n): n is string => Boolean(n))
@@ -262,8 +273,19 @@ export function parsePptxBuffer(
     }
 
     const { simple, rich } = extractRichSlide(slideXml, idx, notesXml, imageDataUrl);
+    const ooxmlScene = buildOoxmlSlideScene({
+      slideXml,
+      relsXml,
+      entries,
+      themeColors,
+      widthEmu,
+      heightEmu,
+    });
     simpleSlides.push(simple);
-    richSlides.push(rich);
+    richSlides.push({
+      ...rich,
+      ...(ooxmlScene.elements.length > 0 ? { ooxmlScene } : {}),
+    });
   }
 
   const cleanTitle = simpleSlides[0]?.title || fallbackTitle;

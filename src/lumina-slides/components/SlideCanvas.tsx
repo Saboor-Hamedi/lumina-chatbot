@@ -21,6 +21,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { resolveSlideTemplate } from '../data/slideTemplates';
+import { OoxmlSlideRenderer } from './OoxmlSlideRenderer';
+import { isVideoMediaUrl } from '../utils/slideWorkspaceMedia';
 import type {
   SlideBrandKit,
   SlideImagePosition,
@@ -282,16 +284,26 @@ function SlideImageFrame({
           border: `1px solid ${tpl.surfaceBorder}`,
         }}
       >
-        <img
-          src={effectiveUrl}
-          alt={alt}
-          referrerPolicy="no-referrer"
-          onError={() => setSrcFailed(true)}
-          className={`w-full h-full ${fit === 'contain' ? 'object-contain p-2' : 'object-cover'}`}
-          style={{
-            objectPosition: `${focalX ?? 50}% ${focalY ?? 50}%`,
-          }}
-        />
+        {isVideoMediaUrl(effectiveUrl) ? (
+          <video
+            src={effectiveUrl}
+            controls
+            playsInline
+            loop
+            className={`w-full h-full bg-black ${fit === 'contain' ? 'object-contain' : 'object-cover'}`}
+          />
+        ) : (
+          <img
+            src={effectiveUrl}
+            alt={alt}
+            referrerPolicy="no-referrer"
+            onError={() => setSrcFailed(true)}
+            className={`w-full h-full ${fit === 'contain' ? 'object-contain p-2' : 'object-cover'}`}
+            style={{
+              objectPosition: `${focalX ?? 50}% ${focalY ?? 50}%`,
+            }}
+          />
+        )}
 
         {isGeneratingImage && (
           <div className="absolute inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center">
@@ -424,10 +436,12 @@ export function SlideCanvas({
     if (selectedOverlayId === ovId) setSelectedOverlayId(null);
   };
 
+  type ResizeDir = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
   const startOverlayDrag = (
     e: ReactPointerEvent<HTMLDivElement>,
     ov: SlideOverlayElement,
-    mode: 'move' | 'resize'
+    mode: ResizeDir
   ) => {
     if (!editable) return;
     e.stopPropagation();
@@ -441,20 +455,45 @@ export function SlideCanvas({
     const origY = ov.y;
     const origW = ov.w;
     const origH = ov.h;
+    const minW = 4;
+    const minH = 3.5;
     setIsDraggingOverlay(true);
 
     const onMove = (ev: PointerEvent) => {
-      const dxPct = ((ev.clientX - startX) / hostRect.width) * 100;
-      const dyPct = ((ev.clientY - startY) / hostRect.height) * 100;
+      const snap = ev.shiftKey ? snap5 : (v: number) => Math.round(v * 10) / 10;
+      const dx = ((ev.clientX - startX) / hostRect.width) * 100;
+      const dy = ((ev.clientY - startY) / hostRect.height) * 100;
+
       if (mode === 'move') {
-        const nx = Math.max(0, Math.min(100 - origW, snap5(origX + dxPct)));
-        const ny = Math.max(0, Math.min(100 - origH, snap5(origY + dyPct)));
+        const nx = Math.max(0, Math.min(100 - origW, snap(origX + dx)));
+        const ny = Math.max(0, Math.min(100 - origH, snap(origY + dy)));
         updateOverlay(ov.id, { x: nx, y: ny });
-      } else {
-        const nw = Math.max(6, Math.min(100 - origX, snap5(origW + dxPct)));
-        const nh = Math.max(5, Math.min(100 - origY, snap5(origH + dyPct)));
-        updateOverlay(ov.id, { w: nw, h: nh });
+        return;
       }
+
+      let x = origX;
+      let y = origY;
+      let w = origW;
+      let h = origH;
+
+      if (mode.includes('e')) {
+        w = Math.max(minW, Math.min(100 - origX, snap(origW + dx)));
+      }
+      if (mode.includes('s')) {
+        h = Math.max(minH, Math.min(100 - origY, snap(origH + dy)));
+      }
+      if (mode.includes('w')) {
+        const nextX = Math.max(0, Math.min(origX + origW - minW, snap(origX + dx)));
+        w = origW + (origX - nextX);
+        x = nextX;
+      }
+      if (mode.includes('n')) {
+        const nextY = Math.max(0, Math.min(origY + origH - minH, snap(origY + dy)));
+        h = origH + (origY - nextY);
+        y = nextY;
+      }
+
+      updateOverlay(ov.id, { x, y, w, h });
     };
 
     const onUp = () => {
@@ -686,6 +725,16 @@ export function SlideCanvas({
             if (file) onUploadImageFile(file);
           }}
         />
+      )}
+
+      {slide.ooxmlScene && (
+        <div className="absolute inset-0 z-20">
+          <OoxmlSlideRenderer
+            scene={slide.ooxmlScene}
+            editable={editable}
+            onChangeScene={(nextScene) => onChangeSlide?.({ ooxmlScene: nextScene })}
+          />
+        </div>
       )}
 
       {dragOver && (
@@ -2056,15 +2105,29 @@ export function SlideCanvas({
                           deleteOverlay(ov.id);
                         }}
                         title="Delete layer"
-                        className="absolute -top-3 -right-3 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow hover:bg-rose-700 cursor-pointer"
+                        className="absolute -top-3.5 -right-3.5 z-30 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow hover:bg-rose-700 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
-                      <div
-                        onPointerDown={(e) => startOverlayDrag(e, ov, 'resize')}
-                        title="Drag to resize (snaps to 5% grid)"
-                        className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-blue-600 border-2 border-white cursor-nwse-resize shadow"
-                      />
+                      {(
+                        [
+                          { dir: 'nw', cls: '-top-1.5 -left-1.5 cursor-nwse-resize' },
+                          { dir: 'n', cls: '-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize' },
+                          { dir: 'ne', cls: '-top-1.5 -right-1.5 cursor-nesw-resize' },
+                          { dir: 'e', cls: 'top-1/2 -right-1 -translate-y-1/2 cursor-ew-resize' },
+                          { dir: 'se', cls: '-bottom-1.5 -right-1.5 cursor-nwse-resize' },
+                          { dir: 's', cls: '-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize' },
+                          { dir: 'sw', cls: '-bottom-1.5 -left-1.5 cursor-nesw-resize' },
+                          { dir: 'w', cls: 'top-1/2 -left-1 -translate-y-1/2 cursor-ew-resize' },
+                        ] as const
+                      ).map(({ dir, cls }) => (
+                        <div
+                          key={dir}
+                          onPointerDown={(e) => startOverlayDrag(e, ov, dir)}
+                          title="Drag to resize (hold Shift to snap to grid)"
+                          className={`absolute z-20 w-2.5 h-2.5 rounded-full bg-white border-2 border-[#2563EB] shadow-sm hover:scale-125 transition-transform ${cls}`}
+                        />
+                      ))}
                     </>
                   )}
                 </div>

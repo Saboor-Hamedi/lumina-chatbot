@@ -89,7 +89,7 @@ export async function updateSlideDeckWithAgent(params: {
     effectiveScope = 'range';
   } else if (
     effectiveScope === 'single' &&
-    /\b(split\s+(this|the)?\s*slide|create\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|insert\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|add\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|delete\s+(this|the|current)?\s*slide|remove\s+(this|the|current)?\s*slide|duplicate\s+(this|the|current)?\s*slide|clone\s+(this|the|current)?\s*slide|move\s+(this|the|current)?\s*slide|reorder\s+slides?|merge\s+slides?)\b/i.test(
+    /\b(split\s+(this|the)?\s*slide|(create|make|generate|build|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|delete\s+(this|the|current)?\s*slide|remove\s+(this|the|current)?\s*slide|duplicate\s+(this|the|current)?\s*slide|clone\s+(this|the|current)?\s*slide|move\s+(this|the|current)?\s*slide|reorder\s+slides?|merge\s+slides?)\b/i.test(
       params.instruction
     )
   ) {
@@ -275,12 +275,12 @@ export async function updateSlideDeckWithAgent(params: {
   // truncates, never drops existing slides, and always stays strictly on topic.
   const lowerInstr = params.instruction.toLowerCase();
   const isAddSlidesRequest =
-    /\b(create|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*(?:(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\s+)?slides?\b/i.test(
+    /\b(create|make|generate|build|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*(?:(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\s+)?slides?\b/i.test(
       params.instruction
     ) && !/\b(delete|remove|split|merge|translate)\b/i.test(params.instruction);
 
   if (isAddSlidesRequest) {
-    const countMatch = lowerInstr.match(/\b(?:create|insert|add)\s+(\d{1,2})\b/);
+    const countMatch = lowerInstr.match(/\b(?:create|make|generate|build|insert|add)\s+(\d{1,2})\b/);
     const requestedCount = countMatch ? Math.max(1, Math.min(12, parseInt(countMatch[1], 10) || 1)) : 1;
     const afterMatch = lowerInstr.match(/after\s+slide\s+#?(\d{1,2})/);
     const beforeMatch = lowerInstr.match(/before\s+slide\s+#?(\d{1,2})/);

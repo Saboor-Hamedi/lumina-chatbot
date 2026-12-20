@@ -1,3 +1,5 @@
+import type { OoxmlSlideScene } from './ooxmlTypes';
+
 export type SlideLayoutId =
   | 'title'
   | 'bullets'
@@ -268,6 +270,8 @@ export interface SlideItem {
   /** Optional source citation shown subtly in the slide footer */
   citation?: string;
   notes?: string;
+  /** Exact-position OOXML scene preserved when importing external .pptx files */
+  ooxmlScene?: OoxmlSlideScene;
 }
 
 export type SlideOutputFormat = 'pptx' | 'pdf' | 'docx' | 'xlsx' | 'slides';
@@ -771,6 +775,12 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     overlays,
     citation: cleanOptStr(src.citation, 140),
     notes: cleanOptStr(src.notes, 700),
+    ooxmlScene:
+      src.ooxmlScene &&
+      typeof src.ooxmlScene === 'object' &&
+      Array.isArray((src.ooxmlScene as OoxmlSlideScene).elements)
+        ? (src.ooxmlScene as OoxmlSlideScene)
+        : undefined,
   };
 }
 
