@@ -179,22 +179,31 @@ export function LuminaSlidesWorkspace({
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const lastSavedKeyRef = useRef<string>('');
+  const lastExternalDeckIdRef = useRef<string | null>(externalDeck?.id ?? null);
   const preAgentDeckRef = useRef<SlideDeckDocument | null>(null);
 
-  // Sync whenever a different deck is opened from Chat or Sidebar
+  // Sync whenever a different deck is opened from Chat or Sidebar.
+  // Never reset activeIndex when externalDeck refreshes for the same deck ID
+  // (e.g. after an inline AI edit triggers onVaultSaved).
   useEffect(() => {
     if (!externalDeck) return;
+    const isDifferentDeck = externalDeck.id !== lastExternalDeckIdRef.current;
+    lastExternalDeckIdRef.current = externalDeck.id;
     setDeck((prev) => {
       if (prev.id === externalDeck.id && prev.updatedAt === externalDeck.updatedAt) return prev;
       return externalDeck;
     });
-    setStudioView(externalDeck.outputFormat === 'docx' ? 'document' : 'slides');
-    setActiveIndex(0);
-    setHistoryPast([]);
-    setHistoryFuture([]);
-    setLastAgentSummary(null);
-    setCanRevertAgentEdit(false);
-    preAgentDeckRef.current = null;
+    if (isDifferentDeck) {
+      setStudioView(externalDeck.outputFormat === 'docx' ? 'document' : 'slides');
+      setActiveIndex(0);
+      setHistoryPast([]);
+      setHistoryFuture([]);
+      setLastAgentSummary(null);
+      setCanRevertAgentEdit(false);
+      preAgentDeckRef.current = null;
+    } else {
+      setActiveIndex((prev) => Math.max(0, Math.min(externalDeck.slides.length - 1, prev)));
+    }
   }, [externalDeck]);
 
   // Debounced local desktop auto-save into OS app-data Slides Vault

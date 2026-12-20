@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { getAppSettings } from '../services/appSettingsStore.ts';
 import type { AIProviderId } from '../types/lumina.ts';
 
@@ -325,6 +326,75 @@ async function synthesizeWithOpenAiTts(params: {
   return null;
 }
 
+/**
+ * High-definition neural cloud TTS (no API key required) used seamlessly for
+ * DeepSeek and other text-only providers — replaces ugly local Windows SAPI voices.
+ */
+function pickNeuralCloudVoice(bcp47: string): string {
+  const code = bcp47.toLowerCase();
+  if (code.startsWith('es')) return 'es-ES-AlvaroNeural';
+  if (code.startsWith('fr')) return 'fr-FR-HenriNeural';
+  if (code.startsWith('de')) return 'de-DE-ConradNeural';
+  if (code.startsWith('it')) return 'it-IT-DiegoNeural';
+  if (code.startsWith('pt')) return 'pt-BR-AntonioNeural';
+  if (code.startsWith('ja')) return 'ja-JP-KeitaNeural';
+  if (code.startsWith('ko')) return 'ko-KR-InJoonNeural';
+  if (code.startsWith('zh')) return 'zh-CN-YunxiNeural';
+  if (code.startsWith('hi')) return 'hi-IN-MadhurNeural';
+  if (code.startsWith('ar')) return 'ar-SA-HamedNeural';
+  if (code.startsWith('ru')) return 'ru-RU-DmitryNeural';
+  if (code.startsWith('tr')) return 'tr-TR-AhmetNeural';
+  if (code.startsWith('nl')) return 'nl-NL-MaartenNeural';
+  return 'en-US-AndrewMultilingualNeural';
+}
+
+async function synthesizeWithNeuralCloudTts(params: {
+  text: string;
+  language: string;
+}): Promise<{ audioBase64: string; mimeType: string; engine: string } | null> {
+  try {
+    const tts = new MsEdgeTTS();
+    const voice = pickNeuralCloudVoice(params.language);
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(params.text);
+    const chunks: Buffer[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        try {
+          tts.close();
+        } catch {
+          // ignore
+        }
+        reject(new Error('Neural TTS timeout'));
+      }, 15000);
+      audioStream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      audioStream.on('end', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      audioStream.on('error', (err: Error) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+    try {
+      tts.close();
+    } catch {
+      // ignore
+    }
+    const buf = Buffer.concat(chunks);
+    if (buf.length < 512) return null;
+    return {
+      audioBase64: buf.toString('base64'),
+      mimeType: 'audio/mpeg',
+      engine: 'neural-cloud-tts',
+    };
+  } catch (err) {
+    console.warn('[SlideTTS:NeuralCloud] Error:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 export async function synthesizeSlideSpeechWithAi(params: {
   text: string;
   voiceId?: string;
@@ -392,14 +462,12 @@ export async function synthesizeSlideSpeechWithAi(params: {
   }
 
   if (!audio) {
-    return {
-      audioBase64: '',
-      mimeType: '',
-      engine: 'local-speech',
-      voiceLabel: 'Natural Voice',
-      spokenScript,
-      fallbackSpeech: true,
-    };
+    // Seamless free neural cloud voice fallback (works out of the box for DeepSeek!)
+    audio = await synthesizeWithNeuralCloudTts({ text: spokenScript, language: bcp47 });
+  }
+
+  if (!audio) {
+    throw new Error('Unable to synthesize natural voice audio right now. Please check your internet connection.');
   }
 
   return {

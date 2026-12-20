@@ -48,6 +48,10 @@ export {
   type WorkspaceToolResult,
 } from './luminaAgentWorkspaceTools.ts';
 export {
+  maybeBuildVaultAssetFromPrompt,
+  type GeneratedVaultAssetResult,
+} from './luminaAgentCanvasBuilder.ts';
+export {
   buildGraphAndVisualHistorySummary,
   describeImagesForTextOnlyModel,
   detectMediaGenerationIntent,

@@ -20,6 +20,14 @@ interface SlideAgentBarProps {
   ) => Promise<void>;
 }
 
+const QUICK_REWRITE_ACTIONS = [
+  { label: 'Tighten', prompt: 'Make this slide more concise and punchy without losing key meaning.' },
+  { label: 'Expand', prompt: 'Add richer concrete detail and clarity to this slide.' },
+  { label: 'Simplify', prompt: 'Rewrite this slide in simpler, beginner-friendly language.' },
+  { label: 'Example', prompt: 'Add a clear, realistic everyday example to this slide.' },
+  { label: 'Quiz', prompt: 'Convert this slide into an interactive quiz question with 4 options.' },
+];
+
 const SINGLE_IDEAS = [
   'Convert this slide into an interactive quiz',
   'Turn this slide into a two-speaker dialogue',
@@ -129,6 +137,22 @@ export function SlideAgentBar({
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Subtle 1-click contextual slide actions */}
+      {!isBusy && scope === 'single' && (
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+          {QUICK_REWRITE_ACTIONS.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              onClick={() => void onSubmit(action.prompt, 'single')}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-medium text-[#525A69] dark:text-[#9CA3B4] bg-black/[0.04] dark:bg-white/[0.05] hover:bg-[#2563EB]/12 hover:text-[#2563EB] dark:hover:bg-[#3B82F6]/20 dark:hover:text-[#93C5FD] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {action.label}
+            </button>
+          ))}
         </div>
       )}
 

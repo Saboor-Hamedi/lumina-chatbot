@@ -5,6 +5,7 @@ import {
   formatTokenizationPromptBlock,
 } from './luminaAgentTokenizer.ts';
 import type { SmartOnlineContext } from './luminaAgentWebTools.ts';
+import { maybeBuildVaultAssetFromPrompt } from './luminaAgentCanvasBuilder.ts';
 import { runWorkspaceAgentTools } from './luminaAgentWorkspaceTools.ts';
 import type { SlideDeckDocument } from '../lumina-slides/slideTypes.ts';
 import type { ChatCitation } from '../types/lumina.ts';
@@ -411,7 +412,19 @@ export function runDeterministicAgentTools(params: {
     usedTools.push('web-table-sql');
   }
 
-  // 6. Workspace & Domain Tools (Canvas Vault, 3D Studio, PPT Presentations, PDFs, Search Score Analyzer)
+  // 6. Direct Canvas (.lumina.json) & 3D Scene (.lumina3d.json) builder into <vault>/.luminachatbot/
+  const builtAsset = maybeBuildVaultAssetFromPrompt(prompt);
+  if (builtAsset) {
+    onStatus?.(
+      builtAsset.tool === 'studio-3d-builder'
+        ? 'Saving 3D scene to .luminachatbot…'
+        : 'Saving canvas diagram to .luminachatbot…'
+    );
+    blocks.push(builtAsset.promptBlock);
+    usedTools.push(builtAsset.tool);
+  }
+
+  // 7. Workspace & Domain Tools (Canvas Vault, 3D Studio, PPT Presentations, PDFs, Search Score Analyzer)
   const workspaceRes = runWorkspaceAgentTools({
     prompt,
     citations,

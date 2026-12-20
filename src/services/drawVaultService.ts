@@ -351,6 +351,8 @@ function ensureDir(dirPath: string) {
   }
 }
 
+export const LUMINA_VAULT_INTERNAL_FOLDER = '.luminachatbot';
+
 export function getActiveVaultRoot(): string {
   migrateLegacyDefaultVault();
   const settings = getAppSettings();
@@ -360,6 +362,7 @@ export function getActiveVaultRoot(): string {
   try {
     ensureDir(target);
     if (fs.statSync(target).isDirectory()) {
+      ensureDir(path.join(target, LUMINA_VAULT_INTERNAL_FOLDER));
       return target;
     }
   } catch {
@@ -367,7 +370,18 @@ export function getActiveVaultRoot(): string {
   }
   const fallback = getDefaultVaultPath();
   ensureDir(fallback);
+  ensureDir(path.join(fallback, LUMINA_VAULT_INTERNAL_FOLDER));
   return fallback;
+}
+
+/**
+ * Returns the dedicated `.luminachatbot` folder inside the active vault root
+ * for storing `.lumina.json` (2D canvases) and `.lumina3d.json` (3D scenes).
+ */
+export function getLuminaInternalVaultDir(): string {
+  const dir = path.join(getActiveVaultRoot(), LUMINA_VAULT_INTERNAL_FOLDER);
+  ensureDir(dir);
+  return dir;
 }
 
 function resolveInsideVault(vaultRoot: string, relativePath: string): string {

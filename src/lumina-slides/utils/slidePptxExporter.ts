@@ -99,8 +99,8 @@ export function buildStoredZip(entries: ZipEntry[]): Uint8Array {
     lv.setUint16(4, 20, true); // version needed 2.0
     lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
     lv.setUint16(8, 0, true); // stored (no compression)
-    lv.setUint16(10, 0, true);
-    lv.setUint16(12, 0x5421, true);
+    lv.setUint16(10, 0x5421, true); // mod time (matches central header)
+    lv.setUint16(12, 0x5421, true); // mod date (matches central header)
     lv.setUint32(14, crc, true);
     lv.setUint32(18, data.length, true);
     lv.setUint32(22, data.length, true);
@@ -117,8 +117,8 @@ export function buildStoredZip(entries: ZipEntry[]): Uint8Array {
     cv.setUint16(6, 20, true); // version needed
     cv.setUint16(8, 0x0800, true); // UTF-8 filename flag
     cv.setUint16(10, 0, true); // stored
-    cv.setUint16(12, 0, true);
-    cv.setUint16(14, 0x5421, true);
+    cv.setUint16(12, 0x5421, true); // mod time (matches local header)
+    cv.setUint16(14, 0x5421, true); // mod date (matches local header)
     cv.setUint32(16, crc, true);
     cv.setUint32(20, data.length, true);
     cv.setUint32(24, data.length, true);
@@ -435,7 +435,6 @@ function buildChartXml(chart: SlideChartSpec, tpl: SlideTemplateSpec): string {
   <c:date1904 val="0"/>
   <c:lang val="en-US"/>
   <c:roundedCorners val="1"/>
-  <c:spPr><a:solidFill><a:srgbClr val="${surfaceHex}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>
   <c:chart>
     <c:title>
       <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1400" b="1"><a:solidFill><a:srgbClr val="${titleHex}"/></a:solidFill><a:latin typeface="${bodyFont}"/></a:defRPr></a:pPr><a:r><a:rPr lang="en-US" sz="1400" b="1"><a:solidFill><a:srgbClr val="${titleHex}"/></a:solidFill><a:latin typeface="${bodyFont}"/></a:rPr><a:t>${xmlEsc(
@@ -456,6 +455,7 @@ function buildChartXml(chart: SlideChartSpec, tpl: SlideTemplateSpec): string {
     <c:plotVisOnly val="1"/>
     <c:dispBlanksAs val="gap"/>
   </c:chart>
+  <c:spPr><a:solidFill><a:srgbClr val="${surfaceHex}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>
 </c:chartSpace>`;
 }
 

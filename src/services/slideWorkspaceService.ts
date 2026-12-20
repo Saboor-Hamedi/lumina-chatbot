@@ -60,7 +60,8 @@ function writeIndex(index: SlideWorkspaceIndex) {
 
 export function sanitizeSlideFileName(title: string, fallback = 'Presentation'): string {
   const clean = String(title ?? '')
-    .replace(/[<>:"/\|?*\u0000-\u001f]/g, ' ')
+    .replace(/[—–―]/g, '-')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
     .replace(/[. ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

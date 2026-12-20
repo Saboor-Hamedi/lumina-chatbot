@@ -1449,75 +1449,87 @@ export function SlideCanvas({
                     </div>
                   </div>
                 ) : slide.layout === 'dialogue' && slide.dialogue ? (
-                  <div className="flex flex-col gap-2.5 h-full max-h-[322px]">
-                    <div className="flex items-center justify-between text-[11.5px]" style={{ color: tpl.mutedColor }}>
-                      <span>
-                        <strong style={{ color: tpl.accent }}>{slide.dialogue.speakerA}</strong>
-                        <span className="mx-1.5">·</span>
-                        <strong style={{ color: tpl.titleColor }}>{slide.dialogue.speakerB}</strong>
-                      </span>
-                      {slide.dialogue.context && <span>{slide.dialogue.context}</span>}
-                    </div>
-                    <div className="flex-1 flex flex-col justify-center gap-2.5 overflow-hidden">
-                      {slide.dialogue.turns.slice(0, 5).map((turn, ti) => {
-                        const isA = turn.speaker === 'A';
-                        const name = isA ? slide.dialogue!.speakerA : slide.dialogue!.speakerB;
-                        return (
-                          <div
-                            key={ti}
-                            className={`flex flex-col max-w-[78%] ${isA ? 'self-start' : 'self-end items-end'}`}
-                          >
-                            <span
-                              className="text-[10.5px] font-semibold mb-0.5 px-1"
-                              style={{ color: isA ? tpl.accent : tpl.mutedColor }}
-                            >
-                              {name}
-                            </span>
-                            <div
-                              className="rounded-xl px-4 py-2.5 w-full"
-                              style={{
-                                backgroundColor: isA
-                                  ? hexToRgba(tpl.accent, tpl.isDark ? 0.16 : 0.09)
-                                  : tpl.surface,
-                                border: `1px solid ${
-                                  isA ? hexToRgba(tpl.accent, 0.32) : tpl.surfaceBorder
-                                }`,
-                              }}
-                            >
-                              {editable ? (
-                                <input
-                                  type="text"
-                                  value={turn.text}
-                                  onChange={(e) => {
-                                    const nextTurns = slide.dialogue!.turns.map((t, idx) =>
-                                      idx === ti ? { ...t, text: e.target.value } : t
-                                    );
-                                    onChangeSlide?.({ dialogue: { ...slide.dialogue!, turns: nextTurns } });
-                                  }}
-                                  className={`${inputBase} text-[13px]`}
-                                  style={{ color: tpl.textColor }}
-                                />
-                              ) : (
-                                <div className="text-[13px] leading-snug" style={{ color: tpl.textColor }}>
-                                  {turn.text}
-                                </div>
-                              )}
-                              {turn.translation && (
-                                <div className="text-[11px] mt-0.5" style={{ color: tpl.mutedColor }}>
-                                  {turn.translation}
-                                </div>
-                              )}
-                            </div>
+                  (() => {
+                    const turns = slide.dialogue.turns;
+                    const turnCount = turns.length;
+                    const totalChars = turns.reduce((acc, t) => acc + (t.text?.length ?? 0), 0);
+                    const isCompact = turnCount >= 5 || totalChars > 340;
+                    const isDense = turnCount >= 7 || totalChars > 560;
+                    const rowPad = isDense ? 'px-3 py-1.5' : isCompact ? 'px-3 py-1.5' : 'px-3.5 py-2';
+                    const textSize = isDense ? 'text-[10.5px] leading-[1.3]' : isCompact ? 'text-[11.5px] leading-[1.32]' : 'text-[13px] leading-snug';
+                    const nameSize = isDense ? 'text-[10.5px]' : isCompact ? 'text-[11.5px]' : 'text-[12px]';
+                    const rowGap = isDense ? 'gap-1' : isCompact ? 'gap-1.5' : 'gap-2';
+                    return (
+                      <div className="flex flex-col gap-1.5 h-full min-h-0">
+                        {slide.dialogue.context && (
+                          <div className="text-[11px] truncate shrink-0" style={{ color: tpl.mutedColor }}>
+                            {slide.dialogue.context}
                           </div>
-                        );
-                      })}
-                    </div>
-                    {slide.callout && (
-                      <div className="text-[11.5px] font-medium" style={{ color: tpl.mutedColor }}>
-                        {slide.callout}
+                        )}
+                        <div
+                          className={`flex-1 min-h-0 flex flex-col ${isCompact ? 'justify-start' : 'justify-center'} ${rowGap} ${
+                            editable ? 'overflow-y-auto pr-1' : 'overflow-hidden'
+                          }`}
+                        >
+                          {turns.map((turn, ti) => {
+                            const isA = turn.speaker === 'A';
+                            const name = isA ? slide.dialogue!.speakerA : slide.dialogue!.speakerB;
+                            return (
+                              <div
+                                key={ti}
+                                className={`flex items-baseline gap-2 rounded-lg shrink-0 ${rowPad}`}
+                                style={{
+                                  backgroundColor: isA
+                                    ? hexToRgba(tpl.accent, tpl.isDark ? 0.14 : 0.08)
+                                    : tpl.surface,
+                                  border: `1px solid ${
+                                    isA ? hexToRgba(tpl.accent, 0.28) : tpl.surfaceBorder
+                                  }`,
+                                }}
+                              >
+                                <span
+                                  className={`${nameSize} font-bold whitespace-nowrap shrink-0`}
+                                  style={{ color: isA ? tpl.accent : tpl.titleColor }}
+                                >
+                                  {name}:
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  {editable ? (
+                                    <textarea
+                                      rows={1}
+                                      value={turn.text}
+                                      onChange={(e) => {
+                                        const nextTurns = slide.dialogue!.turns.map((t, idx) =>
+                                          idx === ti ? { ...t, text: e.target.value } : t
+                                        );
+                                        onChangeSlide?.({ dialogue: { ...slide.dialogue!, turns: nextTurns } });
+                                      }}
+                                      className={`${inputBase} ${textSize} resize-none overflow-hidden`}
+                                      style={{ color: tpl.textColor, fieldSizing: 'content' } as React.CSSProperties}
+                                    />
+                                  ) : (
+                                    <div className={`${textSize} break-words`} style={{ color: tpl.textColor }}>
+                                      {turn.text}
+                                    </div>
+                                  )}
+                                  {turn.translation && (
+                                    <div className="text-[10px] mt-0.5 leading-tight" style={{ color: tpl.mutedColor }}>
+                                      {turn.translation}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {slide.callout && (
+                          <div className="text-[11px] font-medium shrink-0" style={{ color: tpl.mutedColor }}>
+                            {slide.callout}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    );
+                  })()
                 ) : slide.layout === 'code' && slide.code ? (
                   <div className="flex flex-col gap-3 h-full max-h-[322px]">
                     <div
