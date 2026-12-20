@@ -9,6 +9,7 @@ export {
 export {
   createStarterSlideDeck,
   createSlideForLayout,
+  makeSlideId,
   sanitizeSlideDeck,
   sanitizeSlideItem,
   SLIDE_LAYOUT_OPTIONS,
@@ -23,6 +24,8 @@ export type {
   SlideDeckSnapshot,
   SlideItem,
   SlideLayoutId,
+  SlideOutlineItem,
+  SlideOutputFormat,
   SlideReviewReport,
   SlideReviewSuggestion,
   SlideTemplateCategory,
@@ -37,3 +40,4 @@ export {
   exportSlideDeckToJson,
 } from './utils/slidePdfExporter';
 export { exportSlideDeckToPptx } from './utils/slidePptxExporter';
+export { exportSlideDeckToDocx } from './utils/slideDocxExporter';

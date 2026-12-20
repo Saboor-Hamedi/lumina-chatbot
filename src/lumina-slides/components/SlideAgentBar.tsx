@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUp, Loader2, Scissors, Sparkles } from 'lucide-react';
+import { ArrowUp, BookmarkPlus, Loader2, RotateCcw, Scissors, Sparkles } from 'lucide-react';
 import type { SlideAgentScope } from '../slideTypes';
 
 interface SlideAgentBarProps {
@@ -7,45 +7,71 @@ interface SlideAgentBarProps {
   totalSlides: number;
   isBusy: boolean;
   lastSummary: string | null;
+  canRevert?: boolean;
+  onRevert?: () => void;
+  onQuickSnapshot?: () => void;
   densityNotice?: { reason: string; canSplit: boolean } | null;
   onAutoSplit?: () => void;
   onTightenWithAi?: () => void;
-  onSubmit: (instruction: string, scope: SlideAgentScope) => Promise<void>;
+  onSubmit: (
+    instruction: string,
+    scope: SlideAgentScope,
+    range?: { start: number; end: number }
+  ) => Promise<void>;
 }
 
 const SINGLE_IDEAS = [
+  'Convert this slide into an interactive quiz',
+  'Turn this slide into a two-speaker dialogue',
+  'Visualize this slide as a flow diagram',
+  'Add a clean syntax-highlighted code example',
   'Visualize this slide as a clean data chart',
   'Add a visual illustration to this slide',
-  'Convert this slide into 3 KPI metrics',
-  'Make the copy sharper and more executive',
-  'Turn this into a 4-step roadmap',
+  'Make the copy sharper and easier to teach',
+];
+
+const RANGE_IDEAS = [
+  'Simplify these slides for beginners with clear examples',
+  'Convert these slides into a step-by-step practice sequence',
+  'Translate these slides to Spanish',
+  'Make these slides more concise and visual',
 ];
 
 const ALL_IDEAS = [
-  'Add charts and visuals across key slides',
+  'Translate the entire deck to Spanish',
+  'Add an interactive quiz slide before the conclusion',
   'Make the entire presentation more concise',
-  'Expand this deck to 15 detailed slides',
-  'Rewrite the whole deck for investors',
+  'Rewrite the whole deck as an engaging guided lesson',
 ];
 
 /**
  * Sleek single-row AI command dock aligned cleanly directly beneath the 16:9 slide canvas.
- * Shows a quiet Smart Density Guard nudge only when the current slide is genuinely crowded.
+ * Supports Single Slide, Slide Range (e.g. 2-5), and All Slides scopes, plus 1-click Revert.
  */
 export function SlideAgentBar({
   activeSlideNumber,
   totalSlides,
   isBusy,
   lastSummary,
+  canRevert = false,
+  onRevert,
+  onQuickSnapshot,
   densityNotice,
   onAutoSplit,
   onTightenWithAi,
   onSubmit,
 }: SlideAgentBarProps) {
   const [scope, setScope] = useState<SlideAgentScope>('single');
+  const [rangeStart, setRangeStart] = useState(1);
+  const [rangeEnd, setRangeEnd] = useState(Math.min(3, Math.max(1, totalSlides)));
   const [instruction, setInstruction] = useState('');
   const [showIdeas, setShowIdeas] = useState(false);
   const ideasRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setRangeStart((s) => Math.max(1, Math.min(totalSlides, s)));
+    setRangeEnd((e) => Math.max(1, Math.min(totalSlides, e)));
+  }, [totalSlides]);
 
   useEffect(() => {
     if (!showIdeas) return;
@@ -58,16 +84,23 @@ export function SlideAgentBar({
     return () => document.removeEventListener('mousedown', onDown);
   }, [showIdeas]);
 
+  const normalizedRange = () => {
+    const a = Math.max(1, Math.min(totalSlides, rangeStart));
+    const b = Math.max(1, Math.min(totalSlides, rangeEnd));
+    return { start: Math.min(a, b), end: Math.max(a, b) };
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const clean = instruction.trim();
     if (!clean || isBusy) return;
     setInstruction('');
     setShowIdeas(false);
-    await onSubmit(clean, scope);
+    await onSubmit(clean, scope, scope === 'range' ? normalizedRange() : undefined);
   };
 
-  const ideas = scope === 'single' ? SINGLE_IDEAS : ALL_IDEAS;
+  const ideas =
+    scope === 'single' ? SINGLE_IDEAS : scope === 'range' ? RANGE_IDEAS : ALL_IDEAS;
 
   return (
     <div className="w-full space-y-1.5">
@@ -103,13 +136,13 @@ export function SlideAgentBar({
         onSubmit={handleSubmit}
         className="w-full flex items-center gap-2 p-1.5 rounded-[12px] bg-white dark:bg-[#171B26] border border-black/[0.08] dark:border-white/[0.1] shadow-[0_8px_24px_rgba(15,23,42,0.07)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.34)] focus-within:border-[#2563EB]/60 dark:focus-within:border-[#60A5FA]/60 transition-colors"
       >
-        {/* Compact scope switcher */}
+        {/* Compact scope switcher: Single | Range | All */}
         <div className="inline-flex items-center p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06] shrink-0">
           <button
             type="button"
             disabled={isBusy}
             onClick={() => setScope('single')}
-            className={`h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+            className={`h-7 px-2 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
               scope === 'single'
                 ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-[#F8FAFC] shadow-xs'
                 : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
@@ -117,11 +150,29 @@ export function SlideAgentBar({
           >
             Slide {activeSlideNumber}
           </button>
+          {totalSlides > 2 && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                setScope('range');
+                setRangeStart(activeSlideNumber);
+                setRangeEnd(Math.min(totalSlides, activeSlideNumber + 2));
+              }}
+              className={`h-7 px-2 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                scope === 'range'
+                  ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-[#F8FAFC] shadow-xs'
+                  : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
+              }`}
+            >
+              Range
+            </button>
+          )}
           <button
             type="button"
             disabled={isBusy}
             onClick={() => setScope('all')}
-            className={`h-7 px-2.5 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+            className={`h-7 px-2 rounded-[6px] text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
               scope === 'all'
                 ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-[#F8FAFC] shadow-xs'
                 : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
@@ -131,6 +182,33 @@ export function SlideAgentBar({
           </button>
         </div>
 
+        {/* Inline numeric range selector when Range scope is active */}
+        {scope === 'range' && (
+          <div className="inline-flex items-center gap-1 shrink-0 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+            <input
+              type="number"
+              min={1}
+              max={totalSlides}
+              value={rangeStart}
+              disabled={isBusy}
+              aria-label="Range start slide"
+              onChange={(e) => setRangeStart(Math.max(1, Math.min(totalSlides, Number(e.target.value) || 1)))}
+              className="w-10 h-7 px-1 text-center rounded-[6px] bg-black/[0.045] dark:bg-white/[0.07] text-[#181B20] dark:text-[#F8FAFC] font-mono tabular-nums text-[11.5px] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+            />
+            <span>–</span>
+            <input
+              type="number"
+              min={1}
+              max={totalSlides}
+              value={rangeEnd}
+              disabled={isBusy}
+              aria-label="Range end slide"
+              onChange={(e) => setRangeEnd(Math.max(1, Math.min(totalSlides, Number(e.target.value) || 1)))}
+              className="w-10 h-7 px-1 text-center rounded-[6px] bg-black/[0.045] dark:bg-white/[0.07] text-[#181B20] dark:text-[#F8FAFC] font-mono tabular-nums text-[11.5px] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+            />
+          </div>
+        )}
+
         {/* Clean single-line prompt input */}
         <input
           type="text"
@@ -139,8 +217,10 @@ export function SlideAgentBar({
           onChange={(e) => setInstruction(e.target.value)}
           placeholder={
             scope === 'single'
-              ? `Ask AI to edit Slide ${activeSlideNumber}, add a chart, or generate a visual…`
-              : `Ask AI to update all ${totalSlides} slides…`
+              ? `Edit Slide ${activeSlideNumber} (e.g. "turn into a quiz", "add a flow diagram", "insert slide after")…`
+              : scope === 'range'
+                ? `Edit Slides ${normalizedRange().start}–${normalizedRange().end}…`
+                : `Update all ${totalSlides} slides (e.g. "translate to Spanish", "add a quiz at the end")…`
           }
           className="flex-1 min-w-0 bg-transparent px-1.5 text-[13px] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#7A8291] dark:placeholder:text-[#7D8596] focus:outline-none"
         />
@@ -162,14 +242,14 @@ export function SlideAgentBar({
           </button>
 
           {showIdeas && (
-            <div className="absolute right-0 bottom-10 z-40 w-64 p-1 rounded-[10px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl">
+            <div className="absolute right-0 bottom-10 z-40 w-72 p-1 rounded-[10px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl">
               {ideas.map((idea) => (
                 <button
                   key={idea}
                   type="button"
                   onClick={() => {
                     setShowIdeas(false);
-                    void onSubmit(idea, scope);
+                    void onSubmit(idea, scope, scope === 'range' ? normalizedRange() : undefined);
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded-[7px] text-[12px] text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors cursor-pointer"
                 >
@@ -191,9 +271,34 @@ export function SlideAgentBar({
         </button>
       </form>
 
+      {/* Instant AI Change Preview & 1-Click Revert bar */}
       {lastSummary && (
-        <div className="px-2 text-[11px] text-[#64748B] dark:text-[#8E95A5] truncate">
-          {lastSummary}
+        <div className="px-2 flex items-center justify-between gap-3 text-[11.5px] text-[#64748B] dark:text-[#8E95A5]">
+          <span className="truncate">{lastSummary}</span>
+          {canRevert && !isBusy && (
+            <div className="flex items-center gap-2.5 shrink-0">
+              {onRevert && (
+                <button
+                  type="button"
+                  onClick={onRevert}
+                  className="inline-flex items-center gap-1 font-medium text-[#181B20] dark:text-[#ECEFF4] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Revert</span>
+                </button>
+              )}
+              {onQuickSnapshot && (
+                <button
+                  type="button"
+                  onClick={onQuickSnapshot}
+                  className="inline-flex items-center gap-1 font-medium hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                >
+                  <BookmarkPlus className="w-3 h-3" />
+                  <span>Snapshot</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

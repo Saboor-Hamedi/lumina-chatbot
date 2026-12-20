@@ -2,6 +2,7 @@ import { getServerGeminiClient } from '../services/embeddings.ts';
 import { getAppSettings } from '../services/appSettingsStore.ts';
 import type { AIProviderId } from '../types/lumina.ts';
 import {
+  createSlideForLayout,
   makeSlideId,
   sanitizeSlideDeck,
   sanitizeSlideItem,
@@ -10,28 +11,47 @@ import {
   type SlideImagePosition,
   type SlideItem,
   type SlideLayoutId,
+  type SlideOutlineItem,
+  type SlideOutputFormat,
   type SlideReviewReport,
   type SlideTemplateId,
 } from '../lumina-slides/slideTypes.ts';
 import { buildEditorialSlideVisualUrl } from '../lumina-slides/utils/slideVisualArt.ts';
 import { orchestrateMediaGeneration } from './luminaAgentMedia.ts';
+import { parseMarkdownOrTextSlides, parsePptxBuffer } from './slideFileImporter.ts';
 
 export type SlideDeckGenre = 'lesson' | 'academic' | 'pitch' | 'technical' | 'general';
+
+export interface PromptDeckProfile {
+  language?: string;
+  direction: 'ltr' | 'rtl';
+  audience?: string;
+}
 
 export interface DetectedSlideDeckIntent {
   topic: string;
   originalPrompt: string;
   genre: SlideDeckGenre;
   slideCount: number;
+  requestedFormat: SlideOutputFormat;
   templateId?: SlideTemplateId;
+  profile: PromptDeckProfile;
+}
+
+export interface DetectedSlideEditIntent {
+  instruction: string;
+  scope: SlideAgentScope;
+  slideIndex: number;
+  rangeStart?: number;
+  rangeEnd?: number;
 }
 
 const SLIDE_CREATION_VERB_RE =
   /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft|give\s+me|need|want|export|turn\s+.+\s+into|convert\s+.+\s+to|teach|explain|show)\b/i;
 const SLIDE_NOUN_RE =
-  /\b(pdf|pdfs|slide|slides|slids|slide\s*deck|deck|presentation|presentations|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont|pptx|pdf\s+report|pdf\s+document)\b/i;
+  /\b(pdf|pdfs|ppt|ppts|pptx|powerpoint|powerpont|slide|slides|slids|slide\s*deck|deck|presentation|presentations|presentaion|presntation|prezentation|pitch\s*deck|keynote|docx|word\s+doc(?:ument)?|word\s+file|pdf\s+report|pdf\s+document|lesson\s+slides|study\s+guide|handout)\b/i;
 const NON_CREATION_PDF_RE =
-  /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+pdf|open\s+(this|the|my)\s+pdf|in\s+python|in\s+node|code\s+to\s+(parse|read|extract)|from\s+(this|the|my)\s+pdf)\b/i;
+  /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx)|open\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx)|in\s+python|in\s+node|code\s+to\s+(parse|read|extract)|from\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx))\b/i;
 
 const KNOWN_ACRONYMS = new Set([
   'AI', 'ML', 'NLP', 'LLM', 'LLMS', 'RAG', 'SQL', 'API', 'APIS', 'HTML', 'CSS', 'JS', 'TS',
@@ -139,12 +159,12 @@ function normalizeWordAndFixTypos(word: string, isFirstOrLast: boolean): string 
 
 export function cleanSlideTopic(raw: string): string {
   let s = raw
-    .replace(/^\/(slides|slide|deck|pdf)\b\s*/i, '')
-    .replace(/\b\d{1,2}\s*[-–]?\s*(slides?|pages?|cards?)\b/gi, ' ')
+    .replace(/^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc)\b\s*/i, '')
+    .replace(/\b\d{1,2}\s*[-–]?\s*(slides?|slids?|pages?|cards?|sections?|ppts?|pptx)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Iteratively peel off conversational lead-ins ("go", "hey", "can you", "please", "i want you to", "make a presentation about", etc.)
+  // Iteratively peel off conversational lead-ins ("go", "hey", "can you", "please", "topic about", etc.)
   const leadPatterns = [
     /^(hey|hi|hello|ok|okay|yo|well|now|please|pls|plz)\b[\s,!]*/i,
     /^(go(\s+ahead)?(\s+and)?|let'?s|let\s+us|just|quickly)\s+/i,
@@ -153,11 +173,12 @@ export function cleanSlideTopic(raw: string): string {
     /^(help\s+me\s+(to\s+)?)/i,
     /^(create|make|build|generate|design|draft|prepare|produce|write|craft|give|put\s+together|teach\s+me|explain)\s+(me\s+)?/i,
     /^(a|an|the|some|one|my|our|new|good|great|nice|clean|simple|short|full|complete)\s+/i,
-    /^(pdf\s+report|pdf\s+document|pdf|slide\s*deck|slides|slids|deck|presentation|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont|pptx)\b\s*/i,
+    /^(pdf\s+report|pdf\s+document|word\s+document|word\s+doc|word\s+file|lesson\s+slides|study\s+guide|handout|pdf|ppt|ppts|pptx|docx|doc|slide\s*deck|slides|slids|deck|presentation|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont)\b\s*/i,
+    /^(topic|subject|theme)\s*[:\-]?\s*/i,
     /^(about|on|for|regarding|covering|explaining|teaching|titled|called|of)\s+/i,
   ];
 
-  for (let pass = 0; pass < 8; pass++) {
+  for (let pass = 0; pass < 10; pass++) {
     const before = s;
     for (const re of leadPatterns) {
       s = s.replace(re, '').trim();
@@ -165,9 +186,9 @@ export function cleanSlideTopic(raw: string): string {
     if (s === before) break;
   }
 
-  // Strip trailing filler like "please", "for me", "as a pdf", "in 10 slides"
+  // Strip trailing filler like "please", "for me", "as a pdf", "as pptx", "in word format"
   s = s
-    .replace(/\b(as\s+a\s+)?(pdf|pptx|powerpoint|presentation|slide\s*deck|slides)\s*$/i, '')
+    .replace(/\b(as\s+a\s+|in\s+)?(pdf|ppt|ppts|pptx|docx|doc|word\s+document|word\s+doc|powerpoint|presentation|slide\s*deck|slides)\s*(format|file)?\s*$/i, '')
     .replace(/\b(for\s+me|please|pls|thanks|thank\s+you)\s*[.!?]*$/i, '')
     .replace(/[.!?,;:\s]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -255,14 +276,98 @@ function pickTemplateFromPrompt(prompt: string, genre?: SlideDeckGenre): SlideTe
   return undefined;
 }
 
+export function extractPromptProfile(raw: string): PromptDeckProfile {
+  const lower = raw.toLowerCase();
+  let language: string | undefined;
+  let direction: 'ltr' | 'rtl' = 'ltr';
+
+  const rtlLangs: Array<[RegExp, string]> = [
+    [/\b(in\s+arabic|arabic\s+language|to\s+arabic|bilingual\s+.*arabic)\b|[\u0600-\u06FF]/i, 'Arabic'],
+    [/\b(in\s+persian|in\s+farsi|in\s+dari|to\s+persian|to\s+farsi|bilingual\s+.*(persian|farsi|dari))\b/i, 'Persian'],
+    [/\b(in\s+urdu|to\s+urdu)\b/i, 'Urdu'],
+    [/\b(in\s+hebrew|to\s+hebrew)\b|[\u0590-\u05FF]/i, 'Hebrew'],
+    [/\b(in\s+pashto|to\s+pashto)\b/i, 'Pashto'],
+  ];
+
+  // Prioritize Persian/Farsi/Dari/Pashto/Urdu over generic Arabic script check
+  if (/\b(in\s+persian|in\s+farsi|in\s+dari|to\s+persian|to\s+farsi|persian|farsi|dari)\b/i.test(lower) && /\b(in|to|bilingual|translate)\b/i.test(lower)) {
+    language = 'Persian';
+    direction = 'rtl';
+  } else if (/\b(in\s+urdu|to\s+urdu)\b/i.test(lower)) {
+    language = 'Urdu';
+    direction = 'rtl';
+  } else if (/\b(in\s+pashto|to\s+pashto)\b/i.test(lower)) {
+    language = 'Pashto';
+    direction = 'rtl';
+  } else {
+    for (const [re, name] of rtlLangs) {
+      if (re.test(raw)) {
+        language = name;
+        direction = 'rtl';
+        break;
+      }
+    }
+  }
+
+  if (!language) {
+    const ltrMatch = lower.match(
+      /\b(?:in|to|into|bilingual\s+english[-\s]+)\s+(spanish|french|german|italian|portuguese|turkish|russian|chinese|mandarin|japanese|korean|hindi|dutch|swedish|polish)\b/i
+    );
+    if (ltrMatch) {
+      const lang = ltrMatch[1];
+      language = lang[0].toUpperCase() + lang.slice(1).toLowerCase();
+      if (/\bbilingual\b/i.test(lower)) language = `Bilingual English–${language}`;
+    }
+  } else if (/\bbilingual\b/i.test(lower)) {
+    language = `Bilingual English–${language}`;
+  }
+
+  let audience: string | undefined;
+  if (/\b(kids|children|elementary|grade\s+[1-6]|young\s+learners|10.?year.?olds?)\b/i.test(lower)) {
+    audience = 'Kids / Young Learners';
+  } else if (/\b(a1|a2|complete\s+beginners?|absolute\s+beginners?|beginners?)\b/i.test(lower)) {
+    audience = 'Beginners (A1–A2)';
+  } else if (/\b(b1|b2|intermediate)\b/i.test(lower)) {
+    audience = 'Intermediate (B1–B2)';
+  } else if (/\b(c1|c2|advanced|university|college|graduate|phd|undergraduate)\b/i.test(lower)) {
+    audience = 'University / Advanced';
+  } else if (/\b(high\s+school|middle\s+school|teens|teenagers|students)\b/i.test(lower)) {
+    audience = 'Students';
+  } else if (/\b(investors?|board|executives?|c.?suite|ceo|leadership)\b/i.test(lower)) {
+    audience = 'Executives & Investors';
+  } else if (/\b(developers?|engineers?|architects?|programmers?)\b/i.test(lower)) {
+    audience = 'Software Engineers';
+  }
+
+  return { language, direction, audience };
+}
+
+export function detectRequestedOutputFormat(prompt: string, slashCmd?: string): SlideOutputFormat {
+  const cmd = slashCmd?.toLowerCase();
+  if (cmd === 'docx' || cmd === 'doc') return 'docx';
+  if (cmd === 'pdf') return 'pdf';
+  if (cmd === 'ppt' || cmd === 'pptx') return 'pptx';
+
+  const lower = prompt.toLowerCase();
+  const asksPpt = /\b(ppt|ppts|pptx|powerpoint|powerpont)\b/.test(lower);
+  const asksDocx = /\b(docx|word\s+doc(?:ument)?|word\s+file|handout|study\s+guide)\b/.test(lower);
+  const asksPdf = /\b(pdf|pdfs|pdf\s+report|pdf\s+document)\b/.test(lower);
+
+  if (asksDocx && !asksPpt && !/\bslides?\b/.test(lower)) return 'docx';
+  if (asksPpt) return 'pptx';
+  if (asksPdf) return 'pdf';
+  return 'slides';
+}
+
 /**
- * Detects whether a user chat message is asking Lumina to create a PDF or slide deck presentation.
+ * Detects whether a user chat message is asking Lumina to create a PowerPoint (.pptx),
+ * PDF, Word (.docx), or interactive slide presentation.
  */
 export function detectSlideDeckIntent(prompt: string): DetectedSlideDeckIntent | null {
   const trimmed = prompt.trim();
   if (!trimmed) return null;
 
-  const slashMatch = trimmed.match(/^\/(slides|slide|deck|pdf)\b\s*([\s\S]*)$/i);
+  const slashMatch = trimmed.match(/^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc)\b\s*([\s\S]*)$/i);
   const body = slashMatch ? slashMatch[2]?.trim() || 'Presentation Overview' : trimmed;
 
   if (!slashMatch) {
@@ -270,20 +375,95 @@ export function detectSlideDeckIntent(prompt: string): DetectedSlideDeckIntent |
     if (!SLIDE_CREATION_VERB_RE.test(trimmed) || !SLIDE_NOUN_RE.test(trimmed)) return null;
   }
 
-  const countMatch = body.match(/\b(\d{1,2})\s*[-–]?\s*(slides?|pages?|cards?)\b/i);
+  const countMatch =
+    body.match(/\b(\d{1,2})\s*[-–]?\s*(slides?|slids?|pages?|cards?|sections?|ppts?|pptx)\b/i) ??
+    body.match(/\b(?:slides?|pages?|sections?|ppts?)\s*[:=]\s*(\d{1,2})\b/i);
   const parsedCount = countMatch ? parseInt(countMatch[1], 10) : 10;
   const slideCount = Math.max(3, Math.min(25, Number.isFinite(parsedCount) ? parsedCount : 10));
 
+  const requestedFormat = detectRequestedOutputFormat(trimmed, slashMatch?.[1]);
   const cleanedTopic = cleanSlideTopic(body);
   const genre = classifyDeckGenre(`${cleanedTopic} ${trimmed}`);
+  const profile = extractPromptProfile(trimmed);
 
   return {
     topic: cleanedTopic,
     originalPrompt: trimmed,
     genre,
     slideCount,
+    requestedFormat,
     templateId: pickTemplateFromPrompt(trimmed, genre),
+    profile,
   };
+}
+
+/**
+ * Detects when the user in Chat is asking to modify their existing/active presentation deck
+ * (e.g. "change slide 3 to a quiz", "translate this deck to Spanish", "add 2 slides about past tense").
+ */
+export function detectSlideEditIntent(
+  prompt: string,
+  activeDeckSlideCount?: number
+): DetectedSlideEditIntent | null {
+  if (!activeDeckSlideCount || activeDeckSlideCount <= 0) return null;
+  const trimmed = prompt.trim();
+  if (!trimmed || trimmed.startsWith('/')) return null;
+
+  const lower = trimmed.toLowerCase();
+
+  // Explicit range: "slides 2 to 5" / "slides 2-5"
+  const rangeMatch = lower.match(/\bslides?\s+(\d{1,2})\s*(?:to|through|-|–)\s*(\d{1,2})\b/);
+  if (rangeMatch) {
+    const start = Math.max(1, Math.min(activeDeckSlideCount, parseInt(rangeMatch[1], 10)));
+    const end = Math.max(start, Math.min(activeDeckSlideCount, parseInt(rangeMatch[2], 10)));
+    return {
+      instruction: trimmed,
+      scope: 'range',
+      slideIndex: start - 1,
+      rangeStart: start,
+      rangeEnd: end,
+    };
+  }
+
+  // Explicit single slide reference: "slide 3", "on slide 4", "change slide 2 to a quiz"
+  const singleMatch = lower.match(/\bslide\s+#?(\d{1,2})\b/);
+  if (
+    singleMatch &&
+    /\b(change|update|edit|rewrite|turn|convert|replace|add|insert|delete|remove|split|improve|make|fix|translate|put|give)\b/i.test(
+      lower
+    )
+  ) {
+    const num = Math.max(1, Math.min(activeDeckSlideCount, parseInt(singleMatch[1], 10)));
+    const isStructural = /\b(insert|add\s+a?\s*slide|after\s+slide|before\s+slide|delete\s+slide|remove\s+slide|split\s+slide)\b/i.test(
+      lower
+    );
+    return {
+      instruction: trimmed,
+      scope: isStructural ? 'all' : 'single',
+      slideIndex: num - 1,
+    };
+  }
+
+  // Whole-deck follow-up edit: "translate this deck to Spanish", "add 2 more slides about ...", "make the presentation simpler"
+  const refersToExistingDeck =
+    /\b(this|the|my|current|existing)\s+(deck|presentation|slides|ppt|pptx|lesson\s+deck)\b/i.test(lower) ||
+    /\b(add\s+\d*\s*(more\s+)?slides?|more\s+slides?\s+(about|on)|translate\s+(it|the\s+slides|the\s+deck|this\s+presentation)|simplify\s+(the\s+)?(slides|deck|presentation)|make\s+(the\s+)?(slides|deck|presentation)\s+)\b/i.test(
+      lower
+    );
+  const hasEditVerb =
+    /\b(update|edit|change|rewrite|translate|simplify|expand|shorten|add|remove|delete|restyle|switch|convert|make\s+it|turn\s+it|improve|fix|polish|adapt)\b/i.test(
+      lower
+    );
+
+  if (refersToExistingDeck && hasEditVerb) {
+    return {
+      instruction: trimmed,
+      scope: 'all',
+      slideIndex: 0,
+    };
+  }
+
+  return null;
 }
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
@@ -359,9 +539,12 @@ JSON schema:
   "title": "Clean, Typo-Free Publication-Grade Title",
   "subtitle": "Short engaging subtitle fitting the topic and audience",
   "templateId": "obsidian-executive|swiss-atelier|nordic-frost|editorial-broadsheet|midnight-keynote|emerald-ledger|copper-foundry|cobalt-blueprint|ivory-monograph|carbon-terminal|royal-boardroom|sandstone-studio|monochrome-gallery|aurora-slate|forest-summit|terracotta-press|titanium-pro|velvet-plum|oceanic-strategy|graphite-minimal",
+  "direction": "ltr|rtl",
+  "language": "Optional language label (e.g. English, Spanish, Arabic, Bilingual English-Persian)",
+  "audience": "Optional audience label (e.g. Beginners A1-A2, Kids, University, Executives)",
   "slides": [
     {
-      "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|closing",
+      "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing",
       "section": "Optional short chapter label (e.g. Warm-Up, Core Rules, Practice)",
       "kicker": "Short 2-4 word label matching the genre",
       "title": "Crisp slide headline (max 9 words)",
@@ -385,9 +568,38 @@ JSON schema:
       "comparison": {
         "leftHeader": "Common Mistake",
         "rightHeader": "Natural / Correct Usage",
-        "rows": [{ "label": "Greeting", "left": "I am having 20 years.", "right": "I am 20 years old." }]
+        "rows": [{ "label": "Age", "left": "I have 20 years.", "right": "I am 20 years old." }]
       },
       "quote": { "text": "Memorable insight or proverb", "author": "Attribution", "role": "Context" },
+      "quiz": {
+        "question": "Clear check-for-understanding question",
+        "options": ["Option A", "Option B", "Option C", "Option D"],
+        "correctIndex": 1,
+        "explanation": "Brief 1-sentence reason why this answer is right"
+      },
+      "dialogue": {
+        "speakerA": "Maya",
+        "speakerB": "Liam",
+        "context": "Everyday coffee shop greeting",
+        "turns": [
+          { "speaker": "A", "text": "Hi! Nice to meet you.", "translation": "Optional translation for bilingual lessons" },
+          { "speaker": "B", "text": "Nice to meet you too! Where are you from?" }
+        ]
+      },
+      "code": {
+        "language": "python",
+        "code": "def greet(name):\n    return f'Hello, {name}!'",
+        "caption": "Short explanation of what the snippet demonstrates"
+      },
+      "diagram": {
+        "kind": "flow|cycle|hierarchy",
+        "title": "Short Diagram Title",
+        "nodes": [
+          { "id": "n1", "label": "Subject", "detail": "Who performs the action" },
+          { "id": "n2", "label": "Verb", "detail": "The action or state" },
+          { "id": "n3", "label": "Object", "detail": "Who receives the action" }
+        ]
+      },
       "citation": "Optional concise source citation when derived from a paper or report",
       "notes": "1-2 sentence speaker/teacher note"
     }
@@ -396,19 +608,21 @@ JSON schema:
 
 LAYOUT RULES:
 - Slide 1 MUST use layout "title". Final slide MUST use layout "closing".
-- Vary layouts naturally across the deck (include 2-3 "visual" slides with "imagePrompt", plus "two-column", "comparison", "timeline", "bullets", "quote", and "chart"/"metrics" where appropriate).
+- Vary layouts naturally across the deck:
+  * For language/educational lessons: use "dialogue" for conversations, "diagram" for grammar/process maps, "quiz" for knowledge checks, "comparison" for mistakes vs. correct usage, and "visual" for concept intros.
+  * For coding/technical decks: include "code" for clean runnable snippets and "diagram" for architecture/data flows.
 - Populate ONLY the structured fields matching each slide's chosen layout.
-- Keep every slide crisp, scannable, and packed with real domain examples — zero generic filler.
+- If the requested language is Arabic, Persian, Farsi, Dari, Hebrew, Pashto, or Urdu, set "direction": "rtl" and write all slide content naturally in that language.
 - Generate the EXACT requested number of slides.`;
 }
 
 const UPDATE_SINGLE_SLIDE_PROMPT = `You are a super-smart Presentation Editor updating ONE specific slide inside an existing slide deck.
-Understand casual requests, fix any spelling/casing typos automatically, and stay 100% faithful to the deck's genre and tone (e.g., if this is an educational lesson, write clear learner-friendly teaching examples — never corporate buzzwords).
+Understand casual requests, fix any spelling/casing typos automatically, and stay 100% faithful to the deck's genre, language, and tone (e.g., if this is an educational lesson, write clear learner-friendly teaching examples — never corporate buzzwords).
 Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-10 word summary of what changed",
   "slide": {
-    "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|closing",
+    "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing",
     "section": "...",
     "kicker": "...",
     "title": "...",
@@ -423,15 +637,19 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "timeline": [...],
     "comparison": {...},
     "quote": {...},
+    "quiz": { "question": "...", "options": ["...", "...", "...", "..."], "correctIndex": 0, "explanation": "..." },
+    "dialogue": { "speakerA": "...", "speakerB": "...", "context": "...", "turns": [{ "speaker": "A", "text": "..." }] },
+    "code": { "language": "...", "code": "...", "caption": "..." },
+    "diagram": { "kind": "flow|cycle|hierarchy", "title": "...", "nodes": [{ "id": "n1", "label": "...", "detail": "..." }] },
     "citation": "...",
     "notes": "..."
   }
 }
 Populate the fields matching the slide's layout cleanly and concisely with real domain substance.`;
 
-const UPDATE_ALL_SLIDES_PROMPT = `You are a super-smart Presentation Director updating an ENTIRE slide deck based on the user's request.
-Understand casual requests and typos effortlessly, fix spelling/casing in titles and copy, and match the requested or existing genre/style authentically (e.g., bright classroom-friendly lesson style with real examples & exercises for lessons, crisp executive style for pitches).
-You may rewrite slides, adjust tone, change layouts, add visuals ("visual" + "imagePrompt") or data charts ("chart"), generate speaker notes for every slide, add or remove slides, or update templateId when asked.
+const UPDATE_ALL_SLIDES_PROMPT = `You are a super-smart Presentation Director updating an ENTIRE slide deck (or performing structural operations like adding, splitting, merging, reordering, or translating slides) based on the user's request.
+Understand casual requests and typos effortlessly, fix spelling/casing in titles and copy, and match the requested or existing genre/style/language authentically.
+You may rewrite slides, adjust reading level/audience, translate into any language (set "direction": "rtl" for Arabic/Persian/Hebrew/Urdu), change layouts (including quiz, dialogue, code, diagram, chart, visual), generate speaker notes, add/insert/split/delete slides, or update templateId.
 Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-12 word summary of the deck update",
@@ -439,10 +657,43 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "title": "...",
     "subtitle": "...",
     "templateId": "...",
+    "direction": "ltr|rtl",
+    "language": "...",
+    "audience": "...",
     "slides": [ ... ]
   }
 }
-Every slide must follow the valid layout schema (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|closing) with crisp, scannable content.`;
+Every slide must follow the valid layout schema (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing) with crisp, scannable content.`;
+
+const UPDATE_RANGE_SLIDES_PROMPT = `You are a super-smart Presentation Editor updating a SPECIFIC SUBSET (range) of slides inside an existing presentation deck.
+Preserve the deck's language, genre, and continuity with surrounding slides. Return ONLY a valid JSON object:
+{
+  "summary": "Short 5-12 word summary of what changed across these slides",
+  "slides": [ ...updated slide objects for the requested range only... ]
+}
+Every slide must use a valid layout (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing).`;
+
+const OUTLINE_SYSTEM_PROMPT = `You are a Master Presentation Planner designing a crisp slide-by-slide blueprint BEFORE full writing.
+Interpret casual prompts and typos cleanly; never copy raw command words into the title.
+Match the exact genre (lesson, academic, technical, pitch, general), language, and audience level.
+Return ONLY a valid JSON object:
+{
+  "title": "Clean Publication-Grade Title",
+  "subtitle": "Short framing subtitle",
+  "templateId": "nordic-frost|sandstone-studio|editorial-broadsheet|obsidian-executive|cobalt-blueprint|carbon-terminal|swiss-atelier|midnight-keynote|emerald-ledger|ivory-monograph",
+  "direction": "ltr|rtl",
+  "language": "Optional language",
+  "audience": "Optional audience",
+  "outline": [
+    {
+      "title": "Crisp slide headline (max 9 words)",
+      "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing",
+      "section": "Short chapter label",
+      "summary": "1-sentence description of the concrete content/examples on this slide"
+    }
+  ]
+}
+Slide 1 MUST be "title", final slide MUST be "closing". Generate the exact requested slide count with varied, appropriate layouts.`;
 
 async function callOpenAiCompatibleJson(params: {
   url: string;
@@ -1393,37 +1644,187 @@ function buildDeterministicFallbackDeck(
   };
 }
 
+export interface GeneratedSlideOutline {
+  title: string;
+  subtitle?: string;
+  templateId: SlideTemplateId;
+  direction: 'ltr' | 'rtl';
+  language?: string;
+  audience?: string;
+  outline: SlideOutlineItem[];
+  engine: string;
+}
+
+/**
+ * Generates an editable slide-by-slide outline blueprint BEFORE full slide generation.
+ */
+export async function generateSlideOutlineWithAgent(params: {
+  prompt: string;
+  slideCount?: number;
+  templateId?: SlideTemplateId;
+  provider?: AIProviderId;
+  model?: string;
+}): Promise<GeneratedSlideOutline> {
+  const slideCount = Math.max(3, Math.min(25, Math.round(params.slideCount ?? 10)));
+  const rawInput = params.prompt.trim();
+  const cleanedTopic = cleanSlideTopic(rawInput);
+  const genre = classifyDeckGenre(`${cleanedTopic} ${rawInput}`);
+  const profile = extractPromptProfile(rawInput);
+  const preferredTemplate: SlideTemplateId =
+    params.templateId ?? pickTemplateFromPrompt(rawInput, genre) ?? 'nordic-frost';
+
+  const userPrompt = [
+    `Cleaned Topic: ${cleanedTopic}`,
+    `Original Request: ${rawInput}`,
+    `Detected Genre: ${genre.toUpperCase()}`,
+    profile.language ? `Requested Language: ${profile.language} (direction: ${profile.direction})` : '',
+    profile.audience ? `Target Audience/Level: ${profile.audience}` : '',
+    `Exact Slide Count: ${slideCount}`,
+    `Recommended templateId: ${preferredTemplate}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const res = await invokeMultiProviderSlideJson({
+    systemPrompt: OUTLINE_SYSTEM_PROMPT,
+    userPrompt,
+    maxTokens: Math.min(2600, Math.max(900, slideCount * 130)),
+    preferredProvider: params.provider,
+    preferredModel: params.model,
+  });
+
+  if (res?.json && Array.isArray(res.json.outline) && res.json.outline.length > 0) {
+    const rawItems = res.json.outline.filter(
+      (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object')
+    );
+    const validLayouts = new Set<SlideLayoutId>([
+      'title', 'bullets', 'visual', 'chart', 'two-column', 'metrics',
+      'timeline', 'comparison', 'quote', 'quiz', 'dialogue', 'code', 'diagram', 'closing',
+    ]);
+    const outline: SlideOutlineItem[] = rawItems.slice(0, 25).map((item, idx) => ({
+      id: makeSlideId(`o${idx + 1}`),
+      title:
+        typeof item.title === 'string' && item.title.trim()
+          ? item.title.trim().slice(0, 110)
+          : `Slide ${idx + 1}`,
+      layout: validLayouts.has(item.layout as SlideLayoutId)
+        ? (item.layout as SlideLayoutId)
+        : idx === 0
+          ? 'title'
+          : idx === rawItems.length - 1
+            ? 'closing'
+            : 'bullets',
+      section:
+        typeof item.section === 'string' && item.section.trim()
+          ? item.section.trim().slice(0, 40)
+          : undefined,
+      summary:
+        typeof item.summary === 'string' && item.summary.trim()
+          ? item.summary.trim().slice(0, 200)
+          : 'Core concepts and examples for this slide.',
+    }));
+    if (outline.length > 0) {
+      return {
+        title:
+          typeof res.json.title === 'string' && res.json.title.trim()
+            ? res.json.title.trim().slice(0, 110)
+            : cleanedTopic,
+        subtitle:
+          typeof res.json.subtitle === 'string' && res.json.subtitle.trim()
+            ? res.json.subtitle.trim().slice(0, 180)
+            : undefined,
+        templateId: params.templateId ?? (res.json.templateId as SlideTemplateId) ?? preferredTemplate,
+        direction: res.json.direction === 'rtl' || profile.direction === 'rtl' ? 'rtl' : 'ltr',
+        language:
+          typeof res.json.language === 'string' && res.json.language.trim()
+            ? res.json.language.trim()
+            : profile.language,
+        audience:
+          typeof res.json.audience === 'string' && res.json.audience.trim()
+            ? res.json.audience.trim()
+            : profile.audience,
+        outline,
+        engine: res.engine,
+      };
+    }
+  }
+
+  // Deterministic outline derived directly from our genre-aware fallback deck
+  const fallbackDeck = buildDeterministicFallbackDeck(cleanedTopic, slideCount, preferredTemplate, genre);
+  return {
+    title: fallbackDeck.title,
+    subtitle: fallbackDeck.subtitle,
+    templateId: fallbackDeck.templateId,
+    direction: profile.direction,
+    language: profile.language,
+    audience: profile.audience,
+    outline: fallbackDeck.slides.map((s) => ({
+      id: makeSlideId('out'),
+      title: s.title,
+      layout: s.layout,
+      section: s.section,
+      summary: s.subtitle || s.bullets?.[0] || s.notes || 'Key slide content.',
+    })),
+    engine: 'local',
+  };
+}
+
 /**
  * Generates a full presentation slide deck using the active AI provider (with smart
- * typo-fixing, genre/lesson awareness, and authentic fallback) and hydrates visual slides.
+ * typo-fixing, audience/language/RTL awareness, optional outline blueprint, and authentic fallback).
  */
 export async function generateSlideDeckWithAgent(params: {
   prompt: string;
   originalPrompt?: string;
   slideCount?: number;
   templateId?: SlideTemplateId;
+  outputFormat?: SlideOutputFormat;
+  outline?: SlideOutlineItem[];
   provider?: AIProviderId;
   model?: string;
 }): Promise<{ deck: SlideDeckDocument; engine: string }> {
-  const slideCount = Math.max(3, Math.min(25, Math.round(params.slideCount ?? 10)));
+  const effectiveOutline = Array.isArray(params.outline) && params.outline.length >= 3 ? params.outline.slice(0, 25) : undefined;
+  const slideCount = effectiveOutline
+    ? effectiveOutline.length
+    : Math.max(3, Math.min(25, Math.round(params.slideCount ?? 10)));
   const rawInput = params.originalPrompt?.trim() || params.prompt.trim();
   const cleanedTopic = cleanSlideTopic(params.prompt);
   const genre = classifyDeckGenre(`${cleanedTopic} ${rawInput}`);
+  const profile = extractPromptProfile(rawInput);
   const preferredTemplate = params.templateId ?? pickTemplateFromPrompt(rawInput, genre);
-  const maxTokens = Math.min(7200, Math.max(2600, slideCount * 360));
+  const outputFormat: SlideOutputFormat = params.outputFormat ?? detectRequestedOutputFormat(rawInput);
+  const maxTokens = Math.min(8192, Math.max(2800, slideCount * 420));
+
+  const outlineBlock = effectiveOutline
+    ? `APPROVED SLIDE-BY-SLIDE BLUEPRINT (follow this exact slide order, titles, and layouts):\n${effectiveOutline
+        .map(
+          (item, i) =>
+            `${i + 1}. [${item.layout}] ${item.title}${item.section ? ` (${item.section})` : ''} — ${item.summary}`
+        )
+        .join('\n')}`
+    : '';
 
   const userPrompt = [
     `Cleaned Topic: ${cleanedTopic}`,
     `Original User Request (may contain casual phrasing or typos — interpret smartly and fix typos): ${rawInput}`,
     `Detected Presentation Style: ${genre.toUpperCase()}`,
+    profile.language
+      ? `Target Language: ${profile.language} (text direction: ${profile.direction.toUpperCase()}). Write all slide copy naturally in this language.`
+      : '',
+    profile.audience
+      ? `Target Audience & Difficulty: ${profile.audience}. Adapt vocabulary, tone, and examples strictly to this level.`
+      : '',
     `Exact number of slides required: ${slideCount}`,
     preferredTemplate
       ? `Recommended templateId: ${preferredTemplate}`
       : 'Choose the single best matching templateId from the allowed list.',
+    outlineBlock,
     genre === 'lesson'
-      ? 'Design this as a genuine, engaging educational LESSON with real examples, clear explanations, common mistakes vs. correct usage, and an interactive practice/review closing slide.'
-      : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts and concrete domain substance.',
-  ].join('\n');
+      ? 'Design this as a genuine, engaging educational LESSON using real examples, a "dialogue" or "code" slide where fitting, a "diagram" for visual structure, a "quiz" knowledge check, common mistakes vs. correct usage, and a practice closing slide.'
+      : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts (including "diagram", "visual", "chart"/"metrics", "comparison", "timeline") and concrete domain substance.',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const res = await invokeMultiProviderSlideJson({
     systemPrompt: buildGenerateDeckSystemPrompt(genre),
@@ -1441,6 +1842,10 @@ export async function generateSlideDeckWithAgent(params: {
       {
         ...res.json,
         templateId: params.templateId ?? res.json.templateId ?? preferredTemplate,
+        outputFormat,
+        direction: res.json.direction === 'rtl' || profile.direction === 'rtl' ? 'rtl' : 'ltr',
+        language: res.json.language ?? profile.language,
+        audience: res.json.audience ?? profile.audience,
       },
       cleanedTopic
     );
@@ -1448,8 +1853,32 @@ export async function generateSlideDeckWithAgent(params: {
     return { deck: hydrated, engine: res.engine };
   }
 
+  const fallback = buildDeterministicFallbackDeck(cleanedTopic, slideCount, preferredTemplate, genre);
+  // If user supplied a custom outline in offline mode, apply their titles & layouts cleanly
+  const slides = effectiveOutline
+    ? effectiveOutline.map((item, idx) => {
+        const base = fallback.slides[idx] ?? createSlideForLayout(item.layout, idx);
+        const layoutTemplate = base.layout === item.layout ? base : createSlideForLayout(item.layout, idx);
+        return {
+          ...layoutTemplate,
+          id: makeSlideId(`s${idx + 1}`),
+          layout: item.layout,
+          section: item.section ?? layoutTemplate.section,
+          title: item.title,
+          subtitle: item.summary || layoutTemplate.subtitle,
+        };
+      })
+    : fallback.slides;
+
   return {
-    deck: buildDeterministicFallbackDeck(cleanedTopic, slideCount, preferredTemplate, genre),
+    deck: {
+      ...fallback,
+      outputFormat,
+      direction: profile.direction,
+      language: profile.language,
+      audience: profile.audience,
+      slides,
+    },
     engine: 'local',
   };
 }
@@ -1457,34 +1886,92 @@ export async function generateSlideDeckWithAgent(params: {
 const WANTS_IMAGE_RE =
   /\b(image|photo|picture|visual|illustration|artwork|graphic|diagram|background|banner)\b/i;
 
+function inferLayoutFromInstruction(lower: string, currentLayout: SlideLayoutId): SlideLayoutId {
+  if (/\b(quiz|multiple\s+choice|question|test\s+check)\b/.test(lower)) return 'quiz';
+  if (/\b(dialogue|dialog|conversation|chat\s+example|roleplay)\b/.test(lower)) return 'dialogue';
+  if (/\b(code|snippet|program|syntax|script)\b/.test(lower)) return 'code';
+  if (/\b(diagram|flowchart|flow\s+chart|concept\s+map|mind\s+map|hierarchy|cycle)\b/.test(lower)) return 'diagram';
+  if (/\b(chart|bar\s+chart|line\s+chart|donut|graph|plot)\b/.test(lower)) return 'chart';
+  if (/\b(metric|kpi|stat|number)\b/.test(lower)) return 'metrics';
+  if (/\b(timeline|roadmap|phase|milestone)\b/.test(lower)) return 'timeline';
+  if (/\b(compare|comparison|table|matrix|vs)\b/.test(lower)) return 'comparison';
+  if (/\b(two.?col|columns)\b/.test(lower)) return 'two-column';
+  if (/\b(quote|testimonial)\b/.test(lower)) return 'quote';
+  if (WANTS_IMAGE_RE.test(lower)) return currentLayout === 'title' ? 'title' : 'visual';
+  return currentLayout;
+}
+
 async function applyDeterministicLocalUpdate(
   deck: SlideDeckDocument,
   instruction: string,
   scope: SlideAgentScope,
   activeSlideIndex: number,
   provider?: AIProviderId,
-  model?: string
+  model?: string,
+  rangeStart?: number,
+  rangeEnd?: number
 ): Promise<{ deck: SlideDeckDocument; summary: string }> {
   const lower = instruction.toLowerCase();
   const nextTemplate = pickTemplateFromPrompt(instruction);
+  const profile = extractPromptProfile(instruction);
   const updatedAt = new Date().toISOString();
+
+  // Local structural commands: split, delete, or insert a new slide
+  if (/\bsplit\b/.test(lower) && scope !== 'range') {
+    const idx = Math.max(0, Math.min(deck.slides.length - 1, activeSlideIndex));
+    const cur = deck.slides[idx];
+    const bullets = cur.bullets ?? [];
+    const mid = Math.max(1, Math.ceil(bullets.length / 2));
+    const s1: SlideItem = {
+      ...cur,
+      bullets: bullets.length > 1 ? bullets.slice(0, mid) : cur.bullets,
+    };
+    const s2: SlideItem = {
+      ...createSlideForLayout(cur.layout === 'title' ? 'bullets' : cur.layout, idx + 1),
+      title: `${cur.title} (Continued)`,
+      section: cur.section,
+      bullets: bullets.length > 1 ? bullets.slice(mid) : ['Continue exploring key details and examples.'],
+    };
+    const slides = [...deck.slides.slice(0, idx), s1, s2, ...deck.slides.slice(idx + 1)];
+    return {
+      deck: { ...deck, slides, updatedAt },
+      summary: `Split Slide ${idx + 1} into two slides.`,
+    };
+  }
+
+  if (/\b(insert|add)\s+(a\s+)?(new\s+)?(quiz|dialogue|code|diagram|practice|summary|chart|visual|timeline)?\s*slide\b/.test(lower)) {
+    const afterMatch = lower.match(/after\s+slide\s+#?(\d{1,2})/);
+    const insertAt = afterMatch
+      ? Math.max(1, Math.min(deck.slides.length, parseInt(afterMatch[1], 10)))
+      : Math.min(deck.slides.length, activeSlideIndex + 1);
+    const chosenLayout = inferLayoutFromInstruction(lower, 'bullets');
+    const created = createSlideForLayout(chosenLayout, insertAt);
+    const slides = [...deck.slides.slice(0, insertAt), created, ...deck.slides.slice(insertAt)];
+    return {
+      deck: { ...deck, slides, updatedAt },
+      summary: `Inserted a new ${chosenLayout} slide at position ${insertAt + 1}.`,
+    };
+  }
+
+  if (/\b(delete|remove)\s+slide\s+#?(\d{1,2})\b/.test(lower) && deck.slides.length > 1) {
+    const delMatch = lower.match(/\b(?:delete|remove)\s+slide\s+#?(\d{1,2})\b/);
+    const delIdx = Math.max(0, Math.min(deck.slides.length - 1, (parseInt(delMatch![1], 10) || 1) - 1));
+    const slides = deck.slides.filter((_, i) => i !== delIdx);
+    return {
+      deck: { ...deck, slides, updatedAt },
+      summary: `Removed Slide ${delIdx + 1}.`,
+    };
+  }
 
   if (scope === 'single') {
     const idx = Math.max(0, Math.min(deck.slides.length - 1, activeSlideIndex));
     const current = deck.slides[idx];
-    let layout: SlideLayoutId = current.layout;
-    if (/\b(metric|kpi|stat|number)\b/.test(lower)) layout = 'metrics';
-    else if (/\b(timeline|roadmap|phase|milestone)\b/.test(lower)) layout = 'timeline';
-    else if (/\b(compare|comparison|table|matrix|vs)\b/.test(lower)) layout = 'comparison';
-    else if (/\b(two.?col|split|columns)\b/.test(lower)) layout = 'two-column';
-    else if (/\b(quote|testimonial)\b/.test(lower)) layout = 'quote';
-    else if (WANTS_IMAGE_RE.test(lower)) layout = current.layout === 'title' ? 'title' : 'visual';
+    const layout = inferLayoutFromInstruction(lower, current.layout);
 
     let nextImage = current.image;
     if (/\b(remove|delete|clear)\s+(the\s+)?(image|photo|visual|picture)\b/.test(lower)) {
       nextImage = undefined;
-      if (layout === 'visual') layout = 'bullets';
-    } else if (WANTS_IMAGE_RE.test(lower)) {
+    } else if (WANTS_IMAGE_RE.test(lower) && layout !== 'diagram') {
       const pos: SlideImagePosition = /\bbackground|backdrop\b/.test(lower)
         ? 'background'
         : /\bleft\b/.test(lower)
@@ -1507,36 +1994,49 @@ async function applyDeterministicLocalUpdate(
       };
     }
 
+    const scaffold = layout !== current.layout ? createSlideForLayout(layout, idx) : current;
     const updatedSlide: SlideItem = {
+      ...scaffold,
       ...current,
       layout,
       image: nextImage,
+      quiz: layout === 'quiz' ? current.quiz ?? scaffold.quiz : current.quiz,
+      dialogue: layout === 'dialogue' ? current.dialogue ?? scaffold.dialogue : current.dialogue,
+      code: layout === 'code' ? current.code ?? scaffold.code : current.code,
+      diagram: layout === 'diagram' ? current.diagram ?? scaffold.diagram : current.diagram,
+      chart: layout === 'chart' ? current.chart ?? scaffold.chart : current.chart,
+      metrics: layout === 'metrics' ? current.metrics ?? scaffold.metrics : current.metrics,
+      timeline: layout === 'timeline' ? current.timeline ?? scaffold.timeline : current.timeline,
+      comparison: layout === 'comparison' ? current.comparison ?? scaffold.comparison : current.comparison,
       callout: !WANTS_IMAGE_RE.test(lower) && instruction.length <= 160 ? instruction : current.callout,
-      metrics:
-        layout === 'metrics' && !current.metrics
-          ? [
-              { value: '3.5×', label: 'Efficiency', detail: 'Improved team output' },
-              { value: '98%', label: 'Quality', detail: 'Verified benchmark' },
-              { value: '45%', label: 'Time Saved', detail: 'Faster turnaround' },
-            ]
-          : current.metrics,
-      timeline:
-        layout === 'timeline' && !current.timeline
-          ? [
-              { phase: 'Q1', title: 'Align', detail: 'Define scope and baseline KPIs.' },
-              { phase: 'Q2', title: 'Build', detail: 'Deliver core capabilities.' },
-              { phase: 'Q3', title: 'Scale', detail: 'Roll out across teams.' },
-              { phase: 'Q4', title: 'Optimize', detail: 'Measure and compound impact.' },
-            ]
-          : current.timeline,
     };
 
     const slides = deck.slides.map((s, i) => (i === idx ? updatedSlide : s));
     return {
       deck: { ...deck, slides, updatedAt },
-      summary: WANTS_IMAGE_RE.test(lower)
+      summary: WANTS_IMAGE_RE.test(lower) && layout !== 'diagram'
         ? `Updated visual on Slide ${idx + 1}.`
         : `Updated Slide ${idx + 1} (${layout} layout).`,
+    };
+  }
+
+  if (scope === 'range' && rangeStart && rangeEnd) {
+    const sIdx = Math.max(0, Math.min(deck.slides.length - 1, rangeStart - 1));
+    const eIdx = Math.max(sIdx, Math.min(deck.slides.length - 1, rangeEnd - 1));
+    const targetLayout = inferLayoutFromInstruction(lower, 'bullets');
+    const slides = deck.slides.map((s, i) => {
+      if (i < sIdx || i > eIdx) return s;
+      const scaffold = createSlideForLayout(targetLayout, i);
+      return {
+        ...scaffold,
+        ...s,
+        layout: targetLayout !== 'bullets' ? targetLayout : s.layout,
+        callout: instruction.length <= 140 ? instruction : s.callout,
+      };
+    });
+    return {
+      deck: { ...deck, slides, updatedAt },
+      summary: `Updated Slides ${sIdx + 1}–${eIdx + 1}.`,
     };
   }
 
@@ -1568,6 +2068,9 @@ async function applyDeterministicLocalUpdate(
     deck: {
       ...deck,
       templateId: nextTemplate ?? deck.templateId,
+      direction: profile.direction === 'rtl' ? 'rtl' : deck.direction,
+      language: profile.language ?? deck.language,
+      audience: profile.audience ?? deck.audience,
       updatedAt,
     },
     summary: nextTemplate
@@ -1577,29 +2080,55 @@ async function applyDeterministicLocalUpdate(
 }
 
 /**
- * Updates either a single slide or the entire slide deck via the active AI provider,
- * including automatic image generation/removal when visual changes are requested.
+ * Updates a single slide, a specific slide range (e.g. slides 2-5), or the entire slide deck
+ * via the active AI provider, including smart natural-language range & structural command parsing.
  */
 export async function updateSlideDeckWithAgent(params: {
   deck: SlideDeckDocument;
   instruction: string;
   scope: SlideAgentScope;
   activeSlideIndex: number;
+  rangeStart?: number;
+  rangeEnd?: number;
   provider?: AIProviderId;
   model?: string;
 }): Promise<{ deck: SlideDeckDocument; summary: string; engine: string }> {
   const cleanDeck = sanitizeSlideDeck(params.deck);
-  const idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex));
   const now = new Date().toISOString();
   const wantsImage = WANTS_IMAGE_RE.test(params.instruction);
+  const profile = extractPromptProfile(params.instruction);
 
-  if (params.scope === 'single') {
+  // Auto-detect explicit slide range or structural operations from natural text
+  let effectiveScope: SlideAgentScope = params.scope;
+  let idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex));
+  let rangeStart = params.rangeStart;
+  let rangeEnd = params.rangeEnd;
+
+  const textRange = params.instruction.match(/\bslides?\s+(\d{1,2})\s*(?:to|through|-|–)\s*(\d{1,2})\b/i);
+  if (textRange && effectiveScope !== 'range') {
+    rangeStart = Math.max(1, Math.min(cleanDeck.slides.length, parseInt(textRange[1], 10)));
+    rangeEnd = Math.max(rangeStart, Math.min(cleanDeck.slides.length, parseInt(textRange[2], 10)));
+    effectiveScope = 'range';
+  } else if (
+    effectiveScope === 'single' &&
+    /\b(split\s+(this|the)?\s*slide|insert\s+a?\s*.*slide|add\s+\d*\s*.*slides?|delete\s+slide|remove\s+slide|merge\s+slides?)\b/i.test(
+      params.instruction
+    )
+  ) {
+    effectiveScope = 'all';
+  } else if (effectiveScope === 'single') {
+    const explicitSlide = params.instruction.match(/\bslide\s+#?(\d{1,2})\b/i);
+    if (explicitSlide) {
+      idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, parseInt(explicitSlide[1], 10) - 1));
+    }
+  }
+
+  if (effectiveScope === 'single') {
     const targetSlide = cleanDeck.slides[idx];
     const outline = cleanDeck.slides
       .map((s, i) => `${i + 1}. [${s.layout}] ${s.title}`)
       .join('\n');
 
-    // Strip huge base64 data URLs before sending JSON to LLM so token usage stays tiny
     const compactTarget = {
       ...targetSlide,
       image: targetSlide.image
@@ -1613,15 +2142,19 @@ export async function updateSlideDeckWithAgent(params: {
 
     const userPrompt = [
       `Deck Title: ${cleanDeck.title}`,
+      cleanDeck.language ? `Deck Language: ${cleanDeck.language}` : '',
+      cleanDeck.audience ? `Deck Audience: ${cleanDeck.audience}` : '',
       `Deck Outline:\n${outline}`,
       `Target Slide (#${idx + 1} of ${cleanDeck.slides.length}) JSON:\n${JSON.stringify(compactTarget, null, 2)}`,
       `User Request for Slide #${idx + 1}: ${params.instruction}`,
-    ].join('\n\n');
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const res = await invokeMultiProviderSlideJson({
       systemPrompt: UPDATE_SINGLE_SLIDE_PROMPT,
       userPrompt,
-      maxTokens: 1400,
+      maxTokens: 1500,
       preferredProvider: params.provider,
       preferredModel: params.model,
     });
@@ -1630,12 +2163,11 @@ export async function updateSlideDeckWithAgent(params: {
       const rawSlide = res.json.slide as Record<string, unknown>;
       const updatedSlide = sanitizeSlideItem({ ...rawSlide, id: targetSlide.id }, idx);
 
-      // Preserve existing image unless user explicitly requested a new visual or removal
       if (/\b(remove|delete|clear)\s+(the\s+)?(image|photo|visual|picture)\b/i.test(params.instruction)) {
         updatedSlide.image = undefined;
       } else if (
         (typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim()) ||
-        wantsImage
+        (wantsImage && updatedSlide.layout !== 'diagram')
       ) {
         const promptForImg =
           (typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim()) ||
@@ -1679,20 +2211,103 @@ export async function updateSlideDeckWithAgent(params: {
     return { ...fallback, engine: 'local' };
   }
 
-  // Whole-deck update (strip large data URLs before sending to LLM, then re-attach by index/id)
+  // Range update: edit only slides rangeStart..rangeEnd (1-based inclusive)
+  if (effectiveScope === 'range') {
+    const sNum = Math.max(1, Math.min(cleanDeck.slides.length, Math.round(rangeStart ?? idx + 1)));
+    const eNum = Math.max(sNum, Math.min(cleanDeck.slides.length, Math.round(rangeEnd ?? sNum)));
+    const sIdx = sNum - 1;
+    const eIdx = eNum - 1;
+    const targetSlice = cleanDeck.slides.slice(sIdx, eIdx + 1).map((s) => ({
+      ...s,
+      image: s.image ? { alt: s.image.alt, position: s.image.position } : undefined,
+    }));
+    const outline = cleanDeck.slides.map((s, i) => `${i + 1}. [${s.layout}] ${s.title}`).join('\n');
+
+    const userPrompt = [
+      `Deck Title: ${cleanDeck.title}`,
+      `Full Outline:\n${outline}`,
+      `Slides to Update (Slides ${sNum} to ${eNum}):\n${JSON.stringify(targetSlice)}`,
+      `User Request for Slides ${sNum}–${eNum}: ${params.instruction}`,
+    ].join('\n\n');
+
+    const res = await invokeMultiProviderSlideJson({
+      systemPrompt: UPDATE_RANGE_SLIDES_PROMPT,
+      userPrompt,
+      maxTokens: Math.min(4800, Math.max(1800, targetSlice.length * 420)),
+      preferredProvider: params.provider,
+      preferredModel: params.model,
+    });
+
+    if (res?.json && Array.isArray(res.json.slides) && res.json.slides.length > 0) {
+      const rawUpdated = res.json.slides.filter(
+        (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object')
+      );
+      const sanitizedSlice = rawUpdated.map((raw, offset) => {
+        const orig = cleanDeck.slides[sIdx + offset];
+        const nextSlide = sanitizeSlideItem({ ...raw, id: orig?.id ?? makeSlideId(`r${offset}`) }, sIdx + offset);
+        if (!nextSlide.image && orig?.image) nextSlide.image = orig.image;
+        return nextSlide;
+      });
+      const mergedSlides = [
+        ...cleanDeck.slides.slice(0, sIdx),
+        ...sanitizedSlice,
+        ...cleanDeck.slides.slice(eIdx + 1),
+      ];
+      const hydrated = await hydrateDeckSlideImages(
+        { ...cleanDeck, slides: mergedSlides, updatedAt: now },
+        [
+          ...Array.from({ length: sIdx }, () => ({})),
+          ...rawUpdated,
+          ...Array.from({ length: Math.max(0, cleanDeck.slides.length - eIdx - 1) }, () => ({})),
+        ],
+        params.provider,
+        params.model
+      );
+      return {
+        deck: hydrated,
+        summary:
+          typeof res.json.summary === 'string' && res.json.summary.trim()
+            ? res.json.summary.trim()
+            : `Updated Slides ${sNum}–${eNum}`,
+        engine: res.engine,
+      };
+    }
+
+    const fallback = await applyDeterministicLocalUpdate(
+      cleanDeck,
+      params.instruction,
+      'range',
+      idx,
+      params.provider,
+      params.model,
+      sNum,
+      eNum
+    );
+    return { ...fallback, engine: 'local' };
+  }
+
+  // Whole-deck & structural update
   const compactDeck = {
     title: cleanDeck.title,
     subtitle: cleanDeck.subtitle,
     templateId: cleanDeck.templateId,
+    direction: cleanDeck.direction,
+    language: cleanDeck.language,
+    audience: cleanDeck.audience,
     slides: cleanDeck.slides.map((s) => ({
       ...s,
       image: s.image ? { alt: s.image.alt, position: s.image.position } : undefined,
     })),
   };
   const userPrompt = [
-    `Current Deck JSON (${cleanDeck.slides.length} slides):\n${JSON.stringify(compactDeck)}`,
+    `Current Deck JSON (${cleanDeck.slides.length} slides, active slide is #${idx + 1}):\n${JSON.stringify(compactDeck)}`,
+    profile.language
+      ? `Detected target language: ${profile.language} (direction: ${profile.direction})`
+      : '',
     `User Request for Entire Deck: ${params.instruction}`,
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   const res = await invokeMultiProviderSlideJson({
     systemPrompt: UPDATE_ALL_SLIDES_PROMPT,
@@ -1718,13 +2333,20 @@ export async function updateSlideDeckWithAgent(params: {
         ...cleanDeck,
         ...candidateDeck,
         id: cleanDeck.id,
+        direction:
+          candidateDeck.direction === 'rtl' || profile.direction === 'rtl'
+            ? 'rtl'
+            : candidateDeck.direction === 'ltr'
+              ? 'ltr'
+              : cleanDeck.direction,
+        language: (candidateDeck.language as string | undefined) ?? profile.language ?? cleanDeck.language,
+        audience: (candidateDeck.audience as string | undefined) ?? profile.audience ?? cleanDeck.audience,
         createdAt: cleanDeck.createdAt,
         updatedAt: now,
       },
       cleanDeck.title
     );
 
-    // Re-attach existing images where preserved by slide id or index
     const mergedImages: SlideDeckDocument = {
       ...baseDeck,
       slides: baseDeck.slides.map((s, i) => {
@@ -1945,4 +2567,87 @@ export async function generateDeckFromSourceWithAgent(params: {
     engine: result.engine,
   };
 }
+
+/**
+ * Imports an existing .pptx (base64), .md, or .txt file and redesigns it cleanly
+ * into the chosen Lumina Slide Studio template.
+ */
+export async function importPresentationWithAgent(params: {
+  fileName: string;
+  contentBase64?: string;
+  rawText?: string;
+  templateId?: SlideTemplateId;
+  restyleWithAi?: boolean;
+  provider?: AIProviderId;
+  model?: string;
+}): Promise<{ deck: SlideDeckDocument; engine: string; importedSlidesCount: number }> {
+  const cleanName = params.fileName.replace(/\.[^.]+$/, '').trim().slice(0, 100) || 'Imported Presentation';
+  const isPptx = /\.pptx$/i.test(params.fileName);
+
+  const parsed = isPptx
+    ? parsePptxBuffer(Buffer.from(params.contentBase64 ?? '', 'base64'), cleanName)
+    : parseMarkdownOrTextSlides(params.rawText ?? '', cleanName);
+
+  const chosenTemplate: SlideTemplateId = params.templateId ?? 'nordic-frost';
+
+  if (params.restyleWithAi !== false) {
+    const slideCount = Math.max(3, Math.min(25, parsed.slides.length));
+    const res = await generateSlideDeckWithAgent({
+      prompt: parsed.title,
+      originalPrompt: `Redesign and organize this imported ${parsed.detectedFormat.toUpperCase()} presentation titled "${parsed.title}" into crisp, modern slides while preserving all key facts, examples, and structure:\n\n${parsed.sourceText}`,
+      slideCount,
+      templateId: chosenTemplate,
+      provider: params.provider,
+      model: params.model,
+    });
+    if (res.engine !== 'local') {
+      return { deck: res.deck, engine: res.engine, importedSlidesCount: parsed.slides.length };
+    }
+  }
+
+  // Exact structural local import (preserves every imported slide cleanly)
+  const now = new Date().toISOString();
+  const slides: SlideItem[] = parsed.slides.slice(0, 25).map((s, idx) => {
+    const lines = s.body
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (idx === 0) {
+      return {
+        id: makeSlideId('imp1'),
+        layout: 'title',
+        kicker: `Imported ${parsed.detectedFormat.toUpperCase()}`,
+        title: s.title,
+        subtitle: lines.slice(0, 2).join(' — ') || `Redesigned from ${params.fileName}`,
+      };
+    }
+    return {
+      id: makeSlideId(`imp${idx + 1}`),
+      layout: idx === parsed.slides.length - 1 ? 'closing' : 'bullets',
+      kicker: `Slide ${String(idx + 1).padStart(2, '0')}`,
+      title: s.title,
+      bullets: lines.length > 0 ? lines.slice(0, 6) : ['Expand this slide directly on the canvas or with AI.'],
+    };
+  });
+
+  return {
+    deck: sanitizeSlideDeck(
+      {
+        id: makeSlideId('deck'),
+        title: parsed.title,
+        subtitle: `Imported from ${params.fileName}`,
+        templateId: chosenTemplate,
+        aspectRatio: '16:9',
+        transition: 'fade',
+        slides,
+        createdAt: now,
+        updatedAt: now,
+      },
+      parsed.title
+    ),
+    engine: 'local-import',
+    importedSlidesCount: parsed.slides.length,
+  };
+}
+
 

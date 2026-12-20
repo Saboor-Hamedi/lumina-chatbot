@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   ChevronDown,
   Clock,
   Download,
   FileJson,
+  FileText,
   FolderOpen,
   Image as ImageIcon,
   ImagePlus,
@@ -17,6 +19,7 @@ import {
   Plus,
   Presentation,
   Redo2,
+  Save,
   Sparkles,
   StickyNote,
   Trash2,
@@ -37,6 +40,7 @@ import {
   type SlideImagePosition,
   type SlideItem,
   type SlideLayoutId,
+  type SlideOutlineItem,
   type SlideTemplateId,
   type SlideTransitionId,
 } from './slideTypes';
@@ -56,12 +60,15 @@ import {
   exportSlideDeckToPdf,
 } from './utils/slidePdfExporter';
 import { exportSlideDeckToPptx } from './utils/slidePptxExporter';
+import { exportSlideDeckToDocx } from './utils/slideDocxExporter';
 
 interface LuminaSlidesWorkspaceProps {
   /** Initial or externally injected deck (e.g. opened from a Chat Agent PDF card). */
   deck: SlideDeckDocument | null;
   /** Called whenever the deck mutates so Chat cards / parent state stay synchronized. */
   onDeckChange?: (deck: SlideDeckDocument) => void;
+  /** Called whenever the deck is persisted to the local Slides Vault so the Sidebar refreshes immediately. */
+  onVaultSaved?: () => void;
   /** When provided, displays a "Back" button (full-screen overlay modal mode over Chat). */
   onClose?: () => void;
   activeProvider?: AIProviderId;
@@ -118,6 +125,7 @@ function compressImageFileToDataUrl(file: File): Promise<string> {
 export function LuminaSlidesWorkspace({
   deck: externalDeck,
   onDeckChange,
+  onVaultSaved,
   onClose,
   activeProvider,
   activeModel,
@@ -132,7 +140,7 @@ export function LuminaSlidesWorkspace({
   const [isPresenting, setIsPresenting] = useState(false);
   const [generateModalState, setGenerateModalState] = useState<{
     open: boolean;
-    mode: 'prompt' | 'source';
+    mode: 'prompt' | 'source' | 'import';
   }>({ open: false, mode: 'prompt' });
   const [showVaultModal, setShowVaultModal] = useState(false);
   const [showBrandModal, setShowBrandModal] = useState(false);
@@ -144,6 +152,7 @@ export function LuminaSlidesWorkspace({
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isAgentBusy, setIsAgentBusy] = useState(false);
   const [lastAgentSummary, setLastAgentSummary] = useState<string | null>(null);
+  const [canRevertAgentEdit, setCanRevertAgentEdit] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState('');
   const [vaultSaveState, setVaultSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -154,8 +163,9 @@ export function LuminaSlidesWorkspace({
   const imageMenuRef = useRef<HTMLDivElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const lastSavedKeyRef = useRef<string>('');
+  const preAgentDeckRef = useRef<SlideDeckDocument | null>(null);
 
-  // Sync whenever a different deck is opened from Chat
+  // Sync whenever a different deck is opened from Chat or Sidebar
   useEffect(() => {
     if (!externalDeck) return;
     setDeck((prev) => {
@@ -166,6 +176,8 @@ export function LuminaSlidesWorkspace({
     setHistoryPast([]);
     setHistoryFuture([]);
     setLastAgentSummary(null);
+    setCanRevertAgentEdit(false);
+    preAgentDeckRef.current = null;
   }, [externalDeck]);
 
   // Debounced local desktop auto-save into OS app-data Slides Vault
@@ -181,12 +193,38 @@ export function LuminaSlidesWorkspace({
         });
         lastSavedKeyRef.current = saveKey;
         setVaultSaveState('saved');
+        onVaultSaved?.();
       } catch {
         setVaultSaveState('idle');
       }
     }, 1400);
     return () => window.clearTimeout(timer);
-  }, [deck]);
+  }, [deck, onVaultSaved]);
+
+  const handleExplicitSaveToSidebar = useCallback(async () => {
+    setVaultSaveState('saving');
+    try {
+      const stamp = new Date().toISOString();
+      const deckToSave: SlideDeckDocument = { ...deck, updatedAt: stamp };
+      await apiJson(`/api/slides/vault/${encodeURIComponent(deckToSave.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ deck: deckToSave }),
+      });
+      lastSavedKeyRef.current = `${deckToSave.id}::${stamp}`;
+      setDeck(deckToSave);
+      onDeckChange?.(deckToSave);
+      setVaultSaveState('saved');
+      onVaultSaved?.();
+      onNotify?.('Presentation saved', `"${deckToSave.title}" is saved in the Presentations sidebar.`, 'success');
+    } catch (err) {
+      setVaultSaveState('idle');
+      onNotify?.(
+        'Save failed',
+        err instanceof Error ? err.message : 'Unable to save presentation.',
+        'error'
+      );
+    }
+  }, [deck, onDeckChange, onNotify, onVaultSaved]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -332,6 +370,10 @@ export function LuminaSlidesWorkspace({
       comparison: activeSlide.comparison ?? templateSlide.comparison,
       quote: activeSlide.quote ?? templateSlide.quote,
       chart: activeSlide.chart ?? templateSlide.chart,
+      quiz: activeSlide.quiz ?? templateSlide.quiz,
+      dialogue: activeSlide.dialogue ?? templateSlide.dialogue,
+      code: activeSlide.code ?? templateSlide.code,
+      diagram: activeSlide.diagram ?? templateSlide.diagram,
       image: activeSlide.image,
       citation: activeSlide.citation,
       notes: activeSlide.notes ?? templateSlide.notes,
@@ -416,6 +458,7 @@ export function LuminaSlidesWorkspace({
       method: 'PUT',
       body: JSON.stringify({ deck, snapshotLabel: label }),
     });
+    onVaultSaved?.();
     setLastAgentSummary(`Saved version snapshot "${label}".`);
     onNotify?.('Snapshot saved', `Saved checkpoint "${label}" in local Slides Vault.`, 'success');
   };
@@ -564,6 +607,30 @@ export function LuminaSlidesWorkspace({
     }
   };
 
+  const handleExportDocx = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    setShowExportMenu(false);
+    setShowMoreMenu(false);
+    try {
+      await exportSlideDeckToDocx(deck, (cur, total) => setExportProgress(`DOCX ${cur}/${total}`));
+      onNotify?.(
+        'Word document exported',
+        `${deck.title} (${deck.slides.length} sections) saved as .docx.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify?.(
+        'Word export failed',
+        err instanceof Error ? err.message : 'Unable to export .docx file.',
+        'error'
+      );
+    } finally {
+      setIsExporting(false);
+      setExportProgress('');
+    }
+  };
+
   const handleImportJson = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -583,18 +650,33 @@ export function LuminaSlidesWorkspace({
     reader.readAsText(file);
   };
 
+  const handleRevertLastAiEdit = useCallback(() => {
+    const previous = preAgentDeckRef.current;
+    if (!previous) return;
+    commitDeck(previous, true);
+    setActiveIndex((i) => Math.min(previous.slides.length - 1, i));
+    preAgentDeckRef.current = null;
+    setCanRevertAgentEdit(false);
+    setLastAgentSummary('Reverted the last AI edit.');
+  }, [commitDeck]);
+
   const handleAgentUpdate = async (
     instruction: string,
     scope: SlideAgentScope,
-    targetIndexOverride?: number
+    targetIndexOverride?: number,
+    range?: { start: number; end: number }
   ) => {
     if (isAgentBusy) return;
     const targetIdx = targetIndexOverride ?? safeIndex;
+    preAgentDeckRef.current = deck;
+    setCanRevertAgentEdit(false);
     setIsAgentBusy(true);
     setLastAgentSummary(
-      scope === 'single'
-        ? `Updating Slide ${targetIdx + 1}…`
-        : `Updating all ${deck.slides.length} slides…`
+      scope === 'range' && range
+        ? `Updating Slides ${range.start}–${range.end}…`
+        : scope === 'single'
+          ? `Updating Slide ${targetIdx + 1}…`
+          : `Updating all ${deck.slides.length} slides…`
     );
     try {
       const resp = await apiJson<{
@@ -608,6 +690,8 @@ export function LuminaSlidesWorkspace({
           instruction,
           scope,
           activeSlideIndex: targetIdx,
+          rangeStart: range?.start,
+          rangeEnd: range?.end,
           provider: activeProvider,
           model: activeModel,
         }),
@@ -618,9 +702,11 @@ export function LuminaSlidesWorkspace({
         if (targetIdx >= sanitized.slides.length) {
           setActiveIndex(Math.max(0, sanitized.slides.length - 1));
         }
+        setCanRevertAgentEdit(true);
         setLastAgentSummary(resp.summary || 'Updated.');
       }
     } catch (err) {
+      preAgentDeckRef.current = null;
       const msg = err instanceof Error ? err.message : 'Unable to update slides right now.';
       setLastAgentSummary(msg);
       onNotify?.('Slide Agent error', msg, 'error');
@@ -633,6 +719,7 @@ export function LuminaSlidesWorkspace({
     prompt: string;
     slideCount: number;
     templateId: SlideTemplateId;
+    outline?: SlideOutlineItem[];
   }) => {
     setIsAgentBusy(true);
     try {
@@ -642,6 +729,7 @@ export function LuminaSlidesWorkspace({
           prompt: params.prompt,
           slideCount: params.slideCount,
           templateId: params.templateId,
+          outline: params.outline,
           provider: activeProvider,
           model: activeModel,
         }),
@@ -651,6 +739,7 @@ export function LuminaSlidesWorkspace({
         commitDeck(sanitized);
         setActiveIndex(0);
         setGenerateModalState({ open: false, mode: 'prompt' });
+        setCanRevertAgentEdit(false);
         setLastAgentSummary(`Created "${sanitized.title}" (${sanitized.slides.length} slides).`);
       }
     } catch (err) {
@@ -691,12 +780,62 @@ export function LuminaSlidesWorkspace({
         commitDeck(sanitized);
         setActiveIndex(0);
         setGenerateModalState({ open: false, mode: 'source' });
+        setCanRevertAgentEdit(false);
         setLastAgentSummary(`Built "${sanitized.title}" from source (${sanitized.slides.length} slides).`);
       }
     } catch (err) {
       onNotify?.(
         'Conversion failed',
         err instanceof Error ? err.message : 'Could not build slides from source text.',
+        'error'
+      );
+    } finally {
+      setIsAgentBusy(false);
+    }
+  };
+
+  const handleImportExternalPresentation = async (params: {
+    fileName: string;
+    contentBase64?: string;
+    rawText?: string;
+    templateId: SlideTemplateId;
+    restyleWithAi: boolean;
+  }) => {
+    setIsAgentBusy(true);
+    try {
+      const resp = await apiJson<{ deck: SlideDeckDocument; importedSlidesCount: number }>(
+        '/api/slides/import',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            fileName: params.fileName,
+            contentBase64: params.contentBase64,
+            rawText: params.rawText,
+            templateId: params.templateId,
+            restyleWithAi: params.restyleWithAi,
+            provider: activeProvider,
+            model: activeModel,
+          }),
+        }
+      );
+      if (resp?.deck) {
+        const sanitized = sanitizeSlideDeck(resp.deck, params.fileName);
+        commitDeck(sanitized);
+        setActiveIndex(0);
+        setGenerateModalState({ open: false, mode: 'prompt' });
+        setCanRevertAgentEdit(false);
+        onVaultSaved?.();
+        setLastAgentSummary(`Imported "${sanitized.title}" (${sanitized.slides.length} slides).`);
+        onNotify?.(
+          'Presentation imported',
+          `Loaded "${sanitized.title}" with ${sanitized.slides.length} slides.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      onNotify?.(
+        'Import failed',
+        err instanceof Error ? err.message : 'Could not import presentation file.',
         'error'
       );
     } finally {
@@ -745,11 +884,22 @@ export function LuminaSlidesWorkspace({
             className="min-w-[110px] max-w-[230px] text-[13px] font-semibold bg-transparent border border-transparent hover:border-black/[0.08] dark:hover:border-white/[0.1] focus:border-[#2563EB] dark:focus:border-[#60A5FA] focus:outline-none rounded-[6px] px-2 py-0.5 truncate"
           />
 
-          {vaultSaveState !== 'idle' && (
-            <span className="hidden xl:inline text-[10.5px] text-[#848D9C] dark:text-[#6E7787] shrink-0">
-              {vaultSaveState === 'saving' ? 'Saving…' : 'Saved'}
-            </span>
-          )}
+          <button
+            type="button"
+            disabled={vaultSaveState === 'saving'}
+            onClick={() => void handleExplicitSaveToSidebar()}
+            title="Save current presentation to Sidebar"
+            className="h-7 px-2 rounded-[7px] text-[11.5px] font-medium text-[#525A69] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {vaultSaveState === 'saving' ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : vaultSaveState === 'saved' ? (
+              <Check className="w-3 h-3 text-emerald-500" />
+            ) : (
+              <Save className="w-3 h-3" />
+            )}
+            <span>{vaultSaveState === 'saving' ? 'Saving…' : vaultSaveState === 'saved' ? 'Saved' : 'Save'}</span>
+          </button>
         </div>
 
         {/* Center: Essential Slide Editing Controls */}
@@ -967,6 +1117,17 @@ export function LuminaSlidesWorkspace({
                   type="button"
                   onClick={() => {
                     setShowMoreMenu(false);
+                    setGenerateModalState({ open: true, mode: 'import' });
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  <span>Import .pptx / .md File…</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreMenu(false);
                     setShowReviewModal(true);
                   }}
                   className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
@@ -1091,12 +1252,16 @@ export function LuminaSlidesWorkspace({
             className="hidden"
           />
 
-          {/* Clean Split Export Button: 1-click PDF or Dropdown for Editable PowerPoint (.pptx) */}
+          {/* Clean Split Export Button: 1-click Primary Format + Dropdown for .pptx, PDF, and Word .docx */}
           <div className="relative inline-flex items-center" ref={exportMenuRef}>
             <button
               type="button"
               disabled={isExporting}
-              onClick={() => void handleExportPdf()}
+              onClick={() => {
+                if (deck.outputFormat === 'docx') void handleExportDocx();
+                else if (deck.outputFormat === 'pdf') void handleExportPdf();
+                else void handleExportPptx();
+              }}
               className="h-7 pl-3 pr-2 rounded-l-[7px] bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {isExporting ? (
@@ -1107,7 +1272,13 @@ export function LuminaSlidesWorkspace({
               ) : (
                 <>
                   <Download className="w-3 h-3" />
-                  <span>Export PDF</span>
+                  <span>
+                    {deck.outputFormat === 'docx'
+                      ? 'Export .docx'
+                      : deck.outputFormat === 'pdf'
+                        ? 'Export PDF'
+                        : 'Export .pptx'}
+                  </span>
                 </>
               )}
             </button>
@@ -1115,14 +1286,25 @@ export function LuminaSlidesWorkspace({
               type="button"
               disabled={isExporting}
               onClick={() => setShowExportMenu((v) => !v)}
-              title="More export formats (.pptx, PDF)"
+              title="Export formats (.pptx, PDF, Word .docx)"
               className="h-7 w-6 rounded-r-[7px] bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white border-l border-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <ChevronDown className="w-3.5 h-3.5" />
             </button>
 
             {showExportMenu && (
-              <div className="absolute right-0 top-9 z-40 w-52 p-1 rounded-[10px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl">
+              <div className="absolute right-0 top-9 z-40 w-56 p-1 rounded-[10px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => void handleExportPptx()}
+                  className="w-full px-2.5 py-2 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <Presentation className="w-3.5 h-3.5 text-amber-500" />
+                  <div>
+                    <div className="font-medium leading-tight">PowerPoint (.pptx)</div>
+                    <div className="text-[10.5px] text-[#64748B]">Editable native slides</div>
+                  </div>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleExportPdf()}
@@ -1136,13 +1318,13 @@ export function LuminaSlidesWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleExportPptx()}
+                  onClick={() => void handleExportDocx()}
                   className="w-full px-2.5 py-2 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
                 >
-                  <Presentation className="w-3.5 h-3.5 text-amber-500" />
+                  <FileText className="w-3.5 h-3.5 text-sky-500" />
                   <div>
-                    <div className="font-medium leading-tight">PowerPoint (.pptx)</div>
-                    <div className="text-[10.5px] text-[#64748B]">Editable native slides</div>
+                    <div className="font-medium leading-tight">Word Document (.docx)</div>
+                    <div className="text-[10.5px] text-[#64748B]">Editable handout & notes</div>
                   </div>
                 </button>
               </div>
@@ -1178,6 +1360,7 @@ export function LuminaSlidesWorkspace({
                   deckUpdatedAt={deck.updatedAt}
                   templateId={deck.templateId}
                   brand={deck.brand}
+                  direction={deck.direction}
                   slideIndex={safeIndex}
                   totalSlides={deck.slides.length}
                   editable
@@ -1207,6 +1390,13 @@ export function LuminaSlidesWorkspace({
                 totalSlides={deck.slides.length}
                 isBusy={isAgentBusy}
                 lastSummary={lastAgentSummary}
+                canRevert={canRevertAgentEdit}
+                onRevert={handleRevertLastAiEdit}
+                onQuickSnapshot={() =>
+                  void handleSaveSnapshot(
+                    `Before tweak ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                  )
+                }
                 densityNotice={
                   density.isDense && density.reason
                     ? { reason: density.reason, canSplit: density.canSplit }
@@ -1219,7 +1409,9 @@ export function LuminaSlidesWorkspace({
                     'single'
                   )
                 }
-                onSubmit={handleAgentUpdate}
+                onSubmit={(instruction, scope, range) =>
+                  handleAgentUpdate(instruction, scope, undefined, range)
+                }
               />
             </div>
           </div>
@@ -1238,6 +1430,7 @@ export function LuminaSlidesWorkspace({
         <SlidePresentModal
           deck={deck}
           activeIndex={safeIndex}
+          activeProvider={activeProvider}
           onChangeIndex={setActiveIndex}
           onChangeTransition={handleChangeTransition}
           onClose={() => setIsPresenting(false)}
@@ -1249,8 +1442,11 @@ export function LuminaSlidesWorkspace({
           initialTemplateId={deck.templateId}
           initialMode={generateModalState.mode}
           isBusy={isAgentBusy}
+          activeProvider={activeProvider}
+          activeModel={activeModel}
           onGenerate={handleGenerateNewDeck}
           onGenerateFromSource={handleGenerateFromSource}
+          onImportFile={handleImportExternalPresentation}
           onClose={() => setGenerateModalState((s) => ({ ...s, open: false }))}
         />
       )}

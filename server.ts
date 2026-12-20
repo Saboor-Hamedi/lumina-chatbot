@@ -23,16 +23,26 @@ import {
   generateDeckFromSourceWithAgent,
   generateSlideDeckWithAgent,
   generateSlideImageWithAgent,
+  generateSlideOutlineWithAgent,
+  importPresentationWithAgent,
   reviewSlideDeckWithAgent,
   updateSlideDeckWithAgent,
 } from './src/lumina-agent/luminaAgentSlides.ts';
+import { AI_TTS_VOICES, synthesizeSlideSpeechWithAi } from './src/lumina-agent/luminaAgentTts.ts';
 import {
   deleteSlideVaultDeck,
   getSlideVaultDeck,
   listSlideVaultDecks,
   saveSlideVaultDeck,
 } from './src/services/slideVaultStore.ts';
-import type { SlideAgentScope, SlideDeckDocument, SlideTemplateId } from './src/lumina-slides/slideTypes.ts';
+import {
+  sanitizeSlideDeck,
+  type SlideAgentScope,
+  type SlideDeckDocument,
+  type SlideLayoutId,
+  type SlideOutlineItem,
+  type SlideTemplateId,
+} from './src/lumina-slides/slideTypes.ts';
 import {
   getAppSettings,
   hydrateEnvFromAppSettings,
@@ -982,6 +992,16 @@ async function startServer() {
           writeEvent({ type: 'sessionTitle', sessionId, title: updatedSessionTitle });
         }
 
+        const rawActiveSlideDeck = req.body?.activeSlideDeck as Partial<SlideDeckDocument> | undefined;
+        const activeSlideDeck: SlideDeckDocument | undefined =
+          rawActiveSlideDeck &&
+          typeof rawActiveSlideDeck === 'object' &&
+          Array.isArray(rawActiveSlideDeck.slides) &&
+          rawActiveSlideDeck.slides.length > 0 &&
+          rawActiveSlideDeck.slides.length <= 25
+            ? sanitizeSlideDeck(rawActiveSlideDeck)
+            : undefined;
+
         const result = await luminaAgent.streamChat(
           {
             provider,
@@ -997,6 +1017,7 @@ async function startServer() {
             quotedText: quotedText || undefined,
             mediaRequest,
             attachedImages: attachedImages.length > 0 ? attachedImages : undefined,
+            activeSlideDeck,
           },
           (evt) => writeEvent(evt as unknown as Record<string, unknown>)
         );
@@ -1643,7 +1664,7 @@ async function startServer() {
   });
 
   // Slide & PDF Presentation Studio AI routes (DB-free, multi-provider with offline fallback)
-  app.post('/api/slides/generate', async (req, res) => {
+  app.post('/api/slides/outline', async (req, res) => {
     try {
       const prompt = String(req.body?.prompt ?? '').trim().slice(0, 1200);
       if (!prompt) return res.status(400).json({ error: 'Presentation topic prompt is required.' });
@@ -1656,10 +1677,55 @@ async function startServer() {
         ? (req.body.provider as AIProviderId)
         : undefined;
       const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+      const result = await generateSlideOutlineWithAgent({
+        prompt,
+        slideCount,
+        templateId,
+        provider,
+        model,
+      });
+      res.json(result);
+    } catch (error) {
+      logError('Slide outline generation failed:', error);
+      res.status(500).json({ error: 'Unable to generate presentation outline.' });
+    }
+  });
+
+  app.post('/api/slides/generate', async (req, res) => {
+    try {
+      const prompt = String(req.body?.prompt ?? '').trim().slice(0, 1200);
+      if (!prompt) return res.status(400).json({ error: 'Presentation topic prompt is required.' });
+      const slideCount = Math.max(3, Math.min(25, Math.round(Number(req.body?.slideCount) || 10)));
+      const templateId =
+        typeof req.body?.templateId === 'string'
+          ? (req.body.templateId as SlideTemplateId)
+          : undefined;
+      const rawOutline: unknown[] = Array.isArray(req.body?.outline) ? req.body.outline : [];
+      const outline: SlideOutlineItem[] | undefined =
+        rawOutline.length >= 3
+          ? rawOutline
+              .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+              .slice(0, 25)
+              .map((o, idx) => ({
+                id: typeof o.id === 'string' ? o.id.slice(0, 48) : `out-${idx + 1}`,
+                title: String(o.title ?? `Slide ${idx + 1}`).trim().slice(0, 110) || `Slide ${idx + 1}`,
+                layout: (typeof o.layout === 'string' ? o.layout : 'bullets') as SlideLayoutId,
+                section:
+                  typeof o.section === 'string' && o.section.trim()
+                    ? o.section.trim().slice(0, 40)
+                    : undefined,
+                summary: String(o.summary ?? '').trim().slice(0, 200),
+              }))
+          : undefined;
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
       const result = await generateSlideDeckWithAgent({
         prompt,
         slideCount,
         templateId,
+        outline,
         provider,
         model,
       });
@@ -1680,8 +1746,18 @@ async function startServer() {
       if (!instruction) {
         return res.status(400).json({ error: 'Update instruction cannot be empty.' });
       }
-      const scope: SlideAgentScope = req.body?.scope === 'all' ? 'all' : 'single';
+      const rawScope = req.body?.scope;
+      const scope: SlideAgentScope =
+        rawScope === 'all' ? 'all' : rawScope === 'range' ? 'range' : 'single';
       const activeSlideIndex = Math.max(0, Math.round(Number(req.body?.activeSlideIndex) || 0));
+      const rangeStart =
+        req.body?.rangeStart != null
+          ? Math.max(1, Math.min(deck.slides.length, Math.round(Number(req.body.rangeStart) || 1)))
+          : undefined;
+      const rangeEnd =
+        req.body?.rangeEnd != null
+          ? Math.max(1, Math.min(deck.slides.length, Math.round(Number(req.body.rangeEnd) || deck.slides.length)))
+          : undefined;
       const provider = VALID_PROVIDERS.has(req.body?.provider)
         ? (req.body.provider as AIProviderId)
         : undefined;
@@ -1691,6 +1767,8 @@ async function startServer() {
         instruction,
         scope,
         activeSlideIndex,
+        rangeStart,
+        rangeEnd,
         provider,
         model,
       });
@@ -1698,6 +1776,58 @@ async function startServer() {
     } catch (error) {
       logError('Slide deck update failed:', error);
       res.status(500).json({ error: 'Unable to update slide deck.' });
+    }
+  });
+
+  app.post('/api/slides/import', async (req, res) => {
+    try {
+      const fileName = String(req.body?.fileName ?? '').trim().slice(0, 180);
+      if (!fileName || !/\.(pptx|md|markdown|txt)$/i.test(fileName)) {
+        return res
+          .status(400)
+          .json({ error: 'Please select a .pptx, .md, or .txt presentation file.' });
+      }
+      const contentBase64 =
+        typeof req.body?.contentBase64 === 'string' ? req.body.contentBase64 : undefined;
+      const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText : undefined;
+      if (contentBase64 && contentBase64.length > 16_800_000) {
+        return res.status(413).json({ error: 'Imported .pptx file exceeds the 12 MB limit.' });
+      }
+      if (rawText && rawText.length > 500_000) {
+        return res.status(413).json({ error: 'Imported text file exceeds the 500 KB limit.' });
+      }
+      if (!contentBase64 && !rawText?.trim()) {
+        return res.status(400).json({ error: 'Imported file content is empty.' });
+      }
+      const templateId =
+        typeof req.body?.templateId === 'string'
+          ? (req.body.templateId as SlideTemplateId)
+          : undefined;
+      const restyleWithAi = req.body?.restyleWithAi !== false;
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+
+      const result = await importPresentationWithAgent({
+        fileName,
+        contentBase64,
+        rawText,
+        templateId,
+        restyleWithAi,
+        provider,
+        model,
+      });
+      try {
+        saveSlideVaultDeck(result.deck);
+      } catch {
+        // Non-fatal if vault write fails
+      }
+      res.json(result);
+    } catch (error) {
+      logError('Presentation file import failed:', error);
+      const msg = error instanceof Error ? error.message : 'Unable to import presentation file.';
+      res.status(400).json({ error: msg });
     }
   });
 
@@ -1773,6 +1903,42 @@ async function startServer() {
     } catch (error) {
       logError('Source-to-slides generation failed:', error);
       res.status(500).json({ error: 'Unable to convert source into presentation.' });
+    }
+  });
+
+  app.get('/api/slides/tts/voices', (_req, res) => {
+    res.json({ voices: AI_TTS_VOICES });
+  });
+
+  app.post('/api/slides/tts', async (req, res) => {
+    try {
+      const text = String(req.body?.text ?? '').trim();
+      if (!text) return res.status(400).json({ error: 'Narration text is required.' });
+      if (text.length > 3000) {
+        return res.status(400).json({ error: 'Narration text is too long (max 3000 characters).' });
+      }
+      const voiceId = typeof req.body?.voiceId === 'string' ? req.body.voiceId.trim().slice(0, 48) : undefined;
+      const slideTitle =
+        typeof req.body?.slideTitle === 'string' ? req.body.slideTitle.trim().slice(0, 140) : undefined;
+      const language =
+        typeof req.body?.language === 'string' ? req.body.language.trim().slice(0, 48) : undefined;
+      const provider = VALID_PROVIDERS.has(req.body?.provider)
+        ? (req.body.provider as AIProviderId)
+        : undefined;
+
+      const result = await synthesizeSlideSpeechWithAi({
+        text,
+        voiceId,
+        provider,
+        slideTitle,
+        language,
+      });
+      res.json(result);
+    } catch (error) {
+      logError('Slide AI TTS failed:', error);
+      const msg = error instanceof Error ? error.message : 'Unable to generate AI narration audio.';
+      const status = msg.includes('No neural AI voice provider') ? 400 : 500;
+      res.status(status).json({ error: msg });
     }
   });
 

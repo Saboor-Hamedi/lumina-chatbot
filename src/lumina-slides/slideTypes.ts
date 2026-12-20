@@ -8,6 +8,10 @@ export type SlideLayoutId =
   | 'timeline'
   | 'comparison'
   | 'quote'
+  | 'quiz'
+  | 'dialogue'
+  | 'code'
+  | 'diagram'
   | 'closing';
 
 export type SlideImagePosition = 'right' | 'left' | 'background' | 'top';
@@ -125,6 +129,54 @@ export interface SlideComparisonRow {
   right: string;
 }
 
+export interface SlideQuizSpec {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation?: string;
+}
+
+export interface SlideDialogueTurn {
+  speaker: 'A' | 'B';
+  text: string;
+  translation?: string;
+}
+
+export interface SlideDialogueSpec {
+  speakerA: string;
+  speakerB: string;
+  context?: string;
+  turns: SlideDialogueTurn[];
+}
+
+export interface SlideCodeSpec {
+  language: string;
+  code: string;
+  caption?: string;
+}
+
+export type SlideDiagramKind = 'flow' | 'cycle' | 'hierarchy';
+
+export interface SlideDiagramNode {
+  id: string;
+  label: string;
+  detail?: string;
+}
+
+export interface SlideDiagramSpec {
+  kind: SlideDiagramKind;
+  title?: string;
+  nodes: SlideDiagramNode[];
+}
+
+export interface SlideOutlineItem {
+  id: string;
+  title: string;
+  layout: SlideLayoutId;
+  section?: string;
+  summary: string;
+}
+
 export interface SlideItem {
   id: string;
   layout: SlideLayoutId;
@@ -149,11 +201,17 @@ export interface SlideItem {
     role?: string;
   };
   chart?: SlideChartSpec;
+  quiz?: SlideQuizSpec;
+  dialogue?: SlideDialogueSpec;
+  code?: SlideCodeSpec;
+  diagram?: SlideDiagramSpec;
   image?: SlideImageSpec;
   /** Optional source citation shown subtly in the slide footer */
   citation?: string;
   notes?: string;
 }
+
+export type SlideOutputFormat = 'pptx' | 'pdf' | 'docx' | 'slides';
 
 export interface SlideDeckDocument {
   id: string;
@@ -162,7 +220,11 @@ export interface SlideDeckDocument {
   author?: string;
   templateId: SlideTemplateId;
   aspectRatio: '16:9';
+  outputFormat?: SlideOutputFormat;
   transition?: SlideTransitionId;
+  direction?: 'ltr' | 'rtl';
+  language?: string;
+  audience?: string;
   brand?: SlideBrandKit;
   slides: SlideItem[];
   createdAt: string;
@@ -201,7 +263,7 @@ export interface SlideReviewReport {
   suggestions: SlideReviewSuggestion[];
 }
 
-export type SlideAgentScope = 'single' | 'all';
+export type SlideAgentScope = 'single' | 'range' | 'all';
 
 export const SLIDE_LAYOUT_OPTIONS: Array<{
   id: SlideLayoutId;
@@ -217,6 +279,10 @@ export const SLIDE_LAYOUT_OPTIONS: Array<{
   { id: 'timeline', label: 'Roadmap', description: 'Phased execution timeline & milestones' },
   { id: 'comparison', label: 'Comparison', description: 'Structured side-by-side matrix' },
   { id: 'quote', label: 'Pull Quote', description: 'Editorial statement with attribution' },
+  { id: 'quiz', label: 'Interactive Quiz', description: 'Multiple-choice check with revealable answer' },
+  { id: 'dialogue', label: 'Dialogue', description: 'Two-speaker conversation bubbles for lessons' },
+  { id: 'code', label: 'Code Example', description: 'Clean syntax-framed code block & explanation' },
+  { id: 'diagram', label: 'Flow Diagram', description: 'Node-and-arrow process, cycle, or hierarchy map' },
   { id: 'closing', label: 'Closing', description: 'Next steps and final takeaway' },
 ];
 
@@ -230,6 +296,10 @@ const VALID_LAYOUTS = new Set<SlideLayoutId>([
   'timeline',
   'comparison',
   'quote',
+  'quiz',
+  'dialogue',
+  'code',
+  'diagram',
   'closing',
 ]);
 
@@ -413,6 +483,91 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     }
   }
 
+  let quiz: SlideQuizSpec | undefined;
+  if (src.quiz && typeof src.quiz === 'object') {
+    const qz = src.quiz as Record<string, unknown>;
+    const options = Array.isArray(qz.options)
+      ? qz.options
+          .map((o) => cleanOptStr(o, 140))
+          .filter((o): o is string => Boolean(o))
+          .slice(0, 5)
+      : [];
+    const question = cleanOptStr(qz.question, 220);
+    if (question && options.length >= 2) {
+      const rawIdx = Math.round(Number(qz.correctIndex));
+      const correctIndex =
+        Number.isFinite(rawIdx) && rawIdx >= 0 && rawIdx < options.length ? rawIdx : 0;
+      quiz = {
+        question,
+        options,
+        correctIndex,
+        explanation: cleanOptStr(qz.explanation, 240),
+      };
+    }
+  }
+
+  let dialogue: SlideDialogueSpec | undefined;
+  if (src.dialogue && typeof src.dialogue === 'object') {
+    const dlg = src.dialogue as Record<string, unknown>;
+    const turns = Array.isArray(dlg.turns)
+      ? dlg.turns
+          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+          .slice(0, 6)
+          .map((t, i) => ({
+            speaker: (t.speaker === 'B' ? 'B' : t.speaker === 'A' ? 'A' : i % 2 === 0 ? 'A' : 'B') as
+              | 'A'
+              | 'B',
+            text: cleanStr(t.text, '...', 180),
+            translation: cleanOptStr(t.translation, 180),
+          }))
+      : [];
+    if (turns.length >= 2) {
+      dialogue = {
+        speakerA: cleanStr(dlg.speakerA, 'Speaker A', 36),
+        speakerB: cleanStr(dlg.speakerB, 'Speaker B', 36),
+        context: cleanOptStr(dlg.context, 120),
+        turns,
+      };
+    }
+  }
+
+  let code: SlideCodeSpec | undefined;
+  if (src.code && typeof src.code === 'object') {
+    const cd = src.code as Record<string, unknown>;
+    const rawCode = typeof cd.code === 'string' ? cd.code.replace(/\r\n/g, '\n').trim() : '';
+    if (rawCode) {
+      code = {
+        language: cleanStr(cd.language, 'text', 24),
+        code: rawCode.slice(0, 1400),
+        caption: cleanOptStr(cd.caption, 180),
+      };
+    }
+  }
+
+  let diagram: SlideDiagramSpec | undefined;
+  if (src.diagram && typeof src.diagram === 'object') {
+    const dg = src.diagram as Record<string, unknown>;
+    const kind: SlideDiagramKind =
+      dg.kind === 'cycle' || dg.kind === 'hierarchy' ? dg.kind : 'flow';
+    const nodes = Array.isArray(dg.nodes)
+      ? dg.nodes
+          .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
+          .slice(0, 6)
+          .map((n, i) => ({
+            id: cleanStr(n.id, `n${i + 1}`, 24),
+            label: cleanStr(n.label, `Step ${i + 1}`, 42),
+            detail: cleanOptStr(n.detail, 90),
+          }))
+      : [];
+    if (nodes.length >= 2) {
+      diagram = {
+        kind,
+        title: cleanOptStr(dg.title, 72),
+        nodes,
+      };
+    }
+  }
+
   let image: SlideImageSpec | undefined;
   if (src.image && typeof src.image === 'object') {
     const img = src.image as Record<string, unknown>;
@@ -448,6 +603,10 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     comparison,
     quote,
     chart,
+    quiz,
+    dialogue,
+    code,
+    diagram,
     image,
     citation: cleanOptStr(src.citation, 140),
     notes: cleanOptStr(src.notes, 700),
@@ -487,6 +646,17 @@ export function sanitizeSlideDeck(
     }
   }
 
+  const direction: 'ltr' | 'rtl' | undefined =
+    src.direction === 'rtl' ? 'rtl' : src.direction === 'ltr' ? 'ltr' : undefined;
+
+  const outputFormat: SlideOutputFormat | undefined =
+    src.outputFormat === 'pptx' ||
+    src.outputFormat === 'pdf' ||
+    src.outputFormat === 'docx' ||
+    src.outputFormat === 'slides'
+      ? src.outputFormat
+      : undefined;
+
   return {
     id:
       typeof src.id === 'string' && src.id.trim()
@@ -497,7 +667,11 @@ export function sanitizeSlideDeck(
     author: cleanOptStr(src.author, 80),
     templateId,
     aspectRatio: '16:9',
+    outputFormat,
     transition,
+    direction,
+    language: cleanOptStr(src.language, 48),
+    audience: cleanOptStr(src.audience, 64),
     brand,
     slides,
     createdAt: typeof src.createdAt === 'string' ? src.createdAt : now,
@@ -639,6 +813,80 @@ export function createSlideForLayout(layout: SlideLayoutId, index: number): Slid
           role: 'Executive Briefing Notes',
         },
         notes: 'Pause after reading the statement to anchor the transition to the next section.',
+      };
+    case 'quiz':
+      return {
+        id,
+        layout,
+        kicker: 'Quick Check',
+        title: 'Test Your Understanding',
+        subtitle: 'Select the best answer below, then click Reveal Answer in Presenter Mode.',
+        quiz: {
+          question: 'Which sentence is grammatically natural in everyday English?',
+          options: [
+            'I am having 22 years old.',
+            'I am 22 years old.',
+            'I have 22 years old.',
+            'My age has 22 years.',
+          ],
+          correctIndex: 1,
+          explanation: 'In English, use the verb "to be" (I am + age) rather than "to have" when stating age.',
+        },
+        notes: 'Give learners 20 seconds to pick an answer before revealing the explanation.',
+      };
+    case 'dialogue':
+      return {
+        id,
+        layout,
+        kicker: 'Real Conversation',
+        title: 'Meeting Someone New',
+        dialogue: {
+          speakerA: 'Maya',
+          speakerB: 'Liam',
+          context: 'First day at a language workshop',
+          turns: [
+            { speaker: 'A', text: 'Hi! I am Maya. Nice to meet you.' },
+            { speaker: 'B', text: 'Nice to meet you too, Maya! I am Liam. Where are you from?' },
+            { speaker: 'A', text: 'I am from Madrid, and I am learning English for my work.' },
+            { speaker: 'B', text: 'That is awesome. Let us practice together today!' },
+          ],
+        },
+        callout: 'Try reading Speaker A and Speaker B aloud with a partner.',
+        notes: 'Model natural intonation and friendly pacing for each line.',
+      };
+    case 'code':
+      return {
+        id,
+        layout,
+        kicker: 'Code Walkthrough',
+        title: 'Clean Example in Practice',
+        subtitle: 'Read the snippet top to bottom and notice how each step stays self-contained.',
+        code: {
+          language: 'python',
+          code: `def greet_learner(name: str, level: str = "Beginner") -> str:\n    return f"Welcome, {name}! Starting {level} track."\n\nprint(greet_learner("Sara", "A1"))`,
+          caption: 'Default parameter values keep function calls concise and readable.',
+        },
+        callout: 'Tip: Keep slide code snippets under 10 lines so every line stays readable.',
+        notes: 'Walk through the function signature first, then trace the return value.',
+      };
+    case 'diagram':
+      return {
+        id,
+        layout,
+        kicker: 'Visual Map',
+        title: 'How the Pieces Connect',
+        subtitle: 'Follow the flow from left to right to see how each stage feeds the next.',
+        diagram: {
+          kind: 'flow',
+          title: 'Core Workflow',
+          nodes: [
+            { id: 'n1', label: '1. Input', detail: 'Gather context & key goals' },
+            { id: 'n2', label: '2. Structure', detail: 'Organize core building blocks' },
+            { id: 'n3', label: '3. Practice', detail: 'Apply with guided examples' },
+            { id: 'n4', label: '4. Mastery', detail: 'Review & iterate confidently' },
+          ],
+        },
+        notes: 'Highlight how each stage builds directly on the previous step.',
       };
     case 'closing':
       return {

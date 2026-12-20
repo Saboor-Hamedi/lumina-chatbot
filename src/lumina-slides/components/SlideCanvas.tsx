@@ -25,6 +25,8 @@ interface SlideCanvasProps {
   deckUpdatedAt?: string;
   templateId: SlideTemplateId;
   brand?: SlideBrandKit;
+  direction?: 'ltr' | 'rtl';
+  presentMode?: boolean;
   slideIndex: number;
   totalSlides: number;
   editable?: boolean;
@@ -332,6 +334,8 @@ export function SlideCanvas({
   deckUpdatedAt,
   templateId,
   brand,
+  direction = 'ltr',
+  presentMode = false,
   slideIndex,
   totalSlides,
   editable = false,
@@ -346,11 +350,18 @@ export function SlideCanvas({
   const [scale, setScale] = useState(1);
   const [dragOver, setDragOver] = useState(false);
   const [bgFailed, setBgFailed] = useState(false);
+  const [selectedQuizIdx, setSelectedQuizIdx] = useState<number | null>(null);
+  const [quizRevealed, setQuizRevealed] = useState(false);
   const tpl = resolveSlideTemplate(templateId, brand);
 
   useEffect(() => {
     setBgFailed(false);
   }, [slide.image?.url]);
+
+  useEffect(() => {
+    setSelectedQuizIdx(null);
+    setQuizRevealed(false);
+  }, [slide.id]);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -570,6 +581,7 @@ export function SlideCanvas({
       )}
 
       <div
+        dir={direction}
         className="absolute top-0 left-0 origin-top-left"
         style={{
           width: LOGICAL_W,
@@ -1090,6 +1102,446 @@ export function SlideCanvas({
                         </div>
                       )}
                     </div>
+                  </div>
+                ) : slide.layout === 'quiz' && slide.quiz ? (
+                  <div className="flex flex-col gap-3 h-full max-h-[322px]">
+                    <div
+                      className="rounded-xl px-5 py-3.5"
+                      style={{
+                        backgroundColor: tpl.surface,
+                        border: `1px solid ${tpl.surfaceBorder}`,
+                      }}
+                    >
+                      {editable ? (
+                        <input
+                          type="text"
+                          value={slide.quiz.question}
+                          onChange={(e) =>
+                            onChangeSlide?.({ quiz: { ...slide.quiz!, question: e.target.value } })
+                          }
+                          className={`${inputBase} text-[16px] font-semibold`}
+                          style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                        />
+                      ) : (
+                        <div
+                          className="text-[16px] font-semibold leading-snug"
+                          style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                        >
+                          {slide.quiz.question}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {slide.quiz.options.map((opt, oi) => {
+                        const letter = String.fromCharCode(65 + oi);
+                        const isCorrect = oi === slide.quiz!.correctIndex;
+                        const isPicked = selectedQuizIdx === oi;
+                        const showCorrect = (!presentMode && isCorrect) || (presentMode && quizRevealed && isCorrect);
+                        const showWrong = presentMode && quizRevealed && isPicked && !isCorrect;
+                        return (
+                          <div
+                            key={oi}
+                            onClick={() => {
+                              if (presentMode) {
+                                setSelectedQuizIdx(oi);
+                                setQuizRevealed(true);
+                              }
+                            }}
+                            className={`rounded-xl px-4 py-3 flex items-center gap-3 transition-colors ${
+                              presentMode ? 'cursor-pointer' : ''
+                            }`}
+                            style={{
+                              backgroundColor: showCorrect
+                                ? hexToRgba('#16A34A', tpl.isDark ? 0.24 : 0.12)
+                                : showWrong
+                                  ? hexToRgba('#DC2626', tpl.isDark ? 0.24 : 0.1)
+                                  : isPicked
+                                    ? hexToRgba(tpl.accent, tpl.isDark ? 0.2 : 0.1)
+                                    : tpl.surface,
+                              border: `1px solid ${
+                                showCorrect
+                                  ? '#16A34A'
+                                  : showWrong
+                                    ? '#DC2626'
+                                    : isPicked
+                                      ? tpl.accent
+                                      : tpl.surfaceBorder
+                              }`,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              disabled={!editable}
+                              onClick={(e) => {
+                                if (!editable) return;
+                                e.stopPropagation();
+                                onChangeSlide?.({ quiz: { ...slide.quiz!, correctIndex: oi } });
+                              }}
+                              title={editable ? 'Mark as correct answer' : undefined}
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center text-[12px] font-bold shrink-0 tabular-nums ${
+                                editable ? 'cursor-pointer' : 'pointer-events-none'
+                              }`}
+                              style={{
+                                backgroundColor: showCorrect ? '#16A34A' : hexToRgba(tpl.accent, 0.14),
+                                color: showCorrect ? '#FFFFFF' : tpl.accent,
+                              }}
+                            >
+                              {letter}
+                            </button>
+                            {editable ? (
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) => {
+                                  const nextOpts = slide.quiz!.options.map((o, idx) =>
+                                    idx === oi ? e.target.value : o
+                                  );
+                                  onChangeSlide?.({ quiz: { ...slide.quiz!, options: nextOpts } });
+                                }}
+                                className={`${inputBase} text-[13px]`}
+                                style={{ color: tpl.textColor }}
+                              />
+                            ) : (
+                              <span className="text-[13px] font-medium leading-snug" style={{ color: tpl.textColor }}>
+                                {opt}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-auto flex items-center justify-between gap-3">
+                      {presentMode && !quizRevealed ? (
+                        <button
+                          type="button"
+                          onClick={() => setQuizRevealed(true)}
+                          className="px-3.5 py-1.5 rounded-lg text-[12px] font-semibold cursor-pointer"
+                          style={{ backgroundColor: tpl.accent, color: tpl.accentText }}
+                        >
+                          Reveal Answer
+                        </button>
+                      ) : (
+                        <div className="flex-1 min-w-0">
+                          {editable ? (
+                            <input
+                              type="text"
+                              value={slide.quiz.explanation ?? ''}
+                              placeholder="Explanation shown after answering…"
+                              onChange={(e) =>
+                                onChangeSlide?.({ quiz: { ...slide.quiz!, explanation: e.target.value } })
+                              }
+                              className={`${inputBase} text-[12px] font-medium`}
+                              style={{ color: tpl.mutedColor }}
+                            />
+                          ) : (
+                            slide.quiz.explanation && (
+                              <div className="text-[12.5px] font-medium leading-snug" style={{ color: tpl.textColor }}>
+                                <span className="font-bold mr-1.5" style={{ color: '#16A34A' }}>
+                                  Answer ({String.fromCharCode(65 + slide.quiz.correctIndex)}):
+                                </span>
+                                {slide.quiz.explanation}
+                              </div>
+                            )
+                          )}
+                        </div>
+                      )}
+                      {presentMode && quizRevealed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuizRevealed(false);
+                            setSelectedQuizIdx(null);
+                          }}
+                          className="text-[11.5px] font-medium underline shrink-0 cursor-pointer"
+                          style={{ color: tpl.mutedColor }}
+                        >
+                          Hide
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : slide.layout === 'dialogue' && slide.dialogue ? (
+                  <div className="flex flex-col gap-2.5 h-full max-h-[322px]">
+                    <div className="flex items-center justify-between text-[11.5px]" style={{ color: tpl.mutedColor }}>
+                      <span>
+                        <strong style={{ color: tpl.accent }}>{slide.dialogue.speakerA}</strong>
+                        <span className="mx-1.5">·</span>
+                        <strong style={{ color: tpl.titleColor }}>{slide.dialogue.speakerB}</strong>
+                      </span>
+                      {slide.dialogue.context && <span>{slide.dialogue.context}</span>}
+                    </div>
+                    <div className="flex-1 flex flex-col justify-center gap-2.5 overflow-hidden">
+                      {slide.dialogue.turns.slice(0, 5).map((turn, ti) => {
+                        const isA = turn.speaker === 'A';
+                        const name = isA ? slide.dialogue!.speakerA : slide.dialogue!.speakerB;
+                        return (
+                          <div
+                            key={ti}
+                            className={`flex flex-col max-w-[78%] ${isA ? 'self-start' : 'self-end items-end'}`}
+                          >
+                            <span
+                              className="text-[10.5px] font-semibold mb-0.5 px-1"
+                              style={{ color: isA ? tpl.accent : tpl.mutedColor }}
+                            >
+                              {name}
+                            </span>
+                            <div
+                              className="rounded-xl px-4 py-2.5 w-full"
+                              style={{
+                                backgroundColor: isA
+                                  ? hexToRgba(tpl.accent, tpl.isDark ? 0.16 : 0.09)
+                                  : tpl.surface,
+                                border: `1px solid ${
+                                  isA ? hexToRgba(tpl.accent, 0.32) : tpl.surfaceBorder
+                                }`,
+                              }}
+                            >
+                              {editable ? (
+                                <input
+                                  type="text"
+                                  value={turn.text}
+                                  onChange={(e) => {
+                                    const nextTurns = slide.dialogue!.turns.map((t, idx) =>
+                                      idx === ti ? { ...t, text: e.target.value } : t
+                                    );
+                                    onChangeSlide?.({ dialogue: { ...slide.dialogue!, turns: nextTurns } });
+                                  }}
+                                  className={`${inputBase} text-[13px]`}
+                                  style={{ color: tpl.textColor }}
+                                />
+                              ) : (
+                                <div className="text-[13px] leading-snug" style={{ color: tpl.textColor }}>
+                                  {turn.text}
+                                </div>
+                              )}
+                              {turn.translation && (
+                                <div className="text-[11px] mt-0.5" style={{ color: tpl.mutedColor }}>
+                                  {turn.translation}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {slide.callout && (
+                      <div className="text-[11.5px] font-medium" style={{ color: tpl.mutedColor }}>
+                        {slide.callout}
+                      </div>
+                    )}
+                  </div>
+                ) : slide.layout === 'code' && slide.code ? (
+                  <div className="flex flex-col gap-3 h-full max-h-[322px]">
+                    <div
+                      className="flex-1 min-h-0 rounded-xl overflow-hidden flex flex-col"
+                      style={{
+                        backgroundColor: tpl.isDark ? '#0B0F17' : '#111827',
+                        border: `1px solid ${tpl.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.18)'}`,
+                      }}
+                    >
+                      <div className="px-4 py-2 flex items-center justify-between border-b border-white/10 text-[11px] font-mono text-slate-400">
+                        <span>{slide.code.language || 'code'}</span>
+                        <span className="tabular-nums">
+                          {slide.code.code.split('\n').length} lines
+                        </span>
+                      </div>
+                      {editable ? (
+                        <textarea
+                          value={slide.code.code}
+                          onChange={(e) =>
+                            onChangeSlide?.({ code: { ...slide.code!, code: e.target.value } })
+                          }
+                          spellCheck={false}
+                          dir="ltr"
+                          className="flex-1 w-full p-4 bg-transparent font-mono text-[13px] leading-relaxed text-slate-100 focus:outline-none resize-none"
+                        />
+                      ) : (
+                        <pre
+                          dir="ltr"
+                          className="flex-1 p-4 font-mono text-[13px] leading-relaxed text-slate-100 overflow-hidden whitespace-pre-wrap"
+                        >
+                          <code>{slide.code.code}</code>
+                        </pre>
+                      )}
+                    </div>
+                    {(slide.code.caption || slide.callout) && (
+                      <div className="text-[12px] font-medium" style={{ color: tpl.mutedColor }}>
+                        {slide.code.caption || slide.callout}
+                      </div>
+                    )}
+                  </div>
+                ) : slide.layout === 'diagram' && slide.diagram && slide.diagram.nodes.length > 0 ? (
+                  <div className="flex flex-col gap-3 h-full max-h-[322px] justify-center">
+                    <div className="flex items-center justify-between text-[12px]" style={{ color: tpl.mutedColor }}>
+                      <span className="font-semibold" style={{ color: tpl.titleColor }}>
+                        {slide.diagram.title || 'Concept Map'}
+                      </span>
+                      {editable && (
+                        <div className="inline-flex items-center gap-1">
+                          {(['flow', 'cycle', 'hierarchy'] as const).map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              onClick={() => onChangeSlide?.({ diagram: { ...slide.diagram!, kind: k } })}
+                              className="px-2 py-0.5 rounded text-[10.5px] font-medium capitalize cursor-pointer"
+                              style={{
+                                backgroundColor:
+                                  slide.diagram!.kind === k ? tpl.accent : hexToRgba(tpl.textColor, 0.08),
+                                color: slide.diagram!.kind === k ? tpl.accentText : tpl.mutedColor,
+                              }}
+                            >
+                              {k}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {slide.diagram.kind === 'hierarchy' ? (
+                      <div className="flex flex-col items-center gap-4 py-1">
+                        {/* Root node */}
+                        <div
+                          className="w-[320px] rounded-xl px-5 py-3.5 text-center"
+                          style={{
+                            backgroundColor: hexToRgba(tpl.accent, tpl.isDark ? 0.2 : 0.11),
+                            border: `1.5px solid ${tpl.accent}`,
+                          }}
+                        >
+                          <div className="text-[14px] font-bold" style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}>
+                            {slide.diagram.nodes[0].label}
+                          </div>
+                          {slide.diagram.nodes[0].detail && (
+                            <div className="text-[11.5px] mt-0.5" style={{ color: tpl.textColor }}>
+                              {slide.diagram.nodes[0].detail}
+                            </div>
+                          )}
+                        </div>
+                        {/* Connector lines */}
+                        <svg width="680" height="26" viewBox="0 0 680 26" aria-hidden="true" className="shrink-0">
+                          <line x1="340" y1="0" x2="340" y2="13" stroke={tpl.accent} strokeWidth="1.75" />
+                          <line x1="90" y1="13" x2="590" y2="13" stroke={tpl.accent} strokeWidth="1.75" />
+                          {slide.diagram.nodes.slice(1).map((_, idx, arr) => {
+                            const x = arr.length === 1 ? 340 : 90 + (500 * idx) / (arr.length - 1);
+                            return <line key={idx} x1={x} y1="13" x2={x} y2="26" stroke={tpl.accent} strokeWidth="1.75" />;
+                          })}
+                        </svg>
+                        {/* Child nodes */}
+                        <div
+                          className="grid gap-3 w-full"
+                          style={{
+                            gridTemplateColumns: `repeat(${Math.max(1, slide.diagram.nodes.slice(1).length)}, minmax(0, 1fr))`,
+                          }}
+                        >
+                          {slide.diagram.nodes.slice(1).map((node, ni) => (
+                            <div
+                              key={node.id || ni}
+                              className="rounded-xl p-3.5 text-center"
+                              style={{
+                                backgroundColor: tpl.surface,
+                                border: `1px solid ${tpl.surfaceBorder}`,
+                              }}
+                            >
+                              <div className="text-[13px] font-bold" style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}>
+                                {node.label}
+                              </div>
+                              {node.detail && (
+                                <div className="text-[11.5px] mt-1 leading-snug" style={{ color: tpl.mutedColor }}>
+                                  {node.detail}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        <div className="flex items-stretch gap-2">
+                          {slide.diagram.nodes.map((node, ni) => (
+                            <div key={node.id || ni} className="flex items-center flex-1 min-w-0 gap-2">
+                              <div
+                                className="flex-1 min-w-0 h-full rounded-xl p-4 flex flex-col justify-between"
+                                style={{
+                                  backgroundColor:
+                                    ni === 0
+                                      ? hexToRgba(tpl.accent, tpl.isDark ? 0.18 : 0.1)
+                                      : tpl.surface,
+                                  border: `1px solid ${
+                                    ni === 0 ? hexToRgba(tpl.accent, 0.5) : tpl.surfaceBorder
+                                  }`,
+                                }}
+                              >
+                                <div
+                                  className="text-[11px] font-mono font-bold tabular-nums mb-1.5"
+                                  style={{ color: tpl.accent }}
+                                >
+                                  {String(ni + 1).padStart(2, '0')}
+                                </div>
+                                {editable ? (
+                                  <input
+                                    type="text"
+                                    value={node.label}
+                                    onChange={(e) => {
+                                      const nextNodes = slide.diagram!.nodes.map((n, idx) =>
+                                        idx === ni ? { ...n, label: e.target.value } : n
+                                      );
+                                      onChangeSlide?.({ diagram: { ...slide.diagram!, nodes: nextNodes } });
+                                    }}
+                                    className={`${inputBase} text-[13.5px] font-bold mb-1`}
+                                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                                  />
+                                ) : (
+                                  <div
+                                    className="text-[13.5px] font-bold mb-1 leading-snug"
+                                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                                  >
+                                    {node.label}
+                                  </div>
+                                )}
+                                {editable ? (
+                                  <textarea
+                                    rows={3}
+                                    value={node.detail ?? ''}
+                                    onChange={(e) => {
+                                      const nextNodes = slide.diagram!.nodes.map((n, idx) =>
+                                        idx === ni ? { ...n, detail: e.target.value } : n
+                                      );
+                                      onChangeSlide?.({ diagram: { ...slide.diagram!, nodes: nextNodes } });
+                                    }}
+                                    className={`${inputBase} text-[11.5px] leading-snug`}
+                                    style={{ color: tpl.textColor }}
+                                  />
+                                ) : (
+                                  node.detail && (
+                                    <p className="text-[11.5px] leading-snug" style={{ color: tpl.textColor }}>
+                                      {node.detail}
+                                    </p>
+                                  )
+                                )}
+                              </div>
+                              {ni < slide.diagram!.nodes.length - 1 && (
+                                <svg width="20" height="20" viewBox="0 0 20 20" className="shrink-0" aria-hidden="true">
+                                  <path
+                                    d={direction === 'rtl' ? 'M16 10H4M4 10L9 5M4 10L9 15' : 'M4 10H16M16 10L11 5M16 10L11 15'}
+                                    fill="none"
+                                    stroke={tpl.accent}
+                                    strokeWidth="1.8"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        {slide.diagram.kind === 'cycle' && (
+                          <div className="flex items-center justify-center gap-2 text-[11px] font-medium" style={{ color: tpl.accent }}>
+                            <span>↺ Continuous feedback loop back to {slide.diagram.nodes[0].label}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : slide.layout === 'chart' ? (
                   <div className="flex flex-col gap-3 h-full max-h-[322px]">

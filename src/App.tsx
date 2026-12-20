@@ -14,7 +14,13 @@ const Lumina3DWorkspace = lazy(() => import('./lumina-3d/Lumina3DWorkspace'));
 const LuminaSlidesWorkspace = lazy(() =>
   import('./lumina-slides').then((m) => ({ default: m.LuminaSlidesWorkspace }))
 );
-import type { SlideDeckDocument } from './lumina-slides';
+import {
+  createStarterSlideDeck,
+  makeSlideId,
+  sanitizeSlideDeck,
+  type SlideDeckDocument,
+  type SlideVaultSummary,
+} from './lumina-slides';
 import { Activitybar, type WorkspaceTab } from './components/activitybar/Activitybar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Statusbar } from './components/statusbar/Statusbar';
@@ -217,6 +223,7 @@ function LuminaWorkspace() {
   const [activeSlideDeck, setActiveSlideDeck] = useState<SlideDeckDocument | null>(null);
   const [slideDeckSourceMsgId, setSlideDeckSourceMsgId] = useState<number | null>(null);
   const [slideOverlayOpen, setSlideOverlayOpen] = useState(false);
+  const [slideVaultDecks, setSlideVaultDecks] = useState<SlideVaultSummary[]>([]);
   const [memoryBadge, setMemoryBadge] = useState<{
     action: 'saved' | 'updated' | 'deleted';
     summary: string;
@@ -765,6 +772,227 @@ function LuminaWorkspace() {
     };
   }, [loadBootstrap]);
 
+  const refreshSlideVault = useCallback(async () => {
+    try {
+      const resp = await apiJson<{ decks: SlideVaultSummary[] }>('/api/slides/vault');
+      if (Array.isArray(resp?.decks)) {
+        setSlideVaultDecks(resp.decks);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSlideVault();
+  }, [refreshSlideVault]);
+
+  const handleOpenSlideDeckFromSidebar = useCallback(
+    async (deckId: string) => {
+      try {
+        const res = await apiJson<{ deck: SlideDeckDocument }>(
+          `/api/slides/vault/${encodeURIComponent(deckId)}`
+        );
+        if (res?.deck) {
+          setActiveSlideDeck(sanitizeSlideDeck(res.deck, res.deck.title));
+          setSlideDeckSourceMsgId(null);
+          setSlideOverlayOpen(false);
+          selectTab('slides');
+        }
+      } catch (err) {
+        notify(
+          'Unable to open presentation',
+          err instanceof Error ? err.message : 'Could not load presentation from local vault.',
+          'error'
+        );
+      }
+    },
+    [notify, selectTab]
+  );
+
+  const handleCreateNewSlideDeck = useCallback(async () => {
+    const fresh = createStarterSlideDeck('Untitled Presentation', 'nordic-frost');
+    setActiveSlideDeck(fresh);
+    setSlideDeckSourceMsgId(null);
+    setSlideOverlayOpen(false);
+    selectTab('slides');
+    try {
+      await apiJson(`/api/slides/vault/${encodeURIComponent(fresh.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ deck: fresh }),
+      });
+      await refreshSlideVault();
+    } catch {
+      // Auto-save in workspace will retry
+    }
+  }, [refreshSlideVault, selectTab]);
+
+  const handleRenameSlideDeck = useCallback(
+    async (deckId: string, newTitle: string) => {
+      try {
+        const res = await apiJson<{ deck: SlideDeckDocument }>(
+          `/api/slides/vault/${encodeURIComponent(deckId)}`
+        );
+        if (!res?.deck) return;
+        const updated: SlideDeckDocument = {
+          ...res.deck,
+          title: newTitle,
+          updatedAt: new Date().toISOString(),
+        };
+        await apiJson(`/api/slides/vault/${encodeURIComponent(deckId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ deck: updated }),
+        });
+        setActiveSlideDeck((prev) => (prev && prev.id === deckId ? updated : prev));
+        await refreshSlideVault();
+      } catch (err) {
+        notify(
+          'Rename failed',
+          err instanceof Error ? err.message : 'Unable to rename presentation.',
+          'error'
+        );
+      }
+    },
+    [notify, refreshSlideVault]
+  );
+
+  const handleDuplicateSlideDeck = useCallback(
+    async (deckId: string) => {
+      try {
+        const res = await apiJson<{ deck: SlideDeckDocument }>(
+          `/api/slides/vault/${encodeURIComponent(deckId)}`
+        );
+        if (!res?.deck) return;
+        const now = new Date().toISOString();
+        const cloned: SlideDeckDocument = {
+          ...JSON.parse(JSON.stringify(res.deck)),
+          id: makeSlideId('deck'),
+          title: `${res.deck.title} (Copy)`,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await apiJson(`/api/slides/vault/${encodeURIComponent(cloned.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ deck: cloned }),
+        });
+        await refreshSlideVault();
+        setActiveSlideDeck(cloned);
+        setSlideDeckSourceMsgId(null);
+        selectTab('slides');
+        notify('Presentation duplicated', cloned.title, 'info');
+      } catch (err) {
+        notify(
+          'Duplicate failed',
+          err instanceof Error ? err.message : 'Unable to duplicate presentation.',
+          'error'
+        );
+      }
+    },
+    [notify, refreshSlideVault, selectTab]
+  );
+
+  const handleDeleteSlideDeck = useCallback(
+    async (deckId: string) => {
+      try {
+        await apiJson(`/api/slides/vault/${encodeURIComponent(deckId)}`, {
+          method: 'DELETE',
+        });
+        await refreshSlideVault();
+        notify('Presentation removed', 'Deleted from Presentations sidebar.', 'info');
+      } catch (err) {
+        notify(
+          'Delete failed',
+          err instanceof Error ? err.message : 'Unable to delete presentation.',
+          'error'
+        );
+      }
+    },
+    [notify, refreshSlideVault]
+  );
+
+  const handleImportSlideFileFromSidebar = useCallback(
+    async (file: File) => {
+      const lower = file.name.toLowerCase();
+      try {
+        if (lower.endsWith('.json')) {
+          const text = await file.text();
+          const loaded = sanitizeSlideDeck(JSON.parse(text), file.name.replace(/\.json$/i, ''));
+          await apiJson(`/api/slides/vault/${encodeURIComponent(loaded.id)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ deck: loaded }),
+          });
+          setActiveSlideDeck(loaded);
+          setSlideDeckSourceMsgId(null);
+          selectTab('slides');
+          await refreshSlideVault();
+          notify('Presentation imported', `Loaded "${loaded.title}" (${loaded.slides.length} slides).`, 'success');
+          return;
+        }
+
+        if (lower.endsWith('.pptx')) {
+          if (file.size > 12 * 1024 * 1024) {
+            notify('File too large', 'Imported .pptx files must be 12 MB or smaller.', 'warning');
+            return;
+          }
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = '';
+          const chunkSize = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+          }
+          const contentBase64 = btoa(binary);
+          const resp = await apiJson<{ deck: SlideDeckDocument }>('/api/slides/import', {
+            method: 'POST',
+            body: JSON.stringify({
+              fileName: file.name,
+              contentBase64,
+              restyleWithAi: true,
+              provider: selectedProvider,
+              model: selectedModel,
+            }),
+          });
+          if (resp?.deck) {
+            const loaded = sanitizeSlideDeck(resp.deck, file.name);
+            setActiveSlideDeck(loaded);
+            setSlideDeckSourceMsgId(null);
+            selectTab('slides');
+            await refreshSlideVault();
+            notify('PowerPoint imported', `Imported "${loaded.title}" (${loaded.slides.length} slides).`, 'success');
+          }
+          return;
+        }
+
+        const rawText = await file.text();
+        const resp = await apiJson<{ deck: SlideDeckDocument }>('/api/slides/import', {
+          method: 'POST',
+          body: JSON.stringify({
+            fileName: file.name,
+            rawText,
+            restyleWithAi: true,
+            provider: selectedProvider,
+            model: selectedModel,
+          }),
+        });
+        if (resp?.deck) {
+          const loaded = sanitizeSlideDeck(resp.deck, file.name);
+          setActiveSlideDeck(loaded);
+          setSlideDeckSourceMsgId(null);
+          selectTab('slides');
+          await refreshSlideVault();
+          notify('Presentation imported', `Built "${loaded.title}" (${loaded.slides.length} slides).`, 'success');
+        }
+      } catch (err) {
+        notify(
+          'Import failed',
+          err instanceof Error ? err.message : 'Unable to import presentation file.',
+          'error'
+        );
+      }
+    },
+    [notify, refreshSlideVault, selectTab, selectedModel, selectedProvider]
+  );
+
   const loadSessionMessages = useCallback(
     async (sessionId: number) => {
       try {
@@ -943,6 +1171,7 @@ function LuminaWorkspace() {
           topK: resultCount,
           judgeMode,
           localBaseUrl: localConfig.endpointUrl,
+          activeSlideDeck: activeSlideDeck ?? undefined,
         },
         {
           onSession: (sid) => {
@@ -975,6 +1204,7 @@ function LuminaWorkspace() {
             accSlideDeck = deck;
             setStreamingSlideDeck(deck);
             setActiveSlideDeck(deck);
+            void refreshSlideVault();
           },
           onDelta: (delta) => {
             accText += delta;
@@ -1407,6 +1637,14 @@ function LuminaWorkspace() {
               onImport3DFile={(fileName, rawContent) => {
                 void handleImport3DFileFromUi(fileName, rawContent);
               }}
+              slideVaultDecks={slideVaultDecks}
+              activeSlideDeckId={activeSlideDeck?.id ?? null}
+              onOpenSlideDeckFromSidebar={(deckId) => void handleOpenSlideDeckFromSidebar(deckId)}
+              onCreateNewSlideDeck={() => void handleCreateNewSlideDeck()}
+              onRenameSlideDeck={(deckId, newTitle) => void handleRenameSlideDeck(deckId, newTitle)}
+              onDuplicateSlideDeck={(deckId) => void handleDuplicateSlideDeck(deckId)}
+              onDeleteSlideDeck={(deckId) => void handleDeleteSlideDeck(deckId)}
+              onImportSlideFile={(file) => void handleImportSlideFileFromSidebar(file)}
             />
             <div
               role="separator"
@@ -1765,6 +2003,7 @@ function LuminaWorkspace() {
                       );
                     }
                   }}
+                  onVaultSaved={refreshSlideVault}
                   activeProvider={selectedProvider}
                   activeModel={selectedModel}
                   onNotify={notify}
@@ -1799,6 +2038,7 @@ function LuminaWorkspace() {
                   );
                 }
               }}
+              onVaultSaved={refreshSlideVault}
               onClose={() => setSlideOverlayOpen(false)}
               activeProvider={selectedProvider}
               activeModel={selectedModel}

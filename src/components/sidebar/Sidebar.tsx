@@ -14,6 +14,7 @@ import {
   PenTool,
   Pin,
   Plus,
+  Presentation,
   SquarePen,
   Trash2,
   X,
@@ -22,6 +23,7 @@ import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { apiJson } from '../../lib/apiClient';
 import type { WorkspaceTab } from '../activitybar/Activitybar';
 import type { ChatSessionRecord, PaperRecord } from '../../types/lumina';
+import type { SlideVaultSummary } from '../../lumina-slides/slideTypes';
 import type {
   VaultFileEntry,
   VaultFilesPagePayload,
@@ -63,6 +65,15 @@ interface SidebarProps {
   onCreateVault3DScene?: () => void;
   onDuplicateVault3DFile?: (file: VaultFileEntry) => void;
   onImport3DFile?: (fileName: string, rawContent: string) => void;
+  // Saved Presentations (PPT) Vault
+  slideVaultDecks?: SlideVaultSummary[];
+  activeSlideDeckId?: string | null;
+  onOpenSlideDeckFromSidebar?: (deckId: string) => void;
+  onCreateNewSlideDeck?: () => void;
+  onRenameSlideDeck?: (deckId: string, newTitle: string) => void;
+  onDuplicateSlideDeck?: (deckId: string) => void;
+  onDeleteSlideDeck?: (deckId: string) => void;
+  onImportSlideFile?: (file: File) => void;
 }
 
 const MIN_INNER_WIDTH = 220;
@@ -109,6 +120,14 @@ export const Sidebar = memo(function Sidebar({
   onCreateVault3DScene,
   onDuplicateVault3DFile,
   onImport3DFile,
+  slideVaultDecks = [],
+  activeSlideDeckId = null,
+  onOpenSlideDeckFromSidebar,
+  onCreateNewSlideDeck,
+  onRenameSlideDeck,
+  onDuplicateSlideDeck,
+  onDeleteSlideDeck,
+  onImportSlideFile,
 }: SidebarProps) {
   const { getShortcutLabel, getShortcutTokens } = useShortcuts();
   const newChatTokens = getShortcutTokens('newThread');
@@ -119,6 +138,11 @@ export const Sidebar = memo(function Sidebar({
   // Chat inline rename
   const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+
+  // Slide deck inline rename
+  const [renamingSlideId, setRenamingSlideId] = useState<string | null>(null);
+  const [slideRenameDraft, setSlideRenameDraft] = useState('');
+  const cancelSlideRenameRef = useRef(false);
 
   // Canvas vault state
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
@@ -131,6 +155,7 @@ export const Sidebar = memo(function Sidebar({
   const [draggingVaultPath, setDraggingVaultPath] = useState<string | null>(null);
   const excalidrawInputRef = useRef<HTMLInputElement>(null);
   const studio3DInputRef = useRef<HTMLInputElement>(null);
+  const slideImportInputRef = useRef<HTMLInputElement>(null);
 
   const [extraFolderFiles, setExtraFolderFiles] = useState<Record<string, VaultFileEntry[]>>({});
   const [loadingFolderPage, setLoadingFolderPage] = useState<Record<string, boolean>>({});
@@ -279,6 +304,25 @@ export const Sidebar = memo(function Sidebar({
     }
   };
 
+  const beginSlideRename = (deckId: string, currentTitle: string) => {
+    cancelSlideRenameRef.current = false;
+    setRenamingSlideId(deckId);
+    setSlideRenameDraft(currentTitle);
+  };
+
+  const commitSlideRename = (deckId: string, originalTitle: string) => {
+    if (cancelSlideRenameRef.current) {
+      cancelSlideRenameRef.current = false;
+      setRenamingSlideId(null);
+      return;
+    }
+    const trimmed = slideRenameDraft.trim();
+    setRenamingSlideId(null);
+    if (trimmed && trimmed !== originalTitle) {
+      onRenameSlideDeck?.(deckId, trimmed);
+    }
+  };
+
   const commitNewFolder = () => {
     const trimmed = newFolderName.trim();
     setCreatingFolder(false);
@@ -363,7 +407,131 @@ export const Sidebar = memo(function Sidebar({
   const visible3DProjects = expanded.studio3d
     ? studio3DProjects
     : studio3DProjects.slice(0, VISIBLE_LIMIT);
+  const visibleSlideDecks = expanded.slides
+    ? slideVaultDecks
+    : slideVaultDecks.slice(0, VISIBLE_LIMIT);
   const visiblePdfs = expanded.pdfs ? pdfPapers : pdfPapers.slice(0, VISIBLE_LIMIT);
+
+  const renderSlideDeckRow = (item: SlideVaultSummary) => {
+    const isActive = activeTab === 'slides' && activeSlideDeckId === item.id;
+    const isRenaming = renamingSlideId === item.id;
+
+    return (
+      <div
+        key={item.id}
+        onClick={() => {
+          if (isRenaming) return;
+          onSelectTab('slides');
+          onOpenSlideDeckFromSidebar?.(item.id);
+        }}
+        onDoubleClick={() => beginSlideRename(item.id, item.title)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (isRenaming) return;
+          if (e.key === 'F2') {
+            e.preventDefault();
+            beginSlideRename(item.id, item.title);
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectTab('slides');
+            onOpenSlideDeckFromSidebar?.(item.id);
+          }
+        }}
+        title={`${item.title} (${item.slideCount} slides)`}
+        className={`group relative h-[32px] px-2.5 rounded-[9px] flex items-center gap-2 cursor-pointer transition-all duration-150 ${
+          isActive
+            ? 'bg-white dark:bg-[#1E2230] text-[#111318] dark:text-[#F4F6FA] font-medium border border-black/[0.07] dark:border-white/[0.09] shadow-[0_1px_3px_rgba(15,23,42,0.06),inset_0_1px_0_rgba(255,255,255,0.85)] dark:shadow-[0_2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]'
+            : 'border border-transparent text-[#3F4756] dark:text-[#B9C0CE] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-[#111318] dark:hover:text-[#F4F6FA]'
+        }`}
+      >
+        {isRenaming ? (
+          <input
+            type="text"
+            autoFocus
+            value={slideRenameDraft}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setSlideRenameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitSlideRename(item.id, item.title);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelSlideRenameRef.current = true;
+                setRenamingSlideId(null);
+              }
+            }}
+            onBlur={() => commitSlideRename(item.id, item.title)}
+            className="flex-1 min-w-0 h-[24px] px-2 text-[12px] rounded-[6px] bg-white dark:bg-[#0F1117] border border-[#2563EB]/50 dark:border-[#60A5FA]/50 ring-2 ring-[#2563EB]/15 text-[#181B20] dark:text-[#ECEFF4] focus:outline-none"
+          />
+        ) : (
+          <>
+            <Presentation
+              className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                isActive
+                  ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                  : 'text-[#8D95A5] dark:text-[#636C7E] group-hover:text-[#525A69] dark:group-hover:text-[#9CA3B4]'
+              }`}
+              strokeWidth={1.75}
+            />
+            <span className="text-[12.5px] leading-none truncate flex-1">{item.title}</span>
+            <span className="text-[10px] font-mono tabular-nums text-[#949CAE] dark:text-[#646D80] group-hover:opacity-0 transition-opacity shrink-0">
+              {item.slideCount}
+            </span>
+
+            <div
+              className={`absolute right-1 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-0.5 pl-3 rounded-r-[8px] ${
+                isActive
+                  ? 'bg-gradient-to-l from-white via-white to-transparent dark:from-[#1D212D] dark:via-[#1D212D]'
+                  : 'bg-gradient-to-l from-[#ECEFF5] via-[#ECEFF5] to-transparent dark:from-[#1B1E28] dark:via-[#1B1E28]'
+              }`}
+            >
+              {onDuplicateSlideDeck && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDuplicateSlideDeck(item.id);
+                  }}
+                  title="Duplicate presentation"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+              )}
+              {onRenameSlideDeck && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    beginSlideRename(item.id, item.title);
+                  }}
+                  title="Rename"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors cursor-pointer"
+                >
+                  <Edit3 className="w-3 h-3" />
+                </button>
+              )}
+              {onDeleteSlideDeck && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteSlideDeck(item.id);
+                  }}
+                  title="Delete"
+                  className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#7A8291] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
 
   const render3DProjectRow = (file: VaultFileEntry) => {
     const isActive =
@@ -777,6 +945,17 @@ export const Sidebar = memo(function Sidebar({
         type="file"
         accept=".lumina3d.json,.json"
         onChange={handle3DUpload}
+        className="hidden"
+      />
+      <input
+        ref={slideImportInputRef}
+        type="file"
+        accept=".pptx,.md,.markdown,.txt,.json"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file && onImportSlideFile) onImportSlideFile(file);
+        }}
         className="hidden"
       />
 
@@ -1205,7 +1384,93 @@ export const Sidebar = memo(function Sidebar({
             )}
           </section>
 
-          {/* 4. PDFs (Saved Offline PDFs) */}
+          {/* 4. PRESENTATIONS (Saved PPT & Slide Decks) */}
+          <section
+            aria-label="Presentations"
+            className="pt-3 border-t border-black/[0.06] dark:border-white/[0.065]"
+          >
+            <div className="group/hdr flex items-center justify-between px-2 py-1">
+              <button
+                type="button"
+                onClick={() => toggleSection('slides')}
+                className="flex items-center gap-1 text-[11.5px] font-medium tracking-[-0.005em] text-[#7A8291] dark:text-[#7A8396] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+              >
+                <span>Presentations</span>
+                <ChevronRight
+                  className={`w-3 h-3 transition-transform duration-150 ${
+                    collapsed.slides ? 'opacity-70' : 'rotate-90 opacity-0 group-hover/hdr:opacity-70'
+                  }`}
+                />
+              </button>
+
+              <div className="flex items-center gap-0.5">
+                {collapsed.slides && slideVaultDecks.length > 0 && (
+                  <span className="text-[10.5px] font-mono tabular-nums text-[#949CAE] dark:text-[#626B7C] mr-1">
+                    {slideVaultDecks.length}
+                  </span>
+                )}
+                <div className="flex items-center gap-0.5 opacity-0 group-hover/hdr:opacity-100 focus-within:opacity-100 transition-opacity">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCollapsed((prev) => ({ ...prev, slides: false }));
+                      onSelectTab('slides');
+                      onCreateNewSlideDeck?.();
+                    }}
+                    title="New presentation"
+                    className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  {onImportSlideFile && (
+                    <button
+                      type="button"
+                      onClick={() => slideImportInputRef.current?.click()}
+                      title="Import .pptx, .md, .txt, or .json"
+                      className="w-5.5 h-5.5 rounded-[6px] flex items-center justify-center text-[#7D8596] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
+                    >
+                      <FileUp className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {!collapsed.slides && (
+              <div className="mt-0.5 space-y-0.5">
+                {slideVaultDecks.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTab('slides');
+                      onCreateNewSlideDeck?.();
+                    }}
+                    className="w-full h-[30px] px-2.5 rounded-[8px] flex items-center gap-2 text-left text-[12px] text-[#8E95A5] hover:text-[#3B4252] dark:hover:text-[#C8CDD8] hover:bg-black/[0.035] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    <span>New presentation</span>
+                  </button>
+                ) : (
+                  <>
+                    {visibleSlideDecks.map((item) => renderSlideDeckRow(item))}
+                    {slideVaultDecks.length > VISIBLE_LIMIT && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded('slides')}
+                        className="w-full px-2.5 py-1 text-left text-[11.5px] font-medium text-[#7D8596] dark:text-[#747D8E] hover:text-[#181B20] dark:hover:text-[#ECEFF4] transition-colors cursor-pointer"
+                      >
+                        {expanded.slides
+                          ? 'Show less'
+                          : `View all (${slideVaultDecks.length})`}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 5. PDFs (Saved Offline PDFs) */}
           <section
             aria-label="PDFs"
             className="pt-3 border-t border-black/[0.06] dark:border-white/[0.065]"

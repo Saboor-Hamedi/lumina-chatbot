@@ -18,7 +18,13 @@ import {
   type ResolvedVisionImage,
 } from './luminaAgentMedia.ts';
 import { executeHybridSearch } from '../services/hybridSearch.ts';
-import { detectSlideDeckIntent, generateSlideDeckWithAgent } from './luminaAgentSlides.ts';
+import {
+  detectSlideDeckIntent,
+  detectSlideEditIntent,
+  generateSlideDeckWithAgent,
+  updateSlideDeckWithAgent,
+} from './luminaAgentSlides.ts';
+import { saveSlideVaultDeck } from '../services/slideVaultStore.ts';
 import type { SlideDeckDocument } from '../lumina-slides/slideTypes.ts';
 import type {
   AIProviderId,
@@ -59,6 +65,7 @@ export interface UnifiedStreamRequest {
   quotedText?: string;
   mediaRequest?: MediaGenerationRequest;
   attachedImages?: AttachedImageInput[];
+  activeSlideDeck?: SlideDeckDocument;
 }
 
 export type StreamEvent =
@@ -778,7 +785,7 @@ export class LuminaAgent {
           '- When analyzing images, screenshots, charts, Mermaid graphs, or numeric tables present in the conversation, read every label, trend, node/edge relationship, and data point accurately.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
           '- Creative Visual & Cinema Studio (Images, Multi-Image Galleries, Animated GIFs & Borderless Videos): you CAN generate single or multiple Images (PNG), Animated Looping GIFs (real binary GIF89a export), and Cinema Videos (borderless player with WebM & GIF export) directly inside the response UI. Users can ask naturally or type `/image`, `/gif`, or `/video`. NEVER tell the user you cannot create images, GIFs, or videos.\n' +
-          '- Presentation & PDF Slide Studio: you CAN create complete 3-to-25-slide presentation decks and downloadable 16:9 PDFs with 20 curated visual templates, live slide-by-slide editing, and single-slide or whole-deck AI updates inside Lumina Slide Studio. Users can ask naturally (e.g., "create a 10-slide PDF presentation on...") or use `/slides` or `/pdf`. NEVER tell the user you cannot create PDFs or PowerPoint presentations.\n' +
+          '- Document & Presentation Studio (PowerPoint .pptx, Word .docx, and PDF): you CAN automatically create complete 3-to-25-slide PowerPoint (.pptx) decks, downloadable 16:9 PDFs, and Word (.docx) documents with 20 curated visual templates, live slide-by-slide editing, and single-slide, range, or whole-deck AI updates inside Lumina Slide Studio. Users can ask naturally (e.g., "create 18 slides about English", "make a Word doc on...", "build a PDF report...") or use `/slides`, `/ppt`, `/pdf`, or `/docx`. ALWAYS match the exact format the user requested. NEVER tell the user you cannot create PowerPoint, Word, or PDF files.\n' +
           '- Visual & Graph Comprehension: you can inspect and reason over generated images, pasted/dropped screenshots or charts, Mermaid diagrams, and tabular results.\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
           '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract clean structured Markdown, headings, links, code blocks, metadata, and HTML tables (plus the user can save scraped pages in 1 click). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
@@ -819,16 +826,19 @@ export class LuminaAgent {
         smartPrompt.push(toolPromptBlock);
       }
 
-      // Only pass genuinely relevant local DB passages (ignore weak noise)
+      // Only pass genuinely on-topic local DB passages (strict lexical + high-vector gate so unrelated journals never bleed in)
       const relevantCitations = citations.filter(
-        (c) => c.score >= 0.22 || c.vectorSimilarity >= 0.35 || c.lexicalWeight >= 0.25
+        (c) =>
+          c.lexicalWeight >= 0.30 ||
+          c.matchedTerms.length >= 2 ||
+          (c.vectorSimilarity >= 0.58 && c.score >= 0.32)
       );
       if (relevantCitations.length > 0) {
         const cleanContext = relevantCitations
           .map((c) => `- **${c.paperTitle}**${c.pageNumber ? ` (p.${c.pageNumber})` : ''}: "${c.snippet}"`)
           .join('\n');
         smartPrompt.push(
-          `Relevant notes from the user's local knowledge base (use seamlessly if helpful to answer the question; ignore if unrelated):\n${cleanContext}`
+          `Optional excerpts from the user's local knowledge base (ONLY use if directly relevant to the user's exact topic; completely ignore if the topic is different):\n${cleanContext}`
         );
       }
 
@@ -984,12 +994,41 @@ export class LuminaAgent {
     const generatedMedia: GeneratedMediaItem[] = [];
     let slideDeck: SlideDeckDocument | null = null;
 
-    // In Clean (Non-Develop) Mode, skip DB retrieval on casual greetings ("hello", "thanks", etc.)
-    // so the assistant responds naturally like Gemini/ChatGPT without bluffing or dumping DB passages.
+    // Detect creative/document/slide intents BEFORE running PostgreSQL RAG retrieval so
+    // unrelated papers/journals in the local DB NEVER hijack presentations, docs, or media prompts.
+    const isExplicitMediaSlash = /^\/(image|img|gif|video|vid)\b/i.test(lastUserMessage.trim());
+    const wantsBrandNewDeck =
+      /^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc)\b/i.test(lastUserMessage.trim()) ||
+      /\b(?:new|fresh|another|brand\s+new)\s+(?:presentation|deck|slides|ppt|pptx|pdf|docx|word\s+doc(?:ument)?)\b/i.test(
+        lastUserMessage
+      );
+    const detectedSlideEdit =
+      req.useRag && !req.mediaRequest && !isExplicitMediaSlash && !wantsBrandNewDeck && req.activeSlideDeck
+        ? detectSlideEditIntent(lastUserMessage, req.activeSlideDeck.slides.length)
+        : null;
+    const detectedSlideIntent =
+      req.useRag && !req.mediaRequest && !isExplicitMediaSlash && !detectedSlideEdit
+        ? detectSlideDeckIntent(lastUserMessage)
+        : null;
+    const detectedMedia =
+      req.useRag && !req.mediaRequest && !detectedSlideIntent && !detectedSlideEdit
+        ? detectMediaGenerationIntent(lastUserMessage)
+        : null;
+
+    const wantsLocalDbForTask =
+      /\b(my\s+(?:database|db|papers?|library|pdfs?|notes?|docs?|documents?|corpus|journals?)|from\s+(?:the\s+)?(?:database|db|papers?|library|corpus|journal)|ingested|uploaded|saved\s+papers?|knowledge\s+base)\b/i.test(
+        lastUserMessage
+      );
+
+    // Skip DB retrieval for casual greetings OR creative slide/doc/media tasks unless user explicitly asks to use their DB.
     const isDevelopSetting = Boolean(getAppSettings().developMode);
     const skipDbForGreeting = !isDevelopSetting && req.useRag && isCasualGreeting(lastUserMessage);
+    const skipDbForCreativeTask =
+      req.useRag &&
+      !wantsLocalDbForTask &&
+      Boolean(detectedSlideIntent || detectedSlideEdit || detectedMedia || req.mediaRequest || isExplicitMediaSlash);
 
-    if (req.userId != null && lastUserMessage.trim() && !skipDbForGreeting) {
+    if (req.userId != null && lastUserMessage.trim() && !skipDbForGreeting && !skipDbForCreativeTask) {
       try {
         const retrieved = await this.retrieveCitationsForQuery({
           query: lastUserMessage,
@@ -998,15 +1037,27 @@ export class LuminaAgent {
           topK: clampedTopK,
           userId: req.userId,
         });
-        citations = retrieved.citations;
-        accuracySummary = retrieved.accuracySummary;
-        emit({
-          type: 'citations',
-          citations,
-          latencyMs: retrieved.latencyMs,
-          algorithm: req.searchAlgorithm,
-          accuracySummary,
-        });
+        // In Clean Mode (Develop OFF), drop irrelevant DB hits completely so unrelated journals never show up or pollute tone
+        const filteredCitations =
+          !isDevelopSetting && req.useRag && !wantsLocalDbForTask
+            ? retrieved.citations.filter(
+                (c) =>
+                  c.lexicalWeight >= 0.30 ||
+                  c.matchedTerms.length >= 2 ||
+                  (c.vectorSimilarity >= 0.58 && c.score >= 0.32)
+              )
+            : retrieved.citations;
+        citations = filteredCitations;
+        accuracySummary = filteredCitations.length > 0 ? retrieved.accuracySummary : null;
+        if (filteredCitations.length > 0 || isDevelopSetting || !req.useRag) {
+          emit({
+            type: 'citations',
+            citations,
+            latencyMs: retrieved.latencyMs,
+            algorithm: req.searchAlgorithm,
+            accuracySummary,
+          });
+        }
       } catch (err) {
         console.warn('Database retrieval skipped due to error:', err);
       }
@@ -1086,9 +1137,12 @@ export class LuminaAgent {
     }
 
     // When the user explicitly asks for YouTube videos, web search, or pastes URLs in Clean Mode,
-    // scrape & fetch them right before building the prompt so the LLM reasons over rich DOM/table data.
+    // scrape & fetch them right before building the prompt (skip during slide creation/editing so it stays fast & focused).
+    const isSlideTask = Boolean(detectedSlideIntent || detectedSlideEdit);
     const onlineCtx =
-      !isDevelopMode && !(req.provider === 'local' && req.model === 'lumina-offline-rag')
+      !isDevelopMode &&
+      !isSlideTask &&
+      !(req.provider === 'local' && req.model === 'lumina-offline-rag')
         ? await gatherSmartOnlineContext(lastUserMessage, (label) => emit({ type: 'status', label })).catch(() => null)
         : null;
 
@@ -1109,29 +1163,23 @@ export class LuminaAgent {
     }
 
     // Run built-in deterministic agent tools (exact tiktoken BPE tokenizer, safe calculator, CSV/JSON inspector, DuckDB table helper)
-    const toolCtx = !isDevelopMode
-      ? runDeterministicAgentTools({
-          prompt: lastUserMessage,
-          recentMessages: compactMessages,
-          onlineCtx,
-          onStatus: (label) => emit({ type: 'status', label }),
-        })
-      : { usedTools: [], promptBlock: '' };
+    const toolCtx =
+      !isDevelopMode && !isSlideTask
+        ? runDeterministicAgentTools({
+            prompt: lastUserMessage,
+            recentMessages: compactMessages,
+            onlineCtx,
+            onStatus: (label) => emit({ type: 'status', label }),
+          })
+        : { usedTools: [], promptBlock: '' };
 
-    // Query Lumina's local self-knowledge brain (384-d embeddings + BM25 in %APPDATA%/ai.lumina.chatbot/brain/)
-    const brainPromptBlock = lastUserMessage
-      ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 4))
-      : '';
+    // Query Lumina's local self-knowledge brain ONLY when not building/editing slides (prevents RAG architecture bleed)
+    const brainPromptBlock =
+      lastUserMessage && !isSlideTask
+        ? formatBrainForPrompt(queryLuminaBrain(lastUserMessage, 4))
+        : '';
 
-    // Prioritize PDF & Presentation Deck Studio intent before general single-image detection
-    // so prompts like "create a 10-slide PDF about AI with images" always build a full deck!
-    const isExplicitMediaSlash = /^\/(image|img|gif|video|vid)\b/i.test(lastUserMessage.trim());
-    const detectedSlideIntent =
-      !req.mediaRequest && !isExplicitMediaSlash ? detectSlideDeckIntent(lastUserMessage) : null;
-
-    // Multi-provider Image (1..4), Animated GIF, and Borderless Cinema Video generation
-    const detectedMedia =
-      !req.mediaRequest && !detectedSlideIntent ? detectMediaGenerationIntent(lastUserMessage) : null;
+    // Multi-provider Image (1..4), Animated GIF, and Borderless Cinema Video generation (intent already detected above)
     const activeMediaReq: MediaGenerationRequest | null =
       req.mediaRequest ??
       (detectedMedia
@@ -1172,12 +1220,57 @@ export class LuminaAgent {
       }
     }
 
-    // Interactive PDF & Presentation Deck Studio generation (3..25 slides, 20 templates, slide visuals)
+    // Conversational live editing of the active presentation deck directly from main Chat
     let slideDeckPromptBlock = '';
-    if (detectedSlideIntent) {
+    if (detectedSlideEdit && req.activeSlideDeck) {
+      const targetDesc =
+        detectedSlideEdit.scope === 'range' && detectedSlideEdit.rangeStart && detectedSlideEdit.rangeEnd
+          ? `slides ${detectedSlideEdit.rangeStart}–${detectedSlideEdit.rangeEnd}`
+          : detectedSlideEdit.scope === 'single'
+            ? `slide ${(detectedSlideEdit.slideIndex ?? 0) + 1}`
+            : `"${req.activeSlideDeck.title}"`;
       emit({
         type: 'status',
-        label: `Designing ${detectedSlideIntent.slideCount}-slide PDF presentation…`,
+        label: `Updating ${targetDesc}…`,
+      });
+      try {
+        const updated = await updateSlideDeckWithAgent({
+          deck: req.activeSlideDeck,
+          instruction: detectedSlideEdit.instruction,
+          scope: detectedSlideEdit.scope,
+          activeSlideIndex: detectedSlideEdit.slideIndex ?? 0,
+          rangeStart: detectedSlideEdit.rangeStart,
+          rangeEnd: detectedSlideEdit.rangeEnd,
+          provider: req.provider,
+          model: req.model,
+        });
+        slideDeck = updated.deck;
+        try {
+          saveSlideVaultDeck(slideDeck);
+        } catch {
+          // Non-fatal
+        }
+        emit({ type: 'slideDeck', deck: slideDeck });
+        slideDeckPromptBlock =
+          `PRESENTATION DECK UPDATED LIVE:\n` +
+          `You just edited the active presentation "${slideDeck.title}" (${slideDeck.slides.length} slides).\n` +
+          `Change summary: ${updated.summary}\n` +
+          `The updated interactive Studio card is ALREADY shown above your reply and saved to the Presentations sidebar.\n` +
+          `Write a crisp 2-sentence confirmation describing what changed and invite the user to open it or request another tweak. Stay 100% focused on the deck's topic — NEVER mention unrelated database papers.`;
+      } catch (err) {
+        console.warn('Slide deck conversational edit warning:', err instanceof Error ? err.message : err);
+      }
+    } else if (detectedSlideIntent) {
+      const fmt = detectedSlideIntent.requestedFormat;
+      const statusLabel =
+        fmt === 'docx'
+          ? `Drafting ${detectedSlideIntent.slideCount}-section Word document (.docx)…`
+          : fmt === 'pdf'
+            ? `Designing ${detectedSlideIntent.slideCount}-page PDF presentation…`
+            : `Designing ${detectedSlideIntent.slideCount}-slide PowerPoint presentation…`;
+      emit({
+        type: 'status',
+        label: statusLabel,
       });
       try {
         const created = await generateSlideDeckWithAgent({
@@ -1185,18 +1278,30 @@ export class LuminaAgent {
           originalPrompt: detectedSlideIntent.originalPrompt,
           slideCount: detectedSlideIntent.slideCount,
           templateId: detectedSlideIntent.templateId,
+          outputFormat: fmt,
           provider: req.provider,
           model: req.model,
         });
         slideDeck = created.deck;
+        try {
+          saveSlideVaultDeck(slideDeck);
+        } catch {
+          // Non-fatal
+        }
         emit({ type: 'slideDeck', deck: slideDeck });
         const outline = slideDeck.slides.map((s, i) => `${i + 1}. ${s.title}`).join('; ');
+        const fmtLabel =
+          fmt === 'docx'
+            ? 'Word document (.docx)'
+            : fmt === 'pdf'
+              ? 'PDF presentation'
+              : 'PowerPoint (.pptx) presentation';
         slideDeckPromptBlock =
-          `PRESENTATION DECK CREATED:\n` +
-          `You just generated an interactive ${slideDeck.slides.length}-slide PDF presentation titled "${slideDeck.title}" (template: ${slideDeck.templateId}).\n` +
-          `Slide outline: ${outline}.\n` +
-          `An interactive PDF & Slide Studio card is ALREADY rendered above your reply with buttons to "Open Slide Studio" (to edit slides, switch across 20 templates, or update any slide with AI) and "Download PDF".\n` +
-          `Write a concise 2-4 sentence summary highlighting the deck structure and invite the user to open it in Slide Studio or export the PDF directly. Do NOT repeat all slide bullets verbatim in Markdown.`;
+          `PRESENTATION / DOCUMENT CREATED:\n` +
+          `You just generated a complete ${slideDeck.slides.length}-slide ${fmtLabel} titled "${slideDeck.title}" (template: ${slideDeck.templateId}).\n` +
+          `Outline: ${outline}.\n` +
+          `An interactive card is ALREADY rendered above your reply (and saved in the Presentations sidebar) with direct 1-click download for ${fmtLabel} plus "Open Studio".\n` +
+          `Write a crisp, friendly 2-4 sentence summary strictly about "${slideDeck.title}" (matching its exact subject & tone — NEVER mention RAG, databases, or unrelated papers) and invite the user to download it, open Slide Studio, or request edits right in chat. Do NOT repeat all slide bullets verbatim in Markdown.`;
       } catch (err) {
         console.warn('Slide deck generation warning:', err instanceof Error ? err.message : err);
       }
