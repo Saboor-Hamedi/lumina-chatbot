@@ -14,6 +14,7 @@ import {
   buildOoxmlSlideScene,
   parseSlideSizeEmu,
   parseThemeColors,
+  parseThemeFonts,
 } from './ooxmlSceneParser.ts';
 
 export interface ParsedPresentationImport {
@@ -190,11 +191,13 @@ function readZipEntries(buffer: Buffer): Map<string, Buffer> {
 
     const keep =
       /^ppt\/presentation\.xml$/i.test(entryName) ||
-      /^ppt\/theme\/theme1\.xml$/i.test(entryName) ||
+      /^ppt\/theme\/theme\d+\.xml$/i.test(entryName) ||
+      /^ppt\/slideLayouts\/slideLayout\d+\.xml$/i.test(entryName) ||
+      /^ppt\/slideMasters\/slideMaster\d+\.xml$/i.test(entryName) ||
       /^ppt\/slides\/slide\d+\.xml$/i.test(entryName) ||
       /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/i.test(entryName) ||
       /^ppt\/notesSlides\/notesSlide\d+\.xml$/i.test(entryName) ||
-      /^ppt\/media\/.+\.(png|jpg|jpeg|webp|gif|mp4|webm|mov|ogg)$/i.test(entryName);
+      /^ppt\/media\/.+\.(png|jpg|jpeg|webp|gif|svg|mp4|webm|mov|ogg)$/i.test(entryName);
     if (!keep) continue;
     const isVideo = /\.(mp4|webm|mov|ogg)$/i.test(entryName);
     const maxEntry = isVideo ? 16 * 1024 * 1024 : 6 * 1024 * 1024;
@@ -240,7 +243,10 @@ export function parsePptxBuffer(
 
   const entries = readZipEntries(buffer);
   const { widthEmu, heightEmu } = parseSlideSizeEmu(entries.get('ppt/presentation.xml')?.toString('utf8'));
-  const themeColors = parseThemeColors(entries.get('ppt/theme/theme1.xml')?.toString('utf8'));
+  const themeXml = entries.get('ppt/theme/theme1.xml')?.toString('utf8');
+  const themeColors = parseThemeColors(themeXml);
+  const themeFonts = parseThemeFonts(themeXml);
+  const masterXml = entries.get('ppt/slideMasters/slideMaster1.xml')?.toString('utf8');
   const slideNums = Array.from(entries.keys())
     .map((k) => k.match(/^ppt\/slides\/slide(\d+)\.xml$/i)?.[1])
     .filter((n): n is string => Boolean(n))
@@ -260,14 +266,23 @@ export function parsePptxBuffer(
     const slideXml = entries.get(`ppt/slides/slide${num}.xml`)?.toString('utf8') ?? '';
     const notesXml = entries.get(`ppt/notesSlides/notesSlide${num}.xml`)?.toString('utf8');
     const relsXml = entries.get(`ppt/slides/_rels/slide${num}.xml.rels`)?.toString('utf8') ?? '';
+    const layoutTarget = relsXml.match(/Target="\.\.\/(slideLayouts\/slideLayout\d+\.xml)"/i)?.[1];
+    const layoutXml = layoutTarget ? entries.get(`ppt/${layoutTarget}`)?.toString('utf8') : undefined;
 
     let imageDataUrl: string | undefined;
-    const imgMatch = relsXml.match(/Target="\.\.\/media\/([^"]+\.(?:png|jpg|jpeg|webp))"/i);
+    const imgMatch = relsXml.match(/Target="\.\.\/media\/([^"]+\.(?:png|jpg|jpeg|webp|svg))"/i);
     if (imgMatch) {
       const mediaBuf = entries.get(`ppt/media/${imgMatch[1]}`);
-      if (mediaBuf && mediaBuf.length < 3_500_000) {
+      if (mediaBuf && mediaBuf.length < 4_000_000) {
         const ext = imgMatch[1].split('.').pop()?.toLowerCase() ?? 'png';
-        const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+        const mime =
+          ext === 'jpg' || ext === 'jpeg'
+            ? 'image/jpeg'
+            : ext === 'webp'
+              ? 'image/webp'
+              : ext === 'svg'
+                ? 'image/svg+xml'
+                : 'image/png';
         imageDataUrl = `data:${mime};base64,${mediaBuf.toString('base64')}`;
       }
     }
@@ -278,6 +293,9 @@ export function parsePptxBuffer(
       relsXml,
       entries,
       themeColors,
+      themeFonts,
+      layoutXml,
+      masterXml,
       widthEmu,
       heightEmu,
     });

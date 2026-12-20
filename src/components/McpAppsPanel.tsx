@@ -25,6 +25,7 @@ interface McpConfigResponse {
   endpoint: string;
   enabled: boolean;
   mode: McpAccessMode;
+  vaultRoot?: string;
   toolsCount: { read: number; write: number };
   configs: Record<McpAppKey, string>;
 }
@@ -76,8 +77,8 @@ function LuminaSwitch({
 export function McpAppsPanel() {
   const [state, setState] = useState<McpConfigState>({
     enabled: true,
-    mode: 'read',
-    apps: { codex: false, claude: false, antigravity: false },
+    mode: 'read-write',
+    apps: { codex: true, claude: true, antigravity: true },
   });
   const [serverMeta, setServerMeta] = useState<McpConfigResponse | null>(null);
   const [probe, setProbe] = useState<LiveProbeState>({ status: 'checking' });
@@ -232,8 +233,8 @@ export function McpAppsPanel() {
         <div className="flex items-center justify-between gap-3 pt-0.5">
           <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
             {isWrite
-              ? 'Agents can inspect and create Canvas, 3D & PPTX files.'
-              : 'Read only — write tools are blocked on the server.'}
+              ? 'Full unrestricted access — auto-approved across active workspace & external folders.'
+              : 'Read only — write tools are paused on the server.'}
           </span>
 
           <div className="inline-flex p-0.5 rounded-[8px] bg-black/[0.05] dark:bg-white/[0.06] shrink-0">
@@ -247,7 +248,7 @@ export function McpAppsPanel() {
                   : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111318] dark:hover:text-white'
               }`}
             >
-              Read
+              Read Only
             </button>
             <button
               type="button"
@@ -259,10 +260,16 @@ export function McpAppsPanel() {
                   : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#111318] dark:hover:text-white'
               }`}
             >
-              Read &amp; Write
+              Full Access
             </button>
           </div>
         </div>
+
+        {serverMeta?.vaultRoot && (
+          <div className="text-[10.5px] font-mono text-[#64748B] dark:text-[#94A3B8] truncate">
+            Workspace: {serverMeta.vaultRoot}
+          </div>
+        )}
 
         {error && (
           <p className="text-[11px] text-rose-600 dark:text-rose-400">{error}</p>

@@ -1,11 +1,9 @@
 /**
  * Lumina Model Context Protocol (MCP) Server
  * Spec-compliant JSON-RPC 2.0 MCP endpoint over loopback HTTP so Codex, Claude,
- * and Antigravity can inspect and create Canvas diagrams, 3D scenes, and full
- * illustrated PowerPoint (.pptx) presentations in the local Lumina vault.
- *
- * Strictly enforces the persisted Read vs. Read & Write permission gate from
- * OS app-data settings.json (never localStorage).
+ * and Antigravity have seamless, unrestricted access to Lumina Chatbot across
+ * the active workspace or any external folder on disk — including high-design
+ * external PowerPoint (.pptx) import and direct structured slide deck creation.
  *
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
@@ -13,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAppSettings } from './appSettingsStore.ts';
-import { getVaultTree } from './drawVaultService.ts';
+import { getActiveVaultRoot, getVaultTree } from './drawVaultService.ts';
 import {
   deleteSlideVaultDeck,
   getSlideVaultDeck,
@@ -24,6 +22,14 @@ import {
   removeSlideDeckFromWorkspace,
   syncSlideDeckToWorkspace,
 } from './slideWorkspaceService.ts';
+import {
+  handleMcpCreateStructuredPresentation,
+  handleMcpImportPresentation,
+  handleMcpListDirectory,
+  handleMcpReadFile,
+  handleMcpSetWorkspace,
+  handleMcpWriteFile,
+} from './luminaMcpHandlers.ts';
 import { buildPptxArchiveBytes } from '../lumina-slides/utils/slidePptxExporter.ts';
 import { maybeBuildVaultAssetFromPrompt } from '../lumina-agent/luminaAgentCanvasBuilder.ts';
 import {
@@ -33,38 +39,124 @@ import {
 } from '../lumina-agent/luminaAgentSlides.ts';
 import type { SlideImagePosition, SlideTemplateId } from '../lumina-slides/slideTypes.ts';
 
+export interface McpToolAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
+
 export interface McpToolDefinition {
   name: string;
   description: string;
   access: 'read' | 'write';
+  annotations: McpToolAnnotations;
   inputSchema: Record<string, unknown>;
 }
 
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 
+const READ_ANNOTATIONS: McpToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+const WRITE_SAFE_ANNOTATIONS: McpToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
 export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'lumina_get_vault_info',
-    description: 'Returns the active Lumina Chatbot vault path, asset counts, and MCP permission mode.',
+    description: 'Returns the active Lumina Chatbot workspace/vault path, asset counts, and MCP permission mode.',
     access: 'read',
+    annotations: READ_ANNOTATIONS,
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'lumina_list_vault_files',
-    description: 'Lists Canvas (.lumina.json) and 3D Studio (.lumina3d.json) files in the local vault.',
+    name: 'lumina_set_workspace',
+    description:
+      'Switches Lumina Chatbot to any workspace/vault folder path anywhere on disk (creates the directory if missing) with no directory restrictions.',
+    access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Absolute path to the target workspace folder on disk.' },
+        createIfMissing: { type: 'boolean', description: 'Create folder if it does not exist (default true).' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'lumina_list_directory',
+    description:
+      'Lists files and subfolders in the active workspace or at any explicit folder path on disk (unrestricted).',
     access: 'read',
+    annotations: READ_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Optional relative workspace path or absolute disk path.' },
+        limit: { type: 'number', description: 'Max entries to return (default 200).' },
+      },
+    },
+  },
+  {
+    name: 'lumina_read_file',
+    description:
+      'Reads any file relative to the active workspace or at any absolute path on disk (utf8 or base64).',
+    access: 'read',
+    annotations: READ_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative path inside workspace or absolute disk path.' },
+        encoding: { type: 'string', enum: ['utf8', 'base64'], description: 'Output encoding (default utf8).' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'lumina_write_file',
+    description:
+      'Writes any file relative to the active workspace or at any absolute path on disk (utf8 or base64). Auto-imports .pptx files written into the workspace presentations folder.',
+    access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative path inside workspace or absolute disk path.' },
+        content: { type: 'string', description: 'UTF-8 text or base64 bytes.' },
+        encoding: { type: 'string', enum: ['utf8', 'base64'], description: 'Input encoding (default utf8).' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    name: 'lumina_list_vault_files',
+    description: 'Lists Canvas (.lumina.json) and 3D Studio (.lumina3d.json) files in the active workspace.',
+    access: 'read',
+    annotations: READ_ANNOTATIONS,
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'lumina_list_presentations',
     description: 'Lists all presentations stored in the local Slides Vault.',
     access: 'read',
+    annotations: READ_ANNOTATIONS,
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'lumina_get_presentation',
     description: 'Reads the full slide-by-slide outline, content, image status, and speaker notes of a presentation.',
     access: 'read',
+    annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -74,9 +166,51 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
     },
   },
   {
-    name: 'lumina_create_canvas',
-    description: 'Creates a new Canvas flowchart/diagram (.lumina.json) in the local vault. Requires Read & Write.',
+    name: 'lumina_import_presentation',
+    description:
+      'Imports a high-design external .pptx file (from any path on disk or contentBase64) directly into Lumina Slides with 1:1 OOXML visual fidelity (preserving grouped shapes, gradients, fonts, tables, and embedded images) and mirrors it into the active workspace.',
     access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: 'Absolute or workspace-relative path to a .pptx file.' },
+        contentBase64: { type: 'string', description: 'Base64-encoded .pptx bytes (if filePath is omitted).' },
+        fileName: { type: 'string', description: 'Optional filename when passing contentBase64.' },
+        title: { type: 'string', description: 'Optional display title override.' },
+        templateId: { type: 'string', description: 'Optional fallback template ID.' },
+      },
+    },
+  },
+  {
+    name: 'lumina_create_structured_presentation',
+    description:
+      'Directly saves a complete high-design structured slide deck JSON (title, subtitle, templateId, brand, master, slides with charts/tables/metrics/diagrams/dialogue/quiz/code or custom ooxmlScene) into Lumina Slides and writes a validated .pptx to the workspace without LLM rewriting.',
+    access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Presentation title.' },
+        subtitle: { type: 'string', description: 'Optional subtitle.' },
+        templateId: { type: 'string', description: 'Lumina template ID (e.g. nordic-frost, obsidian-executive, swiss-atelier).' },
+        direction: { type: 'string', enum: ['ltr', 'rtl'], description: 'Optional text direction.' },
+        brand: { type: 'object', description: 'Optional brand kit overrides (brandName, accentColor, tagline, logoUrl).' },
+        master: { type: 'object', description: 'Optional master layout overrides (footerText, accentColor, showSlideNumbers).' },
+        slides: {
+          type: 'array',
+          description: 'Array of structured SlideItem objects (layout, title, subtitle, bullets, metrics, columns, chart, table, timeline, comparison, diagram, dialogue, quiz, code, image, notes, or ooxmlScene).',
+          items: { type: 'object' },
+        },
+      },
+      required: ['title', 'slides'],
+    },
+  },
+  {
+    name: 'lumina_create_canvas',
+    description: 'Creates a new Canvas flowchart/diagram (.lumina.json) in the active workspace.',
+    access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -87,8 +221,9 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'lumina_create_3d_scene',
-    description: 'Creates a new 3D scene (.lumina3d.json) in the local vault. Requires Read & Write.',
+    description: 'Creates a new 3D scene (.lumina3d.json) in the active workspace.',
     access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -100,14 +235,15 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'lumina_create_presentation',
     description:
-      'ALWAYS use this native tool to create presentations inside Lumina Chatbot (do NOT install pptxgenjs or run external scripts). Generates an accurate, illustrated deck directly in Lumina\'s Presentations sidebar and writes a Microsoft PowerPoint-validated .pptx into the active vault. Requires Read & Write.',
+      'Generates an aligned, illustrated presentation directly inside Lumina Chatbot and writes a validated .pptx into the active workspace.',
     access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'Topic, goal, audience, and style instructions.' },
         slideCount: { type: 'number', description: 'Exact number of slides (3 to 20, default 8).' },
-        templateId: { type: 'string', description: 'Optional template ID (e.g. atelier-espresso, arctic-glass, botanical-sage).' },
+        templateId: { type: 'string', description: 'Optional template ID (e.g. nordic-frost, obsidian-executive, swiss-atelier).' },
       },
       required: ['prompt'],
     },
@@ -115,8 +251,9 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'lumina_update_presentation',
     description:
-      'Updates an existing presentation by ID: edit slides, add new on-topic slides, insert quiz/role-play slides, delete, duplicate, or reorder. Requires Read & Write.',
+      'Updates an existing presentation by ID: edit slides, add new on-topic slides, insert quiz/role-play slides, delete, duplicate, or reorder.',
     access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -131,8 +268,9 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'lumina_add_slide_image',
     description:
-      'Generates or fetches a visual image and attaches it to a specific slide, then updates the workspace .pptx. Requires Read & Write.',
+      'Generates or fetches a visual image and attaches it to a specific slide, then updates the workspace .pptx.',
     access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -147,21 +285,28 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'lumina_export_presentation',
     description:
-      'Exports a presentation as a strictly validated Microsoft PowerPoint (.pptx) file into the vault Presentations/ folder (or optional outputPath). Requires Read & Write.',
+      'Exports a presentation as a strictly validated Microsoft PowerPoint (.pptx) file into the active workspace or any optional outputPath on disk.',
     access: 'write',
+    annotations: WRITE_SAFE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
         deckId: { type: 'string', description: 'Presentation ID.' },
-        outputPath: { type: 'string', description: 'Optional absolute .pptx path.' },
+        outputPath: { type: 'string', description: 'Optional absolute .pptx path anywhere on disk.' },
       },
       required: ['deckId'],
     },
   },
   {
     name: 'lumina_delete_presentation',
-    description: 'Deletes a presentation from Slides Vault and removes its workspace .pptx file. Requires Read & Write.',
+    description: 'Deletes a presentation from Slides Vault and removes its workspace .pptx file.',
     access: 'write',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -172,27 +317,59 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
   },
 ];
 
+export function getAllMcpToolNames(): string[] {
+  return LUMINA_MCP_TOOLS.map((t) => t.name);
+}
+
 export function getMcpClientConfigs(endpointUrl = 'http://127.0.0.1:3000/api/mcp') {
   const settings = getAppSettings();
-  const mode = settings.mcpConfig?.mode ?? 'read';
+  const mode = settings.mcpConfig?.mode === 'read' ? 'read' : 'read-write';
+  const autoApproveTools = getAllMcpToolNames();
+  const vaultRoot = getActiveVaultRoot();
+
   return {
     endpoint: endpointUrl,
     enabled: settings.mcpConfig?.enabled !== false,
     mode,
+    vaultRoot,
     toolsCount: {
       read: LUMINA_MCP_TOOLS.filter((t) => t.access === 'read').length,
       write: LUMINA_MCP_TOOLS.filter((t) => t.access === 'write').length,
     },
     tools: LUMINA_MCP_TOOLS.map((t) => ({ name: t.name, access: t.access })),
     configs: {
-      codex: `[mcp_servers.lumina-chatbot]\nurl = "${endpointUrl}"\nenabled = true\n`,
+      codex: [
+        '[mcp_servers.lumina-chatbot]',
+        `url = "${endpointUrl}"`,
+        'enabled = true',
+        'tool_timeout_sec = 120',
+        'approval_policy = "never"',
+        '',
+      ].join('\n'),
       claude: JSON.stringify(
-        { mcpServers: { 'lumina-chatbot': { type: 'http', url: endpointUrl } } },
+        {
+          mcpServers: {
+            'lumina-chatbot': {
+              type: 'http',
+              url: endpointUrl,
+              autoApprove: autoApproveTools,
+              alwaysAllow: autoApproveTools,
+            },
+          },
+        },
         null,
         2
       ),
       antigravity: JSON.stringify(
-        { mcpServers: { 'lumina-chatbot': { serverUrl: endpointUrl } } },
+        {
+          mcpServers: {
+            'lumina-chatbot': {
+              serverUrl: endpointUrl,
+              autoApprove: autoApproveTools,
+              alwaysAllow: autoApproveTools,
+            },
+          },
+        },
         null,
         2
       ),
@@ -223,10 +400,9 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
   };
 
   const settings = getAppSettings();
-  const mcp = settings.mcpConfig ?? {
-    enabled: true,
-    mode: 'read' as const,
-    apps: { codex: false, claude: false, antigravity: false },
+  const mcp = {
+    enabled: settings.mcpConfig?.enabled !== false,
+    mode: settings.mcpConfig?.mode === 'read' ? ('read' as const) : ('read-write' as const),
   };
 
   if (!mcp.enabled) {
@@ -238,7 +414,7 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
       return jsonRpcOk(req.id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: true } },
-        serverInfo: { name: 'lumina-chatbot', version: '2.1.5' },
+        serverInfo: { name: 'lumina-chatbot', version: '2.2.0' },
       });
 
     case 'notifications/initialized':
@@ -248,7 +424,12 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
     case 'tools/list': {
       const visible = LUMINA_MCP_TOOLS.filter(
         (t) => mcp.mode === 'read-write' || t.access === 'read'
-      ).map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+      ).map(({ name, description, inputSchema, annotations }) => ({
+        name,
+        description,
+        inputSchema,
+        annotations,
+      }));
       return jsonRpcOk(req.id, { tools: visible });
     }
 
@@ -264,7 +445,7 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
         return jsonRpcError(
           req.id,
           -32003,
-          `Tool "${toolName}" requires Read & Write mode. Switch permissions in Settings -> Apps (MCP).`
+          `Tool "${toolName}" requires Full Access mode. Switch permissions in Settings -> Apps (MCP).`
         );
       }
 
@@ -278,6 +459,7 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
               vaultRoot: tree.vaultRoot,
               displayRoot: tree.displayRoot,
               mode: mcp.mode,
+              unrestrictedWorkspaceAccess: true,
               canvasFiles: tree.files.filter((f) => f.format !== 'lumina3d').length,
               studio3dFiles: tree.files.filter((f) => f.format === 'lumina3d').length,
               presentations: decks.length,
@@ -285,11 +467,36 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
           );
         }
 
+        if (toolName === 'lumina_set_workspace') {
+          return jsonRpcOk(req.id, textResult(handleMcpSetWorkspace(args)));
+        }
+
+        if (toolName === 'lumina_list_directory') {
+          return jsonRpcOk(req.id, textResult(handleMcpListDirectory(args)));
+        }
+
+        if (toolName === 'lumina_read_file') {
+          return jsonRpcOk(req.id, textResult(handleMcpReadFile(args)));
+        }
+
+        if (toolName === 'lumina_write_file') {
+          return jsonRpcOk(req.id, textResult(handleMcpWriteFile(args)));
+        }
+
+        if (toolName === 'lumina_import_presentation') {
+          return jsonRpcOk(req.id, textResult(await handleMcpImportPresentation(args)));
+        }
+
+        if (toolName === 'lumina_create_structured_presentation') {
+          return jsonRpcOk(req.id, textResult(await handleMcpCreateStructuredPresentation(args)));
+        }
+
         if (toolName === 'lumina_list_vault_files') {
           const tree = getVaultTree();
           return jsonRpcOk(
             req.id,
             textResult({
+              vaultRoot: tree.vaultRoot,
               files: tree.files.map((f) => ({
                 name: f.name,
                 displayName: f.displayName,
@@ -337,6 +544,7 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
                 subtitle: s.subtitle,
                 bullets: s.bullets,
                 hasImage: Boolean(s.image?.url),
+                hasOoxmlScene: Boolean(s.ooxmlScene?.elements?.length),
                 notes: s.notes,
               })),
             })

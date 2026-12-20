@@ -146,6 +146,7 @@ export function SlideGenerateModal({
       return;
     }
     setImportFile(file);
+    setImportRestyleAi(!/\.pptx$/i.test(file.name));
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -442,7 +443,9 @@ export function SlideGenerateModal({
                   onChange={(e) => setImportRestyleAi(e.target.checked)}
                   className="rounded accent-[#2563EB] cursor-pointer"
                 />
-                <span>Redesign layouts & polish copy with AI (uncheck for exact 1:1 text import)</span>
+                <span>
+                  Redesign layouts & rewrite copy with AI (keep unchecked to preserve original .pptx design 1:1)
+                </span>
               </label>
 
               {importError && <p className="text-[11.5px] text-rose-500">{importError}</p>}

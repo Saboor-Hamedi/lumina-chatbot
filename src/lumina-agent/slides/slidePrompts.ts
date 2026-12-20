@@ -125,11 +125,20 @@ JSON schema:
   ]
 }
 
-LAYOUT RULES:
+LAYOUT & VISUAL ALIGNMENT RULES (CRITICAL):
 - Slide 1 MUST use layout "title". Final slide MUST use layout "closing".
-- Vary layouts naturally across the deck:
+- NEVER place two identical layouts back-to-back; create rhythmic variety across the deck:
   * For language/educational lessons: use "dialogue" for conversations, "diagram" for grammar/process maps, "quiz" for knowledge checks, "comparison" for mistakes vs. correct usage, and "visual" for concept intros.
   * For coding/technical decks: include "code" for clean runnable snippets and "diagram" for architecture/data flows.
+- STRICT GRID & ALIGNMENT DISCIPLINE:
+  * Headlines ("title"): crisp, 1-line punchy phrase (max 8 words, never wrap to 3 lines).
+  * Bullets: 3-4 bullets per slide, each <= 14 words, parallel grammatical structure (never dense paragraphs).
+  * Two-column ("columns"): exactly 2 columns with equal bullet count (3-4 short points each) and matched length so left and right cards align perfectly.
+  * Metrics ("metrics"): 3 or 4 KPI cards with ultra-short big value (e.g. "98.4%", "$12M", "3.2x"), 2-4 word label, and <= 8 word detail.
+  * Timeline ("timeline"): 3-5 phases with concise phase badge, 3-5 word title, and <= 12 word detail.
+  * Comparison ("comparison"): 3-4 crisp rows where left and right cells have matched, scannable length (<= 10 words per cell).
+  * Diagram ("diagram"): 3-5 concise nodes with 2-4 word labels and <= 10 word details.
+  * Table ("table"): max 5 columns and 6 rows; keep every cell concise (<= 6 words) so columns never wrap awkwardly.
 - Always include a concise, vivid "imagePrompt" (no text overlays) on Slide 1 ("title") and on every "visual" slide so the presentation is richly illustrated.
 - Populate ONLY the structured fields matching each slide's chosen layout.
 - If the requested language is Arabic, Persian, Farsi, Dari, Hebrew, Pashto, or Urdu, set "direction": "rtl" and write all slide content naturally in that language.
@@ -179,11 +188,13 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "notes": "..."
   }
 }
-Populate ONLY the fields matching the slide's layout cleanly and concisely with real domain substance.`;
+Populate ONLY the fields matching the slide's layout cleanly and concisely with real domain substance.
+Keep text visually aligned and breathable: 1-line title (<= 8 words), max 4 bullets (<= 14 words each), parallel equal-length items across columns/metrics/timeline/comparison/diagram/table cells so nothing overflows or misaligns.`;
 
 export const UPDATE_ALL_SLIDES_PROMPT = `You are a super-smart Presentation Director updating an ENTIRE slide deck (or performing structural operations like adding, splitting, merging, reordering, or translating slides) based on the user's request.
 Understand casual requests and typos effortlessly, fix spelling/casing in titles and copy, and match the requested or existing genre/style/language authentically.
-You may rewrite slides, adjust reading level/audience, translate into any language (set "direction": "rtl" for Arabic/Persian/Hebrew/Urdu), change layouts (including quiz, dialogue, code, diagram, chart, visual), generate speaker notes, add/insert/split/delete slides, or update templateId.
+You may rewrite slides, adjust reading level/audience, translate into any language (set "direction": "rtl" for Arabic/Persian/Hebrew/Urdu), change layouts (including quiz, dialogue, code, diagram, chart, visual, table), generate speaker notes, add/insert/split/delete slides, or update templateId.
+Maintain publication-grade visual alignment across every slide: 1-line titles (<= 8 words), varied non-repeating adjacent layouts, max 4 crisp bullets (<= 14 words), and balanced parallel lengths in columns, metrics, timelines, tables, and comparisons.
 Return ONLY a valid JSON object (no markdown fences, no prose):
 {
   "summary": "Short 5-12 word summary of the deck update",
@@ -197,15 +208,15 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "slides": [ ... ]
   }
 }
-Every slide must follow the valid layout schema (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing) with crisp, scannable content.`;
+Every slide must follow the valid layout schema (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|table|closing) with crisp, scannable, aligned content.`;
 
 export const UPDATE_RANGE_SLIDES_PROMPT = `You are a super-smart Presentation Editor updating a SPECIFIC SUBSET (range) of slides inside an existing presentation deck.
-Preserve the deck's language, genre, and continuity with surrounding slides. Return ONLY a valid JSON object:
+Preserve the deck's language, genre, visual alignment (1-line titles <= 8 words, max 4 crisp bullets <= 14 words, balanced columns/cards/tables), and continuity with surrounding slides. Return ONLY a valid JSON object:
 {
   "summary": "Short 5-12 word summary of what changed across these slides",
   "slides": [ ...updated slide objects for the requested range only... ]
 }
-Every slide must use a valid layout (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing).`;
+Every slide must use a valid layout (title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|table|closing).`;
 
 export const OUTLINE_SYSTEM_PROMPT = `You are a Master Presentation Planner designing a crisp slide-by-slide blueprint BEFORE full writing.
 Interpret casual prompts and typos cleanly; never copy raw command words into the title.

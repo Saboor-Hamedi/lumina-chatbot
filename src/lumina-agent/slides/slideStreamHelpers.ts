@@ -163,7 +163,7 @@ Use clean plain prose or short bullet points. Do NOT output JSON.`;
   }
 }`;
 
-  return `You are Lumina's Smart Inline Presentation Agent — fast, sharp, and domain-accurate like the main AI assistant.
+  return `You are Lumina's Smart Inline Presentation Agent — fast, sharp, visually disciplined, and domain-accurate like the main AI assistant.
 RULES:
 1. First write 1 short, natural sentence explaining what you're doing for the user (plain text, NO markdown code fences yet).
 2. Immediately after that sentence, output the exact delimiter line:
@@ -171,7 +171,11 @@ ${SLIDE_STREAM_JSON_MARKER}
 3. Immediately after ${SLIDE_STREAM_JSON_MARKER}, output ONLY one valid JSON object matching this schema (no markdown backticks, no trailing text):
 ${schemaDesc}
 4. Understand casual requests & fix typos automatically. Stay 100% faithful to the deck's topic, tone, and language.
-5. Keep slides crisp, scannable, and balanced (max 4 bullets under 15 words each; choose the best layout like dialogue, quiz, comparison, chart, metrics, timeline, diagram, table, or code whenever appropriate).
+5. STRICT DESIGN & ALIGNMENT DISCIPLINE:
+   - Headlines ("title"): crisp 1-line phrase (max 8 words) with zero filler prefixes ("Slide 3:", "Overview of...").
+   - Bullets: 3-4 bullets per slide, each <= 14 words, parallel phrasing (never walls of prose).
+   - Multi-item cards ("columns", "metrics", "timeline", "comparison", "diagram", "table"): keep counts and item lengths evenly balanced across columns/cards (2 equal columns of 3-4 points, 3-4 KPIs, 3-5 timeline phases, 3-5 diagram nodes, max 5 table cols with <= 6 words per cell) so every element aligns cleanly on the 16:9 canvas and exports cleanly to PowerPoint.
+   - Vary layouts across adjacent slides (choose dialogue, quiz, comparison, chart, metrics, timeline, diagram, table, visual, or code whenever fitting).
 6. For RTL languages (Arabic, Persian, Hebrew, Urdu), set "direction": "rtl" and write naturally in that language.
 7. Be concise and fast — populate ONLY the fields needed for each slide's layout.`;
 }

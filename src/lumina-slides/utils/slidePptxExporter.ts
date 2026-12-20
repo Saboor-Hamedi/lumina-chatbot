@@ -219,8 +219,8 @@ function makeTextBox(
         p.spaceAfterPt && p.spaceAfterPt > 0
           ? `<a:spcAft><a:spcPts val="${Math.round(p.spaceAfterPt * 100)}"/></a:spcAft>`
           : '';
-      const pPr =
-        algnAttr || rtlAttr || spcAft ? `<a:pPr${algnAttr}${rtlAttr}>${spcAft}</a:pPr>` : '';
+      const lnSpc = '<a:lnSpc><a:spcPct val="118000"/></a:lnSpc>';
+      const pPr = `<a:pPr${algnAttr}${rtlAttr}>${lnSpc}${spcAft}</a:pPr>`;
       const content = p.bulletChar ? `${p.bulletChar}  ${p.text}` : p.text;
       const sz = Math.max(800, Math.min(9600, Math.round(p.fontSizePt * 100)));
       const bAttr = p.bold ? ' b="1"' : '';
@@ -233,15 +233,18 @@ function makeTextBox(
     })
     .join('');
 
+  const padX = opts.fillHex ? emu(0.22) : emu(0.1);
+  const padY = opts.fillHex ? emu(0.18) : emu(0.06);
+
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="TextBox ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${emu(
     opts.x
   )}" y="${emu(opts.y)}"/><a:ext cx="${emu(opts.w)}" cy="${emu(
     opts.h
   )}"/></a:xfrm><a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${fillXml}${lnXml}</p:spPr><p:txBody><a:bodyPr wrap="square" rtlCol="${
     sb.rtl ? '1' : '0'
-  }" lIns="${emu(0.12)}" tIns="${emu(0.08)}" rIns="${emu(0.12)}" bIns="${emu(0.08)}" anchor="${
+  }" lIns="${padX}" tIns="${padY}" rIns="${padX}" bIns="${padY}" anchor="${
     opts.valign ?? 't'
-  }"/><a:lstStyle/>${pXml}</p:txBody></p:sp>`;
+  }"><a:normAutofit fontScale="85000" lnSpcReduction="10000"/></a:bodyPr><a:lstStyle/>${pXml}</p:txBody></p:sp>`;
 }
 
 function makeRectShape(
@@ -694,19 +697,21 @@ function buildSlideXml(
             x: cx,
             y: bodyY + 0.2,
             w: cardW,
-            h: 2.9,
+            h: 3.15,
             fillHex: tpl.surface,
             borderHex,
             rounded: true,
+            valign: 'ctr',
             paragraphs: [
-              { text: m.value, fontSizePt: 34, bold: true, colorHex: tpl.titleColor, fontFace: displayFont, spaceAfterPt: 12 },
-              { text: m.label, fontSizePt: 14, bold: true, colorHex: tpl.accent, fontFace: bodyFont, spaceAfterPt: 6 },
+              { text: m.value, fontSizePt: 34, bold: true, colorHex: tpl.titleColor, fontFace: displayFont, spaceAfterPt: 10 },
+              { text: m.label, fontSizePt: 13.5, bold: true, colorHex: tpl.accent, fontFace: bodyFont, spaceAfterPt: 6 },
               ...(m.detail
-                ? [{ text: m.detail, fontSizePt: 12, colorHex: tpl.mutedColor, fontFace: bodyFont }]
+                ? [{ text: m.detail, fontSizePt: 11.5, colorHex: tpl.mutedColor, fontFace: bodyFont }]
                 : []),
             ],
           })
         );
+        shapes.push(makeRectShape(sb, cx + 0.22, bodyY + 0.34, 0.52, 0.055, tpl.accent, true));
       });
     } else if (slide.layout === 'two-column' && slide.columns) {
       const colW = 5.72;

@@ -1,6 +1,6 @@
-import { Check } from 'lucide-react';
 import { SLIDE_TEMPLATES } from '../data/slideTemplates';
 import type { SlideTemplateId, SlideTemplateSpec } from '../slideTypes';
+import { TemplateThumbnailPreview } from './TemplateThumbnailPreview';
 
 interface TemplateGalleryPanelProps {
   activeTemplateId: SlideTemplateId;
@@ -26,53 +26,7 @@ function TemplateMiniCard({
           : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.04]'
       }`}
     >
-      <div
-        className="relative w-full aspect-video rounded-[7px] overflow-hidden border p-2.5 flex flex-col justify-between shadow-[0_1px_4px_rgba(15,23,42,0.06)] group-hover:shadow-[0_4px_12px_rgba(15,23,42,0.12)] transition-shadow"
-        style={{
-          background: `linear-gradient(135deg, ${tpl.bg} 0%, ${tpl.bgSecondary} 100%)`,
-          borderColor: tpl.surfaceBorder,
-        }}
-      >
-        <div className="flex items-center justify-between">
-          <span className="w-6 h-[2.5px] rounded-full" style={{ backgroundColor: tpl.accent }} />
-          {active && (
-            <span
-              className="w-4 h-4 rounded-full flex items-center justify-center shadow-xs"
-              style={{ backgroundColor: tpl.accent, color: tpl.accentText }}
-            >
-              <Check className="w-2.5 h-2.5" strokeWidth={2.75} />
-            </span>
-          )}
-        </div>
-
-        <div className="space-y-1">
-          <div
-            className="text-[11px] font-bold leading-tight truncate"
-            style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
-          >
-            {tpl.name}
-          </div>
-          <div className="flex items-center gap-1">
-            <div className="h-1 rounded-full w-9" style={{ backgroundColor: tpl.accent, opacity: 0.92 }} />
-            <div className="h-1 rounded-full flex-1" style={{ backgroundColor: tpl.mutedColor, opacity: 0.35 }} />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-1">
-          <div
-            className="h-2.5 rounded-[3px]"
-            style={{ backgroundColor: tpl.surface, border: `1px solid ${tpl.surfaceBorder}` }}
-          />
-          <div
-            className="h-2.5 rounded-[3px]"
-            style={{ backgroundColor: tpl.surface, border: `1px solid ${tpl.surfaceBorder}` }}
-          />
-          <div
-            className="h-2.5 rounded-[3px]"
-            style={{ backgroundColor: tpl.surface, border: `1px solid ${tpl.surfaceBorder}` }}
-          />
-        </div>
-      </div>
+      <TemplateThumbnailPreview tpl={tpl} size="card" active={active} />
 
       <div className="mt-1.5 px-1 flex items-center justify-between gap-1.5">
         <span className="text-[11.5px] font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">

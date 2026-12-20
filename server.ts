@@ -2003,7 +2003,10 @@ async function startServer() {
         typeof req.body?.templateId === 'string'
           ? (req.body.templateId as SlideTemplateId)
           : undefined;
-      const restyleWithAi = req.body?.restyleWithAi !== false;
+      const restyleWithAi =
+        typeof req.body?.restyleWithAi === 'boolean'
+          ? req.body.restyleWithAi
+          : !/\.pptx$/i.test(fileName);
       const provider = VALID_PROVIDERS.has(req.body?.provider)
         ? (req.body.provider as AIProviderId)
         : undefined;

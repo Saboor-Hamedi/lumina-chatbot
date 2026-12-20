@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { Palette, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import type { SlideBrandKit } from '../slideTypes';
+import { DrawColorPicker, type DrawColorSwatch } from '../../lumina-draw/components/DrawColorPicker';
 
 interface SlideBrandModalProps {
   brand?: SlideBrandKit;
@@ -8,15 +9,21 @@ interface SlideBrandModalProps {
   onClose: () => void;
 }
 
-const ACCENT_PRESETS = [
-  '#2563EB',
-  '#0E7A56',
-  '#D97706',
-  '#DC2626',
-  '#7C3AED',
-  '#0891B2',
-  '#BE185D',
-  '#111827',
+const ACCENT_SWATCHES: DrawColorSwatch[] = [
+  { value: '#2563EB', label: 'Royal Blue', kind: 'solid' },
+  { value: '#0E7A56', label: 'Forest', kind: 'solid' },
+  { value: '#D97706', label: 'Amber', kind: 'solid' },
+  { value: '#DC2626', label: 'Crimson', kind: 'solid' },
+  { value: '#7C3AED', label: 'Violet', kind: 'solid' },
+  { value: '#0891B2', label: 'Cyan', kind: 'solid' },
+  { value: '#BE185D', label: 'Rose', kind: 'solid' },
+  { value: '#111827', label: 'Ink', kind: 'solid' },
+  { value: '#10B981', label: 'Emerald', kind: 'solid' },
+  { value: '#4F46E5', label: 'Indigo', kind: 'solid' },
+  { value: '#EA580C', label: 'Flame', kind: 'solid' },
+  { value: '#0284C7', label: 'Ocean', kind: 'solid' },
+  { value: '#9333EA', label: 'Purple', kind: 'solid' },
+  { value: '#64748B', label: 'Slate', kind: 'solid' },
 ];
 
 function readLogoAsDataUrl(file: File): Promise<string> {
@@ -171,28 +178,16 @@ export function SlideBrandModal({ brand, onSave, onClose }: SlideBrandModalProps
               )}
             </div>
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5">
-                {ACCENT_PRESETS.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => setAccentOverride(hex)}
-                    title={hex}
-                    className={`w-6 h-6 rounded-[6px] cursor-pointer transition-transform ${
-                      accentOverride.toLowerCase() === hex.toLowerCase()
-                        ? 'ring-2 ring-offset-2 ring-[#2563EB] dark:ring-offset-[#171B26] scale-105'
-                        : 'hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                ))}
-              </div>
-              <input
-                type="color"
+              <DrawColorPicker
+                mode="fill"
+                variant="field"
                 value={accentOverride || '#2563EB'}
-                onChange={(e) => setAccentOverride(e.target.value)}
-                aria-label="Custom accent color"
-                className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent"
+                onChange={(hex) => setAccentOverride(hex)}
+                isDark={typeof document !== 'undefined' && document.documentElement.classList.contains('dark')}
+                label={accentOverride ? accentOverride.toUpperCase() : 'Use template default'}
+                tooltip="Pick brand accent color"
+                swatches={ACCENT_SWATCHES}
+                className="!h-9 !px-3"
               />
             </div>
           </div>

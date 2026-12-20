@@ -232,19 +232,100 @@ export function polishDeckQuality(
           : `${nextTitle}. ${slide.subtitle || `Key takeaway for this ${genre === 'lesson' ? 'lesson' : 'section'}.`}`;
     }
 
-    // Overcrowding guard: keep bullets crisp & scannable (max 5 bullets, ~180 chars each)
+    // Never mutate imported high-design OOXML slides
+    if (slide.ooxmlScene?.elements?.length) {
+      return {
+        ...slide,
+        notes: nextNotes,
+      };
+    }
+
+    // Alignment & density guards so cards, columns, and tables never overflow or skew
+    const bulletLimit = slide.layout === 'visual' ? 4 : 5;
     const nextBullets = Array.isArray(slide.bullets)
       ? slide.bullets
           .map((b) => b.trim())
           .filter(Boolean)
-          .slice(0, 5)
-          .map((b) => (b.length > 180 ? `${b.slice(0, 177).trimEnd()}…` : b))
+          .slice(0, bulletLimit)
+          .map((b) => (b.length > 155 ? `${b.slice(0, 152).trimEnd()}…` : b))
       : slide.bullets;
+
+    const cleanColumn = (col: NonNullable<SlideItem['columns']>[number]) => ({
+      ...col,
+      heading: col.heading.trim().slice(0, 56),
+      points: (col.points ?? [])
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .slice(0, 4)
+        .map((p) => (p.length > 115 ? `${p.slice(0, 112).trimEnd()}…` : p)),
+    });
+    const nextColumns: SlideItem['columns'] =
+      Array.isArray(slide.columns) && slide.columns.length >= 2
+        ? [cleanColumn(slide.columns[0]), cleanColumn(slide.columns[1])]
+        : slide.columns;
+
+    const nextMetrics = Array.isArray(slide.metrics)
+      ? slide.metrics.slice(0, 4).map((m) => ({
+          ...m,
+          value: m.value.trim().slice(0, 18),
+          label: m.label.trim().slice(0, 44),
+          detail: m.detail ? m.detail.trim().slice(0, 76) : undefined,
+        }))
+      : slide.metrics;
+
+    const nextTimeline = Array.isArray(slide.timeline)
+      ? slide.timeline.slice(0, 5).map((t) => ({
+          ...t,
+          phase: t.phase.trim().slice(0, 22),
+          title: t.title.trim().slice(0, 54),
+          detail: t.detail.trim().slice(0, 110),
+        }))
+      : slide.timeline;
+
+    const nextComparison = slide.comparison
+      ? {
+          ...slide.comparison,
+          leftHeader: slide.comparison.leftHeader.trim().slice(0, 42),
+          rightHeader: slide.comparison.rightHeader.trim().slice(0, 42),
+          rows: slide.comparison.rows.slice(0, 5).map((r) => ({
+            label: r.label.trim().slice(0, 34),
+            left: r.left.trim().slice(0, 92),
+            right: r.right.trim().slice(0, 92),
+          })),
+        }
+      : slide.comparison;
+
+    const nextDiagram = slide.diagram
+      ? {
+          ...slide.diagram,
+          nodes: slide.diagram.nodes.slice(0, 5).map((n) => ({
+            ...n,
+            label: n.label.trim().slice(0, 40),
+            detail: n.detail ? n.detail.trim().slice(0, 88) : undefined,
+          })),
+        }
+      : slide.diagram;
+
+    const nextTable = slide.table
+      ? {
+          ...slide.table,
+          headers: slide.table.headers.slice(0, 5).map((h) => h.trim().slice(0, 36)),
+          rows: slide.table.rows
+            .slice(0, 7)
+            .map((row) => row.slice(0, 5).map((cell) => cell.trim().slice(0, 64))),
+        }
+      : slide.table;
 
     return {
       ...slide,
       title: nextTitle,
       bullets: nextBullets,
+      columns: nextColumns,
+      metrics: nextMetrics,
+      timeline: nextTimeline,
+      comparison: nextComparison,
+      diagram: nextDiagram,
+      table: nextTable,
       notes: nextNotes,
     };
   });

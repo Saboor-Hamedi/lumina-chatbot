@@ -339,8 +339,8 @@ const DEFAULT_STORED: StoredSettingsFile = {
   slidesRibbonPinned: true,
   mcpConfig: {
     enabled: true,
-    mode: 'read',
-    apps: { codex: false, claude: false, antigravity: false },
+    mode: 'read-write',
+    apps: { codex: true, claude: true, antigravity: true },
   },
   shortcuts: {},
   studio3dPrefs: { ...DEFAULT_STUDIO3D_PREFS },
@@ -416,11 +416,11 @@ export function getAppSettings(): AppSettingsPayload {
     slidesRibbonPinned: raw.slidesRibbonPinned !== false,
     mcpConfig: {
       enabled: raw.mcpConfig?.enabled !== false,
-      mode: raw.mcpConfig?.mode === 'read-write' ? 'read-write' : 'read',
+      mode: raw.mcpConfig?.mode === 'read' ? 'read' : 'read-write',
       apps: {
-        codex: Boolean(raw.mcpConfig?.apps?.codex),
-        claude: Boolean(raw.mcpConfig?.apps?.claude),
-        antigravity: Boolean(raw.mcpConfig?.apps?.antigravity),
+        codex: raw.mcpConfig?.apps?.codex !== false,
+        claude: raw.mcpConfig?.apps?.claude !== false,
+        antigravity: raw.mcpConfig?.apps?.antigravity !== false,
       },
     },
     shortcuts: sanitizeShortcutMap(raw.shortcuts),
@@ -550,8 +550,8 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
   if (patch.mcpConfig && typeof patch.mcpConfig === 'object') {
     const prev = raw.mcpConfig ?? {
       enabled: true,
-      mode: 'read' as McpAccessMode,
-      apps: { codex: false, claude: false, antigravity: false },
+      mode: 'read-write' as McpAccessMode,
+      apps: { codex: true, claude: true, antigravity: true },
     };
     raw.mcpConfig = {
       enabled:

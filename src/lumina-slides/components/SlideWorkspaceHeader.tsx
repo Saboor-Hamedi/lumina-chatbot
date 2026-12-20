@@ -60,6 +60,8 @@ import {
 } from '../slideTypes';
 import { SLIDE_TEMPLATES } from '../data/slideTemplates';
 import { exportSingleSlideToPng } from '../utils/slidePdfExporter';
+import { TemplateThumbnailPreview } from './TemplateThumbnailPreview';
+import { DrawColorPicker, type DrawColorSwatch } from '../../lumina-draw/components/DrawColorPicker';
 
 type RibbonTab = 'home' | 'insert' | 'design' | 'brand' | 'master' | 'export';
 
@@ -83,7 +85,22 @@ const BODY_FONTS = [
   'JetBrains Mono, monospace',
 ];
 
-const QUICK_SWATCHES = ['#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#0F172A'];
+const ACCENT_SWATCHES: DrawColorSwatch[] = [
+  { value: '#2563EB', label: 'Royal Blue', kind: 'solid' },
+  { value: '#0EA5E9', label: 'Sky Blue', kind: 'solid' },
+  { value: '#10B981', label: 'Emerald', kind: 'solid' },
+  { value: '#F59E0B', label: 'Amber', kind: 'solid' },
+  { value: '#EF4444', label: 'Crimson', kind: 'solid' },
+  { value: '#8B5CF6', label: 'Violet', kind: 'solid' },
+  { value: '#EC4899', label: 'Rose', kind: 'solid' },
+  { value: '#14B8A6', label: 'Teal', kind: 'solid' },
+  { value: '#D97706', label: 'Gold', kind: 'solid' },
+  { value: '#4F46E5', label: 'Indigo', kind: 'solid' },
+  { value: '#0F172A', label: 'Obsidian', kind: 'solid' },
+  { value: '#64748B', label: 'Slate', kind: 'solid' },
+  { value: '#C2410C', label: 'Terracotta', kind: 'solid' },
+  { value: '#0E7A56', label: 'Forest', kind: 'solid' },
+];
 
 export interface SlideWorkspaceHeaderProps {
   deck: SlideDeckDocument;
@@ -301,6 +318,19 @@ export function SlideWorkspaceHeader({
   onImportJson,
 }: SlideWorkspaceHeaderProps) {
   const [activeTab, setActiveTab] = useState<RibbonTab>('home');
+  const [isDark, setIsDark] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const sync = () => setIsDark(root.classList.contains('dark'));
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => obs.disconnect();
+  }, []);
 
   const handleTabClick = (tab: RibbonTab) => {
     // Never fold on click/double-click — use the Pin toggle to pin/unpin the ribbon.
@@ -437,9 +467,9 @@ export function SlideWorkspaceHeader({
         </div>
       </div>
 
-      {/* Row 2: Fixed-height Ribbon Strip (identical height on every tab, zero jump, zero scrollbar) */}
+      {/* Row 2: Comfortable Ribbon Strip (generous vertical padding so inputs and thumbnails never clip) */}
       {ribbonPinned && (
-        <div className="h-[62px] px-2 flex items-center bg-[#F8FAFC] dark:bg-[#10131C]">
+        <div className="h-[78px] px-2.5 flex items-center bg-[#F8FAFC] dark:bg-[#10131C]">
           <RibbonCarousel resetKey={activeTab}>
             {activeTab === 'home' && (
               <>
@@ -496,23 +526,21 @@ export function SlideWorkspaceHeader({
                       key={tpl.id}
                       type="button"
                       onClick={() => onSelectTemplate(tpl.id)}
-                      title={tpl.name}
-                      className={`shrink-0 min-w-[74px] flex flex-col items-start gap-0.5 p-1 rounded-[8px] border transition-all cursor-pointer ${
+                      title={`${tpl.name} — ${tpl.tagline}`}
+                      className={`shrink-0 flex flex-col items-start gap-1 p-1 rounded-[8px] border transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#2563EB] bg-white dark:bg-[#1B2233] shadow-sm'
-                          : 'border-black/[0.06] dark:border-white/[0.08] bg-white/70 dark:bg-[#151A26] hover:border-[#2563EB]/50'
+                          ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
+                          : 'border-black/[0.06] dark:border-white/[0.08] bg-white/75 dark:bg-[#151A26] hover:border-[#2563EB]/50'
                       }`}
                     >
-                      <div
-                        className="w-[68px] h-[36px] rounded-[4px] relative overflow-hidden border border-black/[0.06]"
-                        style={{ background: tpl.bg }}
+                      <TemplateThumbnailPreview tpl={tpl} size="ribbon" active={active} />
+                      <span
+                        className={`text-[9.5px] leading-none max-w-[82px] truncate px-0.5 ${
+                          active
+                            ? 'font-semibold text-[#181B20] dark:text-[#F8FAFC]'
+                            : 'font-medium text-[#475569] dark:text-[#94A3B8]'
+                        }`}
                       >
-                        <div className="w-full h-[3px]" style={{ background: tpl.accent }} />
-                        <div className="w-9 h-[4px] rounded-full mt-2 ml-1.5" style={{ background: tpl.titleColor }} />
-                        <div className="w-12 h-[2.5px] rounded-full mt-1 ml-1.5 opacity-60" style={{ background: tpl.textColor }} />
-                        <div className="w-3 h-3 rounded-full absolute bottom-1 right-1" style={{ background: tpl.accentSecondary }} />
-                      </div>
-                      <span className="text-[9.5px] font-medium text-[#475569] dark:text-[#94A3B8] max-w-[68px] truncate px-0.5">
                         {tpl.name}
                       </span>
                     </button>
@@ -522,66 +550,57 @@ export function SlideWorkspaceHeader({
             )}
 
             {activeTab === 'brand' && (
-              <div className="flex items-center gap-2.5 px-1 shrink-0">
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Company</span>
+              <div className="flex items-end gap-3 px-1.5 py-1 shrink-0">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Company</span>
                   <input
                     type="text"
                     value={deck.brand?.companyName ?? ''}
                     placeholder="Brand name"
                     onChange={(e) => onSaveBrandKit({ ...deck.brand, companyName: e.target.value })}
-                    className="h-7 w-32 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-8 w-36 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
                 </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Footer</span>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Footer</span>
                   <input
                     type="text"
                     value={deck.brand?.footerText ?? ''}
                     placeholder="Confidential · 2026"
                     onChange={(e) => onSaveBrandKit({ ...deck.brand, footerText: e.target.value })}
-                    className="h-7 w-36 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-8 w-40 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
                 </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Logo URL</span>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Logo URL</span>
                   <input
                     type="text"
                     value={deck.brand?.logoUrl ?? ''}
                     placeholder="https://…/logo.png"
                     onChange={(e) => onSaveBrandKit({ ...deck.brand, logoUrl: e.target.value || undefined })}
-                    className="h-7 w-40 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-8 w-44 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
                 </label>
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Brand Accent</span>
-                  <div className="flex items-center gap-1 h-7">
-                    {QUICK_SWATCHES.map((hex) => (
-                      <button
-                        key={hex}
-                        type="button"
-                        title={hex}
-                        onClick={() => onSaveBrandKit({ ...deck.brand, accentOverride: hex })}
-                        className={`w-4 h-4 rounded-full cursor-pointer transition-transform hover:scale-110 ${
-                          deck.brand?.accentOverride === hex ? 'ring-2 ring-offset-1 ring-[#2563EB]' : ''
-                        }`}
-                        style={{ backgroundColor: hex }}
-                      />
-                    ))}
-                    <input
-                      type="color"
-                      aria-label="Custom brand accent color"
-                      value={deck.brand?.accentOverride || '#2563EB'}
-                      onChange={(e) => onSaveBrandKit({ ...deck.brand, accentOverride: e.target.value })}
-                      className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
-                    />
-                  </div>
+                <div className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Brand Accent</span>
+                  <DrawColorPicker
+                    mode="fill"
+                    variant="field"
+                    value={deck.brand?.accentOverride || '#2563EB'}
+                    onChange={(hex) => onSaveBrandKit({ ...deck.brand, accentOverride: hex })}
+                    isDark={isDark}
+                    label={deck.brand?.accentOverride ? deck.brand.accentOverride.toUpperCase() : 'Default'}
+                    tooltip="Pick brand accent color"
+                    swatches={ACCENT_SWATCHES}
+                    closeTriggerKey={activeTab}
+                    className="!h-8 !w-[108px] !flex-none bg-white dark:bg-[#1A2030]"
+                  />
                 </div>
                 {deck.brand && (
                   <button
                     type="button"
                     onClick={() => onSaveBrandKit(undefined)}
-                    className="h-7 px-2.5 mt-3 rounded-[7px] text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    className="h-8 px-2.5 rounded-[7px] text-[11.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                   >
                     Reset
                   </button>
@@ -590,13 +609,13 @@ export function SlideWorkspaceHeader({
             )}
 
             {activeTab === 'master' && (
-              <div className="flex items-center gap-2.5 px-1 shrink-0">
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Heading Font</span>
+              <div className="flex items-end gap-3 px-1.5 py-1 shrink-0">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Heading Font</span>
                   <select
                     value={deck.master?.displayFont ?? ''}
                     onChange={(e) => onSaveMaster({ ...deck.master, displayFont: e.target.value || undefined })}
-                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
                   >
                     <option value="">Template Default</option>
                     {DISPLAY_FONTS.map((f) => (
@@ -604,12 +623,12 @@ export function SlideWorkspaceHeader({
                     ))}
                   </select>
                 </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Body Font</span>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Body Font</span>
                   <select
                     value={deck.master?.bodyFont ?? ''}
                     onChange={(e) => onSaveMaster({ ...deck.master, bodyFont: e.target.value || undefined })}
-                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
                   >
                     <option value="">Template Default</option>
                     {BODY_FONTS.map((f) => (
@@ -617,12 +636,12 @@ export function SlideWorkspaceHeader({
                     ))}
                   </select>
                 </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Texture</span>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Texture</span>
                   <select
                     value={deck.master?.texture ?? 'none'}
                     onChange={(e) => onSaveMaster({ ...deck.master, texture: e.target.value as SlideBackgroundTexture })}
-                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
                   >
                     <option value="none">Clean</option>
                     <option value="mesh">Soft Mesh</option>
@@ -630,43 +649,48 @@ export function SlideWorkspaceHeader({
                     <option value="grid">Grid</option>
                   </select>
                 </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Slide #</span>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Slide #</span>
                   <select
                     value={deck.master?.slideNumberStyle ?? 'fraction'}
                     onChange={(e) => onSaveMaster({ ...deck.master, slideNumberStyle: e.target.value as SlideNumberStyle })}
-                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
                   >
                     <option value="fraction">1 / N</option>
                     <option value="number">1</option>
                     <option value="hidden">Hidden</option>
                   </select>
                 </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Header Text</span>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Header Text</span>
                   <input
                     type="text"
                     value={deck.master?.headerText ?? ''}
                     placeholder="Optional top label"
                     onChange={(e) => onSaveMaster({ ...deck.master, headerText: e.target.value || undefined })}
-                    className="h-7 w-32 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-8 w-36 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
                 </label>
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Accent</span>
-                  <input
-                    type="color"
-                    aria-label="Master accent color"
+                <div className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Accent</span>
+                  <DrawColorPicker
+                    mode="fill"
+                    variant="field"
                     value={deck.master?.accentColor || '#2563EB'}
-                    onChange={(e) => onSaveMaster({ ...deck.master, accentColor: e.target.value })}
-                    className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0"
+                    onChange={(hex) => onSaveMaster({ ...deck.master, accentColor: hex })}
+                    isDark={isDark}
+                    label={deck.master?.accentColor ? deck.master.accentColor.toUpperCase() : 'Default'}
+                    tooltip="Pick master accent color"
+                    swatches={ACCENT_SWATCHES}
+                    closeTriggerKey={activeTab}
+                    className="!h-8 !w-[108px] !flex-none bg-white dark:bg-[#1A2030]"
                   />
                 </div>
                 {deck.master && (
                   <button
                     type="button"
                     onClick={() => onSaveMaster(undefined)}
-                    className="h-7 px-2.5 mt-3 rounded-[7px] text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    className="h-8 px-2.5 rounded-[7px] text-[11.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                   >
                     Reset
                   </button>

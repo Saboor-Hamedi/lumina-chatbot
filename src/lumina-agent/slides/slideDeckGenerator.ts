@@ -373,7 +373,13 @@ export async function importPresentationWithAgent(params: {
     ? parsePptxBuffer(Buffer.from(params.contentBase64 ?? '', 'base64'), cleanName)
     : parseMarkdownOrTextSlides(params.rawText ?? '', cleanName);
 
-  if (params.restyleWithAi !== false) {
+  // Preserve high-design external .pptx slides (with OOXML scenes, shapes, tables, media)
+  // unless the caller explicitly requests AI redesign; raw markdown/text defaults to AI styling.
+  const shouldRestyleWithAi = isPptx
+    ? params.restyleWithAi === true
+    : params.restyleWithAi !== false;
+
+  if (shouldRestyleWithAi) {
     const slideCount = Math.max(3, Math.min(25, parsed.slides.length));
     const res = await generateSlideDeckWithAgent({
       prompt: parsed.title,
@@ -389,10 +395,32 @@ export async function importPresentationWithAgent(params: {
     }
   }
 
-  // Exact structural local import (preserves every imported slide cleanly)
+  // Exact structural / high-design OOXML import (preserves ooxmlScene, images, tables, notes, and bullets)
   const now = new Date().toISOString();
-  const slides: SlideItem[] = parsed.slides.slice(0, 25).map((s, idx) => {
-    const lines = s.body
+  const richList = parsed.richSlides ?? [];
+  const hasOoxmlScenes = richList.some((r) => Boolean(r.ooxmlScene?.elements?.length));
+  const totalCount = Math.min(40, Math.max(richList.length, parsed.slides.length));
+  const slides: SlideItem[] = Array.from({ length: totalCount }, (_, idx) => {
+    const rich = richList[idx];
+    const simple = parsed.slides[idx];
+    if (rich) {
+      const fallbackLayout: SlideLayoutId =
+        idx === 0 ? 'title' : idx === totalCount - 1 ? 'closing' : 'bullets';
+      return {
+        id: makeSlideId(`imp${idx + 1}`),
+        layout: rich.layout ?? fallbackLayout,
+        kicker: rich.kicker,
+        title: rich.title || simple?.title || `Slide ${idx + 1}`,
+        subtitle: rich.subtitle,
+        bullets: rich.bullets,
+        table: rich.table,
+        image: rich.image,
+        notes: rich.notes,
+        ooxmlScene: rich.ooxmlScene,
+      };
+    }
+
+    const lines = (simple?.body ?? '')
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean);
@@ -401,15 +429,15 @@ export async function importPresentationWithAgent(params: {
         id: makeSlideId('imp1'),
         layout: 'title',
         kicker: `Imported ${parsed.detectedFormat.toUpperCase()}`,
-        title: s.title,
-        subtitle: lines.slice(0, 2).join(' — ') || `Redesigned from ${params.fileName}`,
+        title: simple?.title || parsed.title,
+        subtitle: lines.slice(0, 2).join(' — ') || `Imported from ${params.fileName}`,
       };
     }
     return {
       id: makeSlideId(`imp${idx + 1}`),
-      layout: idx === parsed.slides.length - 1 ? 'closing' : 'bullets',
+      layout: idx === totalCount - 1 ? 'closing' : 'bullets',
       kicker: `Slide ${String(idx + 1).padStart(2, '0')}`,
-      title: s.title,
+      title: simple?.title || `Slide ${idx + 1}`,
       bullets: lines.length > 0 ? lines.slice(0, 6) : ['Expand this slide directly on the canvas or with AI.'],
     };
   });
@@ -429,7 +457,7 @@ export async function importPresentationWithAgent(params: {
       },
       parsed.title
     ),
-    engine: 'local-import',
+    engine: hasOoxmlScenes ? 'ooxml-fidelity-import' : 'local-import',
     importedSlidesCount: parsed.slides.length,
   };
 }

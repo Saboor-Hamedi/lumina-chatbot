@@ -972,7 +972,7 @@ function LuminaWorkspace() {
             body: JSON.stringify({
               fileName: file.name,
               contentBase64,
-              restyleWithAi: true,
+              restyleWithAi: false,
               provider: selectedProvider,
               model: selectedModel,
             }),

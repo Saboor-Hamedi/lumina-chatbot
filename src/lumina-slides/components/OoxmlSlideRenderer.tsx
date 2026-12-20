@@ -475,6 +475,8 @@ export function OoxmlSlideRenderer({
         const shapeEl: OoxmlShapeElement = el;
         const justifyMap = { top: 'flex-start', middle: 'center', bottom: 'flex-end' } as const;
         const fillIsGrad = Boolean(shapeEl.fill?.startsWith('linear-gradient'));
+        const isLineShape = shapeEl.geom === 'line' && !shapeEl.paragraphs?.length;
+        const isVerticalLine = isLineShape && shapeEl.h > shapeEl.w * 2;
         const firstPara = shapeEl.paragraphs?.[0];
         const firstRun = firstPara?.runs?.[0];
 
@@ -495,20 +497,30 @@ export function OoxmlSlideRenderer({
             }}
             style={{
               ...baseStyle,
-              ...(shapeEl.fill
-                ? fillIsGrad
-                  ? { background: shapeEl.fill }
-                  : { backgroundColor: shapeEl.fill }
-                : {}),
-              border: shapeEl.borderColor
-                ? `${shapeEl.borderWidthPx ?? 1}px solid ${shapeEl.borderColor}`
-                : undefined,
-              borderRadius:
-                shapeEl.geom === 'ellipse'
-                  ? '9999px'
-                  : shapeEl.geom === 'roundRect'
-                    ? '0.9cqw'
-                    : undefined,
+              ...(isLineShape
+                ? isVerticalLine
+                  ? {
+                      borderLeft: `${shapeEl.borderWidthPx ?? 1.5}px solid ${shapeEl.borderColor || shapeEl.fill || '#94A3B8'}`,
+                    }
+                  : {
+                      borderTop: `${shapeEl.borderWidthPx ?? 1.5}px solid ${shapeEl.borderColor || shapeEl.fill || '#94A3B8'}`,
+                    }
+                : {
+                    ...(shapeEl.fill
+                      ? fillIsGrad
+                        ? { background: shapeEl.fill }
+                        : { backgroundColor: shapeEl.fill }
+                      : {}),
+                    border: shapeEl.borderColor
+                      ? `${shapeEl.borderWidthPx ?? 1}px solid ${shapeEl.borderColor}`
+                      : undefined,
+                    borderRadius:
+                      shapeEl.geom === 'ellipse'
+                        ? '9999px'
+                        : shapeEl.geom === 'roundRect'
+                          ? '0.9cqw'
+                          : undefined,
+                  }),
               boxShadow: shapeEl.shadowCss || undefined,
               display: 'flex',
               flexDirection: 'column',
