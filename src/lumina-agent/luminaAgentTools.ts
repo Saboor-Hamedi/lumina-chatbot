@@ -18,6 +18,9 @@ export interface AgentToolExecutionResult {
 const DUCKDB_INTENT_RE =
   /\b(duckdb|duck\s*db|sql\s+(?:query|analysis|table|analytics)|run\s+sql|query\s+(?:this|the)\s+(?:csv|json|data|table)|group\s+by|window\s+function|parquet|sql\s+table)\b/i;
 
+const DATA_SCIENCE_INTENT_RE =
+  /\b(data\s*science|eda|exploratory|statistic(?:s|al)?|descriptive\s+stats?|mean|median|std(?:dev)?|variance|correlation|regress(?:ion)?|outlier|anomal(?:y|ies)|distribution|histogram|profile\s+(?:the\s+)?data|clean\s+(?:the\s+)?data|data\s+quality|missing\s+values?|kpis?|metrics?|visuali[sz]e|chart|plot|forecast|trend|insight|analy[sz]e\s+(?:this|the|that)?\s*(?:url|site|website|page|data|table|dataset|csv|json))\b/i;
+
 const MATH_INTENT_RE =
   /\b(calculate|compute|evaluate|solve|what\s+is)\b[\s\S]*(?:[0-9)][\s]*[+\-*/%^][\s]*[0-9(a-zA-Z]|(?:sqrt|abs|round|floor|ceil|log|ln|sin|cos|pow|sum|avg|mean|median|min|max)\s*\()/i;
 
@@ -399,7 +402,27 @@ export function runDeterministicAgentTools(params: {
     usedTools.push('data-inspector');
   }
 
-  // 5. Scraped Webpage HTML Tables -> DuckDB SQL
+  // 5. Scraped Webpage Data Science Engine + HTML/CSV/JSON Tables -> DuckDB SQL
+  const scrapedDsSummaries = (onlineCtx?.scrapedPages ?? [])
+    .map((p) => p.dataScience?.markdownSummary)
+    .filter((s): s is string => Boolean(s && s.trim()));
+  const hasScrapedDataScience = scrapedDsSummaries.length > 0;
+  const wantsDataScience = DATA_SCIENCE_INTENT_RE.test(prompt) && (hasScrapedDataScience || Boolean(onlineCtx?.scrapedPages?.length));
+
+  if (hasScrapedDataScience || wantsDataScience) {
+    onStatus?.('Running data science profiling & statistics…');
+    blocks.push(
+      [
+        'DATA SCIENCE ANALYTICS ENGINE (exact deterministic statistics computed directly from the scraped URL — NEVER fabricate numbers):',
+        ...scrapedDsSummaries,
+        'DATA SCIENCE DELIVERABLE RULES:',
+        '- Present a crisp executive Data Science analysis using the exact verified metrics above: (1) Dataset & Data Quality Audit (rows, columns, types, completeness %, duplicates), (2) Descriptive Statistics (mean, median, min, max, std dev, IQR, skewness) & Outlier Callouts, (3) Correlations / Trends / Key Prose Metrics, (4) Actionable Insights & Modeling/Next-Step Recommendations.',
+        '- Include a self-contained runnable ```duckdb SQL block for interactive exploration AND a ```mermaid architecture/pipeline diagram whenever helpful.',
+      ].join('\n\n')
+    );
+    usedTools.push('data-science-profiler');
+  }
+
   if (onlineCtx?.duckdbTableSql) {
     blocks.push(
       [
@@ -436,9 +459,12 @@ export function runDeterministicAgentTools(params: {
     usedTools.push(...workspaceRes.usedTools);
   }
 
-  // 7. Interactive DuckDB-Wasm Execution Guidance
+  // 8. Interactive DuckDB-Wasm Execution Guidance
   const wantsDuckDb =
-    DUCKDB_INTENT_RE.test(prompt) || Boolean(onlineCtx?.duckdbTableSql) || Boolean(structuredInspection);
+    DUCKDB_INTENT_RE.test(prompt) ||
+    wantsDataScience ||
+    Boolean(onlineCtx?.duckdbTableSql) ||
+    Boolean(structuredInspection);
   if (wantsDuckDb) {
     blocks.push(
       'INTERACTIVE DUCKDB CODE RUNNER RULE:\n' +

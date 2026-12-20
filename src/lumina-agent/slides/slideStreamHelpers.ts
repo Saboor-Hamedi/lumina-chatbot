@@ -833,6 +833,7 @@ Use clean plain prose or short bullet points. Do NOT output JSON.${studio3dHint}
   "dialogue": { "speakerA": "...", "speakerB": "...", "context": "...", "turns": [{ "speaker": "A", "text": "..." }] },
   "code": { "language": "...", "code": "...", "caption": "..." },
   "diagram": { "kind": "flow|cycle|hierarchy", "title": "...", "nodes": [{ "id": "n1", "label": "...", "detail": "..." }] },
+  "canvasDiagram": { "title": "Diagram Title", "mermaid": "flowchart LR\n  A([Start]) --> B[Process]\n  B --> C{Check}\n  C -->|Pass| D[Output]", "placement": "main|right|overlay", "theme": "academic-ieee|blueprint|dark-neon|minimal-mono|warm-sketch" },
   "table": { "headers": ["..."], "rows": [["..."]] },
   "notes": "1-2 sentence speaker note"
 }`;
@@ -876,12 +877,17 @@ RULES:
    - If user wants the footer in 3D, set "footer3D": true.
    - If user wants the whole slide in 3D, set "is3D": true.
    - If user wants 3D shapes/logos, add compact non-overlapping corner "overlays3d" 3d-shape items (x: 84, y: 6, w: 11, h: 18). NEVER stack a 3d-text overlay on top of existing text.
-3. OVERFLOW / HIDDEN TEXT AWARENESS: If any slide is marked [TEXT OVERFLOW], tighten its bullets/turns/cells (or split across slides) so zero text is hidden off-canvas.
-3. STRICT DESIGN & ALIGNMENT DISCIPLINE:
+3. LUMINA CANVAS DIAGRAMS (FULL PERMISSION):
+   - You have FULL permission to draw rich, editable Lumina Canvas diagrams directly onto any slide by emitting "canvasDiagram": { "title": "...", "mermaid": "flowchart LR\n  ...", "placement": "main|right|overlay" }.
+   - Use "canvasDiagram" whenever the user asks for a diagram, flowchart, architecture, pipeline, mind map, or canvas visual — or whenever a visual diagram makes the slide dramatically clearer. Keep Mermaid syntax crisp (4-7 concise nodes).
+   - Every emitted "canvasDiagram" is compiled automatically into a real editable ".lumina.json" Canvas scene and rendered crisply on the slide!
+4. OVERFLOW / HIDDEN TEXT AWARENESS: If any slide is marked [TEXT OVERFLOW], tighten its bullets/turns/cells (or split across slides) so zero text is hidden off-canvas.
+5. STRICT DESIGN & ALIGNMENT DISCIPLINE:
    - Headlines ("title"): crisp 1-line phrase (max 8 words) with zero filler prefixes ("Slide 3:", "Overview of...").
    - Bullets: 3-4 bullets per slide, each <= 14 words, parallel phrasing (never walls of prose).
    - Multi-item cards ("columns", "metrics", "timeline", "comparison", "diagram", "table"): keep counts and item lengths evenly balanced across columns/cards (2 equal columns of 3-4 points, 3-4 KPIs, 3-5 timeline phases, 3-5 diagram nodes, max 5 table cols with <= 6 words per cell) so every element aligns cleanly on the 16:9 canvas and exports cleanly to PowerPoint.
    - Vary layouts across adjacent slides (choose dialogue, quiz, comparison, chart, metrics, timeline, diagram, table, visual, or code whenever fitting).
-4. For RTL languages (Arabic, Persian, Hebrew, Urdu), set "direction": "rtl" and write naturally in that language.
-5. Be concise and fast — populate ONLY the fields needed for each slide's layout, and preserve existing slides' content unless asked to change them.${studio3dHint}`;
+6. SOURCE DATA GROUNDING: When VERIFIED SOURCE / WEBSITE DATA is included in the prompt, base your facts, numbers, KPIs, tables, and charts 100% on that extracted data — never invent fake stats.
+7. For RTL languages (Arabic, Persian, Hebrew, Urdu), set "direction": "rtl" and write naturally in that language.
+8. Be concise and fast — populate ONLY the fields needed for each slide's layout, and preserve existing slides' content unless asked to change them.${studio3dHint}`;
 }

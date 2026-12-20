@@ -69,6 +69,7 @@ interface SlideCanvasProps {
   onExitDrawMode?: () => void;
   onUndoLastStroke?: () => void;
   onOpen3DScene?: (vaultPath: string) => void;
+  onOpenCanvasScene?: (vaultPath: string) => void;
   activeSelection?: ActiveSlideSelection;
   onSelectionChange?: (selection: ActiveSlideSelection) => void;
   className?: string;
@@ -418,6 +419,7 @@ export function SlideCanvas({
   onExitDrawMode,
   onUndoLastStroke,
   onOpen3DScene,
+  onOpenCanvasScene,
   activeSelection,
   onSelectionChange,
   className = '',
@@ -1210,6 +1212,7 @@ export function SlideCanvas({
             onExitDrawMode={onExitDrawMode}
             onUndoLastStroke={onUndoLastStroke}
             onOpen3DScene={onOpen3DScene}
+            onOpenCanvasScene={onOpenCanvasScene}
             onCommitFreehandOverlay={commitFreehandOverlay}
           />
         </div>

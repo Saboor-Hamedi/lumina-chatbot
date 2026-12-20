@@ -7,6 +7,7 @@ import { getAppSettings } from '../services/appSettingsStore.ts';
 import { formatMemoryForPrompt, getUserMemory, learnFromUserMessage } from './luminaAgentMemory.ts';
 import { formatBrainForPrompt, queryLuminaBrain } from './luminaAgentBrain.ts';
 import { gatherSmartOnlineContext, isCasualGreeting } from './luminaAgentWebTools.ts';
+import { scrapeWebsiteWithCheerio, type ScrapedPageResult } from './luminaAgentScraper.ts';
 import { runDeterministicAgentTools } from './luminaAgentTools.ts';
 import { luminaAgentPolishVoice, luminaAgentTranscribeAudio } from './luminaAgentVoice.ts';
 import {
@@ -25,6 +26,14 @@ import {
   generateSlideDeckWithAgent,
   updateSlideDeckWithAgent,
 } from './luminaAgentSlides.ts';
+import {
+  classifyDeckGenre,
+  extractPromptProfile,
+  isDeicticOrWeakTopic,
+  pickTemplateFromPrompt,
+  resolveConversationSlideContext,
+  type DetectedSlideDeckIntent,
+} from './slides/slideIntentParser.ts';
 import { streamSlideAgentUpdate } from './slides/slideStreamAgent.ts';
 import { saveSlideVaultDeck } from '../services/slideVaultStore.ts';
 import { syncSlideDeckToWorkspace } from '../services/slideWorkspaceService.ts';
@@ -789,10 +798,10 @@ export class LuminaAgent {
           '- When analyzing images, screenshots, charts, Mermaid graphs, or numeric tables present in the conversation, read every label, trend, node/edge relationship, and data point accurately.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
           '- Creative Visual & Cinema Studio (Images, Multi-Image Galleries, Animated GIFs & Borderless Videos): you CAN generate single or multiple Images (PNG), Animated Looping GIFs (real binary GIF89a export), and Cinema Videos (borderless player with WebM & GIF export) directly inside the response UI. Users can ask naturally or type `/image`, `/gif`, or `/video`. NEVER tell the user you cannot create images, GIFs, or videos.\n' +
-          '- Document & Presentation Studio (PowerPoint .pptx, Word .docx, and PDF): you CAN automatically create complete 3-to-25-slide PowerPoint (.pptx) decks, downloadable 16:9 PDFs, and Word (.docx) documents with 20 curated visual templates, live slide-by-slide editing, and single-slide, range, or whole-deck AI updates inside Lumina Slide Studio. Users can ask naturally (e.g., "create 18 slides about English", "make a Word doc on...", "build a PDF report...") or use `/slides`, `/ppt`, `/pdf`, or `/docx`. ALWAYS match the exact format the user requested. NEVER tell the user you cannot create PowerPoint, Word, or PDF files, and NEVER output python-pptx, pptxgenjs, or other code/scripts to build the file unless the user explicitly asks for code — the Slide Studio pipeline generates and saves the file automatically.\n' +
+          '- Document & Presentation Studio (PowerPoint .pptx, Word .docx, and PDF) + Lumina Canvas Diagrams: you CAN automatically create complete 3-to-25-slide PowerPoint (.pptx) decks, downloadable 16:9 PDFs, and Word (.docx) documents with 20 curated visual templates, live slide-by-slide editing, and full permission to draw rich editable Lumina Canvas diagrams directly onto slides whenever an architecture, pipeline, workflow, decision tree, or user request benefits from one. Users can ask naturally or use `/slides`, `/ppt`, `/pdf`, or `/docx`. ALWAYS match the exact format and topic the user requested (resolving follow-up references like "that", "it", or "the website" from prior turns). NEVER output python-pptx, pptxgenjs, or other code/scripts to build the file unless the user explicitly asks for code.\n' +
           '- Visual & Graph Comprehension: you can inspect and reason over generated images, pasted/dropped screenshots or charts, Mermaid diagrams, and tabular results.\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
-          '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract clean structured Markdown, headings, links, code blocks, metadata, and HTML tables (plus the user can save scraped pages in 1 click). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
+          '- Website scraping & Full Data Science Engine: when the user pastes any URL (HTML page, JSON API, CSV/TSV dataset, Wikipedia/table page, or JS web app) or refers back to an earlier URL, you extract clean structured Markdown, hydrated JSON-LD/Next.js data, tables, KPIs, and automatically run deterministic Data Science profiling (schema & data quality, descriptive statistics, 1.5x IQR outlier detection, categorical distributions, Pearson correlations & OLS R², chart-ready series, and DuckDB SQL). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
           '- Interactive offline DuckDB SQL analytics: whenever the user asks for DuckDB, SQL queries, tabular data analysis, CSV/JSON querying, or analyzing scraped web tables, write a self-contained ```duckdb fenced code block (creating inline `TEMP TABLE`s via `VALUES` or CTEs and ending with a `SELECT` query). Lumina displays the syntax-highlighted SQL AND executes it offline in an editable, sortable DuckDB-Wasm table right inside the chat!\n' +
           '- Exact tokenization & data tooling: you have built-in exact BPE tokenization (`o200k_base`, `cl100k_base`) + lexical token analysis, deterministic math/statistics evaluation, timestamp/Base64 decoding, and JSON/CSV inspection.\n' +
           '- Local knowledge base: you can draw on the user\'s saved documents, PDFs, and saved web scrapes whenever relevant.\n' +
@@ -998,6 +1007,18 @@ export class LuminaAgent {
     const generatedMedia: GeneratedMediaItem[] = [];
     let slideDeck: SlideDeckDocument | null = null;
 
+    // Resolve multi-turn slide context (recent URLs, inherited slide count, corrections like "not like that" / "no create about that")
+    const convSlideCtx = resolveConversationSlideContext(
+      req.messages,
+      lastUserMessage,
+      req.activeSlideDeck?.slides.length
+    );
+    const hasRecentDeckConversation =
+      Boolean(req.activeSlideDeck) ||
+      req.messages
+        .slice(-6)
+        .some((m) => /\b(ppt|pptx|presentation|slide\s*deck|slides?|powerpoint)\b/i.test(m.content));
+
     // Detect creative/document/slide intents BEFORE running PostgreSQL RAG retrieval so
     // unrelated papers/journals in the local DB NEVER hijack presentations, docs, or media prompts.
     const isExplicitMediaSlash = /^\/(image|img|gif|video|vid)\b/i.test(lastUserMessage.trim());
@@ -1005,7 +1026,12 @@ export class LuminaAgent {
       /^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc)\b/i.test(lastUserMessage.trim()) ||
       /\b(?:new|fresh|another|brand\s+new)\s+(?:presentation|deck|slides|ppt|pptx|pdf|docx|word\s+doc(?:ument)?)\b/i.test(
         lastUserMessage
-      );
+      ) ||
+      (convSlideCtx.isCorrectionOrRebuild &&
+        (convSlideCtx.recentUrls.length > 0 ||
+          /\b(website|web\s*page|site|url|link|extract|scrape|data|about\s+(?:that|it|this))\b/i.test(
+            lastUserMessage
+          )));
     const detectedSlideEdit =
       !req.mediaRequest && !isExplicitMediaSlash && !wantsBrandNewDeck && req.activeSlideDeck
         ? detectSlideEditIntent(
@@ -1014,10 +1040,53 @@ export class LuminaAgent {
             req.activeSlideIndex
           )
         : null;
-    const detectedSlideIntent =
+    let detectedSlideIntent: DetectedSlideDeckIntent | null =
       !req.mediaRequest && !isExplicitMediaSlash && !detectedSlideEdit
         ? detectSlideDeckIntent(lastUserMessage)
         : null;
+
+    // If the user corrected a prior deck attempt (e.g. "not like that, update that, extract data from the website")
+    // or said "no create about that", synthesize a grounded deck rebuild intent using conversation context!
+    if (
+      !detectedSlideIntent &&
+      !detectedSlideEdit &&
+      !req.mediaRequest &&
+      !isExplicitMediaSlash &&
+      convSlideCtx.isCorrectionOrRebuild &&
+      hasRecentDeckConversation
+    ) {
+      const inheritedCount =
+        convSlideCtx.inheritedSlideCount ?? req.activeSlideDeck?.slides.length ?? 10;
+      const inheritedTopic =
+        convSlideCtx.inheritedTopic ||
+        (req.activeSlideDeck?.title && !isDeicticOrWeakTopic(req.activeSlideDeck.title)
+          ? req.activeSlideDeck.title
+          : 'Website Data Presentation');
+      const genre = classifyDeckGenre(`${inheritedTopic} ${lastUserMessage}`);
+      detectedSlideIntent = {
+        topic: inheritedTopic,
+        originalPrompt: lastUserMessage,
+        slideCount: inheritedCount,
+        templateId:
+          req.activeSlideDeck?.templateId ?? pickTemplateFromPrompt(lastUserMessage, genre),
+        requestedFormat: req.activeSlideDeck?.outputFormat ?? 'pptx',
+        genre,
+        profile: extractPromptProfile(lastUserMessage),
+      };
+    }
+
+    // Inherit prior slide count when a follow-up rebuild/creation omits an explicit number
+    if (
+      detectedSlideIntent &&
+      convSlideCtx.inheritedSlideCount &&
+      !/\b(\d{1,2})\s*(?:-|\s+)?(?:slides?|pages?|cards?|sections?)\b/i.test(lastUserMessage)
+    ) {
+      detectedSlideIntent = {
+        ...detectedSlideIntent,
+        slideCount: convSlideCtx.inheritedSlideCount,
+      };
+    }
+
     const detectedMedia =
       !req.mediaRequest && !detectedSlideIntent && !detectedSlideEdit
         ? detectMediaGenerationIntent(lastUserMessage)
@@ -1146,7 +1215,11 @@ export class LuminaAgent {
       !isDevelopMode &&
       !isSlideTask &&
       !(req.provider === 'local' && req.model === 'lumina-offline-rag')
-        ? await gatherSmartOnlineContext(lastUserMessage, (label) => emit({ type: 'status', label })).catch(() => null)
+        ? await gatherSmartOnlineContext(
+            lastUserMessage,
+            (label) => emit({ type: 'status', label }),
+            compactMessages
+          ).catch(() => null)
         : null;
 
     const scrapedPages: ScrapedPageMeta[] = (onlineCtx?.scrapedPages ?? []).map((p) => ({
@@ -1225,9 +1298,62 @@ export class LuminaAgent {
       }
     }
 
+    // Helper: format scraped URLs (including full Data Science profile) into a dense research brief for slides
+    const formatScrapedPagesForSlides = (pages: ScrapedPageResult[]): string =>
+      pages
+        .map((p, idx) => {
+          const parts = [
+            `[SOURCE WEBSITE ${idx + 1}] ${p.title}`,
+            `URL: ${p.finalUrl || p.url}`,
+            p.description ? `Summary: ${p.description}` : '',
+            p.dataScience?.slideReadyBrief
+              ? `COMPUTED DATA SCIENCE PROFILE (EXACT VERIFIED NUMBERS — USE THESE IN CHARTS, METRICS, AND TABLES):\n${p.dataScience.slideReadyBrief}`
+              : '',
+            p.dataScience?.markdownSummary
+              ? `DETAILED STATISTICAL ANALYSIS:\n${p.dataScience.markdownSummary.slice(0, 3200)}`
+              : '',
+            `EXTRACTED WEBPAGE CONTENT:\n${p.cleanMarkdown.slice(0, 6200)}`,
+          ];
+          return parts.filter(Boolean).join('\n\n');
+        })
+        .join('\n\n---\n\n');
+
     // Conversational live editing of the active presentation deck directly from main Chat
     let slideDeckPromptBlock = '';
     if (detectedSlideEdit && req.activeSlideDeck) {
+      let editResearchContext = '';
+      if (
+        convSlideCtx.recentUrls.length > 0 &&
+        !(req.provider === 'local' && req.model === 'lumina-offline-rag')
+      ) {
+        emit({
+          type: 'status',
+          label: `Extracting live website data & running Data Science profiling…`,
+        });
+        const fetched = (
+          await Promise.all(
+            convSlideCtx.recentUrls.slice(0, 2).map((u) => scrapeWebsiteWithCheerio(u).catch(() => null))
+          )
+        ).filter((p): p is ScrapedPageResult => Boolean(p));
+        if (fetched.length > 0) {
+          for (const p of fetched) {
+            scrapedPages.push({
+              url: p.url,
+              finalUrl: p.finalUrl,
+              title: p.title,
+              siteName: p.siteName,
+              description: p.description,
+              wordCount: p.wordCount,
+              tablesCount: p.tables.length,
+              cleanMarkdown: p.cleanMarkdown,
+              duckdbTableSql: p.duckdbTableSql || undefined,
+            });
+          }
+          emit({ type: 'scraped', pages: scrapedPages });
+          editResearchContext = formatScrapedPagesForSlides(fetched);
+        }
+      }
+
       const targetDesc =
         detectedSlideEdit.scope === 'range' && detectedSlideEdit.rangeStart && detectedSlideEdit.rangeEnd
           ? `slides ${detectedSlideEdit.rangeStart}–${detectedSlideEdit.rangeEnd}`
@@ -1241,6 +1367,9 @@ export class LuminaAgent {
       try {
         let streamedSummary = '';
         let streamedDeck: SlideDeckDocument | null = null;
+        const inlineHistory = compactMessages
+          .slice(-8)
+          .filter((m): m is { role: 'user' | 'assistant'; content: string } => m.role === 'user' || m.role === 'assistant');
         const updatedDeck = await streamSlideAgentUpdate({
           deck: req.activeSlideDeck,
           instruction: detectedSlideEdit.instruction,
@@ -1248,6 +1377,8 @@ export class LuminaAgent {
           activeSlideIndex: detectedSlideEdit.slideIndex ?? 0,
           rangeStart: detectedSlideEdit.rangeStart,
           rangeEnd: detectedSlideEdit.rangeEnd,
+          history: inlineHistory,
+          researchContext: editResearchContext || undefined,
           provider: req.provider,
           model: req.model,
           emit: (evt) => {
@@ -1315,20 +1446,87 @@ export class LuminaAgent {
               ? 'PDF presentation'
               : 'PowerPoint (.pptx) presentation';
 
-      // Autonomous Multi-Step Agent Chaining (#9):
-      // If user asks to research live/latest stats OR explicitly asks to pull from their local database/papers,
-      // execute Step 1 (Research) -> Step 2 (Synthesize grounded deliverable) -> Step 3 (Save to Vault).
+      let researchContext = '';
+      let chainedStepsNote = '';
+      let effectiveTopic = detectedSlideIntent.topic;
+      let effectiveGenre = detectedSlideIntent.genre;
+      let effectiveTemplate = detectedSlideIntent.templateId;
+      const scrapedForSlides: ScrapedPageResult[] = [];
+
+      // Step 1A: Direct URL scraping + Data Science profiling whenever a URL is in the current message OR recent turns!
+      if (
+        convSlideCtx.recentUrls.length > 0 &&
+        !(req.provider === 'local' && req.model === 'lumina-offline-rag')
+      ) {
+        emit({
+          type: 'status',
+          label: `Step 1/3: Scraping ${convSlideCtx.recentUrls.length === 1 ? convSlideCtx.recentUrls[0].replace(/^https?:\/\//, '').slice(0, 48) : `${convSlideCtx.recentUrls.length} websites`} & running Data Science analysis…`,
+        });
+        const results = await Promise.all(
+          convSlideCtx.recentUrls.slice(0, 3).map((u) => scrapeWebsiteWithCheerio(u).catch(() => null))
+        );
+        for (const p of results) {
+          if (!p) continue;
+          scrapedForSlides.push(p);
+          scrapedPages.push({
+            url: p.url,
+            finalUrl: p.finalUrl,
+            title: p.title,
+            siteName: p.siteName,
+            description: p.description,
+            wordCount: p.wordCount,
+            tablesCount: p.tables.length,
+            cleanMarkdown: p.cleanMarkdown,
+            duckdbTableSql: p.duckdbTableSql || undefined,
+          });
+        }
+        if (scrapedPages.length > 0) {
+          emit({ type: 'scraped', pages: scrapedPages });
+        }
+        if (scrapedForSlides.length > 0) {
+          researchContext = formatScrapedPagesForSlides(scrapedForSlides);
+          const primaryPage = scrapedForSlides[0];
+          const tableNote =
+            primaryPage.tables.length > 0
+              ? ` (${primaryPage.tables.length} structured table${primaryPage.tables.length === 1 ? '' : 's'} profiled)`
+              : '';
+          chainedStepsNote = `Extracted live data from ${primaryPage.finalUrl || primaryPage.url}${tableNote}.`;
+
+          // Replace weak/deictic topics ("That", "Website", "Presentation Overview") with the real scraped page title!
+          const isGenericExtractPrompt =
+            isDeicticOrWeakTopic(effectiveTopic) ||
+            /\b(extract|scrape|from\s+(?:the\s+|this\s+|that\s+)?(?:website|url|link|site|page)|about\s+(?:that|it|this))\b/i.test(
+              lastUserMessage
+            );
+          if (isGenericExtractPrompt && primaryPage.title && !isDeicticOrWeakTopic(primaryPage.title)) {
+            effectiveTopic = primaryPage.title.slice(0, 100);
+            effectiveGenre = classifyDeckGenre(`${effectiveTopic} ${primaryPage.description} ${lastUserMessage}`);
+            if (!effectiveTemplate) {
+              effectiveTemplate = pickTemplateFromPrompt(
+                `${effectiveTopic} ${lastUserMessage}`,
+                effectiveGenre
+              );
+            }
+          }
+        }
+      }
+
+      // If topic is STILL weak/deictic (e.g. "no create about that" without a URL), inherit prior substantive topic
+      if (isDeicticOrWeakTopic(effectiveTopic) && convSlideCtx.inheritedTopic) {
+        effectiveTopic = convSlideCtx.inheritedTopic;
+        effectiveGenre = classifyDeckGenre(`${effectiveTopic} ${lastUserMessage}`);
+      }
+
+      // Step 1B: Local DB or Open Web Research fallback when no direct URLs were scraped
       const wantsOnlineResearchForSlides =
         !isDevelopMode &&
+        scrapedForSlides.length === 0 &&
         !(req.provider === 'local' && req.model === 'lumina-offline-rag') &&
-        /\b(research|search\s+(?:the\s+)?web|latest|2025|2026|current\s+stats|live\s+data|statistics|real.?world\s+data|online|from\s+the\s+web|https?:\/\/)\b/i.test(
+        /\b(research|search\s+(?:the\s+)?web|latest|2025|2026|current\s+stats|live\s+data|statistics|real.?world\s+data|online|from\s+the\s+web)\b/i.test(
           lastUserMessage
         );
 
-      let researchContext = '';
-      let chainedStepsNote = '';
-
-      if (wantsLocalDbForTask && citations.length > 0) {
+      if (!researchContext && wantsLocalDbForTask && citations.length > 0) {
         emit({
           type: 'status',
           label: `Step 1/3: Synthesizing ${citations.length} passages from your local database…`,
@@ -1341,14 +1539,15 @@ export class LuminaAgent {
           )
           .join('\n\n');
         chainedStepsNote = `Grounded using ${citations.length} passages from your local database.`;
-      } else if (wantsOnlineResearchForSlides) {
+      } else if (!researchContext && wantsOnlineResearchForSlides && !isDeicticOrWeakTopic(effectiveTopic)) {
         emit({
           type: 'status',
-          label: `Step 1/3: Researching live web sources for "${detectedSlideIntent.topic}"…`,
+          label: `Step 1/3: Researching live web sources for "${effectiveTopic}"…`,
         });
         const chainedOnline = await gatherSmartOnlineContext(
-          `search ${detectedSlideIntent.topic} ${lastUserMessage}`,
-          (label) => emit({ type: 'status', label: `Step 1/3: ${label}` })
+          `search ${effectiveTopic}`,
+          (label) => emit({ type: 'status', label: `Step 1/3: ${label}` }),
+          compactMessages
         ).catch(() => null);
         if (chainedOnline?.promptBlock) {
           researchContext = chainedOnline.promptBlock;
@@ -1364,7 +1563,7 @@ export class LuminaAgent {
             ? `${stepPrefix}Building ${detectedSlideIntent.slideCount}-section Excel workbook (.xlsx)…`
             : fmt === 'pdf'
               ? `${stepPrefix}Designing ${detectedSlideIntent.slideCount}-page PDF presentation…`
-              : `${stepPrefix}Designing ${detectedSlideIntent.slideCount}-slide PowerPoint presentation…`;
+              : `${stepPrefix}Designing ${detectedSlideIntent.slideCount}-slide presentation on "${effectiveTopic.slice(0, 44)}"…`;
       emit({
         type: 'status',
         label: statusLabel,
@@ -1372,16 +1571,26 @@ export class LuminaAgent {
 
       try {
         const created = await generateSlideDeckWithAgent({
-          prompt: detectedSlideIntent.topic,
+          prompt: effectiveTopic,
           originalPrompt: detectedSlideIntent.originalPrompt,
+          conversationContext: convSlideCtx.conversationSummary || undefined,
           researchContext: researchContext || undefined,
           slideCount: detectedSlideIntent.slideCount,
-          templateId: detectedSlideIntent.templateId,
+          templateId: effectiveTemplate,
           outputFormat: fmt,
           provider: req.provider,
           model: req.model,
         });
-        slideDeck = created.deck;
+        // On a conversational correction/rebuild ("not like that, update that..."), overwrite the active deck in-place!
+        slideDeck =
+          convSlideCtx.isCorrectionOrRebuild && req.activeSlideDeck
+            ? {
+                ...created.deck,
+                id: req.activeSlideDeck.id,
+                createdAt: req.activeSlideDeck.createdAt,
+                updatedAt: new Date().toISOString(),
+              }
+            : created.deck;
         if (researchContext) {
           emit({ type: 'status', label: 'Step 3/3: Saving grounded deck to Studio Vault…' });
         }
@@ -1393,13 +1602,15 @@ export class LuminaAgent {
         }
         emit({ type: 'slideDeck', deck: slideDeck });
         const outline = slideDeck.slides.map((s, i) => `${i + 1}. ${s.title}`).join('; ');
+        const actionVerb =
+          convSlideCtx.isCorrectionOrRebuild && req.activeSlideDeck ? 'rebuilt and updated' : 'generated';
         slideDeckPromptBlock =
-          `PRESENTATION / DOCUMENT CREATED:\n` +
-          `You just generated a complete ${slideDeck.slides.length}-slide ${fmtHuman} titled "${slideDeck.title}" (template: ${slideDeck.templateId}).\n` +
-          (chainedStepsNote ? `Autonomous Research Chain: ${chainedStepsNote}\n` : '') +
+          `PRESENTATION / DOCUMENT ${convSlideCtx.isCorrectionOrRebuild && req.activeSlideDeck ? 'UPDATED' : 'CREATED'}:\n` +
+          `You just ${actionVerb} a complete ${slideDeck.slides.length}-slide ${fmtHuman} titled "${slideDeck.title}" (template: ${slideDeck.templateId}).\n` +
+          (chainedStepsNote ? `Autonomous Research & Data Chain: ${chainedStepsNote}\n` : '') +
           `Outline: ${outline}.\n` +
           `An interactive card is ALREADY rendered above your reply (and saved in the Presentations sidebar) with direct 1-click download for ${fmtHuman} plus "Open Studio".\n` +
-          `Write a crisp, friendly 2-4 sentence summary strictly about "${slideDeck.title}" (matching its exact subject & tone — NEVER mention RAG, databases, or unrelated papers unless the user explicitly asked for them) and invite the user to download it, open Studio, or request edits right in chat. Do NOT repeat all slide bullets verbatim in Markdown.`;
+          `Write a crisp, friendly 2-4 sentence summary strictly about "${slideDeck.title}" (matching its exact subject & data findings — NEVER mention RAG, databases, or unrelated papers unless the user explicitly asked for them) and invite the user to download it, open Studio, or request edits right in chat. Do NOT repeat all slide bullets verbatim in Markdown.`;
       } catch (err) {
         console.warn('Slide deck generation warning:', err instanceof Error ? err.message : err);
       }

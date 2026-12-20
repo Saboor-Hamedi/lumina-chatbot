@@ -27,6 +27,7 @@ import {
   polishDeckQuality,
 } from './slideMediaAndQuality.ts';
 import { create3DModelOverlay } from './slideStreamHelpers.ts';
+import { applyCanvasDiagramToSlide } from './slideCanvasDiagramBuilder.ts';
 
 export interface SlideStreamApplyParams {
   parsed: Record<string, unknown> | null;
@@ -81,6 +82,11 @@ export async function applySlideStreamResult(
     emitStep,
   } = params;
 
+  const explicitlyWantsCanvas =
+    /\b(canvas|diagram|flowchart|architecture|pipeline|mind\s*map|workflow|draw\s+(?:a\s+)?diagram)\b/i.test(
+      instruction
+    );
+
   const attach3DIfRequested = (slide: SlideItem, rawSlide: Record<string, unknown>): SlideItem => {
     const nextOverlays = [...(slide.overlays ?? [])];
 
@@ -103,9 +109,17 @@ export async function applySlideStreamResult(
       }
     }
 
-    return nextOverlays.length === (slide.overlays?.length ?? 0)
-      ? slide
-      : { ...slide, overlays: nextOverlays };
+    const with3d =
+      nextOverlays.length === (slide.overlays?.length ?? 0)
+        ? slide
+        : { ...slide, overlays: nextOverlays };
+
+    return applyCanvasDiagramToSlide(
+      with3d,
+      rawSlide,
+      cleanDeck.templateId,
+      explicitlyWantsCanvas && with3d.layout === 'diagram'
+    );
   };
 
   // Single slide mode
@@ -438,7 +452,7 @@ export async function applySlideStreamResult(
       ...baseDeck,
       slides: baseDeck.slides.map((s, i) => {
         const prev = cleanDeck.slides.find((p) => p.id === s.id) ?? cleanDeck.slides[i];
-        return {
+        const mergedSlide: SlideItem = {
           ...s,
           bullets: s.bullets?.length ? s.bullets : prev?.bullets,
           chart: s.chart ?? prev?.chart,
@@ -458,6 +472,12 @@ export async function applySlideStreamResult(
           hideMeta: s.hideMeta ?? prev?.hideMeta,
           hideFooter: s.hideFooter ?? prev?.hideFooter,
         };
+        return applyCanvasDiagramToSlide(
+          mergedSlide,
+          rawSlides[i] ?? {},
+          baseDeck.templateId,
+          explicitlyWantsCanvas && mergedSlide.layout === 'diagram'
+        );
       }),
     };
     const hydrated = await hydrateDeckSlideImages(mergedImages, rawSlides, provider, model);

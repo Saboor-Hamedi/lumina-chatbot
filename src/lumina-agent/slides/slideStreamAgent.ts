@@ -19,6 +19,8 @@ import {
   type SlideDeckDocument,
 } from '../../lumina-slides/slideTypes.ts';
 import { listVaultVisualAssetsAsync, type VaultVisualAsset } from '../../services/vaultAssetsService.ts';
+import { scrapeWebsiteWithCheerio } from '../luminaAgentScraper.ts';
+import { extractDirectUrls } from '../luminaAgentWebTools.ts';
 import { extractPromptProfile } from './slideIntentParser.ts';
 import { extractJsonObject } from './slideLlmClient.ts';
 import { WANTS_IMAGE_RE } from './slideLocalEditor.ts';
@@ -47,6 +49,7 @@ export async function streamSlideAgentUpdate(params: {
   rangeStart?: number;
   rangeEnd?: number;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  researchContext?: string;
   provider?: AIProviderId;
   model?: string;
   emit: (evt: SlideStreamEvent) => void;
@@ -113,6 +116,47 @@ export async function streamSlideAgentUpdate(params: {
     }
   }
 
+  // Live URL scraping + Data Science profiling right inside Slides Studio when user drops a URL
+  let effectiveResearchContext = params.researchContext?.trim() || '';
+  if (!effectiveResearchContext) {
+    const inlineUrls = extractDirectUrls(params.instruction);
+    if (inlineUrls.length > 0) {
+      emitStep('scrape', 'Extracting website data & analytics', 'running', inlineUrls[0].slice(0, 56));
+      emit({ type: 'thinking', text: `Scraping ${inlineUrls.join(', ')} and running Data Science profiling…\n` });
+      try {
+        const scraped = (
+          await Promise.all(inlineUrls.slice(0, 2).map((u) => scrapeWebsiteWithCheerio(u).catch(() => null)))
+        ).filter((p): p is NonNullable<typeof p> => Boolean(p));
+        if (scraped.length > 0) {
+          effectiveResearchContext = scraped
+            .map((p, i) =>
+              [
+                `[WEBSITE ${i + 1}] ${p.title} (${p.finalUrl || p.url})`,
+                p.dataScience?.slideReadyBrief ? `DATA SCIENCE PROFILE:\n${p.dataScience.slideReadyBrief}` : '',
+                `CONTENT:\n${p.cleanMarkdown.slice(0, 5200)}`,
+              ]
+                .filter(Boolean)
+                .join('\n\n')
+            )
+            .join('\n\n---\n\n');
+          emitStep(
+            'scrape',
+            `Extracted "${scraped[0].title.slice(0, 42)}"`,
+            'done',
+            `${scraped[0].wordCount.toLocaleString()} words · ${scraped[0].tables.length} table(s)`
+          );
+        } else {
+          emitStep('scrape', 'Website fetch skipped', 'done', 'Could not extract page data');
+        }
+      } catch {
+        emitStep('scrape', 'Website fetch skipped', 'done', 'Continuing without scraped data');
+      }
+    }
+  }
+  const researchBlock = effectiveResearchContext
+    ? `VERIFIED SOURCE / WEBSITE DATA (ground facts, metrics, tables, and charts 100% in this data):\n${effectiveResearchContext.slice(0, 10000)}`
+    : '';
+
   // 0 & 1. Deterministic fast-paths (native 3D, procedural 3D, vault insert, chrome/layer deletes, pure theme)
   const fastResult = await trySlideStreamFastPaths({
     cleanDeck,
@@ -151,8 +195,11 @@ export async function streamSlideAgentUpdate(params: {
     const qaPrompt = [
       `Deck Title: ${cleanDeck.title} (${cleanDeck.slides.length} slides, currently viewing Slide #${idx + 1})`,
       `Slide Outline:\n${outline}`,
+      researchBlock,
       `User Question: ${params.instruction}`,
-    ].join('\n\n');
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     let reply = '';
     const qaRes = await invokeStreamingSlideLlm({
@@ -293,6 +340,7 @@ export async function streamSlideAgentUpdate(params: {
       cleanDeck.language ? `Language: ${cleanDeck.language}` : '',
       `Outline:\n${outline}`,
       `Target Slide (#${idx + 1}):\n${JSON.stringify(compactTarget)}`,
+      researchBlock,
       `Request: ${params.instruction}`,
     ]
       .filter(Boolean)
@@ -306,6 +354,7 @@ export async function streamSlideAgentUpdate(params: {
       cleanDeck.language ? `Language: ${cleanDeck.language}` : '',
       `Active Slide (#${idx + 1}): ${summarizeSlideForContext(active, idx)}`,
       `Existing Outline (do NOT duplicate):\n${outline}`,
+      researchBlock,
       `User Request: ${params.instruction}`,
       `Write exactly ${requestedAddCount} new slide(s).`,
     ]
@@ -326,8 +375,11 @@ export async function streamSlideAgentUpdate(params: {
       `Deck Title: ${cleanDeck.title}`,
       `Outline:\n${outline}`,
       `Slides ${sNum}–${eNum}:\n${JSON.stringify(slice)}`,
+      researchBlock,
       `Request: ${params.instruction}`,
-    ].join('\n\n');
+    ]
+      .filter(Boolean)
+      .join('\n\n');
     maxTokens = Math.min(20_000, Math.max(6000, slice.length * 1200));
   } else {
     const compactDeck = {
@@ -376,6 +428,7 @@ export async function streamSlideAgentUpdate(params: {
         ? `Slides with Hidden / Overflowing Text Risk (${overflowList.length}): ${overflowList.join(', ')}`
         : '',
       `Current Deck JSON:\n${JSON.stringify(compactDeck)}`,
+      researchBlock,
       profile.language ? `Target Language: ${profile.language} (${profile.direction})` : '',
       `User Request: ${params.instruction}`,
       `IMPORTANT: Return ONLY changed/filled slides inside "updates": [{ "slideNumber": 1-based, "slide": { ... } }] so existing unchanged slides are preserved intact.`,

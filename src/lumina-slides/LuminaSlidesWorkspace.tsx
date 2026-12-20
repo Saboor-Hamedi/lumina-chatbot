@@ -68,6 +68,7 @@ interface LuminaSlidesWorkspaceProps {
   activeProvider?: AIProviderId;
   activeModel?: string;
   onOpen3DScene?: (vaultPath: string) => void;
+  onOpenCanvasScene?: (vaultPath: string) => void;
   onNotify?: (title: string, message: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -86,6 +87,7 @@ export function LuminaSlidesWorkspace({
   activeProvider,
   activeModel,
   onOpen3DScene,
+  onOpenCanvasScene,
   onNotify,
 }: LuminaSlidesWorkspaceProps) {
   const [deck, setDeck] = useState<SlideDeckDocument>(() => externalDeck ?? createStarterSlideDeck());
@@ -984,6 +986,7 @@ export function LuminaSlidesWorkspace({
                       }
                     }}
                     onOpen3DScene={onOpen3DScene}
+                    onOpenCanvasScene={onOpenCanvasScene}
                     activeSelection={activeSelection}
                     onSelectionChange={setActiveSelection}
                     isGeneratingImage={isGeneratingImage}

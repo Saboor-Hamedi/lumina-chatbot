@@ -35,6 +35,7 @@ import { buildGenerateDeckSystemPrompt, OUTLINE_SYSTEM_PROMPT } from './slidePro
 import { invokeMultiProviderSlideJson } from './slideLlmClient.ts';
 import { hydrateDeckSlideImages, polishDeckQuality } from './slideMediaAndQuality.ts';
 import { buildDeterministicFallbackDeck } from './slideFallbackBuilder.ts';
+import { applyCanvasDiagramToSlide } from './slideCanvasDiagramBuilder.ts';
 
 export interface GeneratedSlideOutline {
   title: string;
@@ -168,6 +169,7 @@ export async function generateSlideOutlineWithAgent(params: {
 export async function generateSlideDeckWithAgent(params: {
   prompt: string;
   originalPrompt?: string;
+  conversationContext?: string;
   researchContext?: string;
   sourceText?: string;
   slideCount?: number;
@@ -187,7 +189,10 @@ export async function generateSlideDeckWithAgent(params: {
   const profile = extractPromptProfile(rawInput);
   const preferredTemplate = params.templateId ?? pickTemplateFromPrompt(rawInput, genre);
   const outputFormat: SlideOutputFormat = params.outputFormat ?? detectRequestedOutputFormat(rawInput);
-  const maxTokens = Math.min(8192, Math.max(2800, slideCount * 420));
+  const maxTokens = Math.min(8192, Math.max(2800, slideCount * 440));
+  const explicitlyWantsCanvas = /\b(canvas|diagram|flowchart|architecture|pipeline|mind\s*map|workflow)\b/i.test(
+    `${rawInput} ${params.conversationContext ?? ''}`
+  );
 
   const outlineBlock = effectiveOutline
     ? `APPROVED SLIDE-BY-SLIDE BLUEPRINT (follow this exact slide order, titles, and layouts):\n${effectiveOutline
@@ -198,13 +203,18 @@ export async function generateSlideDeckWithAgent(params: {
         .join('\n')}`
     : '';
 
+  const conversationBlock = params.conversationContext?.trim()
+    ? `RECENT CONVERSATION CONTEXT (use this to understand follow-ups, corrections, and references like "that", "it", or "the website"):\n${params.conversationContext.trim().slice(0, 2400)}`
+    : '';
+
   const researchBlock = params.researchContext?.trim()
-    ? `VERIFIED RESEARCH & SOURCE CONTEXT (ground all facts, tables, charts, and citations in these findings):\n${params.researchContext.trim().slice(0, 8000)}`
+    ? `VERIFIED RESEARCH & SOURCE CONTEXT (CRITICAL — base the deck title, every fact, table, KPI metric, and chart strictly on this extracted source data; NEVER invent unrelated content):\n${params.researchContext.trim().slice(0, 14000)}`
     : '';
 
   const userPrompt = [
-    `Cleaned Topic: ${cleanedTopic}`,
-    `Original User Request (may contain casual phrasing or typos — interpret smartly and fix typos): ${rawInput}`,
+    `Resolved Presentation Topic: ${cleanedTopic}`,
+    `Latest User Message: ${rawInput}`,
+    conversationBlock,
     `Detected Presentation Style: ${genre.toUpperCase()}`,
     `Target Output Format: ${outputFormat.toUpperCase()}`,
     profile.language
@@ -222,8 +232,8 @@ export async function generateSlideDeckWithAgent(params: {
     outputFormat === 'xlsx'
       ? 'Include rich structured "table" (with headers & rows), "chart" (with numeric series), and "metrics" slides so the exported Excel (.xlsx) workbook contains clear, well-organized quantitative sheets.'
       : genre === 'lesson'
-        ? 'Design this as a genuine, natural, engaging LESSON with varied, distinct slide titles (NEVER repeat the topic name, "Lesson:", or the same leading verb like "Listen" across titles). Use real examples, a "dialogue", "math" (LaTeX formula), or "code" slide where fitting, a "diagram" for visual structure, a "quiz" knowledge check, common mistakes vs. natural usage, and a practice closing slide.'
-        : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts (including "table", "math" when formulas apply, "diagram", "visual", "chart"/"metrics", "comparison", "timeline") and concrete domain substance.',
+        ? 'Design this as a genuine, natural, engaging LESSON with varied, distinct slide titles (NEVER repeat the topic name, "Lesson:", or the same leading verb like "Listen" across titles). Use real examples, a "dialogue", "math" (LaTeX formula), or "code" slide where fitting, a "canvasDiagram" or "diagram" for visual structure, a "quiz" knowledge check, common mistakes vs. natural usage, and a practice closing slide.'
+        : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts (including "table", "chart", "metrics", "canvasDiagram" for workflows/pipelines/architectures, "visual", "comparison", "timeline") and concrete domain substance.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -255,7 +265,18 @@ export async function generateSlideDeckWithAgent(params: {
       cleanedTopic,
       genre
     );
-    const hydrated = await hydrateDeckSlideImages(sanitized, rawSlides, params.provider, params.model);
+    const withCanvasDiagrams: SlideDeckDocument = {
+      ...sanitized,
+      slides: sanitized.slides.map((slide, i) =>
+        applyCanvasDiagramToSlide(
+          slide,
+          rawSlides[i] ?? {},
+          sanitized.templateId,
+          explicitlyWantsCanvas && slide.layout === 'diagram'
+        )
+      ),
+    };
+    const hydrated = await hydrateDeckSlideImages(withCanvasDiagrams, rawSlides, params.provider, params.model);
     return { deck: hydrated, engine: res.engine };
   }
 

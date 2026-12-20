@@ -39,19 +39,159 @@ export interface DetectedSlideEditIntent {
 }
 
 const SLIDE_CREATION_VERB_RE =
-  /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft|give\s+me|need|want|export|turn\s+.+\s+into|convert\s+.+\s+to|teach|explain|show)\b/i;
+  /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft|give\s+me|need|want|export|turn\s+.+\s+into|convert\s+.+\s+to|teach|explain|show|redo|rebuild|remake)\b/i;
 const SLIDE_NOUN_RE =
   /\b(pdf|pdfs|ppt|ppts|pptx|powerpoint|powerpont|slide|slides|slids|slide\s*deck|deck|presentation|presentations|presentaion|presntation|prezentation|pitch\s*deck|keynote|docx|word\s+doc(?:ument)?|word\s+file|pdf\s+report|pdf\s+document|xlsx|excel|spreadsheet|workbook|lesson\s+slides|study\s+guide|handout)\b/i;
 const NON_CREATION_PDF_RE =
-  /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx|xlsx|csv)|open\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx|xlsx|csv)|in\s+python|in\s+node|code\s+to\s+(parse|read|extract)|from\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx))\b/i;
+  /\b(?:(?:upload|ingest|read|parse|extract\s+(?:text|data|tables?)?\s+from|summarize|open)\s+(?:this|the|my)\s+(?:pdf|doc|docx|ppt|pptx|xlsx|csv)\b|in\s+python|in\s+node|code\s+to\s+(?:parse|read|extract)\s+(?:a\s+|the\s+)?(?:pdf|doc|docx|ppt|pptx))/i;
 const SLIDE_CODE_REQUEST_RE =
   /\b(python|node\.?js|javascript|typescript|react|pptxgenjs|python-pptx|macro|vba|programmatically|code|script|library|snippet)\b/i;
 const SLIDE_KNOWLEDGE_QUESTION_RE =
   /^(what|why|how|when|where|who|which|is|are|does|do|did|can|could|would|should)\b/i;
 const SLIDE_TOPIC_STYLE_RE =
-  /\b(powerpoint|powerpont|pptx?|slides?|slide\s*deck|deck|presentation|presentaion|presentation)\b\s*(?:about|on|of|over|covering|regarding|for|:)\s*\S+/i;
+  /\b(powerpoint|powerpont|pptx?|slides?|slide\s*deck|deck|presentation|presentaion|presentation)\b\s*(?:about|on|of|over|covering|regarding|for|from|:)\s*\S+/i;
 const SLIDE_NOUN_ENDING_RE =
   /^[A-Za-z0-9][A-Za-z0-9\s,'&+#.-]{5,90}\b(powerpoint|powerpont|pptx?|slides?|slide\s*deck|deck|presentation)\s*$/i;
+
+const DEICTIC_TOPIC_RE =
+  /^(?:that|this|it|them|those|these|there|here|above|previous|earlier|same|the\s+(?:url|link|website|web\s*site|site|page|webpage|article|data|content|info|information|topic|subject|deck|ppt|presentation|slides?)|this\s+(?:url|link|website|site|page|data|content)|that\s+(?:url|link|website|site|page|data|content)|website|url|link|page|site|data|content|presentation\s+overview)$/i;
+
+export const CORRECTION_REBUILD_RE =
+  /\b(not\s+like\s+that|no[,\s]+(?:create|make|build|generate|redo|rebuild|update|do\s+it|i\s+meant|use)|i\s+meant|wrong\s+(?:topic|subject|deck|slides?)|instead\s+(?:create|make|build|extract|use)|start\s+over|redo\s+(?:that|it|the\s+(?:ppt|deck|slides?|presentation))|rebuild\s+(?:that|it|the\s+(?:ppt|deck|slides?|presentation)))\b/i;
+
+export function isDeicticOrWeakTopic(topic: string): boolean {
+  const cleaned = topic.replace(/[.!?,;:\s]+/g, ' ').trim();
+  if (!cleaned || cleaned.length <= 2) return true;
+  if (DEICTIC_TOPIC_RE.test(cleaned)) return true;
+  // Also catch leftover command fragments like "Update That" or "Extract Data From Website"
+  if (
+    /^(?:no|not\s+like\s+that|update|fix|redo|rebuild|extract(?:\s+the)?\s+data|from\s+(?:the|this|that)\s+(?:website|site|url|link|page))\b/i.test(
+      cleaned
+    ) &&
+    cleaned.split(/\s+/).length <= 7
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export interface ConversationSlideContext {
+  recentUrls: string[];
+  isCorrectionOrRebuild: boolean;
+  referencesPriorContext: boolean;
+  inheritedTopic: string | null;
+  inheritedSlideCount: number | null;
+  conversationSummary: string;
+}
+
+/**
+ * Inspects recent conversation history so follow-ups like
+ * "not like that, update that, i meant extract the data from the website create a ppt"
+ * or "no create about that" resolve the actual URL, topic, and slide count instead of
+ * creating a deck about the literal word "that".
+ */
+export function resolveConversationSlideContext(
+  messages: Array<{ role: string; content: string }>,
+  currentUserMessage: string,
+  activeDeckSlideCount?: number
+): ConversationSlideContext {
+  const urlRe = /https?:\/\/[^\s<>()]+/gi;
+  const extractUrls = (text: string): string[] => {
+    const matches = text.match(urlRe) ?? [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of matches) {
+      const cleaned = raw.replace(/[.,;!?`'")\]]+$/, '');
+      if (!seen.has(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    }
+    return out;
+  };
+
+  const currentUrls = extractUrls(currentUserMessage);
+  const recentWindow = messages.slice(-10);
+  const historyUrls: string[] = [];
+  const seenUrls = new Set<string>(currentUrls);
+
+  // Search backwards through recent turns (prior user messages first, then assistant messages)
+  for (let i = recentWindow.length - 1; i >= 0; i--) {
+    const m = recentWindow[i];
+    if (!m?.content) continue;
+    for (const u of extractUrls(m.content)) {
+      if (!seenUrls.has(u)) {
+        seenUrls.add(u);
+        historyUrls.push(u);
+      }
+    }
+  }
+
+  const lower = currentUserMessage.toLowerCase();
+  const isCorrectionOrRebuild = CORRECTION_REBUILD_RE.test(currentUserMessage);
+  const referencesPriorContext =
+    isCorrectionOrRebuild ||
+    /\b(about\s+that|from\s+that|on\s+that|update\s+that|fix\s+that|using\s+that|with\s+that|the\s+website|that\s+website|this\s+website|the\s+url|that\s+url|the\s+link|that\s+link|the\s+site|that\s+site|the\s+page|from\s+there|from\s+above|above\s+(?:url|link|website|data|content))\b/i.test(
+      lower
+    );
+
+  // Include prior URLs when the current message has none AND references prior context / website / correction
+  const recentUrls =
+    currentUrls.length > 0
+      ? [...currentUrls, ...historyUrls.slice(0, 1)].slice(0, 2)
+      : referencesPriorContext
+        ? historyUrls.slice(0, 2)
+        : [];
+
+  // Recover slide count from recent user messages or active deck if omitted on a correction turn
+  let inheritedSlideCount: number | null = null;
+  for (let i = recentWindow.length - 2; i >= 0; i--) {
+    const m = recentWindow[i];
+    if (m?.role !== 'user') continue;
+    const cm = m.content.match(/\b(\d{1,2})\s*[-–]?\s*(?:slides?|slids?|pages?|cards?|sections?|ppts?|pptx)\b/i);
+    if (cm) {
+      const n = parseInt(cm[1], 10);
+      if (Number.isFinite(n) && n >= 3 && n <= 25) {
+        inheritedSlideCount = n;
+        break;
+      }
+    }
+  }
+  if (inheritedSlideCount === null && isCorrectionOrRebuild && activeDeckSlideCount && activeDeckSlideCount >= 3) {
+    inheritedSlideCount = Math.min(25, activeDeckSlideCount);
+  }
+
+  // Recover a real substantive topic from prior user turns if the current prompt is deictic
+  let inheritedTopic: string | null = null;
+  for (let i = recentWindow.length - 2; i >= 0; i--) {
+    const m = recentWindow[i];
+    if (m?.role !== 'user' || !m.content.trim()) continue;
+    const candidate = cleanSlideTopic(m.content);
+    if (candidate && !isDeicticOrWeakTopic(candidate)) {
+      inheritedTopic = candidate;
+      break;
+    }
+  }
+
+  // Compact multi-turn conversation summary for the slide generator LLM
+  const summaryLines = recentWindow
+    .slice(-6)
+    .map((m) => {
+      const role = m.role === 'user' ? 'User' : 'Assistant';
+      const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 320);
+      return `${role}: ${snippet}`;
+    })
+    .filter(Boolean);
+
+  return {
+    recentUrls,
+    isCorrectionOrRebuild,
+    referencesPriorContext,
+    inheritedTopic,
+    inheritedSlideCount,
+    conversationSummary: summaryLines.join('\n'),
+  };
+}
 
 const KNOWN_ACRONYMS = new Set([
   'AI', 'ML', 'NLP', 'LLM', 'LLMS', 'RAG', 'SQL', 'API', 'APIS', 'HTML', 'CSS', 'JS', 'TS',
@@ -160,25 +300,30 @@ function normalizeWordAndFixTypos(word: string, isFirstOrLast: boolean): string 
 export function cleanSlideTopic(raw: string): string {
   let s = raw
     .replace(/^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc)\b\s*/i, '')
+    .replace(/https?:\/\/[^\s<>()]+/gi, ' ')
     .replace(/\b\d{1,2}\s*[-–]?\s*(slides?|slids?|pages?|cards?|sections?|ppts?|pptx)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Iteratively peel off conversational lead-ins ("go", "hey", "can you", "please", "topic about", etc.)
+  // Iteratively peel off conversational lead-ins and correction phrases
+  // ("not like that", "no,", "i meant", "extract the data from the website", "go", "can you", etc.)
   const leadPatterns = [
+    /^(not\s+like\s+that|no\s+not\s+like\s+that|no|nope|wait|actually|sorry|instead)\b[\s,!.:-]*/i,
     /^(hey|hi|hello|ok|okay|yo|well|now|please|pls|plz)\b[\s,!]*/i,
     /^(go(\s+ahead)?(\s+and)?|let'?s|let\s+us|just|quickly)\s+/i,
     /^(can|could|would|will)\s+you\s+(please\s+)?/i,
-    /^(i\s+(want|need|would\s+like)\s+(you\s+to\s+)?)/i,
+    /^(i\s+(meant|mean|want|need|would\s+like)\s+(you\s+to\s+|to\s+)?)/i,
+    /^(update|fix|redo|rebuild|remake|replace)\s+(that|it|this|the\s+(?:ppt|deck|slides?|presentation))[\s,!.:-]*/i,
+    /^(extract|scrape|pull|fetch|get|use|take|analyze)\s+(?:all\s+)?(?:the\s+)?(?:data|info|information|content|tables?|stats?)\s+(?:from\s+)?(?:this\s+|that\s+|the\s+)?(?:website|web\s*site|site|url|link|page|webpage)?[\s,!.:-]*(?:and\s+|to\s+)?/i,
     /^(help\s+me\s+(to\s+)?)/i,
     /^(create|make|build|generate|design|draft|prepare|produce|write|craft|give|put\s+together|teach\s+me|explain)\s+(me\s+)?/i,
     /^(a|an|the|some|one|my|our|new|good|great|nice|clean|simple|short|full|complete)\s+/i,
     /^(pdf\s+report|pdf\s+document|word\s+document|word\s+doc|word\s+file|excel\s+workbook|excel\s+sheet|excel\s+file|spreadsheet|workbook|lesson\s+slides|study\s+guide|handout|pdf|ppt|ppts|pptx|docx|doc|xlsx|excel|slide\s*deck|slides|slids|deck|presentation|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont)\b\s*/i,
     /^(topic|subject|theme)\s*[:\-]?\s*/i,
-    /^(about|on|for|regarding|covering|explaining|teaching|titled|called|of)\s+/i,
+    /^(about|on|for|regarding|covering|explaining|teaching|titled|called|of|from)\s+/i,
   ];
 
-  for (let pass = 0; pass < 10; pass++) {
+  for (let pass = 0; pass < 12; pass++) {
     const before = s;
     for (const re of leadPatterns) {
       s = s.replace(re, '').trim();
@@ -186,8 +331,9 @@ export function cleanSlideTopic(raw: string): string {
     if (s === before) break;
   }
 
-  // Strip trailing filler like "please", "for me", "as a pdf", "as pptx", "in word format"
+  // Strip trailing filler like "please", "for me", "from this website", "as a pdf", "as pptx"
   s = s
+    .replace(/\b(from\s+(?:this|that|the)\s+(?:website|web\s*site|site|url|link|page|webpage))\s*$/i, '')
     .replace(/\b(as\s+a\s+|in\s+)?(pdf|ppt|ppts|pptx|docx|doc|xlsx|excel|spreadsheet|workbook|word\s+document|word\s+doc|powerpoint|presentation|slide\s*deck|slides)\s*(format|file)?\s*$/i, '')
     .replace(/\b(for\s+me|please|pls|thanks|thank\s+you)\s*[.!?]*$/i, '')
     .replace(/[.!?,;:\s]+$/g, '')
@@ -452,8 +598,17 @@ export function detectSlideEditIntent(
     };
   }
 
-  // A fresh "make/create/build a presentation/slides..." request should create a new deck,
-  // not be misread as editing the currently active deck's slide.
+  // A fresh "make/create/build a presentation/slides..." request OR a correction like
+  // "not like that, i meant extract the data from the website create a ppt" / "no create about that"
+  // should trigger full grounded deck creation/rebuild rather than a narrow single-slide edit!
+  if (
+    CORRECTION_REBUILD_RE.test(trimmed) &&
+    (SLIDE_NOUN_RE.test(trimmed) ||
+      /\b(website|web\s*site|url|link|extract|scrape|about\s+that|from\s+that)\b/i.test(lower))
+  ) {
+    return null;
+  }
+
   const startsWithCreationVerb =
     /^\s*(?:(?:please|hey|hi|ok|okay|can\s+you|could\s+you|would\s+you|go\s+ahead\s+and)\s+)?(?:create|make|build|generate|design|draft|prepare|produce)\b/i.test(
       trimmed

@@ -2186,6 +2186,9 @@ function LuminaWorkspace() {
                   onOpen3DScene={(vaultPath) => {
                     void handleOpenVault3DFileFromUi({ relativePath: vaultPath });
                   }}
+                  onOpenCanvasScene={(vaultPath) => {
+                    void handleOpenVaultFileFromUi({ relativePath: vaultPath });
+                  }}
                   onNotify={notify}
                 />
               </Suspense>
@@ -2233,6 +2236,11 @@ function LuminaWorkspace() {
                     setSlideOverlayFullscreen(false);
                     setSlideOverlayOpen(false);
                     void handleOpenVault3DFileFromUi({ relativePath: vaultPath });
+                  }}
+                  onOpenCanvasScene={(vaultPath) => {
+                    setSlideOverlayFullscreen(false);
+                    setSlideOverlayOpen(false);
+                    void handleOpenVaultFileFromUi({ relativePath: vaultPath });
                   }}
                   onNotify={notify}
                 />

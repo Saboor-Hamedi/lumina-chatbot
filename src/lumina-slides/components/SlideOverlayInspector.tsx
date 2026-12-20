@@ -15,6 +15,7 @@ import {
   Check,
   Copy,
   Minus,
+  PenTool,
   Plus,
   Trash2,
   Undo2,
@@ -87,6 +88,7 @@ export interface SlideOverlayInspectorProps {
   onAlignSelected: (mode: 'left' | 'center' | 'right' | 'top' | 'distribute') => void;
   onDeleteMulti: () => void;
   onOpen3DScene?: (vaultPath: string) => void;
+  onOpenCanvasScene?: (vaultPath: string) => void;
 }
 
 export function SlideOverlayInspector({
@@ -105,6 +107,7 @@ export function SlideOverlayInspector({
   onAlignSelected,
   onDeleteMulti,
   onOpen3DScene,
+  onOpenCanvasScene,
 }: SlideOverlayInspectorProps) {
   const applyColorChoice = (ov: SlideOverlayElement, hex: string) => {
     const isStrokeOrInkKind =
@@ -160,6 +163,21 @@ export function SlideOverlayInspector({
                 <span>Edit in 3D</span>
               </button>
             )}
+
+            {/* Direct 1-click jump back to Lumina Canvas for agent-created Canvas diagrams */}
+            {selectedOverlay.kind === 'image' &&
+              selectedOverlay.vaultPath?.endsWith('.lumina.json') &&
+              onOpenCanvasScene && (
+                <button
+                  type="button"
+                  title="Open and edit this diagram in Lumina Canvas"
+                  onClick={() => onOpenCanvasScene(selectedOverlay.vaultPath!)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/25 text-sky-200 hover:bg-sky-500/40 text-[10.5px] font-semibold cursor-pointer transition-colors"
+                >
+                  <PenTool className="w-3 h-3" />
+                  <span>Edit in Canvas</span>
+                </button>
+              )}
 
             {/* Video / Image Full-Slide toggle */}
             {(selectedOverlay.kind === 'video' || selectedOverlay.kind === 'image') && (

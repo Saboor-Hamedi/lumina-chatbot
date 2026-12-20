@@ -92,7 +92,7 @@ export function isCasualGreeting(query: string): boolean {
   return GREETING_RE.test(trimmed);
 }
 
-function extractDirectUrls(query: string): string[] {
+export function extractDirectUrls(query: string): string[] {
   const matches = query.match(/https?:\/\/[^\s<>()]+/gi) ?? [];
   const out: string[] = [];
   const seen = new Set<string>();
@@ -420,11 +420,33 @@ export async function searchWebFree(query: string, limit = 5): Promise<FreeWebRe
  */
 export async function gatherSmartOnlineContext(
   query: string,
-  onStatus?: (label: string) => void
+  onStatus?: (label: string) => void,
+  recentMessages?: Array<{ role: string; content: string }>
 ): Promise<SmartOnlineContext> {
   const cleanQuery = query.trim();
-  const { wantVideos, wantWeb, wantRichFetch, targetSite, directUrls } =
-    classifyOnlineSearchIntent(cleanQuery);
+  const classified = classifyOnlineSearchIntent(cleanQuery);
+  let { wantVideos, wantWeb, wantRichFetch, targetSite, directUrls } = classified;
+
+  // Conversation coreference: if the user says "extract data from that website / analyze that url / do stats on it",
+  // pull the most recent public URL from recent conversation turns automatically!
+  if (
+    directUrls.length === 0 &&
+    Array.isArray(recentMessages) &&
+    recentMessages.length > 1 &&
+    /\b(that\s+(?:website|web\s*site|site|url|link|page|webpage)|the\s+(?:website|web\s*site|site|url|link|page|webpage)|this\s+(?:website|site|url|link|page)|from\s+there|from\s+that|about\s+that|not\s+like\s+that|i\s+meant|extract\s+(?:the\s+)?data|analyze\s+(?:it|that)|scrape\s+(?:it|that))\b/i.test(
+      cleanQuery
+    )
+  ) {
+    const priorWindow = recentMessages.slice(-10, -1);
+    for (let i = priorWindow.length - 1; i >= 0; i--) {
+      const found = extractDirectUrls(priorWindow[i]?.content ?? '');
+      if (found.length > 0) {
+        directUrls = found;
+        break;
+      }
+    }
+  }
+
   if (!wantVideos && !wantWeb && directUrls.length === 0) {
     return {
       videos: [],
@@ -472,8 +494,8 @@ export async function gatherSmartOnlineContext(
     onStatus?.(targetSite ? `Searching ${targetSite}…` : 'Searching the web…');
   }
 
-  // Only run extra open web search if user actually asked for web search (or provided no direct URL)
-  const shouldRunWebSearch = wantWeb && (directUrls.length === 0 || Boolean(targetSite));
+  // Only run extra open web search if user actually asked for web search (and did NOT supply a direct URL)
+  const shouldRunWebSearch = wantWeb && directUrls.length === 0;
   const webSearchPromise = (() => {
     if (!shouldRunWebSearch) return Promise.resolve<FreeWebResult[]>([]);
     if (targetSite === 'github.com') return searchGitHubFree(searchTerms, 4);

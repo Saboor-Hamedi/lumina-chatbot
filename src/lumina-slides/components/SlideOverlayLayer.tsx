@@ -84,6 +84,7 @@ interface SlideOverlayLayerProps {
   onExitDrawMode?: () => void;
   onUndoLastStroke?: () => void;
   onOpen3DScene?: (vaultPath: string) => void;
+  onOpenCanvasScene?: (vaultPath: string) => void;
   onCommitFreehandOverlay?: (ov: SlideOverlayElement) => void;
 }
 
@@ -131,6 +132,7 @@ export function SlideOverlayLayer({
   onExitDrawMode,
   onUndoLastStroke,
   onOpen3DScene,
+  onOpenCanvasScene,
   onCommitFreehandOverlay,
 }: SlideOverlayLayerProps) {
   const [liveStroke, setLiveStroke] = useState<Array<{ x: number; y: number }>>([]);
@@ -391,6 +393,7 @@ export function SlideOverlayLayer({
             onSelectOverlay(null);
           }}
           onOpen3DScene={onOpen3DScene}
+          onOpenCanvasScene={onOpenCanvasScene}
         />
       )}
 
@@ -725,30 +728,43 @@ export function SlideOverlayLayer({
                     </div>
                   )
                 ) : ov.kind === 'image' ? (
-                  <div className="relative w-full h-full rounded-xl overflow-hidden shadow-md flex items-center justify-center group/img">
-                    {ov.imageUrl && (
-                      <img
-                        src={ov.imageUrl}
-                        alt={ov.text || 'Slide image'}
-                        draggable={false}
-                        className="w-full h-full object-cover select-none"
-                      />
-                    )}
-                    {editable && !drawMode && (
-                      <button
-                        type="button"
-                        title="Remove image"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteOverlay(ov.id);
-                        }}
-                        className="absolute top-1.5 right-1.5 z-20 w-6 h-6 rounded-full bg-black/70 hover:bg-rose-500 text-white flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition-opacity cursor-pointer"
+                  (() => {
+                    const isCanvasDiagram =
+                      Boolean(ov.vaultPath?.endsWith('.lumina.json')) ||
+                      Boolean(ov.imageUrl?.startsWith('data:image/svg+xml'));
+                    return (
+                      <div
+                        className={
+                          isCanvasDiagram
+                            ? 'relative w-full h-full rounded-xl overflow-hidden flex items-center justify-center p-1.5 group/img'
+                            : 'relative w-full h-full rounded-xl overflow-hidden shadow-md flex items-center justify-center group/img'
+                        }
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
+                        {ov.imageUrl && (
+                          <img
+                            src={ov.imageUrl}
+                            alt={ov.text || (isCanvasDiagram ? 'Lumina Canvas diagram' : 'Slide image')}
+                            draggable={false}
+                            className={`w-full h-full ${isCanvasDiagram ? 'object-contain' : 'object-cover'} select-none`}
+                          />
+                        )}
+                        {editable && !drawMode && (
+                          <button
+                            type="button"
+                            title={isCanvasDiagram ? 'Remove diagram' : 'Remove image'}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteOverlay(ov.id);
+                            }}
+                            className="absolute top-1.5 right-1.5 z-20 w-6 h-6 rounded-full bg-black/70 hover:bg-rose-500 text-white flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition-opacity cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()
                 ) : ov.kind === '3d-text' || ov.kind === '3d-shape' ? (
                   <Slide3DOverlayRenderer
                     overlay={ov}

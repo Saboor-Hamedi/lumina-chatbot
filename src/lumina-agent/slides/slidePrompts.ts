@@ -123,6 +123,12 @@ JSON schema:
           { "id": "n3", "label": "Object", "detail": "Who receives the action" }
         ]
       },
+      "canvasDiagram": {
+        "title": "Short Canvas Diagram Title",
+        "mermaid": "flowchart LR\n  A([Start]) --> B[Core Process]\n  B --> C{Decision}\n  C -->|Yes| D[Outcome]\n  C -->|No| E[Refine]",
+        "placement": "main|right|overlay",
+        "theme": "academic-ieee|blueprint|dark-neon|minimal-mono|warm-sketch"
+      },
       "citation": "Optional concise source citation when derived from a paper or report",
       "notes": "1-2 sentence speaker/teacher note"
     }
@@ -143,6 +149,12 @@ LAYOUT & VISUAL ALIGNMENT RULES (CRITICAL):
   * Comparison ("comparison"): 3-4 crisp rows where left and right cells have matched, scannable length (<= 10 words per cell).
   * Diagram ("diagram"): 3-5 concise nodes with 2-4 word labels and <= 10 word details.
   * Table ("table"): max 5 columns and 6 rows; keep every cell concise (<= 6 words) so columns never wrap awkwardly.
+- LUMINA CANVAS DIAGRAMS (FULL PERMISSION):
+  * You have FULL permission to create rich, editable Lumina Canvas diagrams on any slide by emitting "canvasDiagram": { "title": "...", "mermaid": "flowchart LR\n ...", "placement": "main|right|overlay" }.
+  * Use "canvasDiagram" whenever a system architecture, data pipeline, workflow, decision tree, concept map, or user diagram request makes a slide dramatically clearer (set "placement": "main" for a dedicated diagram slide, or "overlay" / "right" alongside concise bullets).
+  * Keep Mermaid node labels short (2-5 words, 4-7 nodes max) with clean arrows (\`-->\`, \`-.->\`) and optional edge labels (\`-->|label|\`).
+- SOURCE DATA GROUNDING (CRITICAL):
+  * When VERIFIED RESEARCH & SOURCE CONTEXT or a COMPUTED DATA SCIENCE PROFILE is provided, ground the deck's title, facts, KPIs ("metrics"), charts ("chart"), and tables ("table") 100% in those exact extracted numbers and findings. NEVER fabricate numbers or drift to an unrelated topic!
 - Always include a concise, vivid "imagePrompt" (no text overlays) on Slide 1 ("title") and on every "visual" slide so the presentation is richly illustrated.
 - Populate ONLY the structured fields matching each slide's chosen layout.
 - If the requested language is Arabic, Persian, Farsi, Dari, Hebrew, Pashto, or Urdu, set "direction": "rtl" and write all slide content naturally in that language.
@@ -188,11 +200,12 @@ Return ONLY a valid JSON object (no markdown fences, no prose):
     "dialogue": { "speakerA": "...", "speakerB": "...", "context": "...", "turns": [{ "speaker": "A", "text": "..." }] },
     "code": { "language": "...", "code": "...", "caption": "..." },
     "diagram": { "kind": "flow|cycle|hierarchy", "title": "...", "nodes": [{ "id": "n1", "label": "...", "detail": "..." }] },
+    "canvasDiagram": { "title": "...", "mermaid": "flowchart LR\n  A[Step 1] --> B{Check}\n  B --> C[Result]", "placement": "main|right|overlay", "theme": "academic-ieee|blueprint|dark-neon|minimal-mono|warm-sketch" },
     "citation": "...",
     "notes": "..."
   }
 }
-Populate ONLY the fields matching the slide's layout cleanly and concisely with real domain substance.
+Populate ONLY the fields matching the slide's layout cleanly and concisely with real domain substance. You have full permission to include "canvasDiagram" whenever a visual flowchart, architecture, or process diagram improves the slide or is requested by the user.
 Keep text visually aligned and breathable: 1-line title (<= 8 words), max 4 bullets (<= 14 words each), parallel equal-length items across columns/metrics/timeline/comparison/diagram/table cells so nothing overflows or misaligns.`;
 
 export const UPDATE_ALL_SLIDES_PROMPT = `You are a super-smart Presentation Director updating an ENTIRE slide deck (or performing structural operations like adding, splitting, merging, reordering, or translating slides) based on the user's request.
