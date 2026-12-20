@@ -479,6 +479,78 @@ function renderOverlayShape(
   if (ov.kind === '3d-model' && overlayImageRelId) {
     return makePictureShape(sb, overlayImageRelId, x, y, w, h);
   }
+  if (ov.kind === '3d-text') {
+    const id = sb.nextId();
+    const textHex = hex6(ov.color || tpl.accent);
+    const fontSz = Math.round((ov.fontSize ?? 36) * 100);
+    return `<p:sp>
+      <p:nvSpPr><p:cNvPr id="${id}" name="3DText ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+      <p:spPr>
+        <a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        <a:noFill/>
+        <a:ln><a:noFill/></a:ln>
+      </p:spPr>
+      <p:txBody>
+        <a:bodyPr anchor="ctr" wrap="square"/>
+        <a:lstStyle/>
+        <a:p>
+          <a:pPr algn="ctr"/>
+          <a:r>
+            <a:rPr lang="en-US" sz="${fontSz}" b="1">
+              <a:solidFill><a:srgbClr val="${textHex}"/></a:solidFill>
+              <a:effectLst>
+                <a:outerShdw blurRad="63500" dist="50800" dir="2700000" algn="tl" rotWithShape="0">
+                  <a:srgbClr val="0F172A"><a:alpha val="45000"/></a:srgbClr>
+                </a:outerShdw>
+              </a:effectLst>
+              <a:latin typeface="${xmlEsc(bodyFont)}"/>
+            </a:rPr>
+            <a:t>${xmlEsc(ov.text || '3D Title')}</a:t>
+          </a:r>
+        </a:p>
+      </p:txBody>
+    </p:sp>`;
+  }
+  if (ov.kind === '3d-shape') {
+    const shape3dMap: Record<string, string> = {
+      cube: 'cube',
+      sphere: 'ellipse',
+      cylinder: 'can',
+      pyramid: 'triangle',
+      torus: 'donut',
+      ring: 'donut',
+      diamond: 'diamond',
+      star: 'star5',
+      'hex-logo': 'hexagon',
+      'shield-logo': 'homePlate',
+    };
+    const prst = shape3dMap[ov.style3d?.shape3d ?? 'cube'] ?? 'cube';
+    const id = sb.nextId();
+    const fillHex = hex6(ov.color || tpl.accent);
+    const monogram = ov.style3d?.monogram || '';
+    const tx = monogram
+      ? `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1800" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:latin typeface="${xmlEsc(bodyFont)}"/></a:rPr><a:t>${xmlEsc(monogram)}</a:t></a:r></a:p></p:txBody>`
+      : '';
+    return `<p:sp>
+      <p:nvSpPr><p:cNvPr id="${id}" name="3DShape ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr>
+        <a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>
+        <a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill>
+        <a:ln w="9525"><a:solidFill><a:srgbClr val="FFFFFF"><a:alpha val="40000"/></a:srgbClr></a:solidFill></a:ln>
+        <a:effectLst>
+          <a:outerShdw blurRad="76200" dist="50800" dir="5400000" algn="ctr" rotWithShape="0">
+            <a:srgbClr val="0F172A"><a:alpha val="35000"/></a:srgbClr>
+          </a:outerShdw>
+        </a:effectLst>
+        <a:sp3d extrusionH="76200" prstMaterial="metal">
+          <a:bevelT w="50800" h="50800" prst="circle"/>
+        </a:sp3d>
+      </p:spPr>
+      ${tx}
+    </p:sp>`;
+  }
   if (ov.kind === 'arrow') {
     return makeArrowShape(sb, x, y, w, h, ov.color || tpl.accent);
   }

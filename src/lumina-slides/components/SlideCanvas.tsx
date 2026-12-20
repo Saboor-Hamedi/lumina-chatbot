@@ -122,8 +122,14 @@ function SlideMotifOverlay({ tpl }: { tpl: SlideTemplateSpec }) {
     case 'swiss-blocks':
       return (
         <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
-          <rect x="48" y="0" width="6" height="43" fill={tpl.accent} />
-          <rect x="830" y="0" width="130" height="540" fill={hexToRgba(tpl.accentSecondary, 0.05)} />
+          <defs>
+            <linearGradient id={`sw-band-${tpl.id}`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor={tpl.accentSecondary} stopOpacity="0" />
+              <stop offset="100%" stopColor={tpl.accentSecondary} stopOpacity="0.06" />
+            </linearGradient>
+          </defs>
+          <rect x="56" y="0" width="44" height="3.5" rx="1.75" fill={tpl.accent} />
+          <rect x="820" y="0" width="140" height="540" fill={`url(#sw-band-${tpl.id})`} />
         </svg>
       );
     case 'corner-frame':
@@ -164,10 +170,14 @@ function SlideMotifOverlay({ tpl }: { tpl: SlideTemplateSpec }) {
     case 'diagonal-band':
       return (
         <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
-          <polygon
-            points="750,0 960,0 960,540 850,540"
-            fill={hexToRgba(tpl.accent, tpl.isDark ? 0.12 : 0.08)}
-          />
+          <defs>
+            <linearGradient id={`diag-${tpl.id}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor={tpl.accent} stopOpacity={tpl.isDark ? '0.10' : '0.07'} />
+              <stop offset="100%" stopColor={tpl.accentSecondary} stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          <polygon points="790,0 960,0 960,540 875,540" fill={`url(#diag-${tpl.id})`} />
+          <line x1="790" y1="0" x2="875" y2="540" stroke={hexToRgba(tpl.accent, 0.14)} strokeWidth="1" />
         </svg>
       );
     case 'dot-matrix':
@@ -184,8 +194,8 @@ function SlideMotifOverlay({ tpl }: { tpl: SlideTemplateSpec }) {
     case 'monolith-bar':
       return (
         <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
-          <rect x="48" y="42" width="34" height="4" fill={tpl.accent} />
-          <rect x="0" y="492" width="960" height="48" fill={hexToRgba(tpl.accent, 0.08)} />
+          <rect x="56" y="34" width="38" height="3.5" rx="1.75" fill={tpl.accent} />
+          <line x1="56" y1="494" x2="904" y2="494" stroke={hexToRgba(tpl.accent, 0.14)} strokeWidth="1" />
         </svg>
       );
     case 'blueprint':
@@ -622,17 +632,49 @@ export function SlideCanvas({
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (!editable || !onUploadImageFile) return;
+    if (!editable) return;
+    const isShapeDrag = e.dataTransfer.types.includes('application/x-lumina-slide-overlay');
+    if (!isShapeDrag && !onUploadImageFile) return;
     e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
     setDragOver(true);
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    if (!editable || !onUploadImageFile) return;
+    if (!editable) return;
     e.preventDefault();
     setDragOver(false);
+
+    // Drag-and-drop shape/3D/label directly from the Shapes Collection onto exact drop point
+    const rawOverlay = e.dataTransfer.getData('application/x-lumina-slide-overlay');
+    if (rawOverlay) {
+      try {
+        const parsed = JSON.parse(rawOverlay) as SlideOverlayElement;
+        const rect = hostRef.current?.getBoundingClientRect();
+        let dropX = parsed.x ?? 40;
+        let dropY = parsed.y ?? 35;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          const pctX = ((e.clientX - rect.left) / rect.width) * 100;
+          const pctY = ((e.clientY - rect.top) / rect.height) * 100;
+          dropX = Math.max(2, Math.min(98 - parsed.w, Math.round((pctX - parsed.w / 2) * 10) / 10));
+          dropY = Math.max(2, Math.min(98 - parsed.h, Math.round((pctY - parsed.h / 2) * 10) / 10));
+        }
+        const inserted: SlideOverlayElement = {
+          ...parsed,
+          id: makeSlideId('ov'),
+          x: dropX,
+          y: dropY,
+        };
+        onChangeSlide?.({ overlays: [...(slide.overlays ?? []), inserted] }, true);
+        setSelectedOverlayId(inserted.id);
+        return;
+      } catch {
+        // Fall through to file drop
+      }
+    }
+
     const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith('image/')) {
+    if (file && file.type.startsWith('image/') && onUploadImageFile) {
       onUploadImageFile(file);
     }
   };
@@ -667,38 +709,57 @@ export function SlideCanvas({
     );
   };
 
-  const renderBulletsColumn = (compact = false) => (
-    <div className="flex flex-col justify-between h-full py-0.5 min-h-0">
-      <ul className={compact ? 'space-y-2.5' : 'space-y-3.5'}>
-        {(slide.bullets ?? []).map((item, idx) => (
-          <li key={idx} className="flex items-start gap-3.5">
-            <span
-              className="text-[12px] font-bold tabular-nums pt-[3px] shrink-0 w-5"
-              style={{ color: tpl.accent }}
-            >
-              {String(idx + 1).padStart(2, '0')}
-            </span>
-            {editable ? (
-              <input
-                type="text"
-                value={item}
-                onChange={(e) => {
-                  const next = (slide.bullets ?? []).map((b, bi) =>
-                    bi === idx ? e.target.value : b
-                  );
-                  onChangeSlide?.({ bullets: next });
-                }}
-                className={`${inputBase} ${compact ? 'text-[14px]' : 'text-[15.5px]'} leading-snug`}
-                style={{ color: tpl.textColor }}
-              />
-            ) : (
-              <span className={`${compact ? 'text-[14px]' : 'text-[15.5px]'} leading-snug`}>
-                {item}
+  const renderBulletsColumn = (compact = false) => {
+    const bullets = slide.bullets ?? [];
+    const totalChars = bullets.reduce((acc, b) => acc + b.length, 0);
+    const isDense = compact || bullets.length >= 6 || totalChars > 340;
+    const isUltraDense = bullets.length >= 9 || totalChars > 560;
+    const listSpace = isUltraDense
+      ? 'space-y-1'
+      : isDense
+        ? 'space-y-1.5'
+        : compact
+          ? 'space-y-2.5'
+          : 'space-y-3';
+    const textCls = isUltraDense
+      ? 'text-[11px] leading-[1.25]'
+      : isDense
+        ? 'text-[12.5px] leading-[1.3]'
+        : compact
+          ? 'text-[14px] leading-snug'
+          : 'text-[15.5px] leading-snug';
+    return (
+      <div className="flex flex-col justify-between h-full py-0.5 min-h-0">
+        <ul className={`${listSpace} flex-1 min-h-0 ${editable ? 'overflow-y-auto pr-1' : 'overflow-hidden'}`}>
+          {bullets.map((item, idx) => (
+            <li key={idx} className="flex items-start gap-3">
+              <span
+                className="text-[11.5px] font-bold tabular-nums pt-[2px] shrink-0 w-5"
+                style={{ color: tpl.accent }}
+              >
+                {String(idx + 1).padStart(2, '0')}
               </span>
-            )}
-          </li>
-        ))}
-      </ul>
+              {editable ? (
+                <textarea
+                  rows={1}
+                  value={item}
+                  onChange={(e) => {
+                    const next = bullets.map((b, bi) =>
+                      bi === idx ? e.target.value : b
+                    );
+                    onChangeSlide?.({ bullets: next });
+                  }}
+                  className={`${inputBase} ${textCls} resize-none overflow-hidden`}
+                  style={{ color: tpl.textColor, fieldSizing: 'content' } as React.CSSProperties}
+                />
+              ) : (
+                <span className={textCls}>
+                  {item}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
 
       {(slide.callout || editable) && (
         <div
@@ -725,7 +786,8 @@ export function SlideCanvas({
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   return (
     <div
@@ -733,6 +795,9 @@ export function SlideCanvas({
       onDragOver={handleDragOver}
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
+      onPointerDown={() => {
+        if (selectedOverlayId) setSelectedOverlayId(null);
+      }}
       className={`relative w-full aspect-video overflow-hidden select-none ${className}`}
       style={{
         background: `linear-gradient(135deg, ${tpl.bg} 0%, ${tpl.bgSecondary} 100%)`,
@@ -762,11 +827,12 @@ export function SlideCanvas({
         </div>
       )}
 
-      {/* Advanced Freeform Overlays (Shapes, Labels, Freehand Pen, 3D Studio Models) */}
-      {((slide.overlays && slide.overlays.length > 0) || (editable && drawMode)) && (
+      {/* Front Overlays (above slide text) + Inspector Dock — always mounted when editable so Ctrl+V works on EVERY slide */}
+      {(editable || (slide.overlays && slide.overlays.length > 0)) && (
         <div className="absolute inset-0 z-25 pointer-events-none">
           <SlideOverlayLayer
-            overlays={slide.overlays ?? []}
+            overlays={(slide.overlays ?? []).filter((o) => !o.behindText)}
+            allOverlays={slide.overlays ?? []}
             tpl={tpl}
             editable={editable}
             hostRef={hostRef}
@@ -777,6 +843,11 @@ export function SlideCanvas({
             onDeleteOverlay={deleteOverlay}
             onDuplicateOverlay={duplicateOverlay}
             onReorderOverlay={reorderOverlay}
+            onPasteOverlay={(pasted) => {
+              const copy: SlideOverlayElement = { ...pasted, id: makeSlideId('ov') };
+              onChangeSlide?.({ overlays: [...(slide.overlays ?? []), copy] }, true);
+              setSelectedOverlayId(copy.id);
+            }}
             drawMode={drawMode}
             drawColor={drawColor}
             onCommitFreehandOverlay={commitFreehandOverlay}
@@ -825,7 +896,28 @@ export function SlideCanvas({
           </>
         )}
 
-        <SlideMotifOverlay tpl={tpl} />
+        {!slide.hideMotif && <SlideMotifOverlay tpl={tpl} />}
+
+        {/* Behind-Text Overlays (rendered strictly underneath slide text at z-5, still clickable & draggable) */}
+        {slide.overlays?.some((o) => o.behindText) && (
+          <div className="absolute inset-0 z-[5] pointer-events-none">
+            <SlideOverlayLayer
+              overlays={(slide.overlays ?? []).filter((o) => o.behindText)}
+              allOverlays={slide.overlays ?? []}
+              hideInspector
+              tpl={tpl}
+              editable={editable}
+              hostRef={hostRef}
+              selectedOverlayId={selectedOverlayId}
+              onSelectOverlay={setSelectedOverlayId}
+              onStartDrag={startOverlayDrag}
+              onUpdateOverlay={updateOverlay}
+              onDeleteOverlay={deleteOverlay}
+              onDuplicateOverlay={duplicateOverlay}
+              onReorderOverlay={reorderOverlay}
+            />
+          </div>
+        )}
 
         {/* Optional Slide Master Texture Overlay */}
         {master?.texture === 'dots' && (
@@ -997,7 +1089,7 @@ export function SlideCanvas({
           </svg>
         )}
 
-        <div className="relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7">
+        <div className="relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7 pointer-events-none [&_input]:pointer-events-auto [&_textarea]:pointer-events-auto [&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_a]:pointer-events-auto [&_video]:pointer-events-auto">
           {slide.layout === 'title' ? (
             <div
               className={`flex-1 min-h-0 flex items-center gap-10 ${

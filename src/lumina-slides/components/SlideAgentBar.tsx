@@ -42,6 +42,8 @@ interface SlideAgentBarProps {
   onClearStream?: () => void;
   canRevert?: boolean;
   onRevert?: () => void;
+  showBeforeDiff?: boolean;
+  onToggleBeforeDiff?: () => void;
   onQuickSnapshot?: () => void;
   densityNotice?: { reason: string; canSplit: boolean } | null;
   onAutoSplit?: () => void;
@@ -55,12 +57,14 @@ interface SlideAgentBarProps {
 
 type TraceViewMode = 'live' | 'steps' | 'output';
 
+const EMPTY_STEPS: SlideAgentStep[] = [];
+
 export function SlideAgentBar({
   activeSlideNumber,
   totalSlides,
   isBusy,
   streamStatus,
-  streamSteps = [],
+  streamSteps = EMPTY_STEPS,
   streamThinking = '',
   streamReply = '',
   streamSlideCount = 0,
@@ -69,6 +73,8 @@ export function SlideAgentBar({
   onClearStream,
   canRevert = false,
   onRevert,
+  showBeforeDiff = false,
+  onToggleBeforeDiff,
   densityNotice,
   onAutoSplit,
   onTightenWithAi,
@@ -103,30 +109,29 @@ export function SlideAgentBar({
     return () => clearInterval(timer);
   }, [isBusy, streamStartedAt]);
 
-  // Track per-step start and completion durations for live timeline feedback
+  // Track per-step start and completion durations for live timeline feedback (no state-loop deps)
   useEffect(() => {
     if (!streamStartedAt && streamSteps.length === 0) {
       stepStartRef.current = {};
-      setStepDurations({});
+      setStepDurations((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
     const now = Date.now();
-    const completedUpdates: Record<string, number> = {};
-    let hasNewDuration = false;
-
-    for (const step of streamSteps) {
-      if (stepStartRef.current[step.id] == null) {
-        stepStartRef.current[step.id] = now;
+    setStepDurations((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const step of streamSteps) {
+        if (stepStartRef.current[step.id] == null) {
+          stepStartRef.current[step.id] = now;
+        }
+        if (step.status !== 'running' && next[step.id] == null) {
+          next[step.id] = Math.max(0.05, (now - stepStartRef.current[step.id]) / 1000);
+          changed = true;
+        }
       }
-      if (step.status !== 'running' && stepDurations[step.id] == null) {
-        completedUpdates[step.id] = Math.max(0.05, (now - stepStartRef.current[step.id]) / 1000);
-        hasNewDuration = true;
-      }
-    }
-    if (hasNewDuration) {
-      setStepDurations((prev) => ({ ...prev, ...completedUpdates }));
-    }
-  }, [streamSteps, streamStartedAt, stepDurations]);
+      return changed ? next : prev;
+    });
+  }, [streamSteps, streamStartedAt]);
 
   // Auto-open trace when a new run starts; gently collapse trace once final reply completes
   useEffect(() => {
@@ -233,42 +238,50 @@ export function SlideAgentBar({
     }
   };
 
-  return (
-    <div className="relative w-full">
-      {/* Floating Overlay Stack — z-50 strictly above the composer & all 3D slide shapes */}
-      {(hasStreamTray || (densityNotice && !isBusy)) && (
-        <div className="absolute left-0 right-0 bottom-[calc(100%+10px)] z-50 flex flex-col gap-2 pointer-events-none">
-          {/* Quiet density guard only when a slide genuinely overflows */}
-          {densityNotice && !isBusy && !hasStreamTray && (
-            <div className="pointer-events-auto px-3.5 py-2 rounded-xl bg-amber-50/95 dark:bg-[#231D12]/95 border border-amber-500/25 shadow-[0_8px_24px_rgba(15,23,42,0.08)] backdrop-blur-md flex items-center justify-between gap-3 text-[11.5px] text-amber-900 dark:text-amber-200">
-              <span className="truncate">{densityNotice.reason}</span>
-              <div className="flex items-center gap-2.5 shrink-0">
-                {densityNotice.canSplit && onAutoSplit && (
-                  <button
-                    type="button"
-                    onClick={onAutoSplit}
-                    className="font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Scissors className="w-3 h-3" />
-                    <span>Split</span>
-                  </button>
-                )}
-                {onTightenWithAi && (
-                  <button
-                    type="button"
-                    onClick={onTightenWithAi}
-                    className="font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
-                  >
-                    Tighten
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+  const isMergedOpen = Boolean(hasStreamTray || (densityNotice && !isBusy));
 
-          {/* Floating Live Activity, Thinking & Reply Panel */}
-          {hasStreamTray && (
-            <div className="pointer-events-auto w-full rounded-2xl bg-white/95 dark:bg-[#141822]/96 border border-black/[0.08] dark:border-white/[0.1] shadow-[0_14px_38px_rgba(15,23,42,0.14)] dark:shadow-[0_18px_46px_rgba(0,0,0,0.52)] overflow-hidden text-[12px] backdrop-blur-xl transition-all duration-150">
+  return (
+    /* Fixed h-11 placeholder keeps the 16:9 slide canvas locked with ZERO layout shift;
+       the unified card grows upward inside absolute bottom-0 so tray + input are ONE seamless piece. */
+    <div className="relative w-full h-11">
+      <div
+        className={`absolute left-0 right-0 bottom-0 z-50 overflow-hidden bg-white dark:bg-[#171B26] transition-all duration-150 ${
+          isMergedOpen
+            ? 'rounded-2xl border border-black/[0.08] dark:border-white/[0.09] shadow-[0_14px_40px_rgba(15,23,42,0.14)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.52)] focus-within:border-[#2563EB]/45 dark:focus-within:border-[#60A5FA]/45'
+            : 'rounded-full ring-1 ring-black/[0.06] dark:ring-white/[0.08] shadow-[0_8px_28px_rgba(15,23,42,0.09)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.38)] focus-within:ring-[#2563EB]/50 dark:focus-within:ring-[#60A5FA]/50'
+        }`}
+      >
+        {/* Quiet density guard only when a slide genuinely overflows */}
+        {densityNotice && !isBusy && !hasStreamTray && (
+          <div className="px-3.5 py-2 bg-amber-50/90 dark:bg-[#231D12]/90 border-b border-amber-500/20 flex items-center justify-between gap-3 text-[11.5px] text-amber-900 dark:text-amber-200">
+            <span className="truncate">{densityNotice.reason}</span>
+            <div className="flex items-center gap-2.5 shrink-0">
+              {densityNotice.canSplit && onAutoSplit && (
+                <button
+                  type="button"
+                  onClick={onAutoSplit}
+                  className="font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Scissors className="w-3 h-3" />
+                  <span>Split</span>
+                </button>
+              )}
+              {onTightenWithAi && (
+                <button
+                  type="button"
+                  onClick={onTightenWithAi}
+                  className="font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
+                >
+                  Tighten
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Seamlessly Blended Live Activity, Thinking & Reply Panel */}
+        {hasStreamTray && (
+          <div className="w-full text-[12px]">
               {/* Hairline progress accent */}
               <div className="h-[2px] w-full bg-black/[0.04] dark:bg-white/[0.06] overflow-hidden">
                 <div
@@ -525,30 +538,45 @@ export function SlideAgentBar({
                   {!isBusy && canRevert && onRevert && (
                     <div className="px-3 py-1.5 border-t border-black/[0.05] dark:border-white/[0.06] bg-black/[0.012] dark:bg-white/[0.015] flex items-center justify-between gap-2 text-[11px]">
                       <span className="text-[#64748B] dark:text-[#94A3B8] truncate">
-                        Applied to deck
+                        {showBeforeDiff ? 'Previewing previous version' : 'Applied to deck'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={onRevert}
-                        className="inline-flex items-center gap-1 h-6 px-2.5 rounded-md font-medium text-[#0F172A] dark:text-[#E2E8F0] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Undo edit</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {onToggleBeforeDiff && (
+                          <button
+                            type="button"
+                            onClick={onToggleBeforeDiff}
+                            className={`inline-flex items-center h-6 px-2.5 rounded-md font-medium transition-colors cursor-pointer ${
+                              showBeforeDiff
+                                ? 'bg-[#2563EB] text-white'
+                                : 'text-[#0F172A] dark:text-[#E2E8F0] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            {showBeforeDiff ? 'Show After' : 'Before / After'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={onRevert}
+                          className="inline-flex items-center gap-1 h-6 px-2.5 rounded-md font-medium text-[#0F172A] dark:text-[#E2E8F0] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Undo</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
               )}
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
-      {/* Anchored Single-Line Composer Pill — stays fixed in place forever */}
-      <form
-        onSubmit={handleSubmit}
-        className="w-full h-11 flex items-center gap-2 pl-1.5 pr-1.5 rounded-full bg-white dark:bg-[#171B26] shadow-[0_8px_28px_rgba(15,23,42,0.09)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.38)] ring-1 ring-black/[0.06] dark:ring-white/[0.08] focus-within:ring-[#2563EB]/50 dark:focus-within:ring-[#60A5FA]/50 transition-all"
-      >
+        {/* Inline Composer Row — blended directly inside the same unified shell (zero gap, zero seam) */}
+        <form
+          onSubmit={handleSubmit}
+          className={`w-full h-11 flex items-center gap-2 pl-1.5 pr-1.5 bg-transparent ${
+            isMergedOpen ? 'border-t border-black/[0.05] dark:border-white/[0.06]' : ''
+          }`}
+        >
         {/* Minimal Slide / All toggle */}
         <div className="inline-flex items-center p-0.5 rounded-full bg-black/[0.045] dark:bg-white/[0.06] shrink-0">
           <button
@@ -627,6 +655,7 @@ export function SlideAgentBar({
           </button>
         )}
       </form>
+      </div>
     </div>
   );
 }

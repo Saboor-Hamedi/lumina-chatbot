@@ -48,7 +48,7 @@ export interface SlideChartSpec {
   data: SlideChartDatum[];
 }
 
-export type SlideTransitionId = 'fade' | 'slide' | 'zoom' | 'none';
+export type SlideTransitionId = 'fade' | 'slide' | 'zoom' | '3d-flip' | 'none';
 
 export interface SlideBrandKit {
   companyName?: string;
@@ -283,6 +283,8 @@ export interface SlideOverlayElement {
   points?: Array<{ x: number; y: number }>;
   /** Procedural 3D appearance settings for '3d-text' and '3d-shape' overlays */
   style3d?: Slide3DStyle;
+  /** When true, renders this overlay behind the main slide text layer (z-5 vs z-25) */
+  behindText?: boolean;
 }
 
 export interface SlideOutlineItem {
@@ -330,6 +332,8 @@ export interface SlideItem {
   hideMeta?: boolean;
   /** When true, hides the subtle footer text line */
   hideFooter?: boolean;
+  /** When true, hides the template's decorative background motif/badge behind slide content */
+  hideMotif?: boolean;
   /** When true, renders the entire slide (title + depth stage) in native 3D */
   is3D?: boolean;
   /** When true, renders ONLY the slide title in 3D extruded typography (normal 2D body) */
@@ -443,7 +447,7 @@ const VALID_LAYOUTS = new Set<SlideLayoutId>([
 
 const VALID_IMAGE_POSITIONS = new Set<SlideImagePosition>(['right', 'left', 'background', 'top']);
 const VALID_CHART_TYPES = new Set<SlideChartType>(['bar', 'horizontal-bar', 'line', 'donut']);
-const VALID_TRANSITIONS = new Set<SlideTransitionId>(['fade', 'slide', 'zoom', 'none']);
+const VALID_TRANSITIONS = new Set<SlideTransitionId>(['fade', 'slide', 'zoom', '3d-flip', 'none']);
 
 const VALID_TEMPLATE_IDS = new Set<SlideTemplateId>([
   'obsidian-executive',
@@ -892,6 +896,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
               monogram: cleanOptStr(s3.monogram, 12),
             };
           })(),
+          behindText: Boolean(o.behindText) || undefined,
         };
       });
     if (parsed.length > 0) overlays = parsed;
@@ -959,6 +964,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     image,
     hideMeta: Boolean(src.hideMeta) || undefined,
     hideFooter: Boolean(src.hideFooter) || undefined,
+    hideMotif: Boolean(src.hideMotif) || undefined,
     is3D: Boolean(src.is3D) || undefined,
     title3D: Boolean(src.title3D) || undefined,
     footer3D: Boolean(src.footer3D) || undefined,

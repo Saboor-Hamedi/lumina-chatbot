@@ -109,216 +109,327 @@ export function SlideShapesPopover({
 
   if (!open || !pos) return null;
 
-  const presets: Array<{
-    id: string;
-    label: string;
-    icon: typeof Square;
-    build: () => SlideOverlayElement;
+  const sections: Array<{
+    title: string;
+    items: Array<{
+      id: string;
+      label: string;
+      icon: typeof Square;
+      tint?: string;
+      build: () => SlideOverlayElement;
+    }>;
   }> = [
     {
-      id: 'label',
-      label: 'Label',
-      icon: Tag,
-      build: () => ({
-        id: makeSlideId('lbl'),
-        kind: 'label',
-        x: 64,
-        y: 12,
-        w: 22,
-        h: 8,
-        text: 'KEY INSIGHT',
-        bgColor: accentHex,
-        color: '#FFFFFF',
-        fontSize: 12,
-        fontWeight: 'bold',
-      }),
+      title: 'Text & Labels',
+      items: [
+        {
+          id: 'label',
+          label: 'Label',
+          icon: Tag,
+          build: () => ({
+            id: makeSlideId('lbl'),
+            kind: 'label',
+            x: 64,
+            y: 12,
+            w: 22,
+            h: 8,
+            text: 'KEY INSIGHT',
+            bgColor: accentHex,
+            color: '#FFFFFF',
+            fontSize: 12,
+            fontWeight: 'bold',
+          }),
+        },
+        {
+          id: 'badge',
+          label: 'Pill Badge',
+          icon: Tag,
+          build: () => ({
+            id: makeSlideId('bdg'),
+            kind: 'badge',
+            x: 64,
+            y: 12,
+            w: 18,
+            h: 7,
+            text: 'NEW',
+            bgColor: accentHex,
+            color: '#FFFFFF',
+            fontSize: 11,
+            fontWeight: 'bold',
+          }),
+        },
+        {
+          id: 'textbox',
+          label: 'Text Box',
+          icon: Type,
+          build: () => ({
+            id: makeSlideId('txt'),
+            kind: 'textbox',
+            x: 16,
+            y: 66,
+            w: 36,
+            h: 14,
+            text: 'Type note…',
+            bgColor: '#FFFFFF',
+            color: '#0F172A',
+            borderColor: accentHex,
+            fontSize: 14,
+          }),
+        },
+        {
+          id: 'callout',
+          label: 'Callout',
+          icon: MessageSquare,
+          build: () => ({
+            id: makeSlideId('shp'),
+            kind: 'shape',
+            shape: 'callout',
+            x: 52,
+            y: 20,
+            w: 28,
+            h: 22,
+            text: 'Callout note',
+            bgColor: accentHex,
+            color: '#FFFFFF',
+            fontSize: 13,
+          }),
+        },
+      ],
     },
     {
-      id: 'textbox',
-      label: 'Text Box',
-      icon: Type,
-      build: () => ({
-        id: makeSlideId('txt'),
-        kind: 'textbox',
-        x: 16,
-        y: 66,
-        w: 36,
-        h: 14,
-        text: 'Double-click or type note…',
-        bgColor: '#FFFFFF',
-        color: '#0F172A',
-        borderColor: accentHex,
-        fontSize: 14,
-      }),
+      title: '2D Shapes & Connectors',
+      items: [
+        {
+          id: 'rounded',
+          label: 'Rounded',
+          icon: Square,
+          build: () => ({
+            id: makeSlideId('shp'),
+            kind: 'shape',
+            shape: 'rounded',
+            x: 58,
+            y: 26,
+            w: 24,
+            h: 20,
+            text: '',
+            bgColor: accentHex,
+            color: '#FFFFFF',
+            opacity: 0.92,
+          }),
+        },
+        {
+          id: 'rect',
+          label: 'Rect',
+          icon: Square,
+          build: () => ({
+            id: makeSlideId('shp'),
+            kind: 'shape',
+            shape: 'rect',
+            x: 56,
+            y: 30,
+            w: 24,
+            h: 18,
+            text: '',
+            bgColor: accentHex,
+            color: '#FFFFFF',
+            opacity: 0.9,
+          }),
+        },
+        {
+          id: 'circle',
+          label: 'Circle',
+          icon: Circle,
+          build: () => ({
+            id: makeSlideId('shp'),
+            kind: 'shape',
+            shape: 'circle',
+            x: 64,
+            y: 26,
+            w: 16,
+            h: 28,
+            text: '',
+            bgColor: accentHex,
+            color: '#FFFFFF',
+            opacity: 0.92,
+          }),
+        },
+        {
+          id: 'triangle',
+          label: 'Triangle',
+          icon: Triangle,
+          build: () => ({
+            id: makeSlideId('shp'),
+            kind: 'shape',
+            shape: 'triangle',
+            x: 62,
+            y: 28,
+            w: 18,
+            h: 26,
+            text: '',
+            bgColor: '#F59E0B',
+            color: '#FFFFFF',
+          }),
+        },
+        {
+          id: 'diamond',
+          label: 'Diamond',
+          icon: Diamond,
+          build: () => ({
+            id: makeSlideId('shp'),
+            kind: 'shape',
+            shape: 'diamond',
+            x: 62,
+            y: 28,
+            w: 18,
+            h: 28,
+            text: '',
+            bgColor: '#8B5CF6',
+            color: '#FFFFFF',
+          }),
+        },
+        {
+          id: 'line',
+          label: 'Line',
+          icon: Minus,
+          build: () => ({
+            id: makeSlideId('ln'),
+            kind: 'line',
+            x: 20,
+            y: 48,
+            w: 36,
+            h: 5,
+            color: accentHex,
+            borderWidth: 3,
+          }),
+        },
+        {
+          id: 'arrow',
+          label: 'Arrow',
+          icon: ArrowRight,
+          build: () => ({
+            id: makeSlideId('arr'),
+            kind: 'arrow',
+            x: 42,
+            y: 44,
+            w: 22,
+            h: 8,
+            color: accentHex,
+            borderWidth: 3,
+          }),
+        },
+      ],
     },
     {
-      id: 'rounded',
-      label: 'Rounded',
-      icon: Square,
-      build: () => ({
-        id: makeSlideId('shp'),
-        kind: 'shape',
-        shape: 'rounded',
-        x: 58,
-        y: 26,
-        w: 26,
-        h: 22,
-        text: '',
-        bgColor: accentHex,
-        color: '#FFFFFF',
-        opacity: 0.9,
-      }),
-    },
-    {
-      id: 'rect',
-      label: 'Rectangle',
-      icon: Square,
-      build: () => ({
-        id: makeSlideId('shp'),
-        kind: 'shape',
-        shape: 'rect',
-        x: 56,
-        y: 30,
-        w: 26,
-        h: 20,
-        text: '',
-        bgColor: accentHex,
-        color: '#FFFFFF',
-        opacity: 0.85,
-      }),
-    },
-    {
-      id: 'circle',
-      label: 'Circle',
-      icon: Circle,
-      build: () => ({
-        id: makeSlideId('shp'),
-        kind: 'shape',
-        shape: 'circle',
-        x: 64,
-        y: 26,
-        w: 16,
-        h: 28,
-        text: '',
-        bgColor: accentHex,
-        color: '#FFFFFF',
-        opacity: 0.9,
-      }),
-    },
-    {
-      id: 'triangle',
-      label: 'Triangle',
-      icon: Triangle,
-      build: () => ({
-        id: makeSlideId('shp'),
-        kind: 'shape',
-        shape: 'triangle',
-        x: 62,
-        y: 28,
-        w: 18,
-        h: 26,
-        text: '',
-        bgColor: '#F59E0B',
-        color: '#FFFFFF',
-      }),
-    },
-    {
-      id: 'diamond',
-      label: 'Diamond',
-      icon: Diamond,
-      build: () => ({
-        id: makeSlideId('shp'),
-        kind: 'shape',
-        shape: 'diamond',
-        x: 62,
-        y: 28,
-        w: 18,
-        h: 28,
-        text: '',
-        bgColor: '#8B5CF6',
-        color: '#FFFFFF',
-      }),
-    },
-    {
-      id: 'callout',
-      label: 'Callout',
-      icon: MessageSquare,
-      build: () => ({
-        id: makeSlideId('shp'),
-        kind: 'shape',
-        shape: 'callout',
-        x: 52,
-        y: 20,
-        w: 28,
-        h: 22,
-        text: 'Callout note',
-        bgColor: accentHex,
-        color: '#FFFFFF',
-        fontSize: 13,
-      }),
-    },
-    {
-      id: 'line',
-      label: 'Line',
-      icon: Minus,
-      build: () => ({
-        id: makeSlideId('ln'),
-        kind: 'line',
-        x: 20,
-        y: 48,
-        w: 36,
-        h: 5,
-        color: accentHex,
-        borderWidth: 3,
-      }),
-    },
-    {
-      id: 'arrow',
-      label: 'Arrow',
-      icon: ArrowRight,
-      build: () => ({
-        id: makeSlideId('arr'),
-        kind: 'arrow',
-        x: 42,
-        y: 44,
-        w: 22,
-        h: 8,
-        color: accentHex,
-        borderWidth: 3,
-      }),
+      title: '3D Shapes & Logos',
+      items: [
+        {
+          id: '3d-text',
+          label: '3D Text',
+          icon: Type,
+          tint: 'text-indigo-500 dark:text-indigo-400',
+          build: () => ({
+            id: makeSlideId('3dt'),
+            kind: '3d-text',
+            x: 18,
+            y: 26,
+            w: 64,
+            h: 20,
+            text: '3D Title',
+            color: accentHex,
+            fontSize: 40,
+            fontWeight: 'bold',
+            style3d: { depth: 10, rotateX: 12, rotateY: -12, finish: 'metallic' },
+          }),
+        },
+        ...(
+          [
+            { id: '3d-cube', shape3d: 'cube', label: 'Cube' },
+            { id: '3d-sphere', shape3d: 'sphere', label: 'Sphere' },
+            { id: '3d-pyramid', shape3d: 'pyramid', label: 'Pyramid' },
+            { id: '3d-cylinder', shape3d: 'cylinder', label: 'Cylinder' },
+            { id: '3d-diamond', shape3d: 'diamond', label: 'Gem' },
+            { id: '3d-torus', shape3d: 'torus', label: 'Torus' },
+            { id: '3d-star', shape3d: 'star', label: 'Star' },
+            { id: '3d-hex', shape3d: 'hex-logo', label: 'Hex Logo' },
+            { id: '3d-shield', shape3d: 'shield-logo', label: 'Shield' },
+          ] as const
+        ).map((s) => ({
+          id: s.id,
+          label: s.label,
+          icon: Box,
+          tint: 'text-violet-500 dark:text-violet-400',
+          build: (): SlideOverlayElement => ({
+            id: makeSlideId('3ds'),
+            kind: '3d-shape',
+            x: 72,
+            y: 16,
+            w: 16,
+            h: 26,
+            text: s.label,
+            color: accentHex,
+            style3d: {
+              shape3d: s.shape3d,
+              finish: 'metallic',
+              depth: 8,
+              monogram: s.shape3d.includes('logo') ? 'L' : undefined,
+            },
+          }),
+        })),
+      ],
     },
   ];
 
   return createPortal(
     <div
       ref={menuRef}
-      style={{ top: pos.top, left: pos.left, width: 296 }}
-      className="fixed z-[160] rounded-xl bg-white dark:bg-[#161B26] border border-black/[0.09] dark:border-white/[0.11] shadow-[0_16px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.6)] p-2.5"
+      style={{ top: pos.top, left: pos.left, width: 336 }}
+      className="fixed z-[160] rounded-2xl bg-white/98 dark:bg-[#161B26]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_18px_44px_rgba(15,23,42,0.2)] dark:shadow-[0_20px_52px_rgba(0,0,0,0.65)] backdrop-blur-xl p-3 space-y-2.5 max-h-[70vh] overflow-y-auto"
     >
-      <div className="px-1 pb-2 text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
-        Insert Shape or Label
+      <div className="flex items-center justify-between px-1">
+        <span className="text-[11.5px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
+          Shapes Collection
+        </span>
+        <span className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+          Click or drag onto slide
+        </span>
       </div>
-      <div className="grid grid-cols-5 gap-1.5">
-        {presets.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onInsertOverlay(item.build());
-                onClose();
-              }}
-              className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-[#1E293B] dark:text-[#E2E8F0] transition-colors cursor-pointer"
-            >
-              <Icon className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
-              <span className="text-[10px] font-medium leading-none truncate max-w-full">
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {sections.map((sec) => (
+        <div key={sec.title} className="space-y-1">
+          <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3]">
+            {sec.title}
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {sec.items.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(
+                      'application/x-lumina-slide-overlay',
+                      JSON.stringify(item.build())
+                    );
+                    e.dataTransfer.effectAllowed = 'copy';
+                    window.requestAnimationFrame(() => onClose());
+                  }}
+                  onClick={() => {
+                    onInsertOverlay(item.build());
+                    onClose();
+                  }}
+                  className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-[#1E293B] dark:text-[#E2E8F0] transition-colors cursor-grab active:cursor-grabbing"
+                >
+                  <Icon className={`w-4 h-4 ${item.tint ?? 'text-[#2563EB] dark:text-[#60A5FA]'}`} />
+                  <span className="text-[10px] font-medium leading-none truncate max-w-full">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>,
     document.body
   );

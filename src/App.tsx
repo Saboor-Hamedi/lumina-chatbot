@@ -1806,6 +1806,21 @@ function LuminaWorkspace() {
               showAnalytics={showRightSidebar}
               onShowAnalyticsChange={setShowRightSidebar}
               vaultFiles={vault.vaultTree?.files ?? []}
+              slideVaultDecks={slideVaultDecks}
+              onSelectMentionDeck={(deckId) => {
+                void apiJson<{ deck: SlideDeckDocument }>(
+                  `/api/slides/vault/${encodeURIComponent(deckId)}`
+                )
+                  .then((resp) => {
+                    if (resp?.deck) {
+                      setActiveSlideDeck(sanitizeSlideDeck(resp.deck, resp.deck.title));
+                      setActiveSlideIndex(0);
+                    }
+                  })
+                  .catch(() => {
+                    // Non-fatal
+                  });
+              }}
               libraryPapers={libraryPapers}
             />
           </div>

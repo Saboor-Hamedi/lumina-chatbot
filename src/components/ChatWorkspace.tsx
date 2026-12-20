@@ -100,6 +100,8 @@ interface ChatWorkspaceProps {
   onShowAnalyticsChange?: (show: boolean) => void;
   /** Workspace canvases and offline papers available for @ context mentions in the composer. */
   vaultFiles?: VaultFileEntry[];
+  slideVaultDecks?: import('../lumina-slides/slideTypes').SlideVaultSummary[];
+  onSelectMentionDeck?: (deckId: string) => void;
   libraryPapers?: PaperRecord[];
 }
 
@@ -248,6 +250,8 @@ export function ChatWorkspace({
   showAnalytics: controlledShowAnalytics,
   onShowAnalyticsChange,
   vaultFiles = [],
+  slideVaultDecks = [],
+  onSelectMentionDeck,
   libraryPapers = [],
 }: ChatWorkspaceProps) {
   const [quotedSelection, setQuotedSelection] = useState('');
@@ -1344,6 +1348,8 @@ export function ChatWorkspace({
             useRag={useRag}
             developMode={developMode}
             vaultFiles={vaultFiles}
+            slideVaultDecks={slideVaultDecks}
+            onSelectMentionDeck={onSelectMentionDeck}
             libraryPapers={libraryPapers}
             quotedSelection={quotedSelection}
             onClearQuotedSelection={() => setQuotedSelection('')}

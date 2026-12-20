@@ -11,12 +11,14 @@ import {
   Image as ImageIcon,
   Lightbulb,
   PenTool,
+  Presentation,
   ShieldAlert,
   Sparkles,
   Workflow,
 } from 'lucide-react';
 import type { PaperRecord } from '../types/lumina';
 import type { VaultFileEntry } from '../types/vault';
+import type { SlideVaultSummary } from '../lumina-slides/slideTypes';
 
 export interface SlashCommandDef {
   id: string;
@@ -114,6 +116,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
 
 export type ComposerQuickItem =
   | { kind: 'slash'; command: SlashCommandDef }
+  | { kind: 'ppt'; deck: SlideVaultSummary }
   | { kind: 'canvas'; file: VaultFileEntry }
   | { kind: 'paper'; paper: PaperRecord };
 
@@ -325,10 +328,10 @@ export const ComposerQuickMenu = memo(function ComposerQuickMenu({
               mode === 'mention' && item.kind !== prevKind;
 
             return (
-              <React.Fragment key={item.kind === 'slash' ? item.command.id : item.kind === 'canvas' ? `c-${item.file.relativePath}` : `p-${item.paper.id}`}>
+              <React.Fragment key={item.kind === 'slash' ? item.command.id : item.kind === 'ppt' ? `ppt-${item.deck.id}` : item.kind === 'canvas' ? `c-${item.file.relativePath}` : `p-${item.paper.id}`}>
                 {showGroupHeader && (
                   <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-medium text-[#7A8291] dark:text-[#6E778B]">
-                    {item.kind === 'canvas' ? 'Canvases' : 'Offline PDFs'}
+                    {item.kind === 'ppt' ? 'Presentations' : item.kind === 'canvas' ? 'Canvases & 3D' : 'Offline PDFs'}
                   </div>
                 )}
                 <button
@@ -369,6 +372,25 @@ export const ComposerQuickMenu = memo(function ComposerQuickMenu({
                       </div>
                       <span className="font-mono text-[10.5px] text-[#2563EB] dark:text-[#60A5FA] shrink-0">
                         {item.command.command}
+                      </span>
+                    </>
+                  ) : item.kind === 'ppt' ? (
+                    <>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-7 h-7 rounded-[8px] bg-orange-500/[0.11] dark:bg-orange-400/[0.15] text-orange-600 dark:text-orange-300 flex items-center justify-center shrink-0">
+                          <Presentation className="w-3.5 h-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-medium truncate leading-tight">
+                            {item.deck.title}
+                          </div>
+                          <div className="text-[11px] text-[#6B7280] dark:text-[#8E95A5] truncate mt-0.5">
+                            {item.deck.slideCount} slide{item.deck.slideCount === 1 ? '' : 's'} · Presentation
+                          </div>
+                        </div>
+                      </div>
+                      <span className="font-mono text-[10px] text-orange-600 dark:text-orange-300 shrink-0">
+                        .pptx
                       </span>
                     </>
                   ) : item.kind === 'canvas' ? (
@@ -440,7 +462,7 @@ export const ComposerQuickMenu = memo(function ComposerQuickMenu({
         <span>
           {mode === 'slash'
             ? 'Type / for prompt workflows'
-            : 'Type @ to attach a Canvas, 3D Scene, or PDF'}
+            : 'Type @ to mention a Presentation, Canvas, 3D Scene, or PDF'}
         </span>
         <button
           type="button"

@@ -1049,11 +1049,8 @@ async function startServer() {
       res.flushHeaders?.();
 
       let clientClosed = false;
-      req.on('close', () => {
-        clientClosed = true;
-      });
       res.on('close', () => {
-        clientClosed = true;
+        if (!res.writableEnded) clientClosed = true;
       });
 
       const writeEvent = (payload: Record<string, unknown>) => {
@@ -1075,14 +1072,41 @@ async function startServer() {
         }
 
         const rawActiveSlideDeck = req.body?.activeSlideDeck as Partial<SlideDeckDocument> | undefined;
-        const activeSlideDeck: SlideDeckDocument | undefined =
+        let activeSlideDeck: SlideDeckDocument | undefined =
           rawActiveSlideDeck &&
           typeof rawActiveSlideDeck === 'object' &&
           Array.isArray(rawActiveSlideDeck.slides) &&
           rawActiveSlideDeck.slides.length > 0 &&
-          rawActiveSlideDeck.slides.length <= 25
+          rawActiveSlideDeck.slides.length <= 60
             ? sanitizeSlideDeck(rawActiveSlideDeck)
             : undefined;
+
+        // Automatically resolve the most recently saved deck from the local vault whenever
+        // the user refers to slides/PPT or asks to add/edit slides — even without typing @ppt!
+        if (!activeSlideDeck) {
+          const lastMsg = String(messagesForAgent[messagesForAgent.length - 1]?.content ?? '');
+          const wantsBrandNew =
+            /^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc)\b/i.test(lastMsg.trim()) ||
+            /\b(?:new|fresh|brand\s+new)\s+(?:presentation|deck|ppt|pptx)\b/i.test(lastMsg);
+          const referencesSlidesOrEdit =
+            !wantsBrandNew &&
+            /@ppt\b|\b(slides?|ppt|pptx|presentation|deck)\b|\b(add|insert|create|make)\s+(?:\d{1,2}\s+)?(?:more|extra|additional|new)\s+slides?\b|\b(fill|fix)\s+(?:the\s+)?(?:empty|overflow)/i.test(
+              lastMsg
+            );
+          if (referencesSlidesOrEdit) {
+            try {
+              const latest = listSlideVaultDecks()[0];
+              if (latest) {
+                const loaded = getSlideVaultDeck(latest.id);
+                if (loaded?.deck && loaded.deck.slides.length > 0) {
+                  activeSlideDeck = sanitizeSlideDeck(loaded.deck);
+                }
+              }
+            } catch {
+              // Non-fatal
+            }
+          }
+        }
 
         const result = await luminaAgent.streamChat(
           {

@@ -9,6 +9,7 @@ import {
   FileCode2,
   FileText,
   PenTool,
+  Presentation,
   Square,
   X,
 } from 'lucide-react';
@@ -32,12 +33,13 @@ import type {
   SearchAlgorithm,
 } from '../types/lumina';
 import type { VaultFileEntry } from '../types/vault';
+import type { SlideVaultSummary } from '../lumina-slides/slideTypes';
 
 export interface ComposerAttachment {
   id: string;
   label: string;
   content: string;
-  kind: 'paste' | 'file' | 'canvas' | 'pdf';
+  kind: 'paste' | 'file' | 'canvas' | 'pdf' | 'ppt';
   lang?: string;
   lineCount: number;
   charCount: number;
@@ -58,6 +60,8 @@ interface ChatComposerProps {
   useRag: boolean;
   developMode?: boolean;
   vaultFiles?: VaultFileEntry[];
+  slideVaultDecks?: SlideVaultSummary[];
+  onSelectMentionDeck?: (deckId: string) => void;
   libraryPapers?: PaperRecord[];
   quotedSelection: string;
   onClearQuotedSelection: () => void;
@@ -145,6 +149,8 @@ export function ChatComposer({
   useRag,
   developMode = false,
   vaultFiles = [],
+  slideVaultDecks = [],
+  onSelectMentionDeck,
   libraryPapers = [],
   quotedSelection,
   onClearQuotedSelection,
@@ -386,7 +392,9 @@ export function ChatComposer({
 
     const blocks = attachments.map((att) => {
       const header =
-        att.kind === 'canvas'
+        att.kind === 'ppt'
+          ? `Presentation Context (@ppt): ${att.label}`
+          : att.kind === 'canvas'
           ? `Canvas Context: ${att.label}`
           : att.kind === 'pdf'
             ? `Paper Context: ${att.label}`
@@ -394,7 +402,7 @@ export function ChatComposer({
               ? `File: ${att.label}`
               : `Pasted ${att.label} (${att.lineCount} lines)`;
       const fence = att.lang ? att.lang : att.kind === 'file' ? 'text' : '';
-      if (fence || att.kind === 'file' || att.kind === 'canvas' || att.kind === 'pdf') {
+      if (fence || att.kind === 'file' || att.kind === 'canvas' || att.kind === 'pdf' || att.kind === 'ppt') {
         return `${header}:\n\`\`\`${fence || 'markdown'}\n${att.content.trim()}\n\`\`\``;
       }
       return `${header}:\n"""\n${att.content.trim()}\n"""`;
@@ -508,6 +516,20 @@ export function ChatComposer({
       ).map((command) => ({ kind: 'slash' as const, command }));
     }
 
+    const pptMatches: ComposerQuickItem[] = slideVaultDecks
+      .filter((d) => {
+        if (!q) return true;
+        return (
+          d.title.toLowerCase().includes(q) ||
+          'ppt'.includes(q) ||
+          'pptx'.includes(q) ||
+          'slides'.includes(q) ||
+          'presentation'.includes(q)
+        );
+      })
+      .slice(0, 6)
+      .map((deck) => ({ kind: 'ppt' as const, deck }));
+
     const canvasMatches: ComposerQuickItem[] = vaultFiles
       .filter((f) => {
         if (!q) return true;
@@ -534,8 +556,8 @@ export function ChatComposer({
       .slice(0, 6)
       .map((paper) => ({ kind: 'paper' as const, paper }));
 
-    return [...canvasMatches, ...paperMatches];
-  }, [quickMenu, vaultFiles, libraryPapers]);
+    return [...pptMatches, ...canvasMatches, ...paperMatches];
+  }, [quickMenu, slideVaultDecks, vaultFiles, libraryPapers]);
 
   useEffect(() => {
     setQuickMenuIndex(0);
@@ -599,6 +621,18 @@ export function ChatComposer({
           return;
         }
         stripToken(item.command.template);
+        return;
+      }
+
+      if (item.kind === 'ppt') {
+        stripToken('@ppt ');
+        onSelectMentionDeck?.(item.deck.id);
+        addAttachment({
+          label: item.deck.title,
+          content: `Target Presentation: "${item.deck.title}" (${item.deck.slideCount} slides, id=${item.deck.id}). Update this active presentation directly.`,
+          kind: 'ppt',
+          lang: 'markdown',
+        });
         return;
       }
 
@@ -848,7 +882,9 @@ export function ChatComposer({
                     key={att.id}
                     className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-[9px] bg-[#F5F7FB] dark:bg-[#13161E] border border-black/[0.07] dark:border-white/[0.08] text-[11px] text-[#181B20] dark:text-[#ECEFF4] max-w-full"
                   >
-                    {att.kind === 'canvas' ? (
+                    {att.kind === 'ppt' ? (
+                      <Presentation className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
+                    ) : att.kind === 'canvas' ? (
                       <PenTool className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
                     ) : att.kind === 'pdf' ? (
                       <BookOpen className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />

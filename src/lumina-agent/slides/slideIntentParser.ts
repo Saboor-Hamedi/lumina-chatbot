@@ -436,6 +436,22 @@ export function detectSlideEditIntent(
     Math.min(activeDeckSlideCount - 1, Math.round(activeSlideIndex ?? 0))
   );
 
+  // Adding/inserting more slides onto the active deck ("add 4 more slides", "create 2 more slides", "insert a quiz slide")
+  const wantsAddMoreSlides =
+    /\b(add|insert|append|create|make|generate|build)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more|extra|additional|another)\s+(?:[a-z0-9-]+\s+){0,2}slides?\b/i.test(
+      lower
+    ) ||
+    /\b(add|insert|append)\s+(?:\d{1,2}\s+|a\s+|an\s+)?(?:new\s+)?(?:[a-z0-9-]+\s+){0,2}slides?\b/i.test(
+      lower
+    );
+  if (wantsAddMoreSlides) {
+    return {
+      instruction: trimmed,
+      scope: 'all',
+      slideIndex: activeIndex,
+    };
+  }
+
   // A fresh "make/create/build a presentation/slides..." request should create a new deck,
   // not be misread as editing the currently active deck's slide.
   const startsWithCreationVerb =
@@ -445,7 +461,8 @@ export function detectSlideEditIntent(
   if (
     startsWithCreationVerb &&
     SLIDE_NOUN_RE.test(trimmed) &&
-    !/\b(this|the|my|current|existing)\s+(deck|presentation|slides?|ppt|pptx)\b/i.test(lower)
+    !/@ppt\b/i.test(lower) &&
+    !/\b(this|the|my|our|current|existing|previous|last|latest)\s+(deck|presentation|slides?|ppt|pptx)\b/i.test(lower)
   ) {
     return null;
   }
@@ -513,8 +530,9 @@ export function detectSlideEditIntent(
   }
 
   const mentionsWholeDeck =
+    /@ppt\b/i.test(lower) ||
     /\b(all|every|entire|whole|across\s+the|deck[-\s]?wide)\b/i.test(lower) ||
-    /\b(this|the|my|current|existing)\s+(deck|presentation|slides|ppt|pptx|lesson\s+deck)\b/i.test(lower);
+    /\b(this|the|my|our|current|existing|last|latest)\s+(deck|presentation|slides|ppt|pptx|lesson\s+deck)\b/i.test(lower);
 
   // Direct image/photo/visual changes without explicitly naming a slide -> active slide
   const wantsImageEdit =

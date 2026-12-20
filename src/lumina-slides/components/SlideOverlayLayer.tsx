@@ -28,6 +28,7 @@ import {
   Target,
   Trash2,
   TrendingUp,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -66,6 +67,8 @@ export type OverlayResizeDir = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | '
 
 interface SlideOverlayLayerProps {
   overlays: SlideOverlayElement[];
+  allOverlays?: SlideOverlayElement[];
+  hideInspector?: boolean;
   tpl: SlideTemplateSpec;
   editable: boolean;
   hostRef: RefObject<HTMLDivElement | null>;
@@ -80,10 +83,14 @@ interface SlideOverlayLayerProps {
   onDeleteOverlay: (id: string) => void;
   onDuplicateOverlay: (ov: SlideOverlayElement) => void;
   onReorderOverlay: (id: string, direction: 'forward' | 'back') => void;
+  onPasteOverlay?: (ov: SlideOverlayElement) => void;
   drawMode?: boolean;
   drawColor?: string;
   onCommitFreehandOverlay?: (ov: SlideOverlayElement) => void;
 }
+
+/** Shared in-memory overlay clipboard so Ctrl+C / Ctrl+V pastes at the exact same (x, y) across slides. */
+let copiedSlideOverlay: SlideOverlayElement | null = null;
 
 function buildSvgPathFromPoints(points: Array<{ x: number; y: number }>): string {
   if (points.length < 2) return '';
@@ -102,6 +109,8 @@ function buildSvgPathFromPoints(points: Array<{ x: number; y: number }>): string
 
 export function SlideOverlayLayer({
   overlays,
+  allOverlays,
+  hideInspector = false,
   tpl,
   editable,
   hostRef,
@@ -112,31 +121,94 @@ export function SlideOverlayLayer({
   onDeleteOverlay,
   onDuplicateOverlay,
   onReorderOverlay,
+  onPasteOverlay,
   drawMode = false,
   drawColor = '#2563EB',
   onCommitFreehandOverlay,
 }: SlideOverlayLayerProps) {
   const [liveStroke, setLiveStroke] = useState<Array<{ x: number; y: number }>>([]);
+  const [multiIds, setMultiIds] = useState<string[]>([]);
+  const [openSubpanel, setOpenSubpanel] = useState<'style' | '3d' | 'order' | null>(null);
   const drawingRef = useRef(false);
 
-  // Allow Delete/Backspace key to remove the selected overlay when not typing in an input
+  // Reset subpanel when selection changes
   useEffect(() => {
-    if (!editable || !selectedOverlayId) return;
+    setOpenSubpanel(null);
+  }, [selectedOverlayId]);
+
+  // Keep multiIds pruned to existing overlays
+  useEffect(() => {
+    const idSet = new Set(overlays.map((o) => o.id));
+    setMultiIds((prev) => {
+      const next = prev.filter((id) => idSet.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [overlays]);
+
+  // Keyboard shortcuts: Delete/Backspace, Esc, and Ctrl+C / Ctrl+V exact-position copy/paste across slides
+  useEffect(() => {
+    if (!editable || hideInspector) return;
+    const pool = allOverlays ?? overlays;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedOverlayId) {
+        const found = pool.find((o) => o.id === selectedOverlayId);
+        if (found) {
+          e.preventDefault();
+          copiedSlideOverlay = { ...found };
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && copiedSlideOverlay && onPasteOverlay) {
+        e.preventDefault();
+        onPasteOverlay(copiedSlideOverlay);
+        return;
+      }
+      if (!selectedOverlayId && multiIds.length === 0) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        onDeleteOverlay(selectedOverlayId);
+        if (multiIds.length >= 2) {
+          for (const id of multiIds) onDeleteOverlay(id);
+          setMultiIds([]);
+          onSelectOverlay(null);
+        } else if (selectedOverlayId) {
+          onDeleteOverlay(selectedOverlayId);
+        }
       } else if (e.key === 'Escape') {
+        setMultiIds([]);
         onSelectOverlay(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editable, selectedOverlayId, onDeleteOverlay, onSelectOverlay]);
+  }, [editable, hideInspector, allOverlays, overlays, selectedOverlayId, multiIds, onDeleteOverlay, onSelectOverlay, onPasteOverlay]);
+
+  const alignSelected = (mode: 'left' | 'center' | 'right' | 'top' | 'distribute') => {
+    const items = overlays.filter((o) => multiIds.includes(o.id));
+    if (items.length < 2) return;
+    if (mode === 'left') {
+      const minX = Math.min(...items.map((o) => o.x));
+      items.forEach((o) => onUpdateOverlay(o.id, { x: minX }));
+    } else if (mode === 'right') {
+      const maxR = Math.max(...items.map((o) => o.x + o.w));
+      items.forEach((o) => onUpdateOverlay(o.id, { x: Math.max(0, maxR - o.w) }));
+    } else if (mode === 'center') {
+      const avgC = items.reduce((s, o) => s + o.x + o.w / 2, 0) / items.length;
+      items.forEach((o) => onUpdateOverlay(o.id, { x: Math.max(0, Math.min(100 - o.w, avgC - o.w / 2)) }));
+    } else if (mode === 'top') {
+      const minY = Math.min(...items.map((o) => o.y));
+      items.forEach((o) => onUpdateOverlay(o.id, { y: minY }));
+    } else if (mode === 'distribute') {
+      const sorted = [...items].sort((a, b) => a.x - b.x);
+      const firstX = sorted[0].x;
+      const lastX = sorted[sorted.length - 1].x;
+      const step = (lastX - firstX) / Math.max(1, sorted.length - 1);
+      sorted.forEach((o, i) => onUpdateOverlay(o.id, { x: Math.round((firstX + i * step) * 10) / 10 }));
+    }
+  };
 
   const toCanvasPct = (clientX: number, clientY: number) => {
     const rect = hostRef.current?.getBoundingClientRect();
@@ -209,8 +281,386 @@ export function SlideOverlayLayer({
     });
   };
 
+  const inspectorPool = allOverlays ?? overlays;
+  const selectedOverlay =
+    !hideInspector && editable && !drawMode && selectedOverlayId && multiIds.length < 2
+      ? inspectorPool.find((o) => o.id === selectedOverlayId) ?? null
+      : null;
+
   return (
     <>
+      {/* Compact Top-Center Layer Inspector with Clean Subpanels (Color/Style, 3D, Layer Order) */}
+      {selectedOverlay && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-2 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5 pointer-events-auto"
+        >
+          {/* Compact Primary Pill Bar */}
+          <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-[#0F172A]/95 text-white shadow-xl border border-white/15 whitespace-nowrap backdrop-blur-md">
+            {/* Color / Style subpanel trigger */}
+            {selectedOverlay.kind !== '3d-model' && (
+              <button
+                type="button"
+                title="Color, size & opacity"
+                onClick={() => setOpenSubpanel((p) => (p === 'style' ? null : 'style'))}
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
+                  openSubpanel === 'style' ? 'bg-white/20 text-white' : 'hover:bg-white/12 text-white/90'
+                }`}
+              >
+                <span
+                  className="w-3 h-3 rounded-full border border-white/40 shrink-0"
+                  style={{
+                    backgroundColor:
+                      selectedOverlay.kind === 'line' ||
+                      selectedOverlay.kind === 'arrow' ||
+                      selectedOverlay.kind === 'freehand' ||
+                      selectedOverlay.kind === 'icon' ||
+                      selectedOverlay.kind === '3d-text' ||
+                      selectedOverlay.kind === '3d-shape'
+                        ? selectedOverlay.color || tpl.accent
+                        : selectedOverlay.bgColor || tpl.accent,
+                  }}
+                />
+                <span>Style</span>
+              </button>
+            )}
+
+            {/* 3D subpanel trigger */}
+            {(selectedOverlay.kind === '3d-text' || selectedOverlay.kind === '3d-shape') && (
+              <button
+                type="button"
+                title="3D Finish, Tilt & Depth"
+                onClick={() => setOpenSubpanel((p) => (p === '3d' ? null : '3d'))}
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                  openSubpanel === '3d'
+                    ? 'bg-sky-500 text-white'
+                    : 'bg-sky-500/20 text-sky-300 hover:bg-sky-500/30'
+                }`}
+              >
+                3D
+              </button>
+            )}
+
+            {/* Behind / Front + Layer Order subpanel */}
+            <button
+              type="button"
+              title="Layer order & Behind Text"
+              onClick={() => setOpenSubpanel((p) => (p === 'order' ? null : 'order'))}
+              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
+                openSubpanel === 'order'
+                  ? 'bg-white/20 text-white'
+                  : selectedOverlay.behindText
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'hover:bg-white/12 text-white/85'
+              }`}
+            >
+              {selectedOverlay.behindText ? 'Behind' : 'Layer'}
+            </button>
+
+            <span className="w-px h-3.5 bg-white/15 mx-0.5" />
+
+            <button
+              type="button"
+              title="Copy (Ctrl+C / Ctrl+V to paste at same position on another slide)"
+              onClick={() => {
+                copiedSlideOverlay = { ...selectedOverlay };
+              }}
+              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-medium hover:bg-white/15 text-white/85 cursor-pointer"
+            >
+              Copy
+            </button>
+
+            <button
+              type="button"
+              title="Duplicate"
+              onClick={() => onDuplicateOverlay(selectedOverlay)}
+              className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+
+            <button
+              type="button"
+              title="Delete (Del)"
+              onClick={() => onDeleteOverlay(selectedOverlay.id)}
+              className="p-1 rounded-full text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+
+            <button
+              type="button"
+              title="Close (Esc)"
+              onClick={() => onSelectOverlay(null)}
+              className="p-1 rounded-full text-white/70 hover:text-white hover:bg-white/15 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+
+          {/* Subpanel: Style (Colors, Size, Opacity) */}
+          {openSubpanel === 'style' && selectedOverlay.kind !== '3d-model' && (
+            <div className="px-3 py-2 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2 min-w-[210px]">
+              <div className="flex items-center justify-between gap-1.5">
+                {QUICK_COLORS.map((hex) => {
+                  const targetProp =
+                    selectedOverlay.kind === 'line' ||
+                    selectedOverlay.kind === 'arrow' ||
+                    selectedOverlay.kind === 'freehand' ||
+                    selectedOverlay.kind === 'icon' ||
+                    selectedOverlay.kind === '3d-text' ||
+                    selectedOverlay.kind === '3d-shape'
+                      ? 'color'
+                      : 'bgColor';
+                  const currentVal = targetProp === 'color' ? selectedOverlay.color : selectedOverlay.bgColor;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      title={`Set color ${hex}`}
+                      onClick={() => onUpdateOverlay(selectedOverlay.id, { [targetProp]: hex })}
+                      className={`w-4 h-4 rounded-full border cursor-pointer transition-transform hover:scale-110 ${
+                        currentVal === hex ? 'ring-2 ring-sky-400 border-white' : 'border-white/30'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[10.5px]">
+                <div className="flex items-center gap-1">
+                  <span className="text-white/60">Size</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        selectedOverlay.kind === 'line' ||
+                        selectedOverlay.kind === 'arrow' ||
+                        selectedOverlay.kind === 'freehand'
+                      ) {
+                        onUpdateOverlay(selectedOverlay.id, {
+                          borderWidth: Math.max(1, (selectedOverlay.borderWidth ?? 3) - 1),
+                        });
+                      } else {
+                        onUpdateOverlay(selectedOverlay.id, {
+                          fontSize: Math.max(10, (selectedOverlay.fontSize ?? 14) - 2),
+                        });
+                      }
+                    }}
+                    className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <span className="tabular-nums w-6 text-center">
+                    {selectedOverlay.kind === 'line' ||
+                    selectedOverlay.kind === 'arrow' ||
+                    selectedOverlay.kind === 'freehand'
+                      ? `${selectedOverlay.borderWidth ?? 3}p`
+                      : selectedOverlay.fontSize ?? 14}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        selectedOverlay.kind === 'line' ||
+                        selectedOverlay.kind === 'arrow' ||
+                        selectedOverlay.kind === 'freehand'
+                      ) {
+                        onUpdateOverlay(selectedOverlay.id, {
+                          borderWidth: Math.min(10, (selectedOverlay.borderWidth ?? 3) + 1),
+                        });
+                      } else {
+                        onUpdateOverlay(selectedOverlay.id, {
+                          fontSize: Math.min(64, (selectedOverlay.fontSize ?? 14) + 2),
+                        });
+                      }
+                    }}
+                    className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cur = selectedOverlay.opacity ?? 1;
+                    const next = cur > 0.85 ? 0.7 : cur > 0.45 ? 0.35 : 1;
+                    onUpdateOverlay(selectedOverlay.id, { opacity: next });
+                  }}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer"
+                >
+                  Opacity {Math.round((selectedOverlay.opacity ?? 1) * 100)}%
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Subpanel: 3D Finish, Tilt & Depth */}
+          {openSubpanel === '3d' &&
+            (selectedOverlay.kind === '3d-text' || selectedOverlay.kind === '3d-shape') && (
+              <div className="px-3 py-2 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2 min-w-[230px] text-[10.5px]">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {(['metallic', 'glossy', 'neon', 'glass', 'matte'] as const).map((fin) => (
+                    <button
+                      key={fin}
+                      type="button"
+                      onClick={() =>
+                        onUpdateOverlay(selectedOverlay.id, {
+                          style3d: { ...(selectedOverlay.style3d ?? {}), finish: fin },
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded-md capitalize cursor-pointer transition-colors ${
+                        (selectedOverlay.style3d?.finish ?? 'metallic') === fin
+                          ? 'bg-sky-500 text-white font-semibold'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {fin}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                  <div className="flex items-center gap-1">
+                    <span className="text-white/60">Tilt</span>
+                    {(
+                      [
+                        { label: 'L', rx: 12, ry: -14 },
+                        { label: '0°', rx: 0, ry: 0 },
+                        { label: 'R', rx: 12, ry: 14 },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.label}
+                        type="button"
+                        onClick={() =>
+                          onUpdateOverlay(selectedOverlay.id, {
+                            style3d: { ...(selectedOverlay.style3d ?? {}), rotateX: t.rx, rotateY: t.ry },
+                          })
+                        }
+                        className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-white/60">Depth</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateOverlay(selectedOverlay.id, {
+                          style3d: {
+                            ...(selectedOverlay.style3d ?? {}),
+                            depth: Math.max(2, (selectedOverlay.style3d?.depth ?? 8) - 2),
+                          },
+                        })
+                      }
+                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="tabular-nums w-4 text-center">{selectedOverlay.style3d?.depth ?? 8}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateOverlay(selectedOverlay.id, {
+                          style3d: {
+                            ...(selectedOverlay.style3d ?? {}),
+                            depth: Math.min(20, (selectedOverlay.style3d?.depth ?? 8) + 2),
+                          },
+                        })
+                      }
+                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+          {/* Subpanel: Layer Z-Order & Behind Text */}
+          {openSubpanel === 'order' && (
+            <div className="px-2.5 py-1.5 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex items-center gap-1.5 text-[10.5px]">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateOverlay(selectedOverlay.id, { behindText: !selectedOverlay.behindText })
+                }
+                className={`px-2 py-0.5 rounded-md font-medium cursor-pointer ${
+                  selectedOverlay.behindText
+                    ? 'bg-sky-500 text-white'
+                    : 'bg-white/10 hover:bg-white/20 text-white/85'
+                }`}
+              >
+                {selectedOverlay.behindText ? 'Bring In Front of Text' : 'Send Behind Text'}
+              </button>
+              <button
+                type="button"
+                title="Bring forward"
+                onClick={() => onReorderOverlay(selectedOverlay.id, 'forward')}
+                className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
+                <ArrowUp className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                title="Send backward"
+                onClick={() => onReorderOverlay(selectedOverlay.id, 'back')}
+                className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
+                <ArrowDown className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Multi-Select Alignment & Batch Delete Bar (Shift+Click 2+ layers) */}
+      {editable && multiIds.length >= 2 && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-2 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0F172A]/95 text-white text-[10.5px] font-medium shadow-xl border border-white/15 pointer-events-auto"
+        >
+          <span className="text-sky-300 font-semibold pr-1.5 border-r border-white/15 tabular-nums">
+            {multiIds.length} selected
+          </span>
+          {(
+            [
+              { id: 'left', label: 'Left' },
+              { id: 'center', label: 'Center' },
+              { id: 'right', label: 'Right' },
+              { id: 'top', label: 'Top' },
+              { id: 'distribute', label: 'Distribute' },
+            ] as const
+          ).map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              onClick={() => alignSelected(btn.id)}
+              className="px-1.5 py-0.5 rounded hover:bg-white/15 cursor-pointer"
+            >
+              {btn.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            title="Delete all selected"
+            onClick={() => {
+              for (const id of multiIds) onDeleteOverlay(id);
+              setMultiIds([]);
+              onSelectOverlay(null);
+            }}
+            className="ml-0.5 px-1.5 py-0.5 rounded text-rose-400 hover:bg-rose-500/20 cursor-pointer inline-flex items-center gap-0.5"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Delete</span>
+          </button>
+        </div>
+      )}
+
       {/* Existing Overlay Layers */}
       {overlays.length > 0 && (
         <div
@@ -272,7 +722,19 @@ export function SlideOverlayLayer({
                 onClick={(e) => {
                   if (drawMode) return;
                   e.stopPropagation();
-                  if (editable) onSelectOverlay(ov.id);
+                  if (!editable) return;
+                  if (e.shiftKey) {
+                    setMultiIds((prev) => {
+                      const base = prev.length > 0 ? prev : selectedOverlayId ? [selectedOverlayId] : [];
+                      return base.includes(ov.id)
+                        ? base.filter((id) => id !== ov.id)
+                        : [...base, ov.id];
+                    });
+                    onSelectOverlay(ov.id);
+                  } else {
+                    setMultiIds([]);
+                    onSelectOverlay(ov.id);
+                  }
                 }}
                 className={`absolute flex items-center justify-center transition-shadow ${
                   drawMode ? 'pointer-events-none' : 'pointer-events-auto'
@@ -285,17 +747,23 @@ export function SlideOverlayLayer({
                   opacity: ov.opacity ?? 1,
                   transform: ov.rotation ? `rotate(${ov.rotation}deg)` : undefined,
                   backgroundColor: isVectorOnly ? 'transparent' : fillHex,
-                  border: isSelected
-                    ? '2px solid #2563EB'
+                  border: isSelected || multiIds.includes(ov.id)
+                    ? '1.5px solid #2563EB'
                     : isVectorOnly
                       ? 'none'
                       : ov.borderWidth && ov.borderColor
                         ? `${ov.borderWidth}px solid ${ov.borderColor}`
                         : ov.kind === 'textbox'
-                          ? `1.5px solid ${ov.borderColor || tpl.accent}`
-                          : ov.kind === 'label'
-                            ? `1px solid ${ov.borderColor || 'rgba(255,255,255,0.22)'}`
+                          ? `1px solid ${ov.borderColor || 'rgba(15,23,42,0.14)'}`
+                          : ov.kind === 'label' || ov.kind === 'shape'
+                            ? '1px solid rgba(255,255,255,0.18)'
                             : 'none',
+                  boxShadow:
+                    isVectorOnly
+                      ? undefined
+                      : ov.kind === 'shape' || ov.kind === 'label' || ov.kind === 'badge' || ov.kind === 'textbox'
+                        ? '0 4px 14px rgba(15,23,42,0.10)'
+                        : undefined,
                   color: inkHex,
                 }}
               >
@@ -423,6 +891,7 @@ export function SlideOverlayLayer({
                           value={ov.text ?? ''}
                           placeholder=""
                           onPointerDown={(e) => e.stopPropagation()}
+                          onFocus={() => onSelectOverlay(ov.id)}
                           onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
                           className="relative z-10 w-4/5 bg-transparent text-center outline-none font-semibold"
                           style={{
@@ -445,6 +914,7 @@ export function SlideOverlayLayer({
                     value={ov.text ?? ''}
                     placeholder={ov.kind === 'shape' ? '' : 'Label'}
                     onPointerDown={(e) => e.stopPropagation()}
+                    onFocus={() => onSelectOverlay(ov.id)}
                     onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
                     className={`w-full h-full bg-transparent px-2.5 text-center outline-none ${
                       ov.fontWeight === 'normal'
@@ -470,134 +940,9 @@ export function SlideOverlayLayer({
                   </span>
                 )}
 
-                {/* Floating Contextual Layer Toolbar & 8-Handle Resize Chrome */}
+                {/* 8-Handle Resize Chrome */}
                 {isSelected && (
                   <>
-                    <div
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => e.stopPropagation()}
-                      className={`absolute left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0F172A]/95 text-white shadow-xl border border-white/15 whitespace-nowrap ${
-                        showToolbarBelow ? 'top-full mt-2' : 'bottom-full mb-2'
-                      }`}
-                    >
-                      {/* Quick Swatch Color Picker (fill for shapes/labels/boxes, stroke for lines/arrows/draw) */}
-                      {ov.kind !== '3d-model' && (
-                        <div className="flex items-center gap-1 pr-1.5 border-r border-white/15">
-                          {QUICK_COLORS.map((hex) => {
-                            const targetProp =
-                              ov.kind === 'line' ||
-                              ov.kind === 'arrow' ||
-                              ov.kind === 'freehand' ||
-                              ov.kind === 'icon' ||
-                              ov.kind === '3d-text' ||
-                              ov.kind === '3d-shape'
-                                ? 'color'
-                                : 'bgColor';
-                            const currentVal = targetProp === 'color' ? ov.color : ov.bgColor;
-                            return (
-                              <button
-                                key={hex}
-                                type="button"
-                                title={`Set color ${hex}`}
-                                onClick={() => onUpdateOverlay(ov.id, { [targetProp]: hex })}
-                                className={`w-3.5 h-3.5 rounded-full border cursor-pointer transition-transform hover:scale-110 ${
-                                  currentVal === hex ? 'ring-2 ring-sky-400 border-white' : 'border-white/30'
-                                }`}
-                                style={{ backgroundColor: hex }}
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Font Size / Stroke Size Controls */}
-                      {ov.kind !== '3d-model' && (
-                        <div className="flex items-center gap-0.5 pr-1 border-r border-white/15">
-                          <button
-                            type="button"
-                            title="Decrease size"
-                            onClick={() => {
-                              if (ov.kind === 'line' || ov.kind === 'arrow' || ov.kind === 'freehand') {
-                                onUpdateOverlay(ov.id, { borderWidth: Math.max(1, (ov.borderWidth ?? 3) - 1) });
-                              } else {
-                                onUpdateOverlay(ov.id, { fontSize: Math.max(10, (ov.fontSize ?? 14) - 2) });
-                              }
-                            }}
-                            className="p-1 rounded hover:bg-white/15 cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="text-[10px] tabular-nums w-5 text-center text-white/80">
-                            {ov.kind === 'line' || ov.kind === 'arrow' || ov.kind === 'freehand'
-                              ? `${ov.borderWidth ?? 3}p`
-                              : ov.fontSize ?? 14}
-                          </span>
-                          <button
-                            type="button"
-                            title="Increase size"
-                            onClick={() => {
-                              if (ov.kind === 'line' || ov.kind === 'arrow' || ov.kind === 'freehand') {
-                                onUpdateOverlay(ov.id, { borderWidth: Math.min(10, (ov.borderWidth ?? 3) + 1) });
-                              } else {
-                                onUpdateOverlay(ov.id, { fontSize: Math.min(64, (ov.fontSize ?? 14) + 2) });
-                              }
-                            }}
-                            className="p-1 rounded hover:bg-white/15 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Opacity cycle */}
-                      <button
-                        type="button"
-                        title="Cycle opacity"
-                        onClick={() => {
-                          const cur = ov.opacity ?? 1;
-                          const next = cur > 0.85 ? 0.7 : cur > 0.45 ? 0.35 : 1;
-                          onUpdateOverlay(ov.id, { opacity: next });
-                        }}
-                        className="px-1.5 py-0.5 rounded text-[10px] font-medium tabular-nums hover:bg-white/15 cursor-pointer"
-                      >
-                        {Math.round((ov.opacity ?? 1) * 100)}%
-                      </button>
-
-                      {/* Layer Order, Duplicate & Delete */}
-                      <button
-                        type="button"
-                        title="Bring forward"
-                        onClick={() => onReorderOverlay(ov.id, 'forward')}
-                        className="p-1 rounded hover:bg-white/15 cursor-pointer"
-                      >
-                        <ArrowUp className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Send back"
-                        onClick={() => onReorderOverlay(ov.id, 'back')}
-                        className="p-1 rounded hover:bg-white/15 cursor-pointer"
-                      >
-                        <ArrowDown className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Duplicate layer"
-                        onClick={() => onDuplicateOverlay(ov)}
-                        className="p-1 rounded hover:bg-white/15 cursor-pointer"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Delete layer"
-                        onClick={() => onDeleteOverlay(ov.id)}
-                        className="p-1 rounded text-rose-400 hover:bg-rose-500/20 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-
                     {(
                       [
                         { dir: 'nw', cls: '-top-1.5 -left-1.5 cursor-nwse-resize' },

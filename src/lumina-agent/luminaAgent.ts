@@ -24,6 +24,7 @@ import {
   generateSlideDeckWithAgent,
   updateSlideDeckWithAgent,
 } from './luminaAgentSlides.ts';
+import { streamSlideAgentUpdate } from './slides/slideStreamAgent.ts';
 import { saveSlideVaultDeck } from '../services/slideVaultStore.ts';
 import { syncSlideDeckToWorkspace } from '../services/slideWorkspaceService.ts';
 import type { SlideDeckDocument } from '../lumina-slides/slideTypes.ts';
@@ -1237,7 +1238,9 @@ export class LuminaAgent {
         label: `Updating ${targetDesc}…`,
       });
       try {
-        const updated = await updateSlideDeckWithAgent({
+        let streamedSummary = '';
+        let streamedDeck: SlideDeckDocument | null = null;
+        const updatedDeck = await streamSlideAgentUpdate({
           deck: req.activeSlideDeck,
           instruction: detectedSlideEdit.instruction,
           scope: detectedSlideEdit.scope,
@@ -1246,21 +1249,57 @@ export class LuminaAgent {
           rangeEnd: detectedSlideEdit.rangeEnd,
           provider: req.provider,
           model: req.model,
+          emit: (evt) => {
+            if (evt.type === 'status') {
+              emit({ type: 'status', label: evt.label });
+            } else if (evt.type === 'done') {
+              streamedSummary = evt.summary || evt.reply || 'Updated presentation.';
+              streamedDeck = evt.deck;
+            }
+          },
         });
-        slideDeck = updated.deck;
-        try {
-          saveSlideVaultDeck(slideDeck);
-          await syncSlideDeckToWorkspace(slideDeck);
-        } catch {
-          // Non-fatal
+        const finalDeck = updatedDeck ?? streamedDeck;
+        if (finalDeck) {
+          slideDeck = finalDeck;
+          try {
+            saveSlideVaultDeck(slideDeck);
+            await syncSlideDeckToWorkspace(slideDeck);
+          } catch {
+            // Non-fatal
+          }
+          emit({ type: 'slideDeck', deck: slideDeck });
+          slideDeckPromptBlock =
+            `PRESENTATION DECK UPDATED LIVE:\n` +
+            `You just edited the active presentation "${slideDeck.title}" (${slideDeck.slides.length} slides).\n` +
+            `Change summary: ${streamedSummary || 'Updated presentation.'}\n` +
+            `The updated interactive Studio card is ALREADY shown above your reply and saved to the Presentations sidebar.\n` +
+            `Write a crisp 2-sentence confirmation describing what changed and invite the user to open it or request another tweak. Stay 100% focused on the deck's topic — NEVER mention unrelated database papers.`;
+        } else {
+          // Fallback to non-streaming editor if stream returned null
+          const updated = await updateSlideDeckWithAgent({
+            deck: req.activeSlideDeck,
+            instruction: detectedSlideEdit.instruction,
+            scope: detectedSlideEdit.scope,
+            activeSlideIndex: detectedSlideEdit.slideIndex ?? 0,
+            rangeStart: detectedSlideEdit.rangeStart,
+            rangeEnd: detectedSlideEdit.rangeEnd,
+            provider: req.provider,
+            model: req.model,
+          });
+          slideDeck = updated.deck;
+          try {
+            saveSlideVaultDeck(slideDeck);
+            await syncSlideDeckToWorkspace(slideDeck);
+          } catch {
+            // Non-fatal
+          }
+          emit({ type: 'slideDeck', deck: slideDeck });
+          slideDeckPromptBlock =
+            `PRESENTATION DECK UPDATED LIVE:\n` +
+            `You just edited the active presentation "${slideDeck.title}" (${slideDeck.slides.length} slides).\n` +
+            `Change summary: ${updated.summary}\n` +
+            `Write a crisp 2-sentence confirmation describing what changed.`;
         }
-        emit({ type: 'slideDeck', deck: slideDeck });
-        slideDeckPromptBlock =
-          `PRESENTATION DECK UPDATED LIVE:\n` +
-          `You just edited the active presentation "${slideDeck.title}" (${slideDeck.slides.length} slides).\n` +
-          `Change summary: ${updated.summary}\n` +
-          `The updated interactive Studio card is ALREADY shown above your reply and saved to the Presentations sidebar.\n` +
-          `Write a crisp 2-sentence confirmation describing what changed and invite the user to open it or request another tweak. Stay 100% focused on the deck's topic — NEVER mention unrelated database papers.`;
       } catch (err) {
         console.warn('Slide deck conversational edit warning:', err instanceof Error ? err.message : err);
       }

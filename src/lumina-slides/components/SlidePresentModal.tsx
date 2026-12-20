@@ -452,9 +452,11 @@ export function SlidePresentModal({
         ? transition === 'slide'
           ? 'opacity-0 translate-x-6'
           : transition === 'zoom'
-            ? 'opacity-0 scale-[0.97]'
-            : 'opacity-0'
-        : 'opacity-100 translate-x-0 scale-100 transition-all duration-300 ease-out';
+            ? 'opacity-0 scale-[0.95]'
+            : transition === '3d-flip'
+              ? 'opacity-0 scale-[0.94] [transform:perspective(1200px)_rotateY(-14deg)]'
+              : 'opacity-0'
+        : 'opacity-100 translate-x-0 scale-100 [transform:perspective(1200px)_rotateY(0deg)] transition-all duration-350 ease-out';
 
   return (
     <div

@@ -146,6 +146,8 @@ export interface SlideWorkspaceHeaderProps {
   onOpenMediaModal: () => void;
   onOpenStudyModal: () => void;
   onOpenReviewModal: () => void;
+  onFixOverflowAndPolish?: () => void;
+  onToggleSlide3D?: () => void;
   onStartPresenting: () => void;
   onExportPptx: () => void;
   onExportPdf: () => void;
@@ -322,6 +324,8 @@ export function SlideWorkspaceHeader({
   onOpenMediaModal,
   onOpenStudyModal,
   onOpenReviewModal,
+  onFixOverflowAndPolish,
+  onToggleSlide3D,
   onStartPresenting,
   onExportPptx,
   onExportPdf,
@@ -511,8 +515,10 @@ export function SlideWorkspaceHeader({
                 </div>
                 <RibbonDivider />
                 <RibbonTile icon={<StickyNote className="w-3.5 h-3.5" />} label="Notes" tint="bg-amber-500/10 text-amber-600 dark:text-amber-400" active={showNotes} onClick={onToggleNotes} />
+                <RibbonTile icon={<Box className="w-3.5 h-3.5" />} label={activeSlide?.is3D ? '3D On' : '3D Slide'} tint="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400" active={Boolean(activeSlide?.is3D)} onClick={() => onToggleSlide3D?.()} />
+                <RibbonTile icon={<Sparkles className="w-3.5 h-3.5" />} label="Fix & Polish" tint="bg-violet-500/12 text-violet-600 dark:text-violet-400" disabled={isAgentBusy} onClick={() => onFixOverflowAndPolish?.()} />
                 <RibbonTile icon={<GraduationCap className="w-3.5 h-3.5" />} label="Study" tint="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" onClick={onOpenStudyModal} />
-                <RibbonTile icon={<Sparkles className="w-3.5 h-3.5" />} label="AI Coach" tint="bg-violet-500/10 text-violet-600 dark:text-violet-400" onClick={onOpenReviewModal} />
+                <RibbonTile icon={<Sparkles className="w-3.5 h-3.5" />} label="AI Coach" tint="bg-sky-500/10 text-sky-600 dark:text-sky-400" onClick={onOpenReviewModal} />
               </>
             )}
 

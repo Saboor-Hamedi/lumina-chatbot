@@ -311,7 +311,6 @@ function render3DShapeSvg(
 export function Slide3DOverlayRenderer({
   overlay,
   fallbackColor,
-  editable,
 }: Slide3DOverlayRendererProps) {
   const s3 = overlay.style3d ?? {};
   const baseColor = overlay.color || fallbackColor || '#2563EB';
@@ -347,11 +346,6 @@ export function Slide3DOverlayRenderer({
         >
           {label}
         </div>
-        {editable && (
-          <span className="absolute -bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[9px] font-semibold opacity-0 group-hover/td:opacity-100 transition-opacity pointer-events-none">
-            3D Text
-          </span>
-        )}
       </div>
     );
   }
@@ -370,11 +364,6 @@ export function Slide3DOverlayRenderer({
       >
         {render3DShapeSvg(shape, baseColor, accentColor, finish, monogram, `s3d-${overlay.id}`)}
       </div>
-      {editable && (
-        <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[9px] font-semibold opacity-0 group-hover/td:opacity-100 transition-opacity pointer-events-none whitespace-nowrap">
-          3D · {shape}
-        </span>
-      )}
     </div>
   );
 }

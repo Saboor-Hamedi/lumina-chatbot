@@ -159,6 +159,7 @@ export async function streamSlideAgentUpdate(params: {
   const isNative3DConvertCmd =
     !wantsVault3D &&
     /\b3d\b/i.test(params.instruction) &&
+    !/\b(word|label|footer|caption|citation|title\s+text)\b/i.test(params.instruction) &&
     /\b(make|turn|convert|switch|set|create|style|apply)\b/i.test(params.instruction) &&
     /\b(all\s+slides?|every\s+slide|whole\s+deck|entire\s+deck|deck|this\s+slide|current\s+slide|slides?\s+3d|3d\s+slides?|into\s+3d|to\s+3d|in\s+3d|off\s+3d|disable\s+3d|remove\s+3d\s+mode)\b/i.test(
       params.instruction
@@ -220,9 +221,10 @@ export async function streamSlideAgentUpdate(params: {
   }
 
   // 0a. Procedural 3D fast-path: create, write, draw, update, recolor, rotate, or delete
-  //     3D title, 3D text, 3D shape, or 3D logo directly on the slide (never hijacks vault scenes!).
+  //     3D title, 3D text, 3D shape, or 3D logo directly on the slide (never hijacks footer/meta edits!).
   const isPureProcedural3D =
     wantsProcedural3D &&
+    !/\b(footer|citation|metadata|lumina\s*workspace)\b/i.test(params.instruction) &&
     !/\b(create|generate|make|build|add)\s+(?:\d+\s+|new\s+)?slides?\b/i.test(params.instruction) &&
     !/\b(rewrite|translate|all\s+slides|entire\s+deck|whole\s+deck)\b/i.test(params.instruction);
 
@@ -322,12 +324,17 @@ export async function streamSlideAgentUpdate(params: {
   const isHideFooterCmd =
     /\b(delete|remove|hide|clear)\b/i.test(params.instruction) &&
     /\b(footer|bottom\s*text|citation\s*line)\b/i.test(params.instruction);
+  const isHideMotifCmd =
+    /\b(delete|remove|hide|clear)\b/i.test(params.instruction) &&
+    /\b(background\s*(?:badge|shape|band|motif|decoration|pattern|bar)|motif|behind\s+(?:the\s+)?(?:conversation|dialogue|text|content|slide)|template\s+(?:shape|badge|band|motif))\b/i.test(
+      params.instruction
+    );
   const isOverlayDeleteCmd =
     /\b(delete|remove|clear)\b/i.test(params.instruction) &&
-    /\b(labels?|badges?|text\s*box(?:es)?|shapes?|overlays?)\b/i.test(params.instruction) &&
+    /\b(labels?|badges?|kicker|callout|text\s*box(?:es)?|shapes?|overlays?)\b/i.test(params.instruction) &&
     !/\ball\s+slides\b/i.test(params.instruction);
 
-  if (isHideMetaCmd || isHideFooterCmd || isOverlayDeleteCmd) {
+  if (isHideMetaCmd || isHideFooterCmd || isHideMotifCmd || isOverlayDeleteCmd) {
     const targetSlide = cleanDeck.slides[idx];
     let updatedSlide: SlideItem = { ...targetSlide };
     const actions: string[] = [];
@@ -337,45 +344,139 @@ export async function streamSlideAgentUpdate(params: {
       actions.push('Removed author/date line ("Lumina Workspace")');
     }
     if (isHideFooterCmd) {
+      const wordMatch = params.instruction.match(
+        /\b(?:remove|delete|strip|clear)\s+(?:the\s+)?(?:word|text|label)?\s*["“”'‘’]?([A-Za-z0-9][A-Za-z0-9\s_-]{0,28}?)["“”'‘’]?\s+from\s+(?:the\s+)?(?:slide\s+)?footer\b/i
+      );
+      const wordToStrip = wordMatch?.[1]?.trim();
+      const applyAllSlides =
+        params.scope === 'all' || /\b(all\s+slides?|every\s+slide|whole\s+deck|entire\s+deck)\b/i.test(params.instruction);
+
+      if (wordToStrip) {
+        const stripRe = new RegExp(`\\b${wordToStrip.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
+        const cleanFooterText = (s: string) =>
+          s.replace(stripRe, '').replace(/\s{2,}/g, ' ').replace(/^[\s·—–-]+|[\s·—–-]+$/g, '').trim();
+        const currentFooter =
+          updatedSlide.citation || cleanDeck.brand?.footerText || cleanDeck.brand?.companyName || cleanDeck.title;
+        const cleaned = cleanFooterText(currentFooter);
+        const nextSlides = cleanDeck.slides.map((s, i) => {
+          if (!applyAllSlides && i !== idx) return s;
+          const base = s.citation || cleanDeck.brand?.footerText || cleanDeck.brand?.companyName || cleanDeck.title;
+          const nextTxt = cleanFooterText(base);
+          return nextTxt ? { ...s, citation: nextTxt, hideFooter: false } : { ...s, citation: undefined, hideFooter: true };
+        });
+        const nextDeck: SlideDeckDocument = {
+          ...cleanDeck,
+          title: cleanFooterText(cleanDeck.title) || cleanDeck.title,
+          brand: cleanDeck.brand
+            ? {
+                ...cleanDeck.brand,
+                footerText: cleanDeck.brand.footerText ? cleanFooterText(cleanDeck.brand.footerText) : cleanDeck.brand.footerText,
+              }
+            : undefined,
+          slides: nextSlides,
+          updatedAt: now,
+        };
+        const summary = cleaned
+          ? `Removed "${wordToStrip}" from the footer${applyAllSlides ? ' across all slides' : ` on Slide ${idx + 1}`}.`
+          : `Removed "${wordToStrip}" and cleared the footer${applyAllSlides ? ' across all slides' : ` on Slide ${idx + 1}`}.`;
+        emitStep('chrome', 'Updated slide footer', 'done', summary);
+        emit({ type: 'message_delta', text: summary });
+        emit({
+          type: 'done',
+          deck: nextDeck,
+          summary,
+          reply: summary,
+          modified: true,
+          focusIndex: idx,
+          engine: 'local-layer',
+        });
+        return nextDeck;
+      }
+
+      if (applyAllSlides) {
+        const nextDeck: SlideDeckDocument = {
+          ...cleanDeck,
+          slides: cleanDeck.slides.map((s) => ({ ...s, hideFooter: true })),
+          updatedAt: now,
+        };
+        const summary = `Removed footer across all ${nextDeck.slides.length} slides.`;
+        emitStep('chrome', 'Removed footers', 'done', summary);
+        emit({ type: 'message_delta', text: summary });
+        emit({
+          type: 'done',
+          deck: nextDeck,
+          summary,
+          reply: summary,
+          modified: true,
+          focusIndex: idx,
+          engine: 'local-layer',
+        });
+        return nextDeck;
+      }
+
       updatedSlide = { ...updatedSlide, hideFooter: true };
       actions.push('Removed footer line');
+    }
+    if (isHideMotifCmd && !updatedSlide.hideMotif) {
+      updatedSlide = { ...updatedSlide, hideMotif: true };
+      actions.push('Removed background template motif/badge');
     }
     if (isOverlayDeleteCmd) {
       const wantAll = /\b(all|every)\b/i.test(params.instruction);
       const wantShape = /\bshapes?\b/i.test(params.instruction);
-      const wantLabel = /\b(labels?|badges?)\b/i.test(params.instruction);
+      const wantLabel = /\b(labels?|badges?|kicker)\b/i.test(params.instruction);
+      const wantCallout = /\bcallout\b/i.test(params.instruction);
       const wantText = /\btext\s*box(?:es)?\b/i.test(params.instruction);
+      const want3dOverlay = /\b3d\b/i.test(params.instruction);
       const prev = updatedSlide.overlays ?? [];
       const next = prev.filter((o) => {
         if (wantAll) return false;
-        if (wantShape && o.kind === 'shape') return false;
-        if (wantLabel && (o.kind === 'label' || o.kind === 'badge')) return false;
+        if (want3dOverlay && (o.kind === '3d-text' || o.kind === '3d-shape' || o.kind === '3d-model')) return false;
+        if (wantShape && (o.kind === 'shape' || o.kind === '3d-shape')) return false;
+        if (wantLabel && (o.kind === 'label' || o.kind === 'badge' || o.kind === '3d-text')) return false;
         if (wantText && (o.kind === 'textbox' || o.kind === 'text')) return false;
         return true;
       });
       const removed = prev.length - next.length;
-      updatedSlide = { ...updatedSlide, overlays: next };
-      if (removed > 0) actions.push(`Removed ${removed} layer(s)`);
+      if (removed > 0) {
+        updatedSlide = { ...updatedSlide, overlays: next };
+        actions.push(`Removed ${removed} layer(s)`);
+      }
+      if ((wantLabel || wantAll) && updatedSlide.kicker) {
+        updatedSlide = { ...updatedSlide, kicker: undefined };
+        actions.push('Removed top badge/kicker');
+      }
+      if ((wantCallout || wantAll) && updatedSlide.callout) {
+        updatedSlide = { ...updatedSlide, callout: undefined };
+        actions.push('Removed callout box');
+      }
+      if (wantLabel && removed === 0 && !targetSlide.kicker && !updatedSlide.hideMotif) {
+        updatedSlide = { ...updatedSlide, hideMotif: true };
+        actions.push('Removed background template accent');
+      }
     }
 
-    const summary = actions.length > 0 ? `${actions.join(' · ')} on Slide ${idx + 1}.` : `No matching labels or shapes found on Slide ${idx + 1}.`;
-    const nextDeck: SlideDeckDocument = {
-      ...cleanDeck,
-      slides: cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s)),
-      updatedAt: now,
-    };
-    emitStep('chrome', 'Updated slide layers', 'done', summary);
-    emit({ type: 'message_delta', text: summary });
-    emit({
-      type: 'done',
-      deck: nextDeck,
-      summary,
-      reply: summary,
-      modified: actions.length > 0,
-      focusIndex: idx,
-      engine: 'local-layer',
-    });
-    return actions.length > 0 ? nextDeck : null;
+    // Only short-circuit when we actually found and removed something; otherwise let the smart LLM handle it!
+    if (actions.length > 0) {
+      const summary = `${actions.join(' · ')} on Slide ${idx + 1}.`;
+      const nextDeck: SlideDeckDocument = {
+        ...cleanDeck,
+        slides: cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s)),
+        updatedAt: now,
+      };
+      emitStep('chrome', 'Updated slide layers', 'done', summary);
+      emit({ type: 'message_delta', text: summary });
+      emit({
+        type: 'done',
+        deck: nextDeck,
+        summary,
+        reply: summary,
+        modified: true,
+        focusIndex: idx,
+        engine: 'local-layer',
+      });
+      return nextDeck;
+    }
   }
 
   // 1. Instant local fast-path for pure theme switches or instant structural commands

@@ -126,6 +126,7 @@ export function LuminaSlidesWorkspace({
     });
   }, []);
   const [isPresenting, setIsPresenting] = useState(false);
+  const [showBeforeDiff, setShowBeforeDiff] = useState(false);
   const [generateModalState, setGenerateModalState] = useState<{
     open: boolean;
     mode: 'prompt' | 'import';
@@ -593,6 +594,13 @@ export function LuminaSlidesWorkspace({
         onOpenMediaModal={() => setShowMediaModal(true)}
         onOpenStudyModal={() => setShowStudyModal(true)}
         onOpenReviewModal={() => setShowReviewModal(true)}
+        onFixOverflowAndPolish={() =>
+          void handleAgentUpdate(
+            'Check all slides for empty or overflowing text, fill any empty slides on topic, and tighten overflowing slides so zero text is hidden.',
+            'all'
+          )
+        }
+        onToggleSlide3D={() => handleUpdateActiveSlide({ is3D: !activeSlide.is3D }, true)}
         onStartPresenting={() => setIsPresenting(true)}
         onExportPptx={() => void handleExportPptx()}
         onExportPdf={() => void handleExportPdf()}
@@ -644,10 +652,44 @@ export function LuminaSlidesWorkspace({
           <section className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
             <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-6 py-4 lg:px-10">
               <div className="w-full max-w-[900px] flex flex-col items-center gap-3">
-                {/* Main 16:9 Slide Canvas */}
-                <div className="w-full rounded-[12px] overflow-hidden shadow-[0_14px_40px_rgba(15,23,42,0.12)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/[0.07] dark:ring-white/[0.09]">
+                {/* Main 16:9 Slide Canvas (supports Before/After diff preview & file drop) */}
+                <div
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    const file = e.dataTransfer.files?.[0];
+                    if (!file) return;
+                    if (/\.(pdf|pptx|md|markdown|txt|csv|tsv|xlsx)$/i.test(file.name)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const raw = typeof reader.result === 'string' ? reader.result : '';
+                        const base64 = raw.includes(',') ? raw.split(',')[1] : raw;
+                        void handleImportExternalPresentation({
+                          fileName: file.name,
+                          contentBase64: base64,
+                          templateId: deck.templateId,
+                          restyleWithAi: false,
+                        });
+                      };
+                      reader.readAsDataURL(file);
+                    }
+                  }}
+                  className="relative w-full rounded-[12px] overflow-hidden shadow-[0_14px_40px_rgba(15,23,42,0.12)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/[0.07] dark:ring-white/[0.09]"
+                >
+                  {showBeforeDiff && canRevertAgentEdit && preAgentDeckRef.current && (
+                    <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-amber-500 text-white text-[11px] font-semibold shadow-md pointer-events-none">
+                      Previewing Before — click Show After to return
+                    </div>
+                  )}
                   <SlideCanvas
-                    slide={activeSlide}
+                    slide={
+                      showBeforeDiff && canRevertAgentEdit && preAgentDeckRef.current?.slides[safeIndex]
+                        ? preAgentDeckRef.current.slides[safeIndex]
+                        : activeSlide
+                    }
                     deckTitle={deck.title}
                     deckAuthor={deck.author}
                     deckUpdatedAt={deck.updatedAt}
@@ -729,7 +771,12 @@ export function LuminaSlidesWorkspace({
                   onStopStream={handleStopAgentStream}
                   onClearStream={handleClearAgentStream}
                   canRevert={canRevertAgentEdit}
-                  onRevert={handleRevertLastAiEdit}
+                  onRevert={() => {
+                    setShowBeforeDiff(false);
+                    handleRevertLastAiEdit();
+                  }}
+                  showBeforeDiff={showBeforeDiff}
+                  onToggleBeforeDiff={() => setShowBeforeDiff((v) => !v)}
                   densityNotice={
                     density.isDense && density.reason
                       ? { reason: density.reason, canSplit: density.canSplit }
