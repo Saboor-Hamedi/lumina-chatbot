@@ -325,8 +325,13 @@ export function LuminaSlidesWorkspace({
     const onKeyDown = (e: KeyboardEvent) => {
       if (anyModalOpen) return;
       const target = e.target as HTMLElement | null;
-      const isEditing =
-        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.closest('[role="listbox"], [role="menu"]'))
+      );
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !isEditing) {
         e.preventDefault();
@@ -396,19 +401,65 @@ export function LuminaSlidesWorkspace({
   };
 
   const handleSelectTemplate = (templateId: SlideTemplateId, applyTo: 'slide' | 'deck' = 'deck') => {
+    const baseDefaultTemplateId = deck.originalTemplateId ?? deck.templateId;
     if (applyTo === 'slide') {
       const nextSlides = deck.slides.map((s, i) =>
         i === safeIndex ? applyDesignTemplateToSlide(s, templateId, false) : s
       );
-      commitDeck({ ...deck, slides: nextSlides, updatedAt: new Date().toISOString() });
+      commitDeck({
+        ...deck,
+        originalTemplateId: baseDefaultTemplateId,
+        slides: nextSlides,
+        updatedAt: new Date().toISOString(),
+      });
     } else {
       const nextSlides = deck.slides.map((s) => applyDesignTemplateToSlide(s, templateId, true));
       commitDeck({
         ...deck,
         templateId,
+        originalTemplateId: baseDefaultTemplateId,
         slides: nextSlides,
         updatedAt: new Date().toISOString(),
       });
+    }
+  };
+
+  const handleApplyDefaultTemplate = (applyTo: 'slide' | 'deck' = 'slide') => {
+    const defaultTemplateId = deck.originalTemplateId ?? deck.templateId;
+    if (applyTo === 'slide') {
+      const restored = resetSlideDesignOverride(activeSlide);
+      const isImportedSlide = Boolean(restored.ooxmlScene);
+      const nextSlide: SlideItem = {
+        ...restored,
+        templateId:
+          isImportedSlide || deck.templateId === defaultTemplateId
+            ? undefined
+            : defaultTemplateId,
+      };
+      const nextSlides = deck.slides.map((s, i) => (i === safeIndex ? nextSlide : s));
+      commitDeck({
+        ...deck,
+        slides: nextSlides,
+        updatedAt: new Date().toISOString(),
+      });
+      onNotify?.(
+        'Default template restored',
+        `Restored Slide ${safeIndex + 1} to your default template.`,
+        'info'
+      );
+    } else {
+      const nextSlides = deck.slides.map((s) => resetSlideDesignOverride(s));
+      commitDeck({
+        ...deck,
+        templateId: defaultTemplateId,
+        slides: nextSlides,
+        updatedAt: new Date().toISOString(),
+      });
+      onNotify?.(
+        'Default template restored',
+        `Restored all ${deck.slides.length} slides to your default template.`,
+        'info'
+      );
     }
   };
 
@@ -635,6 +686,7 @@ export function LuminaSlidesWorkspace({
           );
         }}
         onSelectTemplate={handleSelectTemplate}
+        onApplyDefaultTemplate={handleApplyDefaultTemplate}
         onApplyStyleToAll={() => {
           const targetTemplate = activeSlide.templateId ?? deck.templateId;
           commitDeck(

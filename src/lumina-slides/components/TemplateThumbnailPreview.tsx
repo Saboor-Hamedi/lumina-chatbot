@@ -12,7 +12,7 @@ import type { SlideTemplateSpec } from '../slideTypes';
 
 interface TemplateThumbnailPreviewProps {
   tpl: SlideTemplateSpec;
-  size: 'ribbon' | 'card';
+  size: 'ribbon' | 'menu' | 'card';
   active?: boolean;
 }
 
@@ -173,7 +173,7 @@ export const TemplateThumbnailPreview = memo(function TemplateThumbnailPreview({
   if (size === 'ribbon') {
     return (
       <div
-        className="relative w-[82px] h-[46px] rounded-[5px] overflow-hidden border flex flex-col justify-between p-1.5"
+        className="relative w-[68px] h-[36px] rounded-[4px] overflow-hidden border flex flex-col justify-between p-1"
         style={{
           background: `linear-gradient(135deg, ${tpl.bg} 0%, ${tpl.bgSecondary} 100%)`,
           borderColor: tpl.surfaceBorder,
@@ -182,22 +182,22 @@ export const TemplateThumbnailPreview = memo(function TemplateThumbnailPreview({
         <MiniMotifSvg tpl={tpl} uid={uid} />
 
         {/* Miniature headline + accent bar */}
-        <div className="relative z-10 flex items-start justify-between gap-1 pt-0.5 pl-0.5">
+        <div className="relative z-10 flex items-start justify-between gap-1 pl-0.5">
           <div className="min-w-0">
             <div
-              className="text-[11px] font-bold leading-none tracking-[-0.02em]"
+              className="text-[9.5px] font-bold leading-none tracking-[-0.02em]"
               style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
             >
               Aa
             </div>
             <div
-              className="w-7 h-[2px] rounded-full mt-1"
+              className="w-5 h-[1.5px] rounded-full mt-0.5"
               style={{ backgroundColor: tpl.accent }}
             />
           </div>
           {active && (
             <span
-              className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
+              className="w-3 h-3 rounded-full flex items-center justify-center shrink-0"
               style={{ backgroundColor: tpl.accent, color: tpl.accentText }}
             >
               <Check className="w-2 h-2" strokeWidth={3} />
@@ -206,21 +206,54 @@ export const TemplateThumbnailPreview = memo(function TemplateThumbnailPreview({
         </div>
 
         {/* Miniature two-card surface row */}
-        <div className="relative z-10 grid grid-cols-2 gap-1 px-0.5">
+        <div className="relative z-10 grid grid-cols-2 gap-0.5 px-0.5">
           <div
-            className="h-3 rounded-[2.5px] p-[2px] flex flex-col justify-center gap-[1.5px]"
+            className="h-2.5 rounded-[2px] p-[1.5px] flex flex-col justify-center gap-[1px]"
             style={{ backgroundColor: tpl.surface, border: `0.75px solid ${tpl.surfaceBorder}` }}
           >
-            <span className="block w-4 h-[1.5px] rounded-full" style={{ backgroundColor: tpl.titleColor, opacity: 0.72 }} />
-            <span className="block w-5 h-[1.5px] rounded-full" style={{ backgroundColor: tpl.textColor, opacity: 0.4 }} />
+            <span className="block w-3.5 h-[1px] rounded-full" style={{ backgroundColor: tpl.titleColor, opacity: 0.72 }} />
+            <span className="block w-4 h-[1px] rounded-full" style={{ backgroundColor: tpl.textColor, opacity: 0.4 }} />
           </div>
           <div
-            className="h-3 rounded-[2.5px] p-[2px] flex flex-col justify-center gap-[1.5px]"
+            className="h-2.5 rounded-[2px] p-[1.5px] flex flex-col justify-center gap-[1px]"
             style={{ backgroundColor: tpl.surface, border: `0.75px solid ${tpl.surfaceBorder}` }}
           >
-            <span className="block w-3.5 h-[1.5px] rounded-full" style={{ backgroundColor: tpl.accentSecondary, opacity: 0.9 }} />
-            <span className="block w-5 h-[1.5px] rounded-full" style={{ backgroundColor: tpl.textColor, opacity: 0.4 }} />
+            <span className="block w-3 h-[1px] rounded-full" style={{ backgroundColor: tpl.accentSecondary, opacity: 0.9 }} />
+            <span className="block w-4 h-[1px] rounded-full" style={{ backgroundColor: tpl.textColor, opacity: 0.4 }} />
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (size === 'menu') {
+    return (
+      <div
+        className="relative w-[54px] h-[32px] rounded-[4px] overflow-hidden border flex flex-col justify-between p-1 shrink-0"
+        style={{
+          background: `linear-gradient(135deg, ${tpl.bg} 0%, ${tpl.bgSecondary} 100%)`,
+          borderColor: tpl.surfaceBorder,
+        }}
+      >
+        <MiniMotifSvg tpl={tpl} uid={uid} />
+        <div className="relative z-10 flex items-start justify-between">
+          <span
+            className="text-[8.5px] font-bold leading-none"
+            style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+          >
+            Aa
+          </span>
+          <span className="w-2.5 h-[2px] rounded-full mt-0.5" style={{ backgroundColor: tpl.accent }} />
+        </div>
+        <div className="relative z-10 grid grid-cols-2 gap-0.5">
+          <div
+            className="h-2 rounded-[1.5px]"
+            style={{ backgroundColor: tpl.surface, border: `0.5px solid ${tpl.surfaceBorder}` }}
+          />
+          <div
+            className="h-2 rounded-[1.5px]"
+            style={{ backgroundColor: tpl.surface, border: `0.5px solid ${tpl.surfaceBorder}` }}
+          />
         </div>
       </div>
     );

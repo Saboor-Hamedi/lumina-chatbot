@@ -383,22 +383,22 @@ export function SlideShapesPopover({
     <div
       ref={menuRef}
       style={{ top: pos.top, left: pos.left, width: 336 }}
-      className="fixed z-[160] rounded-2xl bg-white/98 dark:bg-[#161B26]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_18px_44px_rgba(15,23,42,0.2)] dark:shadow-[0_20px_52px_rgba(0,0,0,0.65)] backdrop-blur-xl p-3 space-y-2.5 max-h-[70vh] overflow-y-auto"
+      className="fixed z-[160] rounded-xl bg-white/98 dark:bg-[#161B26]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_18px_44px_rgba(15,23,42,0.2)] dark:shadow-[0_20px_52px_rgba(0,0,0,0.65)] backdrop-blur-xl p-3 space-y-3 max-h-[70vh] overflow-y-auto"
     >
-      <div className="flex items-center justify-between px-1">
-        <span className="text-[11.5px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-          Shapes Collection
+      <div className="flex items-center justify-between px-1 pb-1 border-b border-black/[0.06] dark:border-white/[0.07]">
+        <span className="text-[12px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
+          Shapes
         </span>
-        <span className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+        <span className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8]">
           Click or drag onto slide
         </span>
       </div>
       {sections.map((sec) => (
-        <div key={sec.title} className="space-y-1">
-          <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3]">
+        <div key={sec.title} className="space-y-1.5">
+          <div className="px-1 text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8] text-center">
             {sec.title}
           </div>
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-4 gap-1 justify-items-center">
             {sec.items.map((item) => {
               const Icon = item.icon;
               return (
@@ -418,10 +418,10 @@ export function SlideShapesPopover({
                     onInsertOverlay(item.build());
                     onClose();
                   }}
-                  className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-[#1E293B] dark:text-[#E2E8F0] transition-colors cursor-grab active:cursor-grabbing"
+                  className="w-full h-[52px] flex flex-col items-center justify-center gap-1 px-1 rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-[#1E293B] dark:text-[#E2E8F0] transition-colors cursor-grab active:cursor-grabbing"
                 >
-                  <Icon className={`w-4 h-4 ${item.tint ?? 'text-[#2563EB] dark:text-[#60A5FA]'}`} />
-                  <span className="text-[10px] font-medium leading-none truncate max-w-full">
+                  <Icon className={`w-4 h-4 shrink-0 ${item.tint ?? 'text-[#2563EB] dark:text-[#60A5FA]'}`} />
+                  <span className="text-[10px] font-medium leading-none truncate max-w-full text-center">
                     {item.label}
                   </span>
                 </button>

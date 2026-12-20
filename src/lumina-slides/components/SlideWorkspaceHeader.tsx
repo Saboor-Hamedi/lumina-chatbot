@@ -74,9 +74,13 @@ import {
   type SlideOverlayElement,
   type SlideTemplateId,
 } from '../slideTypes';
-import { SLIDE_TEMPLATES } from '../data/slideTemplates';
+import { getSlideTemplate, SLIDE_TEMPLATES } from '../data/slideTemplates';
 import { exportSingleSlideToPng } from '../utils/slidePdfExporter';
 import { TemplateThumbnailPreview } from './TemplateThumbnailPreview';
+import {
+  TemplateGalleryDropdown,
+  type UserDefaultTemplateInfo,
+} from './TemplateGalleryDropdown';
 import { Slide3DModelsPopover, SlideShapesPopover } from './SlideInsertPopovers';
 import { DrawColorPicker, type DrawColorSwatch } from '../../lumina-draw/components/DrawColorPicker';
 import { LuminaSelect } from '../../components/LuminaSelect';
@@ -149,6 +153,7 @@ export interface SlideWorkspaceHeaderProps {
   onSwitchLayout: (layout: SlideLayoutId) => void;
   onChangeFontScale?: (delta: number | 'reset') => void;
   onSelectTemplate: (templateId: SlideTemplateId, applyTo: 'slide' | 'deck') => void;
+  onApplyDefaultTemplate?: (applyTo: 'slide' | 'deck') => void;
   onResetSlideTemplate?: () => void;
   onApplyStyleToAll?: () => void;
   onInsertOverlay?: (ov: SlideOverlayElement) => void;
@@ -189,29 +194,46 @@ const INSERT_TILES: Array<{
   { layout: 'diagram', label: 'Diagram', icon: GitBranch, tint: 'bg-teal-500/10 text-teal-600 dark:text-teal-400' },
 ];
 
-/** Horizontal viewport with Prev/Next chevron buttons and zero scrollbar. */
+/**
+ * Horizontal ribbon carousel with centered non-overflowing content and
+ * symmetric `< >` paging arrows that stay vertically and horizontally balanced.
+ */
 function RibbonCarousel({ children, resetKey }: { children: ReactNode; resetKey: string }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
+  const [hasOverflow, setHasOverflow] = useState(false);
 
   const syncEdges = () => {
     const el = scrollerRef.current;
     if (!el) return;
-    setCanLeft(el.scrollLeft > 4);
-    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    const overflow = el.scrollWidth > el.clientWidth + 4;
+    setHasOverflow(overflow);
+    setCanLeft(overflow && el.scrollLeft > 4);
+    setCanRight(overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
   };
 
   useEffect(() => {
     const el = scrollerRef.current;
+    const rail = railRef.current;
     if (el) el.scrollLeft = 0;
     const raf = window.requestAnimationFrame(syncEdges);
     const t = window.setTimeout(syncEdges, 80);
     window.addEventListener('resize', syncEdges);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncEdges);
+      if (el) ro.observe(el);
+      if (rail) ro.observe(rail);
+    }
+
     return () => {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(t);
       window.removeEventListener('resize', syncEdges);
+      ro?.disconnect();
     };
   }, [resetKey]);
 
@@ -222,16 +244,20 @@ function RibbonCarousel({ children, resetKey }: { children: ReactNode; resetKey:
   };
 
   return (
-    <div className="relative flex items-center w-full min-w-0 gap-1">
+    <div className="relative flex items-center w-full min-w-0 gap-1.5">
       <button
         type="button"
         onClick={() => shift(-1)}
         disabled={!canLeft}
+        tabIndex={hasOverflow ? 0 : -1}
+        aria-hidden={!hasOverflow}
         aria-label="Scroll ribbon left"
-        className={`h-8 w-6 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer ${
-          canLeft
-            ? 'text-[#334155] dark:text-[#CBD5E1] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
-            : 'opacity-20 pointer-events-none text-[#64748B]'
+        className={`h-7 w-6 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer ${
+          !hasOverflow
+            ? 'invisible pointer-events-none'
+            : canLeft
+              ? 'text-[#334155] dark:text-[#CBD5E1] bg-black/[0.045] dark:bg-white/[0.07] hover:bg-black/[0.09] dark:hover:bg-white/[0.13]'
+              : 'opacity-25 pointer-events-none text-[#64748B]'
         }`}
       >
         <ChevronLeft className="w-3.5 h-3.5" />
@@ -240,20 +266,29 @@ function RibbonCarousel({ children, resetKey }: { children: ReactNode; resetKey:
       <div
         ref={scrollerRef}
         onScroll={syncEdges}
-        className="flex-1 min-w-0 flex flex-nowrap items-center gap-1.5 overflow-x-hidden scroll-smooth"
+        className="flex-1 min-w-0 flex items-center overflow-x-hidden scroll-smooth"
       >
-        {children}
+        <div
+          ref={railRef}
+          className="mx-auto w-max flex flex-nowrap items-center justify-center gap-1.5 py-1"
+        >
+          {children}
+        </div>
       </div>
 
       <button
         type="button"
         onClick={() => shift(1)}
         disabled={!canRight}
+        tabIndex={hasOverflow ? 0 : -1}
+        aria-hidden={!hasOverflow}
         aria-label="Scroll ribbon right"
-        className={`h-8 w-6 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer ${
-          canRight
-            ? 'text-[#334155] dark:text-[#CBD5E1] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
-            : 'opacity-20 pointer-events-none text-[#64748B]'
+        className={`h-7 w-6 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer ${
+          !hasOverflow
+            ? 'invisible pointer-events-none'
+            : canRight
+              ? 'text-[#334155] dark:text-[#CBD5E1] bg-black/[0.045] dark:bg-white/[0.07] hover:bg-black/[0.09] dark:hover:bg-white/[0.13]'
+              : 'opacity-25 pointer-events-none text-[#64748B]'
         }`}
       >
         <ChevronRight className="w-3.5 h-3.5" />
@@ -282,7 +317,7 @@ function RibbonTile({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`group shrink-0 min-w-[58px] px-2 py-1.5 rounded-[9px] flex flex-col items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-40 ${
+      className={`group shrink-0 h-[54px] min-w-[56px] px-2 rounded-[9px] flex flex-col items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-40 ${
         active
           ? 'bg-black/[0.06] dark:bg-white/[0.1]'
           : 'hover:bg-black/[0.045] dark:hover:bg-white/[0.065]'
@@ -298,8 +333,28 @@ function RibbonTile({
   );
 }
 
+/** Shared labeled control column ensuring uniform 54px height & typography across Home, Design, Brand, and Master tabs. */
+function RibbonFieldGroup({
+  label,
+  children,
+  className = '',
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`shrink-0 h-[54px] flex flex-col justify-center gap-1 ${className}`}>
+      <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap">
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
 function RibbonDivider() {
-  return <span aria-hidden="true" className="w-px h-9 bg-black/[0.07] dark:bg-white/[0.08] mx-1 shrink-0" />;
+  return <span aria-hidden="true" className="w-px h-8 bg-black/[0.08] dark:bg-white/[0.09] mx-1 shrink-0" />;
 }
 
 export function SlideWorkspaceHeader({
@@ -330,6 +385,7 @@ export function SlideWorkspaceHeader({
   onSwitchLayout,
   onChangeFontScale,
   onSelectTemplate,
+  onApplyDefaultTemplate,
   onResetSlideTemplate,
   onApplyStyleToAll,
   onInsertOverlay,
@@ -376,6 +432,54 @@ export function SlideWorkspaceHeader({
     // Never fold on click/double-click — use the Pin toggle to pin/unpin the ribbon.
     setActiveTab(tab);
   };
+
+  // User's own default template resolution (slot 0 in Design tab & dropdown)
+  const defaultTemplateId: SlideTemplateId = deck.originalTemplateId ?? deck.templateId;
+  const defaultSpec = getSlideTemplate(defaultTemplateId);
+  const isImportedDeck = Boolean(
+    activeSlide?.originalOoxmlScene ||
+      activeSlide?.ooxmlScene ||
+      deck.slides.some((s) => Boolean(s.originalOoxmlScene || s.ooxmlScene))
+  );
+
+  const isUsingDefault =
+    designScope === 'slide'
+      ? activeSlide?.originalOoxmlScene
+        ? false
+        : activeSlide?.ooxmlScene
+          ? !activeSlide.templateId
+          : (activeSlide?.templateId ?? deck.templateId) === defaultTemplateId
+      : deck.templateId === defaultTemplateId &&
+        deck.slides.every((s) => !s.templateId && !s.originalOoxmlScene);
+
+  const effectiveTemplateId: SlideTemplateId | 'user-default' = isUsingDefault
+    ? 'user-default'
+    : designScope === 'slide'
+      ? activeSlide?.templateId ?? deck.templateId
+      : deck.templateId;
+
+  const userDefaultInfo: UserDefaultTemplateInfo = {
+    label: 'My Default',
+    subtitle: isImportedDeck
+      ? 'Restores your imported presentation design'
+      : `${defaultSpec.name} — Your deck default`,
+    spec: defaultSpec,
+    isImportedOriginal: isImportedDeck,
+  };
+
+  const handleSelectDefault = () => {
+    if (onApplyDefaultTemplate) {
+      onApplyDefaultTemplate(designScope);
+    } else if (designScope === 'slide' && onResetSlideTemplate) {
+      onResetSlideTemplate();
+    } else {
+      onSelectTemplate(defaultTemplateId, designScope);
+    }
+  };
+
+  const ribbonCatalogTemplates = isImportedDeck
+    ? SLIDE_TEMPLATES
+    : SLIDE_TEMPLATES.filter((t) => t.id !== defaultTemplateId);
 
   return (
     <header className="shrink-0 bg-white dark:bg-[#141822] border-b border-black/[0.07] dark:border-white/[0.08] select-none">
@@ -507,9 +611,9 @@ export function SlideWorkspaceHeader({
         </div>
       </div>
 
-      {/* Row 2: Comfortable Ribbon Strip (generous vertical padding so inputs and thumbnails never clip) */}
+      {/* Row 2: Uniform 74px Ribbon Strip with centered content across every tab */}
       {ribbonPinned && (
-        <div className="h-[78px] px-2.5 flex items-center bg-[#F8FAFC] dark:bg-[#10131C]">
+        <div className="h-[74px] px-2.5 flex items-center bg-[#F8FAFC] dark:bg-[#10131C]">
           <RibbonCarousel resetKey={activeTab}>
             {activeTab === 'home' && (
               <>
@@ -518,8 +622,7 @@ export function SlideWorkspaceHeader({
                 <RibbonDivider />
                 <RibbonTile icon={<Plus className="w-4 h-4" />} label="New Slide" tint="bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]" onClick={() => onAddSlide?.('bullets')} />
                 <RibbonTile icon={<LayoutGrid className="w-3.5 h-3.5" />} label="Blank" tint="bg-slate-500/12 text-slate-600 dark:text-slate-300" onClick={() => onAddSlide?.('blank')} />
-                <div className="shrink-0 flex flex-col justify-center gap-0.5 px-2">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Layout</span>
+                <RibbonFieldGroup label="Layout" className="px-1.5">
                   <select
                     aria-label="Slide layout"
                     value={activeSlide?.layout ?? 'bullets'}
@@ -532,10 +635,9 @@ export function SlideWorkspaceHeader({
                       </option>
                     ))}
                   </select>
-                </div>
+                </RibbonFieldGroup>
                 {onChangeFontScale && (
-                  <div className="shrink-0 flex flex-col justify-center gap-0.5 px-1.5">
-                    <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Font</span>
+                  <RibbonFieldGroup label="Font" className="px-1">
                     <div className="inline-flex items-center h-7 rounded-[7px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] overflow-hidden">
                       <button
                         type="button"
@@ -562,7 +664,7 @@ export function SlideWorkspaceHeader({
                         A+
                       </button>
                     </div>
-                  </div>
+                  </RibbonFieldGroup>
                 )}
                 <RibbonDivider />
                 <RibbonTile icon={<StickyNote className="w-3.5 h-3.5" />} label="Notes" tint="bg-amber-500/10 text-amber-600 dark:text-amber-400" active={showNotes} onClick={onToggleNotes} />
@@ -753,18 +855,15 @@ export function SlideWorkspaceHeader({
 
             {activeTab === 'design' && (
               <>
-                <div className="shrink-0 flex flex-col justify-center gap-1 pr-2 border-r border-black/[0.08] dark:border-white/[0.09] mr-1">
-                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-none">
-                    Apply to
-                  </span>
-                  <div className="inline-flex flex-col gap-0.5 p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06]">
+                <RibbonFieldGroup label="Apply to">
+                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] h-7">
                     <button
                       type="button"
                       onClick={() => setDesignScope('slide')}
-                      className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                         designScope === 'slide'
                           ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
-                          : 'text-[#64748B] dark:text-[#94A3B8]'
+                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
                       }`}
                     >
                       Slide {safeIndex + 1}
@@ -772,48 +871,72 @@ export function SlideWorkspaceHeader({
                     <button
                       type="button"
                       onClick={() => setDesignScope('deck')}
-                      className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         designScope === 'deck'
                           ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
-                          : 'text-[#64748B] dark:text-[#94A3B8]'
+                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
                       }`}
                     >
                       All slides
                     </button>
                   </div>
-                </div>
-                {Boolean(activeSlide?.templateId) && onResetSlideTemplate && (
+                </RibbonFieldGroup>
+
+                <TemplateGalleryDropdown
+                  defaultTemplate={userDefaultInfo}
+                  templates={SLIDE_TEMPLATES}
+                  activeTemplateId={effectiveTemplateId}
+                  isUsingDefault={isUsingDefault}
+                  applyScope={designScope}
+                  slideNumber={safeIndex + 1}
+                  onSelectDefault={handleSelectDefault}
+                  onSelectTemplate={(tplId) => onSelectTemplate(tplId, designScope)}
+                />
+
+                {onApplyStyleToAll && (
                   <RibbonTile
-                    icon={<RotateCcw className="w-3.5 h-3.5" />}
-                    label="Reset"
-                    tint="bg-amber-500/12 text-amber-600 dark:text-amber-400"
-                    onClick={() => onResetSlideTemplate()}
+                    icon={<Sparkles className="w-3.5 h-3.5" />}
+                    label="Sync Style"
+                    tint="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400"
+                    onClick={() => onApplyStyleToAll()}
                   />
                 )}
-                {onApplyStyleToAll && (
-                  <>
-                    <RibbonTile
-                      icon={<Sparkles className="w-3.5 h-3.5" />}
-                      label="Sync Style"
-                      tint="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400"
-                      onClick={() => onApplyStyleToAll()}
-                    />
-                    <RibbonDivider />
-                  </>
-                )}
-                {SLIDE_TEMPLATES.map((tpl) => {
-                  const effectiveTplId =
-                    designScope === 'slide'
-                      ? activeSlide?.templateId ?? deck.templateId
-                      : deck.templateId;
-                  const active = tpl.id === effectiveTplId;
+
+                <RibbonDivider />
+
+                {/* Slot 0: Always the user's own Default template */}
+                <button
+                  type="button"
+                  onClick={handleSelectDefault}
+                  title={`${userDefaultInfo.label} — ${userDefaultInfo.subtitle}`}
+                  className={`shrink-0 h-[54px] flex flex-col items-center justify-center gap-0.5 p-1 rounded-[8px] border transition-colors cursor-pointer ${
+                    isUsingDefault
+                      ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
+                      : 'border-dashed border-black/[0.16] dark:border-white/[0.18] bg-white/75 dark:bg-[#151A26] hover:border-[#2563EB]/60'
+                  }`}
+                >
+                  <TemplateThumbnailPreview tpl={defaultSpec} size="ribbon" active={isUsingDefault} />
+                  <span
+                    className={`text-[9.5px] leading-none max-w-[68px] truncate ${
+                      isUsingDefault
+                        ? 'font-semibold text-[#181B20] dark:text-[#F8FAFC]'
+                        : 'font-medium text-[#475569] dark:text-[#94A3B8]'
+                    }`}
+                  >
+                    Default
+                  </span>
+                </button>
+
+                {/* Remaining horizontal template cards (compact 54px height) */}
+                {ribbonCatalogTemplates.map((tpl) => {
+                  const active = !isUsingDefault && tpl.id === effectiveTemplateId;
                   return (
                     <button
                       key={tpl.id}
                       type="button"
                       onClick={() => onSelectTemplate(tpl.id, designScope)}
                       title={`${tpl.name} — ${tpl.tagline} (applies design only, keeps your topic)`}
-                      className={`shrink-0 flex flex-col items-start gap-1 p-1 rounded-[8px] border transition-colors cursor-pointer ${
+                      className={`shrink-0 h-[54px] flex flex-col items-center justify-center gap-0.5 p-1 rounded-[8px] border transition-colors cursor-pointer ${
                         active
                           ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
                           : 'border-black/[0.06] dark:border-white/[0.08] bg-white/75 dark:bg-[#151A26] hover:border-[#2563EB]/50'
@@ -821,7 +944,7 @@ export function SlideWorkspaceHeader({
                     >
                       <TemplateThumbnailPreview tpl={tpl} size="ribbon" active={active} />
                       <span
-                        className={`text-[9.5px] leading-none max-w-[82px] truncate px-0.5 ${
+                        className={`text-[9.5px] leading-none max-w-[68px] truncate ${
                           active
                             ? 'font-semibold text-[#181B20] dark:text-[#F8FAFC]'
                             : 'font-medium text-[#475569] dark:text-[#94A3B8]'
@@ -836,39 +959,38 @@ export function SlideWorkspaceHeader({
             )}
 
             {activeTab === 'brand' && (
-              <div className="flex items-end gap-3 px-1.5 py-1 shrink-0">
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Company</span>
+              <div className="flex items-center justify-center gap-3 px-1 shrink-0">
+                <RibbonFieldGroup label="Company">
                   <input
                     type="text"
+                    aria-label="Company"
                     value={deck.brand?.companyName ?? ''}
                     placeholder="Brand name"
                     onChange={(e) => onSaveBrandKit({ ...deck.brand, companyName: e.target.value })}
-                    className="h-8 w-36 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-7 w-36 px-2.5 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] placeholder:text-[#94A3B8] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Footer</span>
+                </RibbonFieldGroup>
+                <RibbonFieldGroup label="Footer">
                   <input
                     type="text"
+                    aria-label="Footer"
                     value={deck.brand?.footerText ?? ''}
                     placeholder="Confidential · 2026"
                     onChange={(e) => onSaveBrandKit({ ...deck.brand, footerText: e.target.value })}
-                    className="h-8 w-40 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-7 w-40 px-2.5 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] placeholder:text-[#94A3B8] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Logo URL</span>
+                </RibbonFieldGroup>
+                <RibbonFieldGroup label="Logo URL">
                   <input
                     type="text"
+                    aria-label="Logo URL"
                     value={deck.brand?.logoUrl ?? ''}
                     placeholder="https://…/logo.png"
                     onChange={(e) => onSaveBrandKit({ ...deck.brand, logoUrl: e.target.value || undefined })}
-                    className="h-8 w-44 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-7 w-44 px-2.5 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] placeholder:text-[#94A3B8] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
-                </label>
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Brand Accent</span>
+                </RibbonFieldGroup>
+                <RibbonFieldGroup label="Brand Accent">
                   <DrawColorPicker
                     mode="fill"
                     variant="field"
@@ -879,27 +1001,26 @@ export function SlideWorkspaceHeader({
                     tooltip="Pick brand accent color"
                     swatches={ACCENT_SWATCHES}
                     closeTriggerKey={activeTab}
-                    className="!h-8 !w-[108px] !flex-none bg-white dark:bg-[#1A2030]"
+                    className="!h-7 !w-[108px] !flex-none bg-white dark:bg-[#1A2030]"
                   />
-                </div>
+                </RibbonFieldGroup>
                 {deck.brand && (
-                  <button
-                    type="button"
-                    onClick={() => onSaveBrandKit(undefined)}
-                    className="h-8 px-2.5 rounded-[7px] text-[11.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                  >
-                    Reset
-                  </button>
+                  <>
+                    <RibbonDivider />
+                    <RibbonTile
+                      icon={<RotateCcw className="w-3.5 h-3.5" />}
+                      label="Reset"
+                      tint="bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                      onClick={() => onSaveBrandKit(undefined)}
+                    />
+                  </>
                 )}
               </div>
             )}
 
             {activeTab === 'master' && (
-              <div className="flex items-center gap-3 px-1.5 py-1 shrink-0">
-                <div className="flex flex-col gap-0.5 w-[142px]">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
-                    Heading Font
-                  </span>
+              <div className="flex items-center justify-center gap-3 px-1 shrink-0">
+                <RibbonFieldGroup label="Heading Font" className="w-[140px]">
                   <LuminaSelect
                     size="sm"
                     value={deck.master?.displayFont ?? ''}
@@ -909,11 +1030,8 @@ export function SlideWorkspaceHeader({
                       ...DISPLAY_FONTS.map((f) => ({ value: f, label: f.split(',')[0] })),
                     ]}
                   />
-                </div>
-                <div className="flex flex-col gap-0.5 w-[142px]">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
-                    Body Font
-                  </span>
+                </RibbonFieldGroup>
+                <RibbonFieldGroup label="Body Font" className="w-[140px]">
                   <LuminaSelect
                     size="sm"
                     value={deck.master?.bodyFont ?? ''}
@@ -923,15 +1041,12 @@ export function SlideWorkspaceHeader({
                       ...BODY_FONTS.map((f) => ({ value: f, label: f.split(',')[0] })),
                     ]}
                   />
-                </div>
+                </RibbonFieldGroup>
 
                 <RibbonDivider />
 
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
-                    Slide Corners
-                  </span>
-                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] h-7">
+                <RibbonFieldGroup label="Slide Corners">
+                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] h-7">
                     {(
                       [
                         { id: 'none', label: 'Square' },
@@ -944,7 +1059,7 @@ export function SlideWorkspaceHeader({
                         key={opt.id}
                         type="button"
                         onClick={() => onSaveMaster({ ...deck.master, cornerRadius: opt.id })}
-                        className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                           (deck.master?.cornerRadius ?? 'none') === opt.id
                             ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
                             : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
@@ -954,13 +1069,10 @@ export function SlideWorkspaceHeader({
                       </button>
                     ))}
                   </div>
-                </div>
+                </RibbonFieldGroup>
 
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
-                    Surface
-                  </span>
-                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] h-7">
+                <RibbonFieldGroup label="Surface">
+                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] h-7">
                     {(
                       [
                         { id: 'none', label: 'Clean' },
@@ -973,7 +1085,7 @@ export function SlideWorkspaceHeader({
                         key={opt.id}
                         type="button"
                         onClick={() => onSaveMaster({ ...deck.master, texture: opt.id })}
-                        className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                           (deck.master?.texture ?? 'none') === opt.id
                             ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
                             : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
@@ -983,13 +1095,10 @@ export function SlideWorkspaceHeader({
                       </button>
                     ))}
                   </div>
-                </div>
+                </RibbonFieldGroup>
 
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
-                    Slide #
-                  </span>
-                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] h-7">
+                <RibbonFieldGroup label="Slide #">
+                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] h-7">
                     {(
                       [
                         { id: 'fraction', label: '1/N' },
@@ -1001,7 +1110,7 @@ export function SlideWorkspaceHeader({
                         key={opt.id}
                         type="button"
                         onClick={() => onSaveMaster({ ...deck.master, slideNumberStyle: opt.id })}
-                        className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                           (deck.master?.slideNumberStyle ?? 'fraction') === opt.id
                             ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
                             : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
@@ -1011,27 +1120,22 @@ export function SlideWorkspaceHeader({
                       </button>
                     ))}
                   </div>
-                </div>
+                </RibbonFieldGroup>
 
                 <RibbonDivider />
 
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
-                    Header
-                  </span>
+                <RibbonFieldGroup label="Header">
                   <input
                     type="text"
+                    aria-label="Master header"
                     value={deck.master?.headerText ?? ''}
                     placeholder="Optional label…"
                     onChange={(e) => onSaveMaster({ ...deck.master, headerText: e.target.value || undefined })}
-                    className="h-7 w-32 px-2.5 rounded-lg text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] placeholder:text-[#94A3B8] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-7 w-32 px-2.5 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] placeholder:text-[#94A3B8] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
-                </div>
+                </RibbonFieldGroup>
 
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
-                    Accent
-                  </span>
+                <RibbonFieldGroup label="Accent">
                   <DrawColorPicker
                     mode="fill"
                     variant="field"
@@ -1044,15 +1148,18 @@ export function SlideWorkspaceHeader({
                     closeTriggerKey={activeTab}
                     className="!h-7 !w-[104px] !flex-none bg-white dark:bg-[#1A2030]"
                   />
-                </div>
+                </RibbonFieldGroup>
+
                 {deck.master && (
-                  <button
-                    type="button"
-                    onClick={() => onSaveMaster(undefined)}
-                    className="h-8 px-2.5 rounded-[7px] text-[11.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                  >
-                    Reset
-                  </button>
+                  <>
+                    <RibbonDivider />
+                    <RibbonTile
+                      icon={<RotateCcw className="w-3.5 h-3.5" />}
+                      label="Reset"
+                      tint="bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                      onClick={() => onSaveMaster(undefined)}
+                    />
+                  </>
                 )}
               </div>
             )}

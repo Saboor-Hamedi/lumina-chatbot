@@ -373,6 +373,8 @@ export interface SlideDeckDocument {
   subtitle?: string;
   author?: string;
   templateId: SlideTemplateId;
+  /** Original starting template of the deck so the Default template slot can restore it */
+  originalTemplateId?: SlideTemplateId;
   aspectRatio: '16:9';
   outputFormat?: SlideOutputFormat;
   transition?: SlideTransitionId;
@@ -1040,6 +1042,11 @@ export function sanitizeSlideDeck(
   const templateId: SlideTemplateId = VALID_TEMPLATE_IDS.has(src.templateId as SlideTemplateId)
     ? (src.templateId as SlideTemplateId)
     : 'obsidian-executive';
+  const originalTemplateId: SlideTemplateId | undefined = VALID_TEMPLATE_IDS.has(
+    src.originalTemplateId as SlideTemplateId
+  )
+    ? (src.originalTemplateId as SlideTemplateId)
+    : undefined;
 
   const transition: SlideTransitionId = VALID_TRANSITIONS.has(src.transition as SlideTransitionId)
     ? (src.transition as SlideTransitionId)
@@ -1114,6 +1121,7 @@ export function sanitizeSlideDeck(
     subtitle: cleanOptStr(src.subtitle, 180),
     author: cleanOptStr(src.author, 80),
     templateId,
+    ...(originalTemplateId ? { originalTemplateId } : {}),
     aspectRatio: '16:9',
     outputFormat,
     transition,
