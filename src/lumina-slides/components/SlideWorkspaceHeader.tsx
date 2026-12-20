@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type Ref
 import {
   ArrowLeft,
   BarChart3,
+  Box,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -33,6 +34,7 @@ import {
   Minimize2,
   Palette,
   PanelLeft,
+  Pencil,
   Pin,
   PinOff,
   Play,
@@ -40,14 +42,18 @@ import {
   Presentation,
   Printer,
   Redo2,
+  Shapes,
   SlidersHorizontal,
   Sparkles,
   StickyNote,
   Table2,
+  Tag,
+  Type,
   Undo2,
   Upload,
 } from 'lucide-react';
 import {
+  makeSlideId,
   SLIDE_LAYOUT_OPTIONS,
   type SlideBackgroundTexture,
   type SlideBrandKit,
@@ -56,11 +62,13 @@ import {
   type SlideLayoutId,
   type SlideMasterTheme,
   type SlideNumberStyle,
+  type SlideOverlayElement,
   type SlideTemplateId,
 } from '../slideTypes';
 import { SLIDE_TEMPLATES } from '../data/slideTemplates';
 import { exportSingleSlideToPng } from '../utils/slidePdfExporter';
 import { TemplateThumbnailPreview } from './TemplateThumbnailPreview';
+import { Slide3DModelsPopover, SlideShapesPopover } from './SlideInsertPopovers';
 import { DrawColorPicker, type DrawColorSwatch } from '../../lumina-draw/components/DrawColorPicker';
 
 type RibbonTab = 'home' | 'insert' | 'design' | 'brand' | 'master' | 'export';
@@ -113,6 +121,7 @@ export interface SlideWorkspaceHeaderProps {
   showLeftRail: boolean;
   ribbonPinned: boolean;
   showNotes: boolean;
+  drawMode?: boolean;
   isExporting: boolean;
   exportProgress: string;
   isAgentBusy: boolean;
@@ -127,7 +136,9 @@ export interface SlideWorkspaceHeaderProps {
   onRedo: () => void;
   onAddSlide: (layout: SlideLayoutId) => void;
   onSwitchLayout: (layout: SlideLayoutId) => void;
-  onSelectTemplate: (templateId: SlideTemplateId) => void;
+  onSelectTemplate: (templateId: SlideTemplateId, applyTo: 'slide' | 'deck') => void;
+  onInsertOverlay?: (ov: SlideOverlayElement) => void;
+  onToggleDrawMode?: () => void;
   onSaveBrandKit: (brand: SlideBrandKit | undefined) => void;
   onSaveMaster: (master: SlideMasterTheme | undefined) => void;
   onToggleNotes: () => void;
@@ -286,6 +297,7 @@ export function SlideWorkspaceHeader({
   showLeftRail,
   ribbonPinned,
   showNotes,
+  drawMode = false,
   isExporting,
   exportProgress,
   isAgentBusy,
@@ -301,6 +313,8 @@ export function SlideWorkspaceHeader({
   onAddSlide,
   onSwitchLayout,
   onSelectTemplate,
+  onInsertOverlay,
+  onToggleDrawMode,
   onSaveBrandKit,
   onSaveMaster,
   onToggleNotes,
@@ -318,6 +332,9 @@ export function SlideWorkspaceHeader({
   onImportJson,
 }: SlideWorkspaceHeaderProps) {
   const [activeTab, setActiveTab] = useState<RibbonTab>('home');
+  const [designScope, setDesignScope] = useState<'slide' | 'deck'>('slide');
+  const [shapesAnchor, setShapesAnchor] = useState<HTMLElement | null>(null);
+  const [models3dAnchor, setModels3dAnchor] = useState<HTMLElement | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
   );
@@ -501,6 +518,87 @@ export function SlideWorkspaceHeader({
 
             {activeTab === 'insert' && (
               <>
+                {/* Direct Canvas Annotation, Shapes, Drawing & 3D Studio Models */}
+                <RibbonTile
+                  icon={<Tag className="w-3.5 h-3.5" />}
+                  label="Label"
+                  tint="bg-blue-500/12 text-blue-600 dark:text-blue-400"
+                  onClick={() =>
+                    onInsertOverlay?.({
+                      id: makeSlideId('lbl'),
+                      kind: 'label',
+                      x: 64,
+                      y: 12,
+                      w: 22,
+                      h: 8,
+                      text: 'KEY POINT',
+                      bgColor: deck.brand?.accentOverride || '#2563EB',
+                      color: '#FFFFFF',
+                      fontSize: 12,
+                      fontWeight: 'bold',
+                    })
+                  }
+                />
+                <RibbonTile
+                  icon={<Type className="w-3.5 h-3.5" />}
+                  label="Text Box"
+                  tint="bg-slate-500/12 text-slate-700 dark:text-slate-300"
+                  onClick={() =>
+                    onInsertOverlay?.({
+                      id: makeSlideId('txt'),
+                      kind: 'textbox',
+                      x: 16,
+                      y: 66,
+                      w: 36,
+                      h: 14,
+                      text: 'Type note…',
+                      bgColor: '#FFFFFF',
+                      color: '#0F172A',
+                      borderColor: deck.brand?.accentOverride || '#2563EB',
+                      fontSize: 14,
+                    })
+                  }
+                />
+                <div
+                  onClick={(e) => {
+                    setModels3dAnchor(null);
+                    setShapesAnchor((prev) => (prev ? null : (e.currentTarget as HTMLElement)));
+                  }}
+                >
+                  <RibbonTile
+                    icon={<Shapes className="w-3.5 h-3.5" />}
+                    label="Shapes"
+                    tint="bg-violet-500/12 text-violet-600 dark:text-violet-400"
+                    active={Boolean(shapesAnchor)}
+                    onClick={() => {}}
+                  />
+                </div>
+                <RibbonTile
+                  icon={<Pencil className="w-3.5 h-3.5" />}
+                  label={drawMode ? 'Stop Draw' : 'Draw'}
+                  tint={
+                    drawMode
+                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                      : 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
+                  }
+                  active={drawMode}
+                  onClick={() => onToggleDrawMode?.()}
+                />
+                <div
+                  onClick={(e) => {
+                    setShapesAnchor(null);
+                    setModels3dAnchor((prev) => (prev ? null : (e.currentTarget as HTMLElement)));
+                  }}
+                >
+                  <RibbonTile
+                    icon={<Box className="w-3.5 h-3.5" />}
+                    label="3D Model"
+                    tint="bg-indigo-500/14 text-indigo-600 dark:text-indigo-400"
+                    active={Boolean(models3dAnchor)}
+                    onClick={() => {}}
+                  />
+                </div>
+                <RibbonDivider />
                 {INSERT_TILES.map(({ layout, label, icon: Icon, tint }) => (
                   <RibbonTile
                     key={layout}
@@ -519,14 +617,47 @@ export function SlideWorkspaceHeader({
 
             {activeTab === 'design' && (
               <>
+                <div className="shrink-0 flex flex-col justify-center gap-1 pr-2 border-r border-black/[0.08] dark:border-white/[0.09] mr-1">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-none">
+                    Apply to
+                  </span>
+                  <div className="inline-flex flex-col gap-0.5 p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06]">
+                    <button
+                      type="button"
+                      onClick={() => setDesignScope('slide')}
+                      className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        designScope === 'slide'
+                          ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                          : 'text-[#64748B] dark:text-[#94A3B8]'
+                      }`}
+                    >
+                      Slide {safeIndex + 1}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDesignScope('deck')}
+                      className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        designScope === 'deck'
+                          ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                          : 'text-[#64748B] dark:text-[#94A3B8]'
+                      }`}
+                    >
+                      All slides
+                    </button>
+                  </div>
+                </div>
                 {SLIDE_TEMPLATES.map((tpl) => {
-                  const active = tpl.id === deck.templateId;
+                  const effectiveTplId =
+                    designScope === 'slide'
+                      ? activeSlide?.templateId ?? deck.templateId
+                      : deck.templateId;
+                  const active = tpl.id === effectiveTplId;
                   return (
                     <button
                       key={tpl.id}
                       type="button"
-                      onClick={() => onSelectTemplate(tpl.id)}
-                      title={`${tpl.name} — ${tpl.tagline}`}
+                      onClick={() => onSelectTemplate(tpl.id, designScope)}
+                      title={`${tpl.name} — ${tpl.tagline} (applies design only, keeps your topic)`}
                       className={`shrink-0 flex flex-col items-start gap-1 p-1 rounded-[8px] border transition-colors cursor-pointer ${
                         active
                           ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
@@ -720,6 +851,21 @@ export function SlideWorkspaceHeader({
           </RibbonCarousel>
         </div>
       )}
+
+      <SlideShapesPopover
+        open={Boolean(shapesAnchor)}
+        anchorEl={shapesAnchor}
+        onClose={() => setShapesAnchor(null)}
+        accentHex={deck.brand?.accentOverride || '#2563EB'}
+        onInsertOverlay={(ov) => onInsertOverlay?.(ov)}
+      />
+
+      <Slide3DModelsPopover
+        open={Boolean(models3dAnchor)}
+        anchorEl={models3dAnchor}
+        onClose={() => setModels3dAnchor(null)}
+        onInsert3DModel={(ov) => onInsertOverlay?.(ov)}
+      />
 
       <input ref={fileInputRef} type="file" accept=".json" className="hidden" onChange={onImportJson} />
     </header>

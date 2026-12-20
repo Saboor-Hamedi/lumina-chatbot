@@ -209,7 +209,26 @@ export interface SlideMathSpec {
   steps?: string[];
 }
 
-export type SlideOverlayKind = 'text' | 'textbox' | 'badge' | 'shape' | 'arrow' | 'icon';
+export type SlideOverlayKind =
+  | 'text'
+  | 'textbox'
+  | 'label'
+  | 'badge'
+  | 'shape'
+  | 'line'
+  | 'arrow'
+  | 'icon'
+  | 'freehand'
+  | '3d-model';
+
+export type SlideOverlayShapeVariant =
+  | 'rect'
+  | 'rounded'
+  | 'pill'
+  | 'circle'
+  | 'diamond'
+  | 'triangle'
+  | 'callout';
 
 export interface SlideOverlayElement {
   id: string;
@@ -222,9 +241,20 @@ export interface SlideOverlayElement {
   text?: string;
   color?: string;
   bgColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  opacity?: number;
+  rotation?: number;
   fontSize?: number;
+  fontWeight?: 'normal' | 'semibold' | 'bold';
   iconName?: string;
-  shape?: 'rect' | 'pill' | 'circle';
+  shape?: SlideOverlayShapeVariant;
+  /** Image or rendered 3D Studio preview URL for 3d-model overlays */
+  imageUrl?: string;
+  /** Vault relative path back to the source .lumina3d.json scene */
+  vaultPath?: string;
+  /** Normalized 0..100 points inside the overlay bounding box for freehand strokes */
+  points?: Array<{ x: number; y: number }>;
 }
 
 export interface SlideOutlineItem {
@@ -238,6 +268,8 @@ export interface SlideOutlineItem {
 export interface SlideItem {
   id: string;
   layout: SlideLayoutId;
+  /** Optional per-slide design template override (falls back to deck.templateId) */
+  templateId?: SlideTemplateId;
   /** Optional chapter / section label displayed on the left rail */
   section?: string;
   kicker?: string;
@@ -396,6 +428,12 @@ const VALID_TEMPLATE_IDS = new Set<SlideTemplateId>([
   'velvet-plum',
   'oceanic-strategy',
   'graphite-minimal',
+  'atelier-espresso',
+  'atelier-parchment',
+  'arctic-glass',
+  'botanical-sage',
+  'solstice-indigo',
+  'coral-editorial',
 ]);
 
 export function makeSlideId(prefix = 'slide'): string {
@@ -683,10 +721,30 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
 
   let overlays: SlideOverlayElement[] | undefined;
   if (Array.isArray(src.overlays)) {
-    const validKinds = new Set<SlideOverlayKind>(['text', 'textbox', 'badge', 'shape', 'arrow', 'icon']);
+    const validKinds = new Set<SlideOverlayKind>([
+      'text',
+      'textbox',
+      'label',
+      'badge',
+      'shape',
+      'line',
+      'arrow',
+      'icon',
+      'freehand',
+      '3d-model',
+    ]);
+    const validShapes = new Set<SlideOverlayShapeVariant>([
+      'rect',
+      'rounded',
+      'pill',
+      'circle',
+      'diamond',
+      'triangle',
+      'callout',
+    ]);
     const parsed = src.overlays
       .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
-      .slice(0, 20)
+      .slice(0, 40)
       .map((o, idx2) => {
         const kind: SlideOverlayKind = validKinds.has(o.kind as SlideOverlayKind)
           ? (o.kind as SlideOverlayKind)
@@ -696,22 +754,63 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
           return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
         };
         const rawFontSize = Number(o.fontSize);
+        const rawBorderW = Number(o.borderWidth);
+        const rawOpacity = Number(o.opacity);
+        const rawRot = Number(o.rotation);
+        const rawImgUrl = typeof o.imageUrl === 'string' ? o.imageUrl.trim() : '';
+        const imageUrl =
+          rawImgUrl && isSafeImageUrl(rawImgUrl) && rawImgUrl.length <= 2_500_000
+            ? rawImgUrl
+            : undefined;
+        const points = Array.isArray(o.points)
+          ? o.points
+              .filter((p): p is { x: unknown; y: unknown } => Boolean(p && typeof p === 'object'))
+              .slice(0, 260)
+              .map((p) => ({
+                x: clampPct(p.x, 0, 0, 100),
+                y: clampPct(p.y, 0, 0, 100),
+              }))
+          : undefined;
+
         return {
           id: typeof o.id === 'string' && o.id.trim() ? o.id.trim().slice(0, 48) : makeSlideId(`ov${idx2}`),
           kind,
-          x: clampPct(o.x, 12, 0, 92),
-          y: clampPct(o.y, 16, 0, 90),
-          w: clampPct(o.w, 22, 4, 85),
-          h: clampPct(o.h, 12, 5, 70),
+          x: clampPct(o.x, 12, 0, 96),
+          y: clampPct(o.y, 16, 0, 95),
+          w: clampPct(o.w, 22, 2, 95),
+          h: clampPct(o.h, 12, 2, 90),
           text: cleanOptStr(o.text, 240),
           color: cleanHexColor(o.color),
           bgColor: cleanHexColor(o.bgColor),
+          borderColor: cleanHexColor(o.borderColor),
+          borderWidth:
+            Number.isFinite(rawBorderW) && rawBorderW >= 0 && rawBorderW <= 12
+              ? Math.round(rawBorderW)
+              : undefined,
+          opacity:
+            Number.isFinite(rawOpacity) && rawOpacity >= 0.05 && rawOpacity <= 1
+              ? Math.round(rawOpacity * 100) / 100
+              : undefined,
+          rotation:
+            Number.isFinite(rawRot) && rawRot >= -360 && rawRot <= 360
+              ? Math.round(rawRot)
+              : undefined,
           fontSize:
             Number.isFinite(rawFontSize) && rawFontSize >= 10 && rawFontSize <= 72
               ? Math.round(rawFontSize)
               : undefined,
+          fontWeight: (
+            o.fontWeight === 'normal' || o.fontWeight === 'semibold' || o.fontWeight === 'bold'
+              ? o.fontWeight
+              : undefined
+          ) as 'normal' | 'semibold' | 'bold' | undefined,
           iconName: cleanOptStr(o.iconName, 36),
-          shape: (o.shape === 'pill' || o.shape === 'circle' ? o.shape : 'rect') as 'rect' | 'pill' | 'circle',
+          shape: validShapes.has(o.shape as SlideOverlayShapeVariant)
+            ? (o.shape as SlideOverlayShapeVariant)
+            : 'rect',
+          imageUrl,
+          vaultPath: cleanOptStr(o.vaultPath, 240),
+          points: points && points.length >= 2 ? points : undefined,
         };
       });
     if (parsed.length > 0) overlays = parsed;
@@ -750,9 +849,14 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     }
   }
 
+  const slideTemplateId = VALID_TEMPLATE_IDS.has(src.templateId as SlideTemplateId)
+    ? (src.templateId as SlideTemplateId)
+    : undefined;
+
   return {
     id,
     layout,
+    templateId: slideTemplateId,
     section: cleanOptStr(src.section, 42),
     kicker: cleanOptStr(src.kicker, 64),
     title: cleanStr(src.title, `Slide ${index + 1}`, 120),

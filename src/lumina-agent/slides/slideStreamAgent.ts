@@ -1,11 +1,11 @@
 /**
  * Smart Streaming Inline Slide Agent
  * Gives the inline slide composer main-agent intelligence with real SSE streaming:
- * - Streams live thinking/planning steps + crisp prose replies (never dumps raw JSON to UI)
+ * - Emits structured Antigravity-style step traces + live thinking tokens + prose replies
  * - Answers pure questions/coaching about the deck without destroying slides
- * - Extracts readable text from OOXML imported slides so imported decks are understood
+ * - Connects directly to Lumina 3D Studio vault assets to bring 3D models & 3D texts onto slides
  * - Incrementally extracts & emits new/updated slides mid-stream so slides appear live & fast
- * - Instant deterministic fast-path for theme/delete/duplicate/reorder/concise commands
+ * - Instant deterministic fast-path for theme/delete/duplicate/3D insertion commands
  *
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
@@ -19,6 +19,7 @@ import {
   type SlideDeckDocument,
   type SlideItem,
 } from '../../lumina-slides/slideTypes.ts';
+import { listVaultVisualAssets, type VaultVisualAsset } from '../../services/vaultAssetsService.ts';
 import { extractPromptProfile } from './slideIntentParser.ts';
 import { extractJsonObject } from './slideLlmClient.ts';
 import {
@@ -38,14 +39,25 @@ import {
 } from './slideMediaAndQuality.ts';
 import {
   buildInlineSystemPrompt,
+  create3DModelOverlay,
   extractCompletedArrayObjects,
   isPureQuestion,
+  matchVault3DAsset,
   SLIDE_STREAM_JSON_MARKER as JSON_MARKER,
   summarizeSlideForContext,
+  WANTS_3D_STUDIO_RE,
 } from './slideStreamHelpers.ts';
-import { invokeStreamingSlideLlm } from './slideStreamLlm.ts';
+import { invokeStreamingSlideLlm, type ProviderAttemptEvent } from './slideStreamLlm.ts';
+
+export interface SlideAgentStep {
+  id: string;
+  label: string;
+  detail?: string;
+  status: 'running' | 'done' | 'error';
+}
 
 export type SlideStreamEvent =
+  | { type: 'step'; step: SlideAgentStep }
   | { type: 'thinking'; text: string }
   | { type: 'status'; label: string }
   | { type: 'message_delta'; text: string }
@@ -78,13 +90,126 @@ export async function streamSlideAgentUpdate(params: {
   const cleanDeck = sanitizeSlideDeck(params.deck);
   const now = new Date().toISOString();
   const wantsImage = WANTS_IMAGE_RE.test(params.instruction);
+  const wants3D = WANTS_3D_STUDIO_RE.test(params.instruction);
   const profile = extractPromptProfile(params.instruction);
+  let idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex));
+
+  const emitStep = (id: string, label: string, status: SlideAgentStep['status'], detail?: string) => {
+    emit({ type: 'step', step: { id, label, detail, status } });
+  };
+
+  const makeProviderHook = () => {
+    let activeStepId = 'model';
+    return (info: ProviderAttemptEvent) => {
+      if (info.status === 'connecting') {
+        emitStep(activeStepId, `Connecting to ${info.provider}`, 'running', info.model);
+        emit({ type: 'thinking', text: `→ Connecting to ${info.provider} (${info.model})…\n` });
+      } else if (info.status === 'fallback') {
+        emitStep(activeStepId, `Switching ${info.provider} model`, 'running', info.detail || info.model);
+        emit({ type: 'thinking', text: `→ ${info.detail || `Switched to ${info.model}`}\n` });
+      } else if (info.status === 'streaming') {
+        emitStep(activeStepId, `Connected to ${info.provider}`, 'done', info.model);
+        emitStep('write', 'Writing response', 'running', `Streaming from ${info.model}`);
+        emit({ type: 'thinking', text: `✓ Streaming live from ${info.provider}/${info.model}\n` });
+      } else if (info.status === 'failed') {
+        emitStep(activeStepId, `${info.provider} unavailable`, 'error', info.detail || info.model);
+        emit({
+          type: 'thinking',
+          text: `× ${info.provider}/${info.model} failed (${info.detail || 'unavailable'}), trying next option…\n`,
+        });
+        activeStepId = `model-${info.provider}`;
+      }
+    };
+  };
+
+  // Scan 3D Studio assets if the user mentions 3D models/text/editor
+  let assets3d: VaultVisualAsset[] = [];
+  if (wants3D) {
+    emitStep('vault3d', 'Scanning 3D Studio vault', 'running', 'Checking saved 3D models & 3D texts');
+    try {
+      assets3d = listVaultVisualAssets(40).filter((a) => a.kind === '3d');
+      emitStep(
+        'vault3d',
+        assets3d.length > 0
+          ? `Found ${assets3d.length} 3D Studio scene${assets3d.length === 1 ? '' : 's'}`
+          : 'No saved 3D Studio scenes yet',
+        'done',
+        assets3d.slice(0, 3).map((a) => a.name).join(', ') || 'Save a scene in 3D Studio first'
+      );
+      emit({
+        type: 'thinking',
+        text:
+          assets3d.length > 0
+            ? `Scanned 3D Studio vault: ${assets3d.map((a) => a.name).join(', ')}.\n`
+            : 'Checked 3D Studio vault: no saved .lumina3d.json scenes found.\n',
+      });
+    } catch {
+      emitStep('vault3d', 'Checked 3D Studio vault', 'done', '0 scenes found');
+    }
+  }
+
+  // 0. Direct fast-path: bring/insert/add a 3D Studio model or 3D text onto the active slide
+  const isDirect3DInsert =
+    wants3D &&
+    /\b(add|insert|bring|place|put|import|use|drop|attach)\b/i.test(params.instruction) &&
+    !/\b(create|generate|make)\s+(?:\d+\s+|new\s+)?slides?\b/i.test(params.instruction) &&
+    !/\b(rewrite|translate|all\s+slides|entire\s+deck)\b/i.test(params.instruction);
+
+  if (isDirect3DInsert) {
+    const explicitSlide = params.instruction.match(/\bslide\s+#?(\d{1,2})\b/i);
+    if (explicitSlide) {
+      idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, parseInt(explicitSlide[1], 10) - 1));
+    }
+
+    if (assets3d.length === 0) {
+      const msg =
+        'No saved 3D Studio scenes were found in your workspace yet. Open **3D Studio** in the sidebar, save your 3D model or 3D text scene, and then ask me to bring it onto any slide (or click **Insert → 3D Model**).';
+      emit({ type: 'message_delta', text: msg });
+      emit({
+        type: 'done',
+        deck: cleanDeck,
+        summary: 'No saved 3D Studio scenes found yet.',
+        reply: msg,
+        modified: false,
+        engine: 'vault-3d',
+      });
+      return null;
+    }
+
+    const matched = matchVault3DAsset(params.instruction, assets3d)!;
+    emitStep('place3d', `Placing "${matched.name}" on Slide ${idx + 1}`, 'running', matched.objectsSummary);
+    const targetSlide = cleanDeck.slides[idx];
+    const overlay = create3DModelOverlay(matched, targetSlide.overlays);
+    const updatedSlide: SlideItem = {
+      ...targetSlide,
+      overlays: [...(targetSlide.overlays ?? []), overlay],
+    };
+    const nextDeck: SlideDeckDocument = {
+      ...cleanDeck,
+      slides: cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s)),
+      updatedAt: now,
+    };
+    emitStep('place3d', `Placed "${matched.name}" on Slide ${idx + 1}`, 'done', 'Draggable & resizable 3D layer');
+    const reply = `Added **${matched.name}** from 3D Studio onto Slide ${idx + 1}${matched.objectsSummary ? ` (${matched.objectsSummary})` : ''}. Drag or resize it anywhere on the canvas.`;
+    emit({ type: 'message_delta', text: reply });
+    emit({
+      type: 'done',
+      deck: nextDeck,
+      summary: `Placed 3D model "${matched.name}" on Slide ${idx + 1}`,
+      reply,
+      modified: true,
+      focusIndex: idx,
+      engine: 'vault-3d',
+    });
+    return nextDeck;
+  }
 
   // 1. Instant local fast-path for pure theme switches or instant structural commands
   const wantsThemeOnly =
     SLIDE_THEME_RE.test(params.instruction) &&
     SLIDE_THEME_VERB_RE.test(params.instruction) &&
     !wantsImage &&
+    !wants3D &&
     !SLIDE_CONCISE_RE.test(params.instruction) &&
     !SLIDE_MORE_TEXT_RE.test(params.instruction) &&
     !/\b(add|insert|delete|remove|split|translate|quiz|diagram|chart|code|dialogue|comparison|timeline|visual|image|photo)\b/i.test(
@@ -97,15 +222,17 @@ export async function streamSlideAgentUpdate(params: {
     );
 
   if (wantsThemeOnly || isInstantDeleteOrDuplicate) {
-    emit({ type: 'thinking', text: 'Applying instant structural update locally…' });
+    emitStep('local', 'Applying instant slide update', 'running');
+    emit({ type: 'thinking', text: 'Detected instant structural/theme command — applying locally without LLM latency.\n' });
     const localRes = await applyDeterministicLocalUpdate(
       cleanDeck,
       params.instruction,
       'all',
-      Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex)),
+      idx,
       params.provider,
       params.model
     );
+    emitStep('local', 'Applied update', 'done', localRes.summary);
     emit({ type: 'message_delta', text: localRes.summary });
     emit({
       type: 'done',
@@ -119,9 +246,12 @@ export async function streamSlideAgentUpdate(params: {
   }
 
   // 2. Smart Q&A / Coaching path (answers questions cleanly without modifying slides!)
-  let idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex));
   if (isPureQuestion(params.instruction)) {
-    emit({ type: 'thinking', text: `Analyzing "${cleanDeck.title}" (${cleanDeck.slides.length} slides) to answer your question…` });
+    emitStep('inspect', `Reading "${cleanDeck.title}"`, 'done', `${cleanDeck.slides.length} slides · viewing Slide ${idx + 1}`);
+    emit({
+      type: 'thinking',
+      text: `Reading deck "${cleanDeck.title}" (${cleanDeck.slides.length} slides, focused on Slide #${idx + 1}) to answer your question.\n`,
+    });
     emit({ type: 'status', label: 'Answering…' });
 
     const outline = cleanDeck.slides.map((s, i) => summarizeSlideForContext(s, i)).join('\n');
@@ -133,7 +263,7 @@ export async function streamSlideAgentUpdate(params: {
 
     let reply = '';
     const qaRes = await invokeStreamingSlideLlm({
-      systemPrompt: buildInlineSystemPrompt('qa'),
+      systemPrompt: buildInlineSystemPrompt('qa', undefined, assets3d),
       history: params.history,
       userPrompt: qaPrompt,
       maxTokens: 900,
@@ -141,6 +271,7 @@ export async function streamSlideAgentUpdate(params: {
       preferredModel: params.model,
       signal,
       callbacks: {
+        onProviderAttempt: makeProviderHook(),
         onThinking: (chunk) => emit({ type: 'thinking', text: chunk }),
         onContent: (chunk) => {
           reply += chunk;
@@ -149,9 +280,17 @@ export async function streamSlideAgentUpdate(params: {
       },
     });
 
+    if (signal?.aborted) return null;
+
+    if (reply.trim()) {
+      emitStep('write', 'Answer complete', 'done', qaRes?.engine);
+    } else {
+      emitStep('write', 'Answered locally', 'done', 'No cloud model responded in time');
+    }
+
     const finalReply =
       reply.trim() ||
-      `Your deck "${cleanDeck.title}" has ${cleanDeck.slides.length} slides (currently on Slide ${idx + 1}: "${cleanDeck.slides[idx]?.title || 'Untitled'}"). Ask me to edit any slide, add new slides, or tighten copy!`;
+      `Your deck "${cleanDeck.title}" has ${cleanDeck.slides.length} slides (currently on Slide ${idx + 1}: "${cleanDeck.slides[idx]?.title || 'Untitled'}"). Check your API key in Settings if you expected a cloud AI reply, or ask me to edit slides directly.`;
     if (!reply.trim()) emit({ type: 'message_delta', text: finalReply });
     emit({
       type: 'done',
@@ -209,7 +348,6 @@ export async function streamSlideAgentUpdate(params: {
         ? 'range'
         : 'all';
 
-  // Compute insert position for 'add' mode
   const afterMatch = lowerInstr.match(/after\s+slide\s+#?(\d{1,2})/);
   const beforeMatch = lowerInstr.match(/before\s+slide\s+#?(\d{1,2})/);
   const atEnd = /\b(at\s+the\s+end|end\s+of\s+(the\s+)?deck|last)\b/.test(lowerInstr);
@@ -221,17 +359,17 @@ export async function streamSlideAgentUpdate(params: {
         ? Math.max(1, Math.min(cleanDeck.slides.length, parseInt(afterMatch[1], 10)))
         : Math.min(cleanDeck.slides.length, idx + 1);
 
-  emit({
-    type: 'thinking',
-    text:
-      mode === 'add'
-        ? `Planning ${requestedAddCount} new slide${requestedAddCount === 1 ? '' : 's'} matching "${cleanDeck.title}"…\n`
-        : mode === 'single'
-          ? `Reviewing Slide ${idx + 1} in context of "${cleanDeck.title}"…\n`
-          : mode === 'range'
-            ? `Planning targeted updates for Slides ${rangeStart ?? idx + 1}–${rangeEnd ?? idx + 1}…\n`
-            : `Reviewing all ${cleanDeck.slides.length} slides for a cohesive update…\n`,
-  });
+  const scopeSummary =
+    mode === 'add'
+      ? `Adding ${requestedAddCount} new slide${requestedAddCount === 1 ? '' : 's'} after Slide ${insertAt}`
+      : mode === 'single'
+        ? `Editing Slide ${idx + 1}: "${cleanDeck.slides[idx]?.title || 'Untitled'}"`
+        : mode === 'range'
+          ? `Editing Slides ${rangeStart ?? idx + 1}–${rangeEnd ?? idx + 1}`
+          : `Updating ${cleanDeck.slides.length} slides across "${cleanDeck.title}"`;
+
+  emitStep('inspect', 'Analyzed slide context', 'done', scopeSummary);
+  emit({ type: 'thinking', text: `Scope: ${scopeSummary}.\n` });
   emit({
     type: 'status',
     label:
@@ -254,6 +392,7 @@ export async function streamSlideAgentUpdate(params: {
       ooxmlScene: undefined,
       ooxmlTextSummary: target.ooxmlScene ? summarizeSlideForContext(target, idx) : undefined,
       image: target.image ? { alt: target.image.alt, position: target.image.position } : undefined,
+      overlays: target.overlays?.map((o) => ({ ...o, imageUrl: o.imageUrl ? '[attached]' : undefined })),
     };
     userPrompt = [
       `Deck Title: ${cleanDeck.title}`,
@@ -287,6 +426,7 @@ export async function streamSlideAgentUpdate(params: {
       ooxmlScene: undefined,
       ooxmlTextSummary: s.ooxmlScene ? summarizeSlideForContext(s, sNum - 1 + o) : undefined,
       image: s.image ? { alt: s.image.alt, position: s.image.position } : undefined,
+      overlays: undefined,
     }));
     userPrompt = [
       `Deck Title: ${cleanDeck.title}`,
@@ -296,6 +436,7 @@ export async function streamSlideAgentUpdate(params: {
     ].join('\n\n');
     maxTokens = Math.min(4600, Math.max(1800, slice.length * 420));
   } else {
+    // Keep full-deck payload compact even on 20+ slide imported decks so LLM responds fast
     const compactDeck = {
       title: cleanDeck.title,
       subtitle: cleanDeck.subtitle,
@@ -304,10 +445,13 @@ export async function streamSlideAgentUpdate(params: {
       language: cleanDeck.language,
       audience: cleanDeck.audience,
       slides: cleanDeck.slides.map((s, i) => ({
-        ...s,
-        ooxmlScene: undefined,
+        id: s.id,
+        layout: s.layout,
+        title: s.title,
+        subtitle: s.subtitle,
+        bullets: s.bullets?.slice(0, 5),
+        callout: s.callout,
         ooxmlTextSummary: s.ooxmlScene ? summarizeSlideForContext(s, i) : undefined,
-        image: s.image ? { alt: s.image.alt, position: s.image.position } : undefined,
       })),
     };
     userPrompt = [
@@ -317,18 +461,16 @@ export async function streamSlideAgentUpdate(params: {
     ]
       .filter(Boolean)
       .join('\n\n');
-    maxTokens = Math.min(7200, Math.max(3600, (cleanDeck.slides.length + 3) * 380));
+    maxTokens = Math.min(6400, Math.max(2600, (cleanDeck.slides.length + 2) * 320));
   }
 
-  // Stream live response: prose before JSON_MARKER goes straight to message_delta,
-  // while slides arriving after JSON_MARKER emit live preview_slide events!
   let rawBuffer = '';
   let proseEmittedLen = 0;
   let seenMarker = false;
   let emittedSlideCount = 0;
 
   const llmRes = await invokeStreamingSlideLlm({
-    systemPrompt: buildInlineSystemPrompt(mode, requestedAddCount),
+    systemPrompt: buildInlineSystemPrompt(mode, requestedAddCount, assets3d),
     history: params.history,
     userPrompt,
     maxTokens,
@@ -336,6 +478,7 @@ export async function streamSlideAgentUpdate(params: {
     preferredModel: params.model,
     signal,
     callbacks: {
+      onProviderAttempt: makeProviderHook(),
       onThinking: (chunk) => emit({ type: 'thinking', text: chunk }),
       onContent: (chunk) => {
         rawBuffer += chunk;
@@ -350,13 +493,12 @@ export async function streamSlideAgentUpdate(params: {
               proseEmittedLen = splitAt;
             }
             seenMarker = true;
+            emitStep('write', 'Drafting slide structure', 'running', 'Generating structured layout');
             emit({ type: 'status', label: 'Building slide layout…' });
           } else {
-            // Keep a small tail held back so we never leak half of <<<SLIDES_JSON>>>
             const safeEnd = Math.max(proseEmittedLen, rawBuffer.length - JSON_MARKER.length);
             if (safeEnd > proseEmittedLen) {
               const delta = rawBuffer.slice(proseEmittedLen, safeEnd);
-              // Stop leaking prose if the model jumped straight into JSON
               if (!delta.trimStart().startsWith('{') && !delta.trimStart().startsWith('```')) {
                 emit({ type: 'message_delta', text: delta });
               }
@@ -387,6 +529,14 @@ export async function streamSlideAgentUpdate(params: {
               index: targetPosition,
               totalHint: mode === 'add' ? requestedAddCount : undefined,
             });
+            emitStep(
+              'write',
+              mode === 'add'
+                ? `Drafted slide ${emittedSlideCount + 1} of ${requestedAddCount}`
+                : `Drafted slide ${emittedSlideCount + 1}`,
+              'running',
+              preview.title
+            );
             emit({
               type: 'status',
               label:
@@ -409,14 +559,31 @@ export async function streamSlideAgentUpdate(params: {
   const jsonSlice = markerPos !== -1 ? fullText.slice(markerPos + JSON_MARKER.length) : fullText;
   const parsed = jsonSlice ? extractJsonObject(jsonSlice) : null;
 
+  const attach3DIfRequested = (slide: SlideItem, rawSlide: Record<string, unknown>): SlideItem => {
+    const requested3dId = typeof rawSlide.vault3dAssetId === 'string' ? rawSlide.vault3dAssetId.trim() : '';
+    if (!requested3dId || assets3d.length === 0) return slide;
+    const found = assets3d.find((a) => a.id === requested3dId || a.name.toLowerCase() === requested3dId.toLowerCase());
+    if (!found) return slide;
+    return {
+      ...slide,
+      overlays: [...(slide.overlays ?? []), create3DModelOverlay(found, slide.overlays)],
+    };
+  };
+
   // Apply parsed JSON cleanly per mode
   if (parsed && mode === 'single' && parsed.slide && typeof parsed.slide === 'object') {
     const targetSlide = cleanDeck.slides[idx];
     const rawSlide = parsed.slide as Record<string, unknown>;
-    const updatedSlide = normalizeDialogueFromEdit(
-      sanitizeSlideItem({ ...rawSlide, id: targetSlide.id }, idx),
+    let updatedSlide = normalizeDialogueFromEdit(
+      sanitizeSlideItem({ ...rawSlide, id: targetSlide.id, templateId: targetSlide.templateId }, idx),
       params.instruction
     );
+
+    // Preserve existing overlays unless explicitly replaced
+    if (!updatedSlide.overlays && targetSlide.overlays) {
+      updatedSlide.overlays = targetSlide.overlays;
+    }
+    updatedSlide = attach3DIfRequested(updatedSlide, rawSlide);
 
     if (/\b(remove|delete|clear)\s+(the\s+)?(image|photo|visual|picture)\b/i.test(params.instruction)) {
       updatedSlide.image = undefined;
@@ -424,13 +591,14 @@ export async function streamSlideAgentUpdate(params: {
       (typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim()) ||
       (wantsImage && updatedSlide.layout !== 'diagram')
     ) {
+      emitStep('media', 'Generating slide visual', 'running');
       emit({ type: 'status', label: 'Creating slide visual…' });
       const basePrompt =
         (typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim()) ||
         `${updatedSlide.title} — ${params.instruction}`;
       const gen = await generateSlideImageWithAgent({
         prompt: basePrompt,
-        templateId: cleanDeck.templateId,
+        templateId: updatedSlide.templateId ?? cleanDeck.templateId,
         provider: params.provider,
         model: params.model,
       });
@@ -441,6 +609,7 @@ export async function streamSlideAgentUpdate(params: {
         position: normalizeImagePosition(rawSlide.imagePosition, targetSlide.image?.position ?? 'right'),
         fit: targetSlide.image?.fit ?? 'cover',
       };
+      emitStep('media', 'Visual ready', 'done');
     } else if (!updatedSlide.image && targetSlide.image) {
       updatedSlide.image = targetSlide.image;
     }
@@ -450,6 +619,7 @@ export async function streamSlideAgentUpdate(params: {
       slides: cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s)),
       updatedAt: now,
     };
+    emitStep('write', `Updated Slide ${idx + 1}`, 'done', updatedSlide.title);
     const summary =
       (typeof parsed.summary === 'string' && parsed.summary.trim()) ||
       proseLead ||
@@ -473,9 +643,12 @@ export async function streamSlideAgentUpdate(params: {
     );
     const activeSlide = cleanDeck.slides[idx];
     const sanitizedNew: SlideItem[] = rawNew.slice(0, requestedAddCount).map((raw, offset) =>
-      sanitizeSlideItem(
-        { ...raw, id: makeSlideId(), section: raw.section ?? activeSlide.section },
-        insertAt + offset
+      attach3DIfRequested(
+        sanitizeSlideItem(
+          { ...raw, id: makeSlideId(), section: raw.section ?? activeSlide.section },
+          insertAt + offset
+        ),
+        raw
       )
     );
     const nextSlides = [
@@ -488,6 +661,7 @@ export async function streamSlideAgentUpdate(params: {
       cleanDeck.title,
       'general'
     );
+    emitStep('write', `Added ${sanitizedNew.length} new slide${sanitizedNew.length === 1 ? '' : 's'}`, 'done');
     const summary =
       (typeof parsed.summary === 'string' && parsed.summary.trim()) ||
       proseLead ||
@@ -516,11 +690,12 @@ export async function streamSlideAgentUpdate(params: {
     const sanitizedSlice = rawUpdated.map((raw, offset) => {
       const orig = cleanDeck.slides[sIdx + offset];
       const nextSlide = sanitizeSlideItem(
-        { ...raw, id: orig?.id ?? makeSlideId(`r${offset}`) },
+        { ...raw, id: orig?.id ?? makeSlideId(`r${offset}`), templateId: orig?.templateId },
         sIdx + offset
       );
       if (!nextSlide.image && orig?.image) nextSlide.image = orig.image;
-      return nextSlide;
+      if (!nextSlide.overlays && orig?.overlays) nextSlide.overlays = orig.overlays;
+      return attach3DIfRequested(nextSlide, raw);
     });
     const mergedSlides = [
       ...cleanDeck.slides.slice(0, sIdx),
@@ -537,6 +712,7 @@ export async function streamSlideAgentUpdate(params: {
       params.provider,
       params.model
     );
+    emitStep('write', `Updated Slides ${sNum}–${eNum}`, 'done');
     const summary =
       (typeof parsed.summary === 'string' && parsed.summary.trim()) ||
       proseLead ||
@@ -586,9 +762,13 @@ export async function streamSlideAgentUpdate(params: {
     const mergedImages: SlideDeckDocument = {
       ...baseDeck,
       slides: baseDeck.slides.map((s, i) => {
-        if (s.image?.url) return s;
         const prev = cleanDeck.slides.find((p) => p.id === s.id) ?? cleanDeck.slides[i];
-        return prev?.image ? { ...s, image: prev.image } : s;
+        return {
+          ...s,
+          image: s.image?.url ? s.image : prev?.image,
+          overlays: s.overlays ?? prev?.overlays,
+          templateId: s.templateId ?? prev?.templateId,
+        };
       }),
     };
     const hydrated = await hydrateDeckSlideImages(
@@ -597,6 +777,7 @@ export async function streamSlideAgentUpdate(params: {
       params.provider,
       params.model
     );
+    emitStep('write', `Updated ${hydrated.slides.length} slides`, 'done');
     const summary =
       (typeof parsed?.summary === 'string' && parsed.summary.trim()) ||
       proseLead ||
@@ -614,7 +795,8 @@ export async function streamSlideAgentUpdate(params: {
   }
 
   // Deterministic fallback when no LLM provider key is configured or JSON failed
-  emit({ type: 'thinking', text: 'Applying local slide assistant fallback…' });
+  emitStep('fallback', 'Applying local slide assistant', 'running', 'Cloud model unavailable — applying deterministic update');
+  emit({ type: 'thinking', text: 'Cloud LLM unavailable or returned non-JSON — applying smart local fallback.\n' });
   const fallback = await applyDeterministicLocalUpdate(
     cleanDeck,
     params.instruction,
@@ -625,6 +807,7 @@ export async function streamSlideAgentUpdate(params: {
     rangeStart,
     rangeEnd
   );
+  emitStep('fallback', 'Applied local update', 'done', fallback.summary);
   emit({ type: 'message_delta', text: fallback.summary });
   emit({
     type: 'done',

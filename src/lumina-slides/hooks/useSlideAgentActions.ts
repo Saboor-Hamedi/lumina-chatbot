@@ -22,8 +22,16 @@ import {
 } from '../slideTypes';
 import { compressImageFileToDataUrl } from '../utils/slideWorkspaceMedia';
 
+export interface SlideAgentStep {
+  id: string;
+  label: string;
+  detail?: string;
+  status: 'running' | 'done' | 'error';
+}
+
 interface SlideStreamSseEvent {
-  type: 'thinking' | 'status' | 'message_delta' | 'preview_slide' | 'done' | 'error';
+  type: 'step' | 'thinking' | 'status' | 'message_delta' | 'preview_slide' | 'done' | 'error';
+  step?: SlideAgentStep;
   text?: string;
   label?: string;
   slide?: SlideItem;
@@ -82,12 +90,15 @@ export function useSlideAgentActions({
   onNotify,
 }: UseSlideAgentActionsOptions) {
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
+  const [streamSteps, setStreamSteps] = useState<SlideAgentStep[]>([]);
   const [streamThinking, setStreamThinking] = useState<string>('');
   const [streamReply, setStreamReply] = useState<string>('');
   const [streamSlideCount, setStreamSlideCount] = useState<number>(0);
+  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
 
   const agentHistoryRef = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const userStoppedRef = useRef<boolean>(false);
   const lastDeckIdRef = useRef<string>(deck.id);
 
   // Reset inline conversation context when switching presentations
@@ -96,9 +107,11 @@ export function useSlideAgentActions({
       lastDeckIdRef.current = deck.id;
       agentHistoryRef.current = [];
       setStreamStatus(null);
+      setStreamSteps([]);
       setStreamThinking('');
       setStreamReply('');
       setStreamSlideCount(0);
+      setStreamStartedAt(null);
     }
   }, [deck.id]);
 
@@ -110,18 +123,25 @@ export function useSlideAgentActions({
   }, []);
 
   const handleStopAgentStream = useCallback(() => {
+    userStoppedRef.current = true;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setIsAgentBusy(false);
     setStreamStatus(null);
+    setStreamSteps((prev) =>
+      prev.map((s) => (s.status === 'running' ? { ...s, status: 'error', detail: 'Stopped' } : s))
+    );
+    setStreamReply((prev) => prev || 'Stopped.');
   }, [setIsAgentBusy]);
 
   const handleClearAgentStream = useCallback(() => {
     if (isAgentBusy) return;
     setStreamStatus(null);
+    setStreamSteps([]);
     setStreamThinking('');
     setStreamReply('');
     setStreamSlideCount(0);
+    setStreamStartedAt(null);
   }, [isAgentBusy]);
 
   const handleUploadImageFile = useCallback(
@@ -251,6 +271,21 @@ export function useSlideAgentActions({
     preAgentDeckRef.current = baseDeck;
     setCanRevertAgentEdit(false);
     setIsAgentBusy(true);
+    userStoppedRef.current = false;
+    setStreamStartedAt(Date.now());
+    setStreamSteps([
+      {
+        id: 'init',
+        label:
+          scope === 'range' && range
+            ? `Inspecting Slides ${range.start}–${range.end}`
+            : scope === 'single'
+              ? `Inspecting Slide ${targetIdx + 1}`
+              : `Inspecting ${baseDeck.slides.length} slides`,
+        detail: baseDeck.title,
+        status: 'running',
+      },
+    ]);
     setStreamThinking('');
     setStreamReply('');
     setStreamSlideCount(0);
@@ -258,12 +293,22 @@ export function useSlideAgentActions({
       scope === 'range' && range
         ? `Updating Slides ${range.start}–${range.end}…`
         : scope === 'single'
-          ? `Thinking about Slide ${targetIdx + 1}…`
-          : `Thinking about all ${baseDeck.slides.length} slides…`
+          ? `Working on Slide ${targetIdx + 1}…`
+          : `Working on ${baseDeck.slides.length} slides…`
     );
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    let timedOutByWatchdog = false;
+    let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+    const armWatchdog = (ms = 32_000) => {
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+      watchdogTimer = setTimeout(() => {
+        timedOutByWatchdog = true;
+        controller.abort();
+      }, ms);
+    };
+    armWatchdog(32_000);
 
     let receivedAnyEvent = false;
     let receivedDone = false;
@@ -341,7 +386,20 @@ export function useSlideAgentActions({
 
       const processEvent = (evt: SlideStreamSseEvent) => {
         receivedAnyEvent = true;
-        if (evt.type === 'thinking' && evt.text) {
+        armWatchdog(32_000);
+        if (evt.type === 'step' && evt.step) {
+          const incoming = evt.step;
+          setStreamSteps((prev) => {
+            const withoutInit = prev.filter((s) => s.id !== 'init');
+            const idxFound = withoutInit.findIndex((s) => s.id === incoming.id);
+            if (idxFound >= 0) {
+              const copy = [...withoutInit];
+              copy[idxFound] = incoming;
+              return copy;
+            }
+            return [...withoutInit, incoming];
+          });
+        } else if (evt.type === 'thinking' && evt.text) {
           setStreamThinking((prev) => (prev ? `${prev}${evt.text}` : evt.text ?? ''));
         } else if (evt.type === 'status' && evt.label) {
           setStreamStatus(evt.label);
@@ -411,7 +469,16 @@ export function useSlideAgentActions({
           commitDeck(preAgentDeckRef.current, false);
         }
         setStreamStatus(null);
-        setStreamReply((prev) => prev || 'Stopped.');
+        if (timedOutByWatchdog && !userStoppedRef.current) {
+          setStreamSteps((prev) =>
+            prev.map((s) => (s.status === 'running' ? { ...s, status: 'error', detail: 'Timed out' } : s))
+          );
+          setStreamReply(
+            'Timed out waiting for the AI provider to respond. Check your active provider/API key in Settings, or try a shorter scope.'
+          );
+        } else {
+          setStreamReply((prev) => prev || 'Stopped.');
+        }
         return;
       }
 
@@ -451,6 +518,7 @@ export function useSlideAgentActions({
       setStreamReply(msg);
       onNotify?.('Slide Agent error', msg, 'error');
     } finally {
+      if (watchdogTimer) clearTimeout(watchdogTimer);
       abortControllerRef.current = null;
       setStreamStatus(null);
       setIsAgentBusy(false);
@@ -555,9 +623,11 @@ export function useSlideAgentActions({
 
   return {
     streamStatus,
+    streamSteps,
     streamThinking,
     streamReply,
     streamSlideCount,
+    streamStartedAt,
     handleStopAgentStream,
     handleClearAgentStream,
     handleUploadImageFile,

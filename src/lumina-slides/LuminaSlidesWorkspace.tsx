@@ -29,6 +29,7 @@ import {
   type SlideLayoutId,
   type SlideMasterTheme,
   type SlideOutlineItem,
+  type SlideOverlayElement,
   type SlideTemplateId,
   type SlideTransitionId,
 } from './slideTypes';
@@ -41,6 +42,10 @@ import { SlideWorkspaceModals } from './components/SlideWorkspaceModals';
 import { useSlideAgentActions } from './hooks/useSlideAgentActions';
 import { useSlideDeckExports } from './hooks/useSlideDeckExports';
 import { analyzeSlideDensity, splitDenseSlide } from './utils/slideDensityGuard';
+import {
+  applyDesignTemplateToSlide,
+  convertSlideLayoutPreservingContent,
+} from './utils/slideLayoutConverter';
 import { exportSlideDeckToJson } from './utils/slidePdfExporter';
 
 interface LuminaSlidesWorkspaceProps {
@@ -89,6 +94,7 @@ export function LuminaSlidesWorkspace({
   const [showLeftRail, setShowLeftRail] = useState(true);
   const [ribbonPinned, setRibbonPinned] = useState(true);
   const [showNotes, setShowNotes] = useState(false);
+  const [drawMode, setDrawMode] = useState(false);
 
   // Load persisted ribbon pin preference from OS app-data settings.json
   useEffect(() => {
@@ -370,41 +376,38 @@ export function LuminaSlidesWorkspace({
   );
 
   const handleSwitchLayout = (layout: SlideLayoutId) => {
-    const templateSlide = createSlideForLayout(layout, safeIndex);
-    const merged: SlideItem = {
-      ...templateSlide,
-      id: activeSlide.id,
-      section: activeSlide.section,
-      kicker: activeSlide.kicker ?? templateSlide.kicker,
-      title: activeSlide.title || templateSlide.title,
-      subtitle: activeSlide.subtitle ?? templateSlide.subtitle,
-      bullets: activeSlide.bullets ?? templateSlide.bullets,
-      callout: activeSlide.callout ?? templateSlide.callout,
-      metrics: activeSlide.metrics ?? templateSlide.metrics,
-      columns: activeSlide.columns ?? templateSlide.columns,
-      timeline: activeSlide.timeline ?? templateSlide.timeline,
-      comparison: activeSlide.comparison ?? templateSlide.comparison,
-      quote: activeSlide.quote ?? templateSlide.quote,
-      chart: activeSlide.chart ?? templateSlide.chart,
-      quiz: activeSlide.quiz ?? templateSlide.quiz,
-      dialogue: activeSlide.dialogue ?? templateSlide.dialogue,
-      code: activeSlide.code ?? templateSlide.code,
-      diagram: activeSlide.diagram ?? templateSlide.diagram,
-      table: activeSlide.table ?? templateSlide.table,
-      math: activeSlide.math ?? templateSlide.math,
-      overlays: activeSlide.overlays,
-      image: activeSlide.image,
-      citation: activeSlide.citation,
-      notes: activeSlide.notes ?? templateSlide.notes,
-      layout,
-    };
+    const merged = convertSlideLayoutPreservingContent(activeSlide, layout);
     const nextSlides = deck.slides.map((s, i) => (i === safeIndex ? merged : s));
     commitDeck({ ...deck, slides: nextSlides, updatedAt: new Date().toISOString() });
   };
 
-  const handleSelectTemplate = (templateId: SlideTemplateId) => {
-    commitDeck({ ...deck, templateId, updatedAt: new Date().toISOString() });
+  const handleSelectTemplate = (templateId: SlideTemplateId, applyTo: 'slide' | 'deck' = 'deck') => {
+    if (applyTo === 'slide') {
+      const nextSlides = deck.slides.map((s, i) =>
+        i === safeIndex ? applyDesignTemplateToSlide(s, templateId, false) : s
+      );
+      commitDeck({ ...deck, slides: nextSlides, updatedAt: new Date().toISOString() });
+    } else {
+      const nextSlides = deck.slides.map((s) => applyDesignTemplateToSlide(s, templateId, true));
+      commitDeck({
+        ...deck,
+        templateId,
+        slides: nextSlides,
+        updatedAt: new Date().toISOString(),
+      });
+    }
   };
+
+  const handleInsertOverlay = useCallback(
+    (ov: SlideOverlayElement) => {
+      setDrawMode(false);
+      handleUpdateActiveSlide(
+        { overlays: [...(activeSlide.overlays ?? []), ov] },
+        true
+      );
+    },
+    [activeSlide.overlays, handleUpdateActiveSlide]
+  );
 
   const handleChangeTransition = (transition: SlideTransitionId) => {
     commitDeck({ ...deck, transition, updatedAt: new Date().toISOString() }, false);
@@ -497,9 +500,11 @@ export function LuminaSlidesWorkspace({
 
   const {
     streamStatus,
+    streamSteps,
     streamThinking,
     streamReply,
     streamSlideCount,
+    streamStartedAt,
     handleStopAgentStream,
     handleClearAgentStream,
     handleUploadImageFile,
@@ -563,6 +568,7 @@ export function LuminaSlidesWorkspace({
         showLeftRail={showLeftRail}
         ribbonPinned={ribbonPinned}
         showNotes={showNotes}
+        drawMode={drawMode}
         isExporting={isExporting}
         exportProgress={exportProgress}
         isAgentBusy={isAgentBusy}
@@ -578,6 +584,8 @@ export function LuminaSlidesWorkspace({
         onAddSlide={handleAddSlide}
         onSwitchLayout={handleSwitchLayout}
         onSelectTemplate={handleSelectTemplate}
+        onInsertOverlay={handleInsertOverlay}
+        onToggleDrawMode={() => setDrawMode((v) => !v)}
         onSaveBrandKit={handleSaveBrandKit}
         onSaveMaster={handleSaveMaster}
         onToggleNotes={() => setShowNotes((v) => !v)}
@@ -643,13 +651,15 @@ export function LuminaSlidesWorkspace({
                     deckTitle={deck.title}
                     deckAuthor={deck.author}
                     deckUpdatedAt={deck.updatedAt}
-                    templateId={deck.templateId}
+                    templateId={activeSlide.templateId ?? deck.templateId}
                     brand={deck.brand}
                     master={deck.master}
                     direction={deck.direction}
                     slideIndex={safeIndex}
                     totalSlides={deck.slides.length}
                     editable
+                    drawMode={drawMode}
+                    drawColor={deck.brand?.accentOverride || '#2563EB'}
                     isGeneratingImage={isGeneratingImage}
                     onChangeSlide={(patch, pushUndo) => handleUpdateActiveSlide(patch, pushUndo ?? false)}
                     onRequestAiImage={() => void handleGenerateAiSlideImage()}
@@ -711,9 +721,11 @@ export function LuminaSlidesWorkspace({
                   isBusy={isAgentBusy}
                   lastSummary={lastAgentSummary}
                   streamStatus={streamStatus}
+                  streamSteps={streamSteps}
                   streamThinking={streamThinking}
                   streamReply={streamReply}
                   streamSlideCount={streamSlideCount}
+                  streamStartedAt={streamStartedAt}
                   onStopStream={handleStopAgentStream}
                   onClearStream={handleClearAgentStream}
                   canRevert={canRevertAgentEdit}

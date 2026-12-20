@@ -1928,15 +1928,24 @@ async function startServer() {
 
     const abortController = new AbortController();
     let closed = false;
-    req.on('close', () => {
+    const handleClose = () => {
+      if (closed) return;
       closed = true;
       abortController.abort();
-    });
+    };
+    req.on('close', handleClose);
+    res.on('close', handleClose);
 
     const emit = (evt: unknown) => {
       if (closed || res.writableEnded) return;
       res.write(`data: ${JSON.stringify(evt)}\n\n`);
     };
+
+    const keepalive = setInterval(() => {
+      if (!closed && !res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 5000);
 
     try {
       const updatedDeck = await streamSlideAgentUpdate({
@@ -1973,6 +1982,7 @@ async function startServer() {
         });
       }
     } finally {
+      clearInterval(keepalive);
       if (!res.writableEnded) {
         res.end();
       }

@@ -315,7 +315,7 @@ export function SlideThumbnailsRail({
                           deckTitle={deck.title}
                           deckAuthor={deck.author}
                           deckUpdatedAt={deck.updatedAt}
-                          templateId={deck.templateId}
+                          templateId={slide.templateId ?? deck.templateId}
                           brand={deck.brand}
                           master={deck.master}
                           direction={deck.direction}

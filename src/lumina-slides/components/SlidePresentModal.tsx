@@ -63,7 +63,7 @@ export function SlidePresentModal({
   const slide = deck.slides[safeIdx];
   const nextSlide = safeIdx + 1 < total ? deck.slides[safeIdx + 1] : null;
   const transition: SlideTransitionId = deck.transition ?? 'fade';
-  const activeTemplate = resolveSlideTemplate(deck.templateId, deck.brand, deck.master);
+  const activeTemplate = resolveSlideTemplate(slide?.templateId ?? deck.templateId, deck.brand, deck.master);
 
   // UI overlay states
   const [showHud, setShowHud] = useState(false);
@@ -544,7 +544,7 @@ export function SlidePresentModal({
               deckTitle={deck.title}
               deckAuthor={deck.author}
               deckUpdatedAt={deck.updatedAt}
-              templateId={deck.templateId}
+              templateId={slide.templateId ?? deck.templateId}
               brand={deck.brand}
               master={deck.master}
               direction={deck.direction}

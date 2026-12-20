@@ -1,14 +1,20 @@
 /**
  * Slide Stream Helpers
- * Pure context summarizers, Q&A intent detection, incremental JSON slide array
- * parser, and system prompt builders shared by the streaming inline Slide Agent.
+ * Pure context summarizers, Q&A intent detection, 3D Studio asset matching,
+ * incremental JSON slide array parser, and system prompt builders shared by
+ * the streaming inline Slide Agent.
  *
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
-import type { SlideItem } from '../../lumina-slides/slideTypes.ts';
+import type { SlideItem, SlideOverlayElement } from '../../lumina-slides/slideTypes.ts';
+import { makeSlideId } from '../../lumina-slides/slideTypes.ts';
+import type { VaultVisualAsset } from '../../services/vaultAssetsService.ts';
 
 export const SLIDE_STREAM_JSON_MARKER = '<<<SLIDES_JSON>>>';
+
+export const WANTS_3D_STUDIO_RE =
+  /\b(3d|three[\s-]?d|3d\s*editor|3d\s*studio|3d\s*model|3d\s*text|3d\s*logo|3d\s*scene|3d\s*object|from\s+(?:the\s+)?3d)\b/i;
 
 export function summarizeSlideForContext(slide: SlideItem, idx: number): string {
   const ooxmlText = slide.ooxmlScene
@@ -38,14 +44,95 @@ export function summarizeSlideForContext(slide: SlideItem, idx: number): string 
 export function isPureQuestion(instruction: string): boolean {
   const clean = instruction.trim();
   const asksQuestion =
-    /^(what|why|how|who|when|where|can you explain|explain|review|critique|analyze|summarize|give me feedback|tell me|suggest|rate|check)\b/i.test(
+    /^(what|why|how|who|when|where|can you explain|explain|review|critique|analyze|summarize|give me feedback|tell me|suggest|rate|check|which|list)\b/i.test(
       clean
     ) || clean.endsWith('?');
   const asksEdit =
-    /\b(edit|change|update|rewrite|add|insert|create|make|build|generate|delete|remove|split|merge|translate|convert|turn|switch|replace|fix|tighten|shorten|expand|redesign|restyle|apply|set)\b/i.test(
+    /\b(edit|change|update|rewrite|add|insert|bring|place|put|import|create|make|build|generate|delete|remove|split|merge|translate|convert|turn|switch|replace|fix|tighten|shorten|expand|redesign|restyle|apply|set)\b/i.test(
       clean
     );
   return asksQuestion && !asksEdit;
+}
+
+/**
+ * Matches a user instruction against saved 3D Studio assets in the vault by
+ * filename, scene name, or 3D text content, falling back to the newest asset.
+ */
+export function matchVault3DAsset(
+  instruction: string,
+  assets3d: VaultVisualAsset[]
+): VaultVisualAsset | null {
+  if (assets3d.length === 0) return null;
+  const tokens = instruction
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(
+      (t) =>
+        t.length >= 2 &&
+        ![
+          'add',
+          'insert',
+          'bring',
+          'place',
+          'put',
+          'import',
+          'my',
+          'the',
+          'from',
+          'our',
+          '3d',
+          'model',
+          'models',
+          'editor',
+          'studio',
+          'scene',
+          'slide',
+          'here',
+          'this',
+          'onto',
+          'into',
+          'with',
+          'and',
+          'for',
+        ].includes(t)
+    );
+
+  if (tokens.length === 0) return assets3d[0];
+
+  let best: VaultVisualAsset | null = null;
+  let bestScore = 0;
+  for (const asset of assets3d) {
+    const haystack = `${asset.name} ${asset.relativePath} ${asset.objectsSummary ?? ''}`.toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (haystack.includes(tok)) score += tok.length >= 4 ? 3 : 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = asset;
+    }
+  }
+  return best ?? assets3d[0];
+}
+
+export function create3DModelOverlay(
+  asset: VaultVisualAsset,
+  existingOverlays: SlideOverlayElement[] = []
+): SlideOverlayElement {
+  const offset = (existingOverlays.filter((o) => o.kind === '3d-model').length % 3) * 4;
+  return {
+    id: makeSlideId('3d'),
+    kind: '3d-model',
+    x: Math.min(60, 56 - offset),
+    y: Math.min(48, 22 + offset),
+    w: 36,
+    h: 46,
+    text: asset.name,
+    imageUrl: asset.thumbnail,
+    vaultPath: asset.relativePath,
+    opacity: 1,
+  };
 }
 
 /**
@@ -105,12 +192,21 @@ export function extractCompletedArrayObjects(
 
 export function buildInlineSystemPrompt(
   mode: 'qa' | 'single' | 'add' | 'range' | 'all',
-  countHint?: number
+  countHint?: number,
+  assets3d?: VaultVisualAsset[]
 ): string {
+  const studio3dHint =
+    assets3d && assets3d.length > 0
+      ? `\nAvailable 3D Studio Models in user's local vault (you may attach one to a slide by setting "vault3dAssetId": "<id>"):\n${assets3d
+          .slice(0, 12)
+          .map((a) => `- id="${a.id}" | name="${a.name}"${a.objectsSummary ? ` (${a.objectsSummary})` : ''}`)
+          .join('\n')}`
+      : '';
+
   if (mode === 'qa') {
     return `You are Lumina's Senior Presentation Director & Coach embedded directly inside Slides Studio.
 Answer the user's question about their presentation clearly, concisely, and specifically — referencing real slide numbers and content.
-Use clean plain prose or short bullet points. Do NOT output JSON.`;
+Use clean plain prose or short bullet points. Do NOT output JSON.${studio3dHint}`;
   }
 
   const schemaDesc =
@@ -126,6 +222,7 @@ Use clean plain prose or short bullet points. Do NOT output JSON.`;
     "callout": "...",
     "imagePrompt": "ONLY when user asks to add/change an image",
     "imagePosition": "right|left|background|top",
+    "vault3dAssetId": "OPTIONAL exact id from Available 3D Studio Models when user asks to place a 3D model/text",
     "chart": { "type": "bar|horizontal-bar|line|donut", "title": "...", "unit": "...", "data": [{ "label": "...", "value": 42 }] },
     "metrics": [{ "value": "...", "label": "...", "detail": "..." }],
     "columns": [{ "heading": "...", "points": ["..."] }],
@@ -177,5 +274,5 @@ ${schemaDesc}
    - Multi-item cards ("columns", "metrics", "timeline", "comparison", "diagram", "table"): keep counts and item lengths evenly balanced across columns/cards (2 equal columns of 3-4 points, 3-4 KPIs, 3-5 timeline phases, 3-5 diagram nodes, max 5 table cols with <= 6 words per cell) so every element aligns cleanly on the 16:9 canvas and exports cleanly to PowerPoint.
    - Vary layouts across adjacent slides (choose dialogue, quiz, comparison, chart, metrics, timeline, diagram, table, visual, or code whenever fitting).
 6. For RTL languages (Arabic, Persian, Hebrew, Urdu), set "direction": "rtl" and write naturally in that language.
-7. Be concise and fast — populate ONLY the fields needed for each slide's layout.`;
+7. Be concise and fast — populate ONLY the fields needed for each slide's layout.${studio3dHint}`;
 }

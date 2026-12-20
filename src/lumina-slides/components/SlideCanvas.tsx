@@ -1,57 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  ArrowRight,
-  Award,
-  BookOpen,
-  CheckCircle2,
-  Cpu,
-  Flame,
-  Globe,
   ImagePlus,
-  Lightbulb,
   Maximize2,
   Minimize2,
   MoveHorizontal,
-  Shield,
   Sparkles,
-  Star,
-  Target,
   Trash2,
-  TrendingUp,
-  Zap,
 } from 'lucide-react';
 import { resolveSlideTemplate } from '../data/slideTemplates';
 import { OoxmlSlideRenderer } from './OoxmlSlideRenderer';
 import { computeSlideSnap, type SnapGuideLine } from '../utils/slideSnapGuides';
 import { isVideoMediaUrl } from '../utils/slideWorkspaceMedia';
-import type {
-  SlideBrandKit,
-  SlideImagePosition,
-  SlideImageRadius,
-  SlideItem,
-  SlideMasterTheme,
-  SlideOverlayElement,
-  SlideTemplateId,
-  SlideTemplateSpec,
+import {
+  makeSlideId,
+  type SlideBrandKit,
+  type SlideImagePosition,
+  type SlideImageRadius,
+  type SlideItem,
+  type SlideMasterTheme,
+  type SlideOverlayElement,
+  type SlideTemplateId,
+  type SlideTemplateSpec,
 } from '../slideTypes';
 import { buildEditorialSlideVisualUrl } from '../utils/slideVisualArt';
 import { SlideChartView } from './SlideChartView';
 import { KatexMathBlock } from './KatexMathBlock';
-
-const OVERLAY_ICON_MAP = {
-  star: Star,
-  check: CheckCircle2,
-  lightbulb: Lightbulb,
-  target: Target,
-  trending: TrendingUp,
-  award: Award,
-  book: BookOpen,
-  zap: Zap,
-  shield: Shield,
-  globe: Globe,
-  cpu: Cpu,
-  flame: Flame,
-} as const;
+import { SlideOverlayLayer } from './SlideOverlayLayer';
 
 function imageRadiusClass(radius?: SlideImageRadius): string {
   switch (radius) {
@@ -83,6 +57,8 @@ interface SlideCanvasProps {
   onRequestAiImage?: () => void;
   onUploadImageFile?: (file: File) => void;
   isGeneratingImage?: boolean;
+  drawMode?: boolean;
+  drawColor?: string;
   className?: string;
 }
 
@@ -412,6 +388,8 @@ export function SlideCanvas({
   onRequestAiImage,
   onUploadImageFile,
   isGeneratingImage = false,
+  drawMode = false,
+  drawColor = '#2563EB',
   className = '',
 }: SlideCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -434,8 +412,34 @@ export function SlideCanvas({
   };
 
   const deleteOverlay = (ovId: string) => {
-    onChangeSlide?.({ overlays: (slide.overlays ?? []).filter((o) => o.id !== ovId) });
+    onChangeSlide?.({ overlays: (slide.overlays ?? []).filter((o) => o.id !== ovId) }, true);
     if (selectedOverlayId === ovId) setSelectedOverlayId(null);
+  };
+
+  const duplicateOverlay = (ov: SlideOverlayElement) => {
+    const copy: SlideOverlayElement = {
+      ...ov,
+      id: makeSlideId('ov'),
+      x: Math.min(88, ov.x + 3),
+      y: Math.min(84, ov.y + 3),
+    };
+    onChangeSlide?.({ overlays: [...(slide.overlays ?? []), copy] }, true);
+    setSelectedOverlayId(copy.id);
+  };
+
+  const reorderOverlay = (ovId: string, direction: 'forward' | 'back') => {
+    const list = [...(slide.overlays ?? [])];
+    const idx = list.findIndex((o) => o.id === ovId);
+    if (idx === -1) return;
+    const target = direction === 'forward' ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1);
+    if (target === idx) return;
+    const [item] = list.splice(idx, 1);
+    list.splice(target, 0, item);
+    onChangeSlide?.({ overlays: list }, true);
+  };
+
+  const commitFreehandOverlay = (ov: SlideOverlayElement) => {
+    onChangeSlide?.({ overlays: [...(slide.overlays ?? []), ov] }, true);
   };
 
   type ResizeDir = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -749,11 +753,33 @@ export function SlideCanvas({
       )}
 
       {slide.ooxmlScene && (
-        <div className="absolute inset-0 z-20">
+        <div className="absolute inset-0 z-10">
           <OoxmlSlideRenderer
             scene={slide.ooxmlScene}
-            editable={editable}
+            editable={editable && !drawMode}
             onChangeScene={(nextScene, pushUndo) => onChangeSlide?.({ ooxmlScene: nextScene }, pushUndo)}
+          />
+        </div>
+      )}
+
+      {/* Advanced Freeform Overlays (Shapes, Labels, Freehand Pen, 3D Studio Models) */}
+      {((slide.overlays && slide.overlays.length > 0) || (editable && drawMode)) && (
+        <div className="absolute inset-0 z-25 pointer-events-none">
+          <SlideOverlayLayer
+            overlays={slide.overlays ?? []}
+            tpl={tpl}
+            editable={editable}
+            hostRef={hostRef}
+            selectedOverlayId={selectedOverlayId}
+            onSelectOverlay={setSelectedOverlayId}
+            onStartDrag={startOverlayDrag}
+            onUpdateOverlay={updateOverlay}
+            onDeleteOverlay={deleteOverlay}
+            onDuplicateOverlay={duplicateOverlay}
+            onReorderOverlay={reorderOverlay}
+            drawMode={drawMode}
+            drawColor={drawColor}
+            onCommitFreehandOverlay={commitFreehandOverlay}
           />
         </div>
       )}
@@ -2066,119 +2092,6 @@ export function SlideCanvas({
           </div>
         </div>
 
-        {/* Freeform Drag, Resize & Snap-Grid Overlay Layers (#5) */}
-        {slide.overlays && slide.overlays.length > 0 && (
-          <div
-            className="absolute inset-0 z-20 pointer-events-none"
-            onClick={() => setSelectedOverlayId(null)}
-          >
-            {slide.overlays.map((ov) => {
-              const isSelected = editable && selectedOverlayId === ov.id;
-              const IconComp =
-                ov.kind === 'icon' && ov.iconName && ov.iconName in OVERLAY_ICON_MAP
-                  ? OVERLAY_ICON_MAP[ov.iconName as keyof typeof OVERLAY_ICON_MAP]
-                  : Star;
-              return (
-                <div
-                  key={ov.id}
-                  onPointerDown={(e) => startOverlayDrag(e, ov, 'move')}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (editable) setSelectedOverlayId(ov.id);
-                  }}
-                  className={`absolute pointer-events-auto flex items-center justify-center transition-shadow ${
-                    editable ? 'cursor-move' : ''
-                  } ${ov.kind === 'badge' ? 'rounded-full' : 'rounded-xl'}`}
-                  style={{
-                    left: `${ov.x}%`,
-                    top: `${ov.y}%`,
-                    width: `${ov.w}%`,
-                    height: `${ov.h}%`,
-                    backgroundColor:
-                      ov.kind === 'arrow' || ov.kind === 'icon'
-                        ? ov.bgColor || 'transparent'
-                        : ov.bgColor || (ov.kind === 'badge' ? tpl.accent : tpl.surface),
-                    border: isSelected
-                      ? `2px solid #2563EB`
-                      : ov.kind === 'textbox'
-                        ? `1.5px solid ${tpl.accent}`
-                        : 'none',
-                    color: ov.color || (ov.kind === 'badge' ? tpl.accentText : tpl.titleColor),
-                  }}
-                >
-                  {ov.kind === 'icon' ? (
-                    <IconComp
-                      className="w-3/4 h-3/4"
-                      style={{ color: ov.color || tpl.accent }}
-                    />
-                  ) : ov.kind === 'arrow' ? (
-                    <ArrowRight
-                      className="w-full h-full p-1"
-                      style={{ color: ov.color || tpl.accent }}
-                    />
-                  ) : ov.kind === 'shape' ? null : editable ? (
-                    <input
-                      type="text"
-                      value={ov.text ?? ''}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onChange={(e) => updateOverlay(ov.id, { text: e.target.value })}
-                      className="w-full h-full bg-transparent px-2.5 text-center outline-none font-semibold"
-                      style={{
-                        fontSize: `${ov.fontSize ?? (ov.kind === 'badge' ? 12 : 14)}px`,
-                        color: ov.color || (ov.kind === 'badge' ? tpl.accentText : tpl.titleColor),
-                      }}
-                    />
-                  ) : (
-                    <span
-                      className="px-2.5 text-center font-semibold truncate"
-                      style={{
-                        fontSize: `${ov.fontSize ?? (ov.kind === 'badge' ? 12 : 14)}px`,
-                      }}
-                    >
-                      {ov.text}
-                    </span>
-                  )}
-
-                  {isSelected && (
-                    <>
-                      <button
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteOverlay(ov.id);
-                        }}
-                        title="Delete layer"
-                        className="absolute -top-3.5 -right-3.5 z-30 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow hover:bg-rose-700 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                      {(
-                        [
-                          { dir: 'nw', cls: '-top-1.5 -left-1.5 cursor-nwse-resize' },
-                          { dir: 'n', cls: '-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize' },
-                          { dir: 'ne', cls: '-top-1.5 -right-1.5 cursor-nesw-resize' },
-                          { dir: 'e', cls: 'top-1/2 -right-1 -translate-y-1/2 cursor-ew-resize' },
-                          { dir: 'se', cls: '-bottom-1.5 -right-1.5 cursor-nwse-resize' },
-                          { dir: 's', cls: '-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize' },
-                          { dir: 'sw', cls: '-bottom-1.5 -left-1.5 cursor-nesw-resize' },
-                          { dir: 'w', cls: 'top-1/2 -left-1 -translate-y-1/2 cursor-ew-resize' },
-                        ] as const
-                      ).map(({ dir, cls }) => (
-                        <div
-                          key={dir}
-                          onPointerDown={(e) => startOverlayDrag(e, ov, dir)}
-                          title="Drag to resize (hold Shift to snap to grid)"
-                          className={`absolute z-20 w-2.5 h-2.5 rounded-full bg-white border-2 border-[#2563EB] shadow-sm hover:scale-125 transition-transform ${cls}`}
-                        />
-                      ))}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
       </div>
     </div>
   );

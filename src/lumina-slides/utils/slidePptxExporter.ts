@@ -469,35 +469,76 @@ function renderOverlayShape(
   sb: ShapeBuilder,
   ov: SlideOverlayElement,
   tpl: SlideTemplateSpec,
-  bodyFont: string
+  bodyFont: string,
+  overlayImageRelId?: string
 ): string {
   const x = (ov.x / 100) * 13.333;
   const y = (ov.y / 100) * 7.5;
   const w = Math.max(0.4, (ov.w / 100) * 13.333);
-  const h = Math.max(0.3, (ov.h / 100) * 7.5);
+  const h = Math.max(0.2, (ov.h / 100) * 7.5);
+  if (ov.kind === '3d-model' && overlayImageRelId) {
+    return makePictureShape(sb, overlayImageRelId, x, y, w, h);
+  }
   if (ov.kind === 'arrow') {
     return makeArrowShape(sb, x, y, w, h, ov.color || tpl.accent);
   }
-  if (ov.kind === 'shape') {
-    return makeRectShape(sb, x, y, w, h, ov.bgColor || ov.color || tpl.accent, true);
+  if (ov.kind === 'line') {
+    return makeRectShape(sb, x, y + h / 2 - 0.025, w, 0.05, ov.color || tpl.accent, false);
   }
+  if (ov.kind === 'shape') {
+    const geomMap: Record<string, string> = {
+      rect: 'rect',
+      rounded: 'roundRect',
+      pill: 'roundRect',
+      circle: 'ellipse',
+      triangle: 'triangle',
+      diamond: 'diamond',
+      callout: 'wedgeRoundRectCallout',
+    };
+    const prst = geomMap[ov.shape ?? 'rect'] ?? 'roundRect';
+    const id = sb.nextId();
+    const fillHex = hex6(ov.bgColor || ov.color || tpl.accent);
+    const tx = ov.text
+      ? `<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="${Math.round(
+          (ov.fontSize ?? 13) * 100
+        )}" b="1"><a:solidFill><a:srgbClr val="${hex6(
+          ov.color || '#FFFFFF'
+        )}"/></a:solidFill><a:latin typeface="${xmlEsc(bodyFont)}"/></a:rPr><a:t>${xmlEsc(
+          ov.text
+        )}</a:t></a:r></a:p></p:txBody>`
+      : '';
+    return `<p:sp>
+      <p:nvSpPr><p:cNvPr id="${id}" name="OverlayShape ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr>
+        <a:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>
+        <a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill>
+        <a:ln><a:noFill/></a:ln>
+      </p:spPr>
+      ${tx}
+    </p:sp>`;
+  }
+  if (ov.kind === 'freehand') {
+    return makeRectShape(sb, x, y + h / 2 - 0.02, w, 0.04, ov.color || tpl.accent, true);
+  }
+  const isTag = ov.kind === 'badge' || ov.kind === 'label';
   return makeTextBox(sb, {
     x,
     y,
     w,
     h,
-    fillHex: ov.bgColor || (ov.kind === 'badge' ? tpl.accent : tpl.surface),
-    borderHex: ov.kind === 'textbox' ? tpl.accent : undefined,
+    fillHex: ov.bgColor || (isTag ? tpl.accent : tpl.surface),
+    borderHex: ov.borderColor || (ov.kind === 'textbox' ? tpl.accent : undefined),
     rounded: true,
     valign: 'ctr',
     paragraphs: [
       {
         text: ov.text || ov.iconName || 'Note',
-        fontSizePt: ov.fontSize ?? (ov.kind === 'badge' ? 12 : 14),
-        bold: ov.kind === 'badge' || ov.kind === 'icon',
-        colorHex: ov.color || (ov.kind === 'badge' ? tpl.accentText : tpl.titleColor),
+        fontSizePt: ov.fontSize ?? (isTag ? 12 : 14),
+        bold: isTag || ov.kind === 'icon' || ov.fontWeight === 'bold',
+        colorHex: ov.color || (isTag ? tpl.accentText : tpl.titleColor),
         fontFace: bodyFont,
-        align: ov.kind === 'badge' || ov.kind === 'icon' ? 'ctr' : undefined,
+        align: isTag || ov.kind === 'icon' ? 'ctr' : undefined,
       },
     ],
   });
@@ -550,7 +591,8 @@ function buildSlideXml(
   tpl: SlideTemplateSpec,
   imageRelId?: string,
   logoRelId?: string,
-  chartRelId?: string
+  chartRelId?: string,
+  overlayImageRels?: Map<string, string>
 ): string {
   let shapeId = 2;
   const sb: ShapeBuilder = { nextId: () => shapeId++, rtl: deck.direction === 'rtl' };
@@ -1113,10 +1155,10 @@ function buildSlideXml(
     }
   }
 
-  // Freeform Canvas Overlay Elements (dragged textboxes, badges, arrows, shapes, icons)
+  // Freeform Canvas Overlay Elements (dragged textboxes, labels, badges, arrows, shapes, icons, 3D models)
   if (slide.overlays && slide.overlays.length > 0) {
     for (const ov of slide.overlays) {
-      shapes.push(renderOverlayShape(sb, ov, tpl, bodyFont));
+      shapes.push(renderOverlayShape(sb, ov, tpl, bodyFont, overlayImageRels?.get(ov.id)));
     }
   }
 
@@ -1396,9 +1438,27 @@ export async function buildPptxArchiveBytes(
         buildOoxmlSceneSlideXml(slide.ooxmlScene, ooxmlImageRels, ooxmlBgRelId)
       );
     } else {
+      const slideTpl = slide.templateId
+        ? resolveSlideTemplate(slide.templateId, deck.brand, deck.master)
+        : tpl;
+      const overlayImageRels = new Map<string, string>();
+      for (const ov of slide.overlays ?? []) {
+        if (ov.kind === '3d-model' && ov.imageUrl) {
+          const ovBytes = await resolveImageAsPng(ov.imageUrl);
+          if (ovBytes) {
+            const mediaName = `image${mediaCounter++}.png`;
+            entries.push({ path: `ppt/media/${mediaName}`, data: ovBytes });
+            const relId = `rId${nextRel++}`;
+            overlayImageRels.set(ov.id, relId);
+            slideRels.push(
+              `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaName}"/>`
+            );
+          }
+        }
+      }
       addText(
         `ppt/slides/slide${slideNum}.xml`,
-        buildSlideXml(deck, slide, i, total, tpl, imageRelId, logoRelId, chartRelId)
+        buildSlideXml(deck, slide, i, total, slideTpl, imageRelId, logoRelId, chartRelId, overlayImageRels)
       );
     }
     addText(

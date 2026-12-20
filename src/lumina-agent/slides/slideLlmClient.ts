@@ -75,12 +75,28 @@ export async function callOpenAiCompatibleJson(params: {
       }
     }
 
-    const res = await fetch(params.url, {
-      method: 'POST',
-      headers,
-      signal: AbortSignal.timeout(55000),
-      body: JSON.stringify(bodyPayload),
-    });
+    const sendReq = async (modelName: string) => {
+      const payload: Record<string, unknown> = {
+        ...bodyPayload,
+        model: modelName,
+      };
+      return fetch(params.url, {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(45000),
+        body: JSON.stringify(payload),
+      });
+    };
+
+    let res = await sendReq(params.model);
+    if (
+      !res.ok &&
+      params.engine === 'deepseek' &&
+      params.model !== 'deepseek-chat' &&
+      (res.status === 400 || res.status === 404)
+    ) {
+      res = await sendReq('deepseek-chat');
+    }
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       console.warn(`[SlidesAgent:${params.engine}] HTTP ${res.status}: ${errText.slice(0, 180)}`);
@@ -158,9 +174,9 @@ export async function callGeminiJson(params: {
           params.preferredModel && params.preferredModel.startsWith('gemini-')
             ? params.preferredModel
             : null,
-          'gemini-4-hydrogen',
-          'gemini-3.1-flash-lite',
           'gemini-2.5-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-2.0-flash',
         ].filter((m): m is string => Boolean(m))
       )
     );

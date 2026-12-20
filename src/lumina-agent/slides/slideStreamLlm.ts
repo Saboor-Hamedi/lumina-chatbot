@@ -3,6 +3,10 @@
  * Streams real token deltas + reasoning/thinking traces from OpenAI-compatible
  * (DeepSeek, OpenAI, OpenRouter, Ollama/Local), Anthropic, and Gemini APIs.
  *
+ * Guarantees strict per-provider connection & inactivity timeouts, automatic
+ * DeepSeek `deepseek-flash` -> `deepseek-chat` fallback, and immediate AbortSignal
+ * cancellation so the inline agent can never hang indefinitely.
+ *
  * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
@@ -10,9 +14,17 @@ import { getAppSettings } from '../../services/appSettingsStore.ts';
 import { getServerGeminiClient } from '../../services/embeddings.ts';
 import type { AIProviderId } from '../../types/lumina.ts';
 
+export interface ProviderAttemptEvent {
+  provider: string;
+  model: string;
+  status: 'connecting' | 'streaming' | 'fallback' | 'failed';
+  detail?: string;
+}
+
 export interface StreamSlideLlmCallbacks {
   onThinking?: (chunk: string) => void;
   onContent?: (chunk: string) => void;
+  onProviderAttempt?: (info: ProviderAttemptEvent) => void;
 }
 
 export interface StreamSlideLlmResult {
@@ -26,6 +38,74 @@ interface StreamChatMessage {
   content: string;
 }
 
+/**
+ * Combines a parent user-cancellation AbortSignal with a hard timeout so
+ * network requests ALWAYS enforce timeouts even when a parent signal exists.
+ */
+function createLinkedTimeoutSignal(
+  parent: AbortSignal | undefined,
+  timeoutMs: number
+): { signal: AbortSignal; clear: () => void; isTimedOut: () => boolean } {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onParentAbort = () => controller.abort();
+  if (parent) {
+    if (parent.aborted) {
+      controller.abort();
+    } else {
+      parent.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    clear: () => {
+      clearTimeout(timer);
+      if (parent) parent.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
+/** Races an async chunk read against an inactivity timeout + parent abort signal. */
+function raceWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  parent?: AbortSignal
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (parent?.aborted) {
+      reject(new Error('Aborted'));
+      return;
+    }
+    const timer = setTimeout(() => reject(new Error('Stream inactivity timeout')), timeoutMs);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('Aborted'));
+    };
+    parent?.addEventListener('abort', onAbort, { once: true });
+
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        parent?.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        parent?.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function streamOpenAiCompatible(params: {
   url: string;
   apiKey?: string;
@@ -37,30 +117,84 @@ async function streamOpenAiCompatible(params: {
   callbacks: StreamSlideLlmCallbacks;
   signal?: AbortSignal;
 }): Promise<StreamSlideLlmResult | null> {
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(params.extraHeaders ?? {}),
-    };
-    if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
+  if (params.signal?.aborted) return null;
 
-    const bodyPayload: Record<string, unknown> = {
-      model: params.model,
-      max_tokens: params.maxTokens,
-      stream: true,
-      messages: params.messages,
-    };
-    if (!/^(o1|o3|o4|deepseek-reasoner)/i.test(params.model)) {
-      bodyPayload.temperature = 0.4;
+  const attemptModel = async (modelName: string): Promise<Response | null> => {
+    const linked = createLinkedTimeoutSignal(params.signal, 20_000);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(params.extraHeaders ?? {}),
+      };
+      if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
+
+      const bodyPayload: Record<string, unknown> = {
+        model: modelName,
+        max_tokens: params.maxTokens,
+        stream: true,
+        messages: params.messages,
+      };
+      if (!/^(o1|o3|o4|deepseek-reasoner)/i.test(modelName)) {
+        bodyPayload.temperature = 0.4;
+      }
+
+      const res = await fetch(params.url, {
+        method: 'POST',
+        headers,
+        signal: linked.signal,
+        body: JSON.stringify(bodyPayload),
+      });
+      return res;
+    } catch {
+      return null;
+    } finally {
+      linked.clear();
+    }
+  };
+
+  try {
+    let activeModel = params.model;
+    params.callbacks.onProviderAttempt?.({
+      provider: params.engine,
+      model: activeModel,
+      status: 'connecting',
+    });
+
+    let res = await attemptModel(activeModel);
+
+    // Automatic fallback if a newer DeepSeek alias (e.g. deepseek-flash) is unavailable on the user's tier
+    if (
+      res &&
+      !res.ok &&
+      params.engine === 'deepseek' &&
+      activeModel !== 'deepseek-chat' &&
+      (res.status === 400 || res.status === 404)
+    ) {
+      params.callbacks.onProviderAttempt?.({
+        provider: params.engine,
+        model: 'deepseek-chat',
+        status: 'fallback',
+        detail: `${activeModel} unavailable (HTTP ${res.status}), switching to deepseek-chat`,
+      });
+      activeModel = 'deepseek-chat';
+      res = await attemptModel(activeModel);
     }
 
-    const res = await fetch(params.url, {
-      method: 'POST',
-      headers,
-      signal: params.signal ?? AbortSignal.timeout(60000),
-      body: JSON.stringify(bodyPayload),
+    if (!res || !res.ok || !res.body) {
+      params.callbacks.onProviderAttempt?.({
+        provider: params.engine,
+        model: activeModel,
+        status: 'failed',
+        detail: res ? `HTTP ${res.status}` : 'Connection timed out',
+      });
+      return null;
+    }
+
+    params.callbacks.onProviderAttempt?.({
+      provider: params.engine,
+      model: activeModel,
+      status: 'streaming',
     });
-    if (!res.ok || !res.body) return null;
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -104,41 +238,56 @@ async function streamOpenAiCompatible(params: {
       }
     };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
+    try {
+      while (true) {
+        if (params.signal?.aborted) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        const { value, done } = await raceWithTimeout(reader.read(), 22_000, params.signal);
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
 
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(payload) as {
-            choices?: Array<{
-              delta?: { content?: string; reasoning_content?: string; reasoning?: string };
-            }>;
-          };
-          const delta = parsed.choices?.[0]?.delta;
-          if (!delta) continue;
-          const thinkDelta = delta.reasoning_content ?? delta.reasoning;
-          if (typeof thinkDelta === 'string' && thinkDelta) {
-            fullThinking += thinkDelta;
-            params.callbacks.onThinking?.(thinkDelta);
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payload) as {
+              choices?: Array<{
+                delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+              }>;
+            };
+            const delta = parsed.choices?.[0]?.delta;
+            if (!delta) continue;
+            const thinkDelta = delta.reasoning_content ?? delta.reasoning;
+            if (typeof thinkDelta === 'string' && thinkDelta) {
+              fullThinking += thinkDelta;
+              params.callbacks.onThinking?.(thinkDelta);
+            }
+            if (typeof delta.content === 'string' && delta.content) {
+              emitParsedChunk(delta.content);
+            }
+          } catch {
+            // Ignore partial or malformed SSE line
           }
-          if (typeof delta.content === 'string' && delta.content) {
-            emitParsedChunk(delta.content);
-          }
-        } catch {
-          // Ignore partial or malformed SSE line
         }
       }
+    } catch {
+      await reader.cancel().catch(() => {});
+      if (params.signal?.aborted) return null;
+      if (fullText.trim()) {
+        return { text: fullText, thinking: fullThinking, engine: `${params.engine}:${activeModel}` };
+      }
+      return null;
     }
 
-    return fullText.trim() ? { text: fullText, thinking: fullThinking, engine: params.engine } : null;
+    return fullText.trim()
+      ? { text: fullText, thinking: fullThinking, engine: `${params.engine}:${activeModel}` }
+      : null;
   } catch {
     return null;
   }
@@ -153,6 +302,16 @@ async function streamAnthropic(params: {
   callbacks: StreamSlideLlmCallbacks;
   signal?: AbortSignal;
 }): Promise<StreamSlideLlmResult | null> {
+  if (params.signal?.aborted) return null;
+  const modelName =
+    params.model && params.model.startsWith('claude-') ? params.model : 'claude-3-5-haiku-latest';
+  params.callbacks.onProviderAttempt?.({
+    provider: 'anthropic',
+    model: modelName,
+    status: 'connecting',
+  });
+
+  const linked = createLinkedTimeoutSignal(params.signal, 20_000);
   try {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -161,16 +320,32 @@ async function streamAnthropic(params: {
         'x-api-key': params.apiKey,
         'anthropic-version': '2023-06-01',
       },
-      signal: params.signal ?? AbortSignal.timeout(60000),
+      signal: linked.signal,
       body: JSON.stringify({
-        model: params.model && params.model.startsWith('claude-') ? params.model : 'claude-3-5-haiku-latest',
+        model: modelName,
         max_tokens: params.maxTokens,
         stream: true,
         system: params.systemPrompt,
         messages: params.messages,
       }),
     });
-    if (!res.ok || !res.body) return null;
+    linked.clear();
+
+    if (!res.ok || !res.body) {
+      params.callbacks.onProviderAttempt?.({
+        provider: 'anthropic',
+        model: modelName,
+        status: 'failed',
+        detail: `HTTP ${res.status}`,
+      });
+      return null;
+    }
+
+    params.callbacks.onProviderAttempt?.({
+      provider: 'anthropic',
+      model: modelName,
+      status: 'streaming',
+    });
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -178,40 +353,51 @@ async function streamAnthropic(params: {
     let fullText = '';
     let fullThinking = '';
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
+    try {
+      while (true) {
+        if (params.signal?.aborted) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        const { value, done } = await raceWithTimeout(reader.read(), 22_000, params.signal);
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
 
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload) continue;
-        try {
-          const evt = JSON.parse(payload) as {
-            type?: string;
-            delta?: { type?: string; text?: string; thinking?: string };
-          };
-          if (evt.type === 'content_block_delta') {
-            if (evt.delta?.type === 'thinking_delta' && evt.delta.thinking) {
-              fullThinking += evt.delta.thinking;
-              params.callbacks.onThinking?.(evt.delta.thinking);
-            } else if (evt.delta?.type === 'text_delta' && evt.delta.text) {
-              fullText += evt.delta.text;
-              params.callbacks.onContent?.(evt.delta.text);
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload) continue;
+          try {
+            const evt = JSON.parse(payload) as {
+              type?: string;
+              delta?: { type?: string; text?: string; thinking?: string };
+            };
+            if (evt.type === 'content_block_delta') {
+              if (evt.delta?.type === 'thinking_delta' && evt.delta.thinking) {
+                fullThinking += evt.delta.thinking;
+                params.callbacks.onThinking?.(evt.delta.thinking);
+              } else if (evt.delta?.type === 'text_delta' && evt.delta.text) {
+                fullText += evt.delta.text;
+                params.callbacks.onContent?.(evt.delta.text);
+              }
             }
+          } catch {
+            // Ignore malformed chunk
           }
-        } catch {
-          // Ignore malformed chunk
         }
       }
+    } catch {
+      await reader.cancel().catch(() => {});
+      if (params.signal?.aborted) return null;
+      return fullText.trim() ? { text: fullText, thinking: fullThinking, engine: 'anthropic' } : null;
     }
 
     return fullText.trim() ? { text: fullText, thinking: fullThinking, engine: 'anthropic' } : null;
   } catch {
+    linked.clear();
     return null;
   }
 }
@@ -222,37 +408,64 @@ async function streamGemini(params: {
   userPrompt: string;
   maxTokens: number;
   callbacks: StreamSlideLlmCallbacks;
+  signal?: AbortSignal;
 }): Promise<StreamSlideLlmResult | null> {
+  if (params.signal?.aborted) return null;
   try {
     const ai = getServerGeminiClient();
     if (!ai) return null;
+
+    // Prefer fast, reliable Gemini models first so streaming starts in <2s
     const candidates = Array.from(
       new Set(
         [
           params.preferredModel && params.preferredModel.startsWith('gemini-')
             ? params.preferredModel
             : null,
-          'gemini-4-hydrogen',
-          'gemini-3.1-flash-lite',
           'gemini-2.5-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-2.0-flash',
         ].filter((m): m is string => Boolean(m))
       )
     );
 
     for (const modelName of candidates) {
+      if (params.signal?.aborted) return null;
+      params.callbacks.onProviderAttempt?.({
+        provider: 'gemini',
+        model: modelName,
+        status: 'connecting',
+      });
       try {
-        const stream = await ai.models.generateContentStream({
+        const stream = await raceWithTimeout(
+          ai.models.generateContentStream({
+            model: modelName,
+            contents: params.userPrompt,
+            config: {
+              systemInstruction: params.systemPrompt,
+              temperature: 0.4,
+              maxOutputTokens: params.maxTokens,
+            },
+          }),
+          18_000,
+          params.signal
+        );
+
+        params.callbacks.onProviderAttempt?.({
+          provider: 'gemini',
           model: modelName,
-          contents: params.userPrompt,
-          config: {
-            systemInstruction: params.systemPrompt,
-            temperature: 0.4,
-            maxOutputTokens: params.maxTokens,
-          },
+          status: 'streaming',
         });
+
         let fullText = '';
         let fullThinking = '';
-        for await (const chunk of stream) {
+        const iterator = stream[Symbol.asyncIterator]();
+
+        while (true) {
+          if (params.signal?.aborted) return null;
+          const next = await raceWithTimeout(iterator.next(), 22_000, params.signal);
+          if (next.done) break;
+          const chunk = next.value;
           const parts = chunk.candidates?.[0]?.content?.parts ?? [];
           for (const part of parts as Array<{ text?: string; thought?: boolean }>) {
             if (!part.text) continue;
@@ -269,11 +482,18 @@ async function streamGemini(params: {
             params.callbacks.onContent?.(chunk.text);
           }
         }
+
         if (fullText.trim()) {
           return { text: fullText, thinking: fullThinking, engine: `gemini:${modelName}` };
         }
-      } catch {
-        // Try next candidate
+      } catch (err) {
+        if (params.signal?.aborted) return null;
+        params.callbacks.onProviderAttempt?.({
+          provider: 'gemini',
+          model: modelName,
+          status: 'failed',
+          detail: err instanceof Error ? err.message.slice(0, 80) : 'Request failed',
+        });
       }
     }
     return null;
@@ -358,6 +578,7 @@ export async function invokeStreamingSlideLlm(params: {
             userPrompt: geminiCombinedPrompt,
             maxTokens: params.maxTokens,
             callbacks: params.callbacks,
+            signal: params.signal,
           })
         : Promise.resolve(null),
     deepseek: () =>
@@ -408,7 +629,7 @@ export async function invokeStreamingSlideLlm(params: {
   };
 
   const order = Array.from(
-    new Set([active, 'gemini', 'openai', 'anthropic', 'deepseek', 'openrouter'].filter((p) => p in runners))
+    new Set([active, 'deepseek', 'openai', 'anthropic', 'gemini', 'openrouter'].filter((p) => p in runners))
   );
 
   for (const p of order) {
