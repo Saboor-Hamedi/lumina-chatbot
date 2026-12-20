@@ -476,8 +476,40 @@ function renderOverlayShape(
   const y = (ov.y / 100) * 7.5;
   const w = Math.max(0.4, (ov.w / 100) * 13.333);
   const h = Math.max(0.2, (ov.h / 100) * 7.5);
-  if (ov.kind === '3d-model' && overlayImageRelId) {
+  if ((ov.kind === '3d-model' || ov.kind === 'image') && overlayImageRelId) {
     return makePictureShape(sb, overlayImageRelId, x, y, w, h);
+  }
+  if (ov.kind === 'video') {
+    if (overlayImageRelId) {
+      return makePictureShape(sb, overlayImageRelId, x, y, w, h);
+    }
+    return makeTextBox(sb, {
+      x,
+      y,
+      w,
+      h,
+      fillHex: '#0B0F19',
+      borderHex: tpl.accent,
+      rounded: true,
+      valign: 'ctr',
+      paragraphs: [
+        {
+          text: `▶  ${ov.text || 'Video Clip'}`,
+          fontSizePt: 16,
+          bold: true,
+          colorHex: '#FFFFFF',
+          fontFace: bodyFont,
+          align: 'ctr',
+        },
+        {
+          text: 'Embedded media from Lumina Slides',
+          fontSizePt: 10.5,
+          colorHex: '#94A3B8',
+          fontFace: bodyFont,
+          align: 'ctr',
+        },
+      ],
+    });
   }
   if (ov.kind === '3d-text') {
     const id = sb.nextId();
@@ -620,6 +652,10 @@ function renderOverlayShape(
 
 async function resolveImageAsPng(url: string): Promise<Uint8Array | null> {
   if (typeof window === 'undefined' || typeof Image === 'undefined') return null;
+  const resolvedUrl =
+    url.startsWith('/api/') && typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+      ? `http://127.0.0.1:3000${url}`
+      : url;
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -649,7 +685,50 @@ async function resolveImageAsPng(url: string): Promise<Uint8Array | null> {
       window.clearTimeout(timer);
       resolve(null);
     };
-    img.src = url;
+    img.src = resolvedUrl;
+  });
+}
+
+async function resolveVideoPosterAsPng(url: string): Promise<Uint8Array | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  const resolvedUrl =
+    url.startsWith('/api/') && '__TAURI_INTERNALS__' in window
+      ? `http://127.0.0.1:3000${url}`
+      : url;
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    video.crossOrigin = 'anonymous';
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    const timer = window.setTimeout(() => resolve(null), 4000);
+    const capture = () => {
+      window.clearTimeout(timer);
+      try {
+        const w = Math.min(1280, video.videoWidth || 960);
+        const h = Math.min(720, video.videoHeight || 540);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(16, w);
+        canvas.height = Math.max(16, h);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/png');
+        const base64 = dataUrl.split(',')[1] ?? '';
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        resolve(bytes);
+      } catch {
+        resolve(null);
+      }
+    };
+    video.onloadeddata = capture;
+    video.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    video.src = resolvedUrl;
   });
 }
 
@@ -1515,8 +1594,11 @@ export async function buildPptxArchiveBytes(
         : tpl;
       const overlayImageRels = new Map<string, string>();
       for (const ov of slide.overlays ?? []) {
-        if (ov.kind === '3d-model' && ov.imageUrl) {
-          const ovBytes = await resolveImageAsPng(ov.imageUrl);
+        if ((ov.kind === '3d-model' || ov.kind === 'image' || ov.kind === 'video') && ov.imageUrl) {
+          const ovBytes =
+            ov.kind === 'video'
+              ? await resolveVideoPosterAsPng(ov.imageUrl)
+              : await resolveImageAsPng(ov.imageUrl);
           if (ovBytes) {
             const mediaName = `image${mediaCounter++}.png`;
             entries.push({ path: `ppt/media/${mediaName}`, data: ovBytes });

@@ -16,7 +16,8 @@ export type SlideLayoutId =
   | 'dialogue'
   | 'code'
   | 'diagram'
-  | 'closing';
+  | 'closing'
+  | 'blank';
 
 export type SlideImagePosition = 'right' | 'left' | 'background' | 'top';
 export type SlideImageRadius = 'none' | 'md' | 'xl' | 'full';
@@ -67,6 +68,8 @@ export interface SlideMasterTheme {
   texture?: SlideBackgroundTexture;
   slideNumberStyle?: SlideNumberStyle;
   headerText?: string;
+  /** Corner radius of the 16:9 slide frame (defaults to crisp PowerPoint 'none') */
+  cornerRadius?: 'none' | 'sm' | 'md' | 'lg';
 }
 
 export type SlideTemplateCategory = 'Executive' | 'Minimal' | 'Editorial' | 'Tech' | 'Creative';
@@ -221,7 +224,9 @@ export type SlideOverlayKind =
   | 'freehand'
   | '3d-model'
   | '3d-text'
-  | '3d-shape';
+  | '3d-shape'
+  | 'video'
+  | 'image';
 
 export type Slide3DShapeKind =
   | 'cube'
@@ -285,6 +290,10 @@ export interface SlideOverlayElement {
   style3d?: Slide3DStyle;
   /** When true, renders this overlay behind the main slide text layer (z-5 vs z-25) */
   behindText?: boolean;
+  /** Custom corner radius in pixels (0 = sharp, 8 = soft, 16 = round, 999 = pill) */
+  borderRadius?: number;
+  /** Elevation shadow preset */
+  shadow?: 'none' | 'soft' | 'lifted';
 }
 
 export interface SlideOutlineItem {
@@ -334,6 +343,10 @@ export interface SlideItem {
   hideFooter?: boolean;
   /** When true, hides the template's decorative background motif/badge behind slide content */
   hideMotif?: boolean;
+  /** When true, removes the default built-in title placeholder */
+  hideTitle?: boolean;
+  /** When true, removes the default built-in subtitle placeholder */
+  hideSubtitle?: boolean;
   /** When true, renders the entire slide (title + depth stage) in native 3D */
   is3D?: boolean;
   /** When true, renders ONLY the slide title in 3D extruded typography (normal 2D body) */
@@ -409,6 +422,7 @@ export const SLIDE_LAYOUT_OPTIONS: Array<{
   description: string;
 }> = [
   { id: 'title', label: 'Cover', description: 'Hero title slide with subtitle & visual' },
+  { id: 'blank', label: 'Blank Canvas', description: '100% clean blank slide with zero default labels' },
   { id: 'bullets', label: 'Key Points', description: 'Structured talking points with takeaway' },
   { id: 'visual', label: 'Image & Copy', description: 'Split narrative paired with a hero image' },
   { id: 'chart', label: 'Data Chart', description: 'Live bar, line, or donut data visualization' },
@@ -443,6 +457,7 @@ const VALID_LAYOUTS = new Set<SlideLayoutId>([
   'code',
   'diagram',
   'closing',
+  'blank',
 ]);
 
 const VALID_IMAGE_POSITIONS = new Set<SlideImagePosition>(['right', 'left', 'background', 'top']);
@@ -497,7 +512,9 @@ function cleanOptStr(val: unknown, maxLen = 320): string | undefined {
 function isSafeImageUrl(url: string): boolean {
   return (
     url.startsWith('/api/media/') ||
+    url.startsWith('/api/slides/media/') ||
     url.startsWith('data:image/') ||
+    url.startsWith('data:video/') ||
     url.startsWith('blob:') ||
     url.startsWith('https://') ||
     url.startsWith('http://')
@@ -507,6 +524,7 @@ function isSafeImageUrl(url: string): boolean {
 function cleanHexColor(val: unknown): string | undefined {
   if (typeof val !== 'string') return undefined;
   const trimmed = val.trim();
+  if (trimmed.toLowerCase() === 'transparent') return 'transparent';
   return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : undefined;
 }
 
@@ -776,6 +794,8 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
       '3d-model',
       '3d-text',
       '3d-shape',
+      'video',
+      'image',
     ]);
     const valid3DShapes = new Set<Slide3DShapeKind>([
       'cube',
@@ -897,6 +917,15 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
             };
           })(),
           behindText: Boolean(o.behindText) || undefined,
+          borderRadius: (() => {
+            const br = Number(o.borderRadius);
+            return Number.isFinite(br) && br >= 0 && br <= 999 ? Math.round(br) : undefined;
+          })(),
+          shadow: (
+            o.shadow === 'none' || o.shadow === 'soft' || o.shadow === 'lifted'
+              ? o.shadow
+              : undefined
+          ) as 'none' | 'soft' | 'lifted' | undefined,
         };
       });
     if (parsed.length > 0) overlays = parsed;
@@ -965,6 +994,8 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     hideMeta: Boolean(src.hideMeta) || undefined,
     hideFooter: Boolean(src.hideFooter) || undefined,
     hideMotif: Boolean(src.hideMotif) || undefined,
+    hideTitle: Boolean(src.hideTitle) || undefined,
+    hideSubtitle: Boolean(src.hideSubtitle) || undefined,
     is3D: Boolean(src.is3D) || undefined,
     title3D: Boolean(src.title3D) || undefined,
     footer3D: Boolean(src.footer3D) || undefined,
@@ -1358,7 +1389,7 @@ export function createStarterSlideDeck(
     id: makeSlideId('deck'),
     title,
     subtitle: '',
-    author: 'Lumina Workspace',
+    author: '',
     templateId,
     aspectRatio: '16:9',
     transition: 'fade',

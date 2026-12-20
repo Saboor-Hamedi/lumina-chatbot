@@ -30,6 +30,16 @@ import {
   handleMcpSetWorkspace,
   handleMcpWriteFile,
 } from './luminaMcpHandlers.ts';
+import {
+  emitMcpLiveChange,
+  handleMcpAttachSlideMediaOr3D,
+  handleMcpAuditPresentation,
+  handleMcpListSlideTemplates,
+  handleMcpPatchSlides,
+  handleMcpUpdateDeckBrandMaster,
+  MCP_SLIDE_TOOL_DEFINITIONS,
+  recordMcpActivity,
+} from './luminaMcpSlideTools.ts';
 import { buildPptxArchiveBytes } from '../lumina-slides/utils/slidePptxExporter.ts';
 import { maybeBuildVaultAssetFromPrompt } from '../lumina-agent/luminaAgentCanvasBuilder.ts';
 import {
@@ -315,6 +325,7 @@ export const LUMINA_MCP_TOOLS: McpToolDefinition[] = [
       required: ['deckId'],
     },
   },
+  ...MCP_SLIDE_TOOL_DEFINITIONS,
 ];
 
 export function getAllMcpToolNames(): string[] {
@@ -440,8 +451,12 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
         : {}) as Record<string, unknown>;
 
       const def = LUMINA_MCP_TOOLS.find((t) => t.name === toolName);
-      if (!def) return jsonRpcError(req.id, -32602, `Unknown MCP tool: ${toolName}`);
+      if (!def) {
+        recordMcpActivity({ tool: toolName || 'unknown', access: 'read', status: 'error', summary: `Unknown tool: ${toolName}` });
+        return jsonRpcError(req.id, -32602, `Unknown MCP tool: ${toolName}`);
+      }
       if (def.access === 'write' && mcp.mode !== 'read-write') {
+        recordMcpActivity({ tool: toolName, access: 'write', status: 'blocked', summary: 'Blocked in Read-Only mode' });
         return jsonRpcError(
           req.id,
           -32003,
@@ -449,13 +464,46 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
         );
       }
 
+      const okWithLog = (data: unknown, summary?: string) => {
+        recordMcpActivity({
+          tool: toolName,
+          access: def.access,
+          status: 'ok',
+          summary: summary || 'Completed',
+        });
+        return jsonRpcOk(req.id, textResult(data));
+      };
+
       try {
+        if (toolName === 'lumina_list_slide_templates') {
+          return okWithLog(handleMcpListSlideTemplates(), 'Returned templates & schema');
+        }
+
+        if (toolName === 'lumina_audit_presentation') {
+          const audit = handleMcpAuditPresentation(args);
+          return okWithLog(audit, `Audited "${audit.title}" (${audit.emptyCount + audit.overflowCount} issues)`);
+        }
+
+        if (toolName === 'lumina_patch_slides') {
+          const patched = await handleMcpPatchSlides(args);
+          return okWithLog(patched, `Patched "${patched.title}" (${patched.slideCount} slides)`);
+        }
+
+        if (toolName === 'lumina_attach_slide_media_or_3d') {
+          const attached = await handleMcpAttachSlideMediaOr3D(args);
+          return okWithLog(attached, `Attached ${attached.attachedKind} to slide #${attached.slideNumber}`);
+        }
+
+        if (toolName === 'lumina_update_deck_brand_master') {
+          const updated = await handleMcpUpdateDeckBrandMaster(args);
+          return okWithLog(updated, `Updated brand/master on "${updated.title}"`);
+        }
+
         if (toolName === 'lumina_get_vault_info') {
           const tree = getVaultTree();
           const decks = listSlideVaultDecks();
-          return jsonRpcOk(
-            req.id,
-            textResult({
+          return okWithLog(
+            {
               vaultRoot: tree.vaultRoot,
               displayRoot: tree.displayRoot,
               mode: mcp.mode,
@@ -463,32 +511,37 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
               canvasFiles: tree.files.filter((f) => f.format !== 'lumina3d').length,
               studio3dFiles: tree.files.filter((f) => f.format === 'lumina3d').length,
               presentations: decks.length,
-            })
+            },
+            `${decks.length} decks, ${tree.files.length} vault files`
           );
         }
 
         if (toolName === 'lumina_set_workspace') {
-          return jsonRpcOk(req.id, textResult(handleMcpSetWorkspace(args)));
+          return okWithLog(handleMcpSetWorkspace(args), 'Updated workspace');
         }
 
         if (toolName === 'lumina_list_directory') {
-          return jsonRpcOk(req.id, textResult(handleMcpListDirectory(args)));
+          return okWithLog(handleMcpListDirectory(args), 'Listed directory');
         }
 
         if (toolName === 'lumina_read_file') {
-          return jsonRpcOk(req.id, textResult(handleMcpReadFile(args)));
+          return okWithLog(handleMcpReadFile(args), 'Read file');
         }
 
         if (toolName === 'lumina_write_file') {
-          return jsonRpcOk(req.id, textResult(handleMcpWriteFile(args)));
+          return okWithLog(handleMcpWriteFile(args), 'Wrote file');
         }
 
         if (toolName === 'lumina_import_presentation') {
-          return jsonRpcOk(req.id, textResult(await handleMcpImportPresentation(args)));
+          const imported = await handleMcpImportPresentation(args);
+          emitMcpLiveChange({ type: 'deck-updated', deckId: imported.id, title: imported.title, tool: toolName });
+          return okWithLog(imported, `Imported "${imported.title}" (${imported.slideCount} slides)`);
         }
 
         if (toolName === 'lumina_create_structured_presentation') {
-          return jsonRpcOk(req.id, textResult(await handleMcpCreateStructuredPresentation(args)));
+          const created = await handleMcpCreateStructuredPresentation(args);
+          emitMcpLiveChange({ type: 'deck-updated', deckId: created.id, title: created.title, tool: toolName });
+          return okWithLog(created, `Created "${created.title}" (${created.slideCount} slides)`);
         }
 
         if (toolName === 'lumina_list_vault_files') {
@@ -588,9 +641,9 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
           });
           const saved = saveSlideVaultDeck(generated.deck);
           const ws = await syncSlideDeckToWorkspace(saved.deck).catch(() => null);
-          return jsonRpcOk(
-            req.id,
-            textResult({
+          emitMcpLiveChange({ type: 'deck-updated', deckId: saved.deck.id, title: saved.deck.title, tool: toolName });
+          return okWithLog(
+            {
               id: saved.deck.id,
               title: saved.deck.title,
               templateId: saved.deck.templateId,
@@ -598,7 +651,8 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
               pptxPath: ws?.absPath,
               visibleInApp: 'Lumina Chatbot -> Presentations sidebar',
               engine: generated.engine,
-            })
+            },
+            `Created "${saved.deck.title}" (${saved.deck.slides.length} slides)`
           );
         }
 
@@ -610,6 +664,11 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
           }
           const full = getSlideVaultDeck(deckId);
           if (!full) return jsonRpcError(req.id, -32602, `Presentation not found: ${deckId}`);
+          try {
+            saveSlideVaultDeck(full.deck, { createSnapshot: true });
+          } catch {
+            // Non-fatal pre-edit snapshot
+          }
           const slideIdx =
             typeof args.slideNumber === 'number'
               ? Math.max(0, Math.min(full.deck.slides.length - 1, Math.floor(args.slideNumber) - 1))
@@ -625,15 +684,16 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
           });
           const saved = saveSlideVaultDeck(updated.deck);
           const ws = await syncSlideDeckToWorkspace(saved.deck).catch(() => null);
-          return jsonRpcOk(
-            req.id,
-            textResult({
+          emitMcpLiveChange({ type: 'deck-updated', deckId: saved.deck.id, title: saved.deck.title, tool: toolName });
+          return okWithLog(
+            {
               id: saved.deck.id,
               title: saved.deck.title,
               slideCount: saved.deck.slides.length,
               summary: updated.summary,
               pptxPath: ws?.absPath,
-            })
+            },
+            updated.summary || `Updated "${saved.deck.title}"`
           );
         }
 
@@ -643,6 +703,11 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
           if (!deckId) return jsonRpcError(req.id, -32602, 'deckId is required.');
           const full = getSlideVaultDeck(deckId);
           if (!full) return jsonRpcError(req.id, -32602, `Presentation not found: ${deckId}`);
+          try {
+            saveSlideVaultDeck(full.deck, { createSnapshot: true });
+          } catch {
+            // Non-fatal pre-edit snapshot
+          }
           const slideIdx = Math.max(0, Math.min(full.deck.slides.length - 1, Math.floor(slideNumber) - 1));
           const targetSlide = full.deck.slides[slideIdx];
           const prompt =
@@ -669,16 +734,17 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
             updatedAt: new Date().toISOString(),
           });
           const ws = await syncSlideDeckToWorkspace(saved.deck).catch(() => null);
-          return jsonRpcOk(
-            req.id,
-            textResult({
+          emitMcpLiveChange({ type: 'deck-updated', deckId: saved.deck.id, title: saved.deck.title, tool: toolName });
+          return okWithLog(
+            {
               id: saved.deck.id,
               slideNumber: slideIdx + 1,
               position,
               alt: img.alt,
               engine: img.engine,
               pptxPath: ws?.absPath,
-            })
+            },
+            `Added image to slide #${slideIdx + 1}`
           );
         }
 
@@ -712,16 +778,17 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
           if (!deckId) return jsonRpcError(req.id, -32602, 'deckId is required.');
           const deleted = deleteSlideVaultDeck(deckId);
           removeSlideDeckFromWorkspace(deckId);
-          return jsonRpcOk(req.id, textResult({ id: deckId, deleted }));
+          if (deleted) {
+            emitMcpLiveChange({ type: 'deck-deleted', deckId, tool: toolName });
+          }
+          return okWithLog({ id: deckId, deleted }, deleted ? `Deleted ${deckId}` : `Deck not found: ${deckId}`);
         }
 
         return jsonRpcError(req.id, -32601, `Unhandled tool: ${toolName}`);
       } catch (err) {
-        return jsonRpcError(
-          req.id,
-          -32000,
-          err instanceof Error ? err.message : 'MCP tool execution failed.'
-        );
+        const msg = err instanceof Error ? err.message : 'MCP tool execution failed.';
+        recordMcpActivity({ tool: toolName, access: def.access, status: 'error', summary: msg });
+        return jsonRpcError(req.id, -32000, msg);
       }
     }
 

@@ -31,7 +31,7 @@ import { VaultMoveDialog, type VaultDialogState } from './components/VaultMoveDi
 import { useDrawingVault } from './hooks/useDrawingVault';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useIslandResize } from './hooks/useIslandResize';
-import { apiJson, streamChatMessage } from './lib/apiClient';
+import { API_BASE, apiJson, streamChatMessage } from './lib/apiClient';
 import { syncDeckToWorkspace } from './services/slideWorkspaceClient';
 import type {
   AIProviderId,
@@ -808,6 +808,62 @@ function LuminaWorkspace() {
 
   useEffect(() => {
     void refreshSlideVault();
+  }, [refreshSlideVault]);
+
+  const activeSlideDeckIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeSlideDeckIdRef.current = activeSlideDeck?.id ?? null;
+  }, [activeSlideDeck?.id]);
+
+  // Live SSE sync: refresh Presentations sidebar & open slide canvas immediately when an external MCP tool edits a deck
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource(`${API_BASE}/api/mcp/events`);
+      source.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data) as {
+            type?: string;
+            deckId?: string;
+            title?: string;
+            tool?: string;
+          };
+          if (msg.type === 'deck-updated' || msg.type === 'deck-deleted') {
+            void refreshSlideVault();
+            if (
+              msg.type === 'deck-updated' &&
+              msg.deckId &&
+              activeSlideDeckIdRef.current === msg.deckId
+            ) {
+              void apiJson<{ deck: SlideDeckDocument }>(
+                `/api/slides/vault/${encodeURIComponent(msg.deckId)}`
+              )
+                .then((res) => {
+                  if (res?.deck) {
+                    const next = sanitizeSlideDeck(res.deck, res.deck.title);
+                    setActiveSlideDeck(next);
+                    setActiveSlideIndex((prev) =>
+                      Math.min(prev, Math.max(0, next.slides.length - 1))
+                    );
+                  }
+                })
+                .catch(() => {});
+            }
+            if (msg.type === 'deck-deleted' && msg.deckId && activeSlideDeckIdRef.current === msg.deckId) {
+              setActiveSlideDeck(null);
+            }
+          }
+        } catch {
+          // Ignore malformed SSE event
+        }
+      };
+    } catch {
+      // Non-fatal if SSE unavailable
+    }
+    return () => {
+      source?.close();
+    };
   }, [refreshSlideVault]);
 
   const handleOpenSlideDeckFromSidebar = useCallback(

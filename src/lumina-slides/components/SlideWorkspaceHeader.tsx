@@ -70,8 +70,10 @@ import { exportSingleSlideToPng } from '../utils/slidePdfExporter';
 import { TemplateThumbnailPreview } from './TemplateThumbnailPreview';
 import { Slide3DModelsPopover, SlideShapesPopover } from './SlideInsertPopovers';
 import { DrawColorPicker, type DrawColorSwatch } from '../../lumina-draw/components/DrawColorPicker';
+import { LuminaSelect } from '../../components/LuminaSelect';
+import { uploadSlideMediaFile } from '../utils/slideMediaUpload';
 
-type RibbonTab = 'home' | 'insert' | 'design' | 'brand' | 'master' | 'export';
+type RibbonTab = 'home' | 'insert' | 'media' | 'design' | 'brand' | 'master' | 'export';
 
 const DISPLAY_FONTS = [
   'Inter, system-ui, sans-serif',
@@ -137,6 +139,7 @@ export interface SlideWorkspaceHeaderProps {
   onAddSlide: (layout: SlideLayoutId) => void;
   onSwitchLayout: (layout: SlideLayoutId) => void;
   onSelectTemplate: (templateId: SlideTemplateId, applyTo: 'slide' | 'deck') => void;
+  onApplyStyleToAll?: () => void;
   onInsertOverlay?: (ov: SlideOverlayElement) => void;
   onToggleDrawMode?: () => void;
   onSaveBrandKit: (brand: SlideBrandKit | undefined) => void;
@@ -315,6 +318,7 @@ export function SlideWorkspaceHeader({
   onAddSlide,
   onSwitchLayout,
   onSelectTemplate,
+  onApplyStyleToAll,
   onInsertOverlay,
   onToggleDrawMode,
   onSaveBrandKit,
@@ -339,6 +343,8 @@ export function SlideWorkspaceHeader({
   const [designScope, setDesignScope] = useState<'slide' | 'deck'>('slide');
   const [shapesAnchor, setShapesAnchor] = useState<HTMLElement | null>(null);
   const [models3dAnchor, setModels3dAnchor] = useState<HTMLElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const imageOverlayInputRef = useRef<HTMLInputElement | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
   );
@@ -392,7 +398,7 @@ export function SlideWorkspaceHeader({
           <span aria-hidden="true" className="w-px h-3.5 bg-black/[0.1] dark:bg-white/[0.1] mx-1" />
 
           <nav className="flex items-center gap-0.5 h-full" aria-label="Presentation ribbon tabs">
-            {(['home', 'insert', 'design', 'brand', 'master', 'export'] as RibbonTab[]).map((tab) => {
+            {(['home', 'insert', 'media', 'design', 'brand', 'master', 'export'] as RibbonTab[]).map((tab) => {
               const isActive = activeTab === tab && ribbonPinned;
               return (
                 <button
@@ -498,6 +504,7 @@ export function SlideWorkspaceHeader({
                 <RibbonTile icon={<Redo2 className="w-3.5 h-3.5" />} label="Redo" tint="bg-black/[0.05] dark:bg-white/[0.08] text-[#334155] dark:text-[#CBD5E1]" disabled={!canRedo} onClick={onRedo} />
                 <RibbonDivider />
                 <RibbonTile icon={<Plus className="w-4 h-4" />} label="New Slide" tint="bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]" onClick={() => onAddSlide?.('bullets')} />
+                <RibbonTile icon={<LayoutGrid className="w-3.5 h-3.5" />} label="Blank" tint="bg-slate-500/12 text-slate-600 dark:text-slate-300" onClick={() => onAddSlide?.('blank')} />
                 <div className="shrink-0 flex flex-col justify-center gap-0.5 px-2">
                   <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Layout</span>
                   <select
@@ -615,9 +622,98 @@ export function SlideWorkspaceHeader({
                   />
                 ))}
                 <RibbonDivider />
-                <RibbonTile icon={<ImageIcon className="w-3.5 h-3.5" />} label="Image" tint="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" onClick={onOpenMediaModal} />
                 <RibbonTile icon={<Sparkles className="w-3.5 h-3.5" />} label="AI Deck" tint="bg-violet-500/10 text-violet-600 dark:text-violet-400" disabled={isAgentBusy} onClick={() => onOpenGenerateModal('prompt')} />
                 <RibbonTile icon={<Upload className="w-3.5 h-3.5" />} label="Import" tint="bg-sky-500/10 text-sky-600 dark:text-sky-400" disabled={isAgentBusy} onClick={() => onOpenGenerateModal('import')} />
+              </>
+            )}
+
+            {activeTab === 'media' && (
+              <>
+                <RibbonTile
+                  icon={<ImageIcon className="w-3.5 h-3.5" />}
+                  label="AI Image"
+                  tint="bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                  onClick={onOpenMediaModal}
+                />
+                <RibbonTile
+                  icon={<Upload className="w-3.5 h-3.5" />}
+                  label="Photo / GIF"
+                  tint="bg-sky-500/12 text-sky-600 dark:text-sky-400"
+                  onClick={() => imageOverlayInputRef.current?.click()}
+                />
+                <input
+                  ref={imageOverlayInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    const persisted = await uploadSlideMediaFile(file);
+                    const mediaUrl = persisted || URL.createObjectURL(file);
+                    onInsertOverlay?.({
+                      id: makeSlideId('img'),
+                      kind: 'image',
+                      x: 28,
+                      y: 22,
+                      w: 44,
+                      h: 48,
+                      text: file.name.replace(/\.[^.]+$/, ''),
+                      imageUrl: mediaUrl,
+                      opacity: 1,
+                    });
+                  }}
+                />
+                <RibbonTile
+                  icon={<Play className="w-3.5 h-3.5" />}
+                  label="Video"
+                  tint="bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                  onClick={() => videoInputRef.current?.click()}
+                />
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.webm,.mov,.ogg,.m4v,.mkv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    const persisted = await uploadSlideMediaFile(file);
+                    const mediaUrl = persisted || URL.createObjectURL(file);
+                    onInsertOverlay?.({
+                      id: makeSlideId('vid'),
+                      kind: 'video',
+                      x: 24,
+                      y: 22,
+                      w: 52,
+                      h: 52,
+                      text: file.name.replace(/\.[^.]+$/, ''),
+                      imageUrl: mediaUrl,
+                      opacity: 1,
+                    });
+                  }}
+                />
+                <RibbonDivider />
+                <div
+                  className="shrink-0"
+                  onClick={(e) => {
+                    setShapesAnchor(null);
+                    setModels3dAnchor((prev) => (prev ? null : (e.currentTarget as HTMLElement)));
+                  }}
+                >
+                  <RibbonTile
+                    icon={<Box className="w-3.5 h-3.5" />}
+                    label="3D Studio"
+                    tint="bg-indigo-500/14 text-indigo-600 dark:text-indigo-400"
+                    active={Boolean(models3dAnchor)}
+                    onClick={() => {}}
+                  />
+                </div>
+                <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8] px-2 whitespace-nowrap">
+                  Or drag &amp; drop any image, GIF, or video onto the slide
+                </span>
               </>
             )}
 
@@ -652,6 +748,17 @@ export function SlideWorkspaceHeader({
                     </button>
                   </div>
                 </div>
+                {onApplyStyleToAll && (
+                  <>
+                    <RibbonTile
+                      icon={<Sparkles className="w-3.5 h-3.5" />}
+                      label="Sync Style"
+                      tint="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400"
+                      onClick={onApplyStyleToAll}
+                    />
+                    <RibbonDivider />
+                  </>
+                )}
                 {SLIDE_TEMPLATES.map((tpl) => {
                   const effectiveTplId =
                     designScope === 'slide'
@@ -746,70 +853,143 @@ export function SlideWorkspaceHeader({
             )}
 
             {activeTab === 'master' && (
-              <div className="flex items-end gap-3 px-1.5 py-1 shrink-0">
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Heading Font</span>
-                  <select
+              <div className="flex items-center gap-3 px-1.5 py-1 shrink-0">
+                <div className="flex flex-col gap-0.5 w-[142px]">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
+                    Heading Font
+                  </span>
+                  <LuminaSelect
+                    size="sm"
                     value={deck.master?.displayFont ?? ''}
-                    onChange={(e) => onSaveMaster({ ...deck.master, displayFont: e.target.value || undefined })}
-                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
-                  >
-                    <option value="">Template Default</option>
-                    {DISPLAY_FONTS.map((f) => (
-                      <option key={f} value={f}>{f.split(',')[0]}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Body Font</span>
-                  <select
+                    onChange={(val) => onSaveMaster({ ...deck.master, displayFont: val || undefined })}
+                    options={[
+                      { value: '', label: 'Template Default' },
+                      ...DISPLAY_FONTS.map((f) => ({ value: f, label: f.split(',')[0] })),
+                    ]}
+                  />
+                </div>
+                <div className="flex flex-col gap-0.5 w-[142px]">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
+                    Body Font
+                  </span>
+                  <LuminaSelect
+                    size="sm"
                     value={deck.master?.bodyFont ?? ''}
-                    onChange={(e) => onSaveMaster({ ...deck.master, bodyFont: e.target.value || undefined })}
-                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
-                  >
-                    <option value="">Template Default</option>
-                    {BODY_FONTS.map((f) => (
-                      <option key={f} value={f}>{f.split(',')[0]}</option>
+                    onChange={(val) => onSaveMaster({ ...deck.master, bodyFont: val || undefined })}
+                    options={[
+                      { value: '', label: 'Template Default' },
+                      ...BODY_FONTS.map((f) => ({ value: f, label: f.split(',')[0] })),
+                    ]}
+                  />
+                </div>
+
+                <RibbonDivider />
+
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
+                    Slide Corners
+                  </span>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] h-7">
+                    {(
+                      [
+                        { id: 'none', label: 'Square' },
+                        { id: 'sm', label: 'Subtle' },
+                        { id: 'md', label: 'Soft' },
+                        { id: 'lg', label: 'Round' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onSaveMaster({ ...deck.master, cornerRadius: opt.id })}
+                        className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                          (deck.master?.cornerRadius ?? 'none') === opt.id
+                            ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                            : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
                     ))}
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Texture</span>
-                  <select
-                    value={deck.master?.texture ?? 'none'}
-                    onChange={(e) => onSaveMaster({ ...deck.master, texture: e.target.value as SlideBackgroundTexture })}
-                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
-                  >
-                    <option value="none">Clean</option>
-                    <option value="mesh">Soft Mesh</option>
-                    <option value="dots">Dots</option>
-                    <option value="grid">Grid</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Slide #</span>
-                  <select
-                    value={deck.master?.slideNumberStyle ?? 'fraction'}
-                    onChange={(e) => onSaveMaster({ ...deck.master, slideNumberStyle: e.target.value as SlideNumberStyle })}
-                    className="h-8 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
-                  >
-                    <option value="fraction">1 / N</option>
-                    <option value="number">1</option>
-                    <option value="hidden">Hidden</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Header Text</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
+                    Surface
+                  </span>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] h-7">
+                    {(
+                      [
+                        { id: 'none', label: 'Clean' },
+                        { id: 'mesh', label: 'Mesh' },
+                        { id: 'dots', label: 'Dots' },
+                        { id: 'grid', label: 'Grid' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onSaveMaster({ ...deck.master, texture: opt.id })}
+                        className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                          (deck.master?.texture ?? 'none') === opt.id
+                            ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                            : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
+                    Slide #
+                  </span>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] h-7">
+                    {(
+                      [
+                        { id: 'fraction', label: '1/N' },
+                        { id: 'number', label: '1' },
+                        { id: 'hidden', label: 'Off' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onSaveMaster({ ...deck.master, slideNumberStyle: opt.id })}
+                        className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                          (deck.master?.slideNumberStyle ?? 'fraction') === opt.id
+                            ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                            : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <RibbonDivider />
+
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
+                    Header
+                  </span>
                   <input
                     type="text"
                     value={deck.master?.headerText ?? ''}
-                    placeholder="Optional top label"
+                    placeholder="Optional label…"
                     onChange={(e) => onSaveMaster({ ...deck.master, headerText: e.target.value || undefined })}
-                    className="h-8 w-36 px-2.5 rounded-[7px] text-[12px] bg-white dark:bg-[#1A2030] border border-black/[0.09] dark:border-white/[0.11] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                    className="h-7 w-32 px-2.5 rounded-lg text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] placeholder:text-[#94A3B8] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
                   />
-                </label>
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-medium leading-none text-[#64748B] dark:text-[#94A3B8]">Accent</span>
+                </div>
+
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#7F8AA3] leading-none">
+                    Accent
+                  </span>
                   <DrawColorPicker
                     mode="fill"
                     variant="field"
@@ -820,7 +1000,7 @@ export function SlideWorkspaceHeader({
                     tooltip="Pick master accent color"
                     swatches={ACCENT_SWATCHES}
                     closeTriggerKey={activeTab}
-                    className="!h-8 !w-[108px] !flex-none bg-white dark:bg-[#1A2030]"
+                    className="!h-7 !w-[104px] !flex-none bg-white dark:bg-[#1A2030]"
                   />
                 </div>
                 {deck.master && (

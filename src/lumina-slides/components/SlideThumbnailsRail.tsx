@@ -289,12 +289,12 @@ export function SlideThumbnailsRail({
                       ? { transform: `translateY(${dragOffsetY}px) scale(1.03)` }
                       : undefined
                   }
-                  className={`group relative rounded-[8px] p-1.5 touch-none cursor-grab active:cursor-grabbing ${
+                  className={`group relative rounded-[8px] p-1.5 touch-none ${
                     isDragging
-                      ? 'z-30 opacity-90 shadow-xl ring-2 ring-[#2563EB] bg-white dark:bg-[#171B26]'
+                      ? 'z-30 opacity-90 shadow-xl ring-2 ring-[#2563EB] bg-white dark:bg-[#171B26] cursor-grabbing'
                       : isActive
-                        ? 'transition-colors bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.15] ring-1.5 ring-[#2563EB] dark:ring-[#60A5FA]'
-                        : 'transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.04]'
+                        ? 'transition-colors bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.15] ring-1.5 ring-[#2563EB] dark:ring-[#60A5FA] cursor-pointer'
+                        : 'transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.04] cursor-pointer'
                   }`}
                 >
                   <div className="flex items-start gap-1.5">

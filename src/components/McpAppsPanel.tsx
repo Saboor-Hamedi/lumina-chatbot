@@ -36,6 +36,15 @@ interface LiveProbeState {
   latencyMs?: number;
 }
 
+interface McpActivityItem {
+  id: string;
+  tool: string;
+  access: 'read' | 'write';
+  status: 'ok' | 'blocked' | 'error';
+  summary: string;
+  timestamp: string;
+}
+
 const APP_ITEMS: Array<{ key: McpAppKey; name: string; file: string }> = [
   { key: 'codex', name: 'Codex', file: '~/.codex/config.toml' },
   { key: 'claude', name: 'Claude', file: 'claude_desktop_config.json' },
@@ -81,10 +90,22 @@ export function McpAppsPanel() {
     apps: { codex: true, claude: true, antigravity: true },
   });
   const [serverMeta, setServerMeta] = useState<McpConfigResponse | null>(null);
+  const [activity, setActivity] = useState<McpActivityItem[]>([]);
   const [probe, setProbe] = useState<LiveProbeState>({ status: 'checking' });
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadActivity = useCallback(async () => {
+    try {
+      const resp = await apiJson<{ entries?: McpActivityItem[] }>('/api/mcp/activity');
+      if (Array.isArray(resp?.entries)) {
+        setActivity(resp.entries.slice(0, 12));
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
 
   const runLiveProbe = useCallback(async () => {
     setProbe((p) => ({ ...p, status: 'checking' }));
@@ -124,11 +145,16 @@ export function McpAppsPanel() {
       if (settings?.mcpConfig) setState(settings.mcpConfig);
       if (meta) setServerMeta(meta);
       void runLiveProbe();
+      void loadActivity();
     });
+    const timer = window.setInterval(() => {
+      if (active) void loadActivity();
+    }, 8000);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
-  }, [runLiveProbe]);
+  }, [runLiveProbe, loadActivity]);
 
   const persist = async (next: McpConfigState) => {
     const prev = state;
@@ -214,8 +240,11 @@ export function McpAppsPanel() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void runLiveProbe()}
-              title="Refresh live status"
+              onClick={() => {
+                void runLiveProbe();
+                void loadActivity();
+              }}
+              title="Refresh live status & activity"
               className="p-1.5 rounded-[7px] text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#111318] dark:hover:text-white cursor-pointer transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${probe.status === 'checking' ? 'animate-spin' : ''}`} />
@@ -323,6 +352,57 @@ export function McpAppsPanel() {
           </div>
         );
       })}
+
+      {/* Live MCP Activity Feed */}
+      <div className="p-3.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-[#111318] dark:text-[#F4F6FA]">
+            Recent MCP Activity
+          </span>
+          <span className="text-[10.5px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8]">
+            {activity.length} {activity.length === 1 ? 'event' : 'events'}
+          </span>
+        </div>
+        {activity.length === 0 ? (
+          <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+            No MCP tool calls yet. Calls from Codex, Claude, or Antigravity will appear here live.
+          </p>
+        ) : (
+          <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+            {activity.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-2 py-1 px-2 rounded-[7px] bg-black/[0.025] dark:bg-white/[0.03] text-[11px]"
+              >
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      item.status === 'ok'
+                        ? 'bg-emerald-500'
+                        : item.status === 'blocked'
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500'
+                    }`}
+                  />
+                  <span className="font-mono text-[10.5px] text-[#111318] dark:text-[#F4F6FA] truncate">
+                    {item.tool}
+                  </span>
+                  <span className="text-[#64748B] dark:text-[#94A3B8] truncate">
+                    — {item.summary}
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono tabular-nums text-[#8E95A5] shrink-0">
+                  {new Date(item.timestamp).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

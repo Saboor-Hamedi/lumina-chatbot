@@ -63,6 +63,11 @@ export function SlidePresentModal({
   const slide = deck.slides[safeIdx];
   const nextSlide = safeIdx + 1 < total ? deck.slides[safeIdx + 1] : null;
   const transition: SlideTransitionId = deck.transition ?? 'fade';
+
+  // Pause any background editor <video> elements the moment Present Mode opens so audio never plays behind a dark slide
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('lumina-pause-editor-videos'));
+  }, []);
   const activeTemplate = resolveSlideTemplate(slide?.templateId ?? deck.templateId, deck.brand, deck.master);
 
   // UI overlay states
@@ -536,7 +541,15 @@ export function SlidePresentModal({
           onMouseLeave={() => setLaserPos((p) => ({ ...p, visible: false }))}
           className={`relative w-full ${
             showHud ? 'max-w-[980px]' : 'max-w-[1220px]'
-          } rounded-[12px] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 ${
+          } ${
+            deck.master?.cornerRadius === 'lg'
+              ? 'rounded-[16px]'
+              : deck.master?.cornerRadius === 'md'
+                ? 'rounded-[10px]'
+                : deck.master?.cornerRadius === 'sm'
+                  ? 'rounded-[4px]'
+                  : 'rounded-none'
+          } overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 ${
             laserEnabled ? 'cursor-none' : ''
           }`}
         >

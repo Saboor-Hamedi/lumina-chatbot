@@ -585,6 +585,27 @@ export function LuminaSlidesWorkspace({
         onAddSlide={handleAddSlide}
         onSwitchLayout={handleSwitchLayout}
         onSelectTemplate={handleSelectTemplate}
+        onApplyStyleToAll={() => {
+          const targetTemplate = activeSlide.templateId ?? deck.templateId;
+          commitDeck(
+            {
+              ...deck,
+              templateId: targetTemplate,
+              slides: deck.slides.map((s) => ({
+                ...s,
+                templateId: targetTemplate,
+                is3D: activeSlide.is3D,
+                title3D: activeSlide.title3D,
+                footer3D: activeSlide.footer3D,
+                hideMotif: activeSlide.hideMotif,
+                hideFooter: activeSlide.hideFooter,
+                hideMeta: activeSlide.hideMeta,
+              })),
+            },
+            true
+          );
+          onNotify?.('Style synced', `Applied Slide ${safeIndex + 1}'s style to all ${deck.slides.length} slides.`, 'info');
+        }}
         onInsertOverlay={handleInsertOverlay}
         onToggleDrawMode={() => setDrawMode((v) => !v)}
         onSaveBrandKit={handleSaveBrandKit}
@@ -677,7 +698,15 @@ export function LuminaSlidesWorkspace({
                       reader.readAsDataURL(file);
                     }
                   }}
-                  className="relative w-full rounded-[12px] overflow-hidden shadow-[0_14px_40px_rgba(15,23,42,0.12)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/[0.07] dark:ring-white/[0.09]"
+                  className={`relative w-full overflow-hidden shadow-[0_14px_40px_rgba(15,23,42,0.12)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/[0.07] dark:ring-white/[0.09] ${
+                    deck.master?.cornerRadius === 'lg'
+                      ? 'rounded-[16px]'
+                      : deck.master?.cornerRadius === 'md'
+                        ? 'rounded-[10px]'
+                        : deck.master?.cornerRadius === 'sm'
+                          ? 'rounded-[4px]'
+                          : 'rounded-none'
+                  }`}
                 >
                   {showBeforeDiff && canRevertAgentEdit && preAgentDeckRef.current && (
                     <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-amber-500 text-white text-[11px] font-semibold shadow-md pointer-events-none">

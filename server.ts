@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 
 import { saveNativeFileWithDialog } from './src/services/nativeSaveDialog.ts';
 import { getMcpClientConfigs, handleMcpJsonRpc } from './src/services/luminaMcpServer.ts';
+import { getMcpActivityLog, subscribeMcpLiveEvents } from './src/services/luminaMcpSlideTools.ts';
 import { spawn } from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
@@ -344,6 +345,38 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load MCP config.' });
     }
+  });
+
+  app.get('/api/mcp/activity', (_req, res) => {
+    try {
+      res.json({ entries: getMcpActivityLog() });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load MCP activity.' });
+    }
+  });
+
+  app.get('/api/mcp/events', (_req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const writeEvent = (payload: unknown) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    writeEvent({ type: 'connected', timestamp: new Date().toISOString() });
+    const unsubscribe = subscribeMcpLiveEvents((evt) => writeEvent(evt));
+    const heartbeat = setInterval(() => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(': ping\n\n');
+    }, 25_000);
+
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
   });
 
   app.post('/api/mcp', async (req, res) => {
@@ -2508,6 +2541,91 @@ async function startServer() {
   // ------------------------------------------------------------------
   // DB-Free Media Serving & Direct Multi-Provider Media Regeneration
   // ------------------------------------------------------------------
+  // Raw binary slide media upload + HTTP 206 byte-range video streaming (persists in vault/lumina-ppt/.media)
+  const slideMediaDir = () => {
+    const dir = path.join(getVaultTree().vaultRoot, 'lumina-ppt', '.media');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+
+  app.post(
+    '/api/slides/media/upload',
+    express.raw({ type: '*/*', limit: '250mb' }),
+    (req, res) => {
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from([]);
+        if (buf.length === 0) {
+          return res.status(400).json({ error: 'Empty media upload.' });
+        }
+        const rawName = decodeURIComponent(String(req.headers['x-file-name'] ?? 'media.mp4'));
+        const extMatch = rawName.toLowerCase().match(/\.(mp4|webm|mov|ogg|m4v|mkv|gif|png|jpg|jpeg|webp)$/);
+        const ext = extMatch ? extMatch[1] : 'mp4';
+        const id = `sm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+        const dest = path.join(slideMediaDir(), id);
+        fs.writeFileSync(dest, buf);
+        return res.json({ url: `/api/slides/media/${id}` });
+      } catch (err) {
+        logError('Slide media upload failed:', err);
+        return res.status(500).json({ error: 'Failed to save slide media.' });
+      }
+    }
+  );
+
+  app.get('/api/slides/media/:name', (req, res) => {
+    const safeName = path.basename(String(req.params.name ?? '').trim());
+    if (!safeName || !/^sm-[a-z0-9-]+\.(mp4|webm|mov|ogg|m4v|mkv|gif|png|jpg|jpeg|webp)$/i.test(safeName)) {
+      return res.status(400).end();
+    }
+    const filePath = path.join(slideMediaDir(), safeName);
+    if (!fs.existsSync(filePath)) return res.status(404).end();
+
+    const ext = path.extname(safeName).slice(1).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      mp4: 'video/mp4',
+      m4v: 'video/mp4',
+      webm: 'video/webm',
+      mov: 'video/quicktime',
+      ogg: 'video/ogg',
+      mkv: 'video/x-matroska',
+      gif: 'image/gif',
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+    };
+    const contentType = mimeMap[ext] || 'application/octet-stream';
+    const stat = fs.statSync(filePath);
+    const total = stat.size;
+    const range = req.headers.range;
+
+    if (range) {
+      const match = range.match(/bytes=(\d*)-(\d*)/);
+      const start = match && match[1] ? parseInt(match[1], 10) : 0;
+      const end = match && match[2] ? Math.min(total - 1, parseInt(match[2], 10)) : total - 1;
+      if (start >= total || end < start) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${total}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': end - start + 1,
+        'Content-Type': contentType,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.writeHead(200, {
+      'Accept-Ranges': 'bytes',
+      'Content-Length': total,
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=86400',
+    });
+    fs.createReadStream(filePath).pipe(res);
+  });
+
   app.get('/api/media/:filename', (req, res) => {
     const filename = String(req.params.filename ?? '').trim();
     const cached = getCachedMediaFile(filename);
