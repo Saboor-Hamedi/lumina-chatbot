@@ -3,8 +3,10 @@ import path from 'path';
 import { getActiveVaultRoot } from './drawVaultService.ts';
 import { buildPptxArchiveBytes } from '../lumina-slides/utils/slidePptxExporter.ts';
 import { sanitizeSlideDeck, type SlideDeckDocument } from '../lumina-slides/slideTypes.ts';
+import { parsePptxBuffer } from '../lumina-agent/slideFileImporter.ts';
+import { saveSlideVaultDeck } from './slideVaultStore.ts';
 
-const PRESENTATIONS_FOLDER = 'Presentations';
+const PRESENTATIONS_FOLDER = 'lumina-ppt';
 const INDEX_FILE = '.lumina-slide-index.json';
 
 interface SlideWorkspaceIndex {
@@ -178,5 +180,100 @@ export function removeSlideDeckFromWorkspace(deckId: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Scans `<vault>/lumina-ppt/` for any `.pptx` or `.ppt` files placed there by
+ * MCP clients, external tools, or the user, and auto-imports them into Slides
+ * Vault so they immediately show up and open in the Presentations sidebar.
+ */
+export function syncUnindexedWorkspacePresentations(): number {
+  try {
+    const dir = presentationsDir();
+    const index = readIndex();
+    const knownFiles = new Set(Object.values(index.files).map((f) => f.toLowerCase()));
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    let imported = 0;
+
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const fileName = entry.name;
+      if (fileName.startsWith('.') || fileName.startsWith('~$')) continue;
+      if (!/\.(pptx|ppt)$/i.test(fileName)) continue;
+      if (knownFiles.has(fileName.toLowerCase())) continue;
+
+      const absPath = path.join(dir, fileName);
+      const baseTitle = fileName
+        .replace(/\.(pptx|ppt)$/i, '')
+        .replace(/[_-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Imported Presentation';
+      const ext = path.extname(fileName).toLowerCase();
+      const now = new Date().toISOString();
+      const id = `ws-${Date.now().toString(36)}-${imported}-${Math.random().toString(36).slice(2, 6)}`;
+
+      let deck: SlideDeckDocument | null = null;
+      if (ext === '.pptx') {
+        try {
+          const buf = fs.readFileSync(absPath);
+          const parsed = parsePptxBuffer(buf, baseTitle);
+          const importedSlides = parsed.richSlides?.length ? parsed.richSlides : parsed.slides;
+          if (importedSlides.length > 0) {
+            deck = sanitizeSlideDeck(
+              {
+                id,
+                title: parsed.title || baseTitle,
+                templateId: 'arctic-glass',
+                slides: importedSlides,
+                createdAt: now,
+                updatedAt: now,
+              },
+              baseTitle
+            );
+          }
+        } catch {
+          // Skip unreadable/in-progress file write; will retry on next listing
+          continue;
+        }
+      } else {
+        deck = sanitizeSlideDeck(
+          {
+            id,
+            title: baseTitle,
+            subtitle: 'Legacy .ppt file detected',
+            templateId: 'atelier-espresso',
+            slides: [
+              {
+                id: `${id}-s1`,
+                layout: 'bullets',
+                title: baseTitle,
+                bullets: [
+                  `Detected legacy PowerPoint file: ${fileName}`,
+                  'Re-save as .pptx in PowerPoint, Keynote, or LibreOffice for full native slide editing inside Lumina.',
+                ],
+              },
+            ],
+            createdAt: now,
+            updatedAt: now,
+          },
+          baseTitle
+        );
+      }
+
+      if (deck) {
+        saveSlideVaultDeck(deck);
+        index.files[deck.id] = fileName;
+        knownFiles.add(fileName.toLowerCase());
+        imported += 1;
+      }
+    }
+
+    if (imported > 0) {
+      writeIndex(index);
+    }
+    return imported;
+  } catch {
+    return 0;
   }
 }

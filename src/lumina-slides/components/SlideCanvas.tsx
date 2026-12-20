@@ -842,40 +842,39 @@ export function SlideCanvas({
               }`}
             >
               <div className={`flex flex-col justify-center ${hasSplitImage ? 'w-[54%]' : 'max-w-[820px]'}`}>
-                {(slide.kicker || editable) && (
-                  <div className="mb-3">
-                    {editable ? (
+                {slide.kicker &&
+                  (editable ? (
+                    <div className="mb-3">
                       <input
                         type="text"
-                        value={slide.kicker ?? ''}
-                        placeholder="Section label"
+                        value={slide.kicker}
                         onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
                         className={`${inputBase} text-[13px] font-semibold tracking-wide`}
                         style={{ color: tpl.accent }}
                       />
-                    ) : (
-                      <div className="text-[13px] font-semibold tracking-wide" style={{ color: tpl.accent }}>
-                        {slide.kicker}
-                      </div>
-                    )}
-                  </div>
-                )}
+                    </div>
+                  ) : (
+                    <div className="mb-3 text-[13px] font-semibold tracking-wide" style={{ color: tpl.accent }}>
+                      {slide.kicker}
+                    </div>
+                  ))}
 
                 {editable ? (
                   <textarea
-                    rows={2}
+                    rows={1}
                     value={slide.title}
+                    placeholder="Click to add title"
                     onChange={(e) => onChangeSlide?.({ title: e.target.value })}
                     className={`${inputBase} ${
                       hasSplitImage ? 'text-[38px]' : 'text-[44px]'
-                    } leading-[1.12] font-bold tracking-tight`}
-                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                    } leading-[1.15] font-bold tracking-tight resize-none overflow-hidden`}
+                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fieldSizing: 'content' } as React.CSSProperties}
                   />
                 ) : (
                   <h1
                     className={`${
                       hasSplitImage ? 'text-[38px]' : 'text-[44px]'
-                    } leading-[1.12] font-bold tracking-tight`}
+                    } leading-[1.15] font-bold tracking-tight`}
                     style={{
                       color: tpl.titleColor,
                       fontFamily: tpl.displayFont,
@@ -893,13 +892,13 @@ export function SlideCanvas({
                     <textarea
                       rows={2}
                       value={slide.subtitle ?? ''}
-                      placeholder="Add subtitle framing..."
+                      placeholder="Click to add subtitle"
                       onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
-                      className={`${inputBase} text-[16px] leading-relaxed max-w-[680px]`}
-                      style={{ color: tpl.textColor }}
+                      className={`${inputBase} text-[17px] leading-relaxed max-w-[680px] resize-none overflow-hidden`}
+                      style={{ color: tpl.textColor, fieldSizing: 'content' } as React.CSSProperties}
                     />
                   ) : (
-                    <p className="text-[16px] leading-relaxed max-w-[680px]" style={{ color: tpl.textColor }}>
+                    <p className="text-[17px] leading-relaxed max-w-[680px]" style={{ color: tpl.textColor }}>
                       {slide.subtitle}
                     </p>
                   ))}

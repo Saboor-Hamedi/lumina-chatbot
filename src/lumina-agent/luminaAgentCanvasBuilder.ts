@@ -1,4 +1,4 @@
-import { LUMINA_VAULT_INTERNAL_FOLDER, saveVaultFile } from '../services/drawVaultService.ts';
+import { LUMINA_3D_FOLDER, LUMINA_CHAT_FOLDER, saveVaultFile } from '../services/drawVaultService.ts';
 import type { DrawElement } from '../lumina-draw/types/draw.ts';
 
 export interface GeneratedVaultAssetResult {
@@ -293,7 +293,7 @@ export function maybeBuildVaultAssetFromPrompt(prompt: string): GeneratedVaultAs
 
     try {
       const saved = saveVaultFile({
-        folder: LUMINA_VAULT_INTERNAL_FOLDER,
+        folder: LUMINA_3D_FOLDER,
         name: `${title}.lumina3d.json`,
         content: JSON.stringify(payload, null, 2),
         overwrite: false,
@@ -308,7 +308,7 @@ export function maybeBuildVaultAssetFromPrompt(prompt: string): GeneratedVaultAs
           `- File: \`${saved.file.relativePath}\``,
           `- Absolute Path: \`${saved.file.absPath}\``,
           `- Finish: ${mat.finish}, Text: "${displayText}"`,
-          '- Confirm clearly to the user that the `.lumina3d.json` file was created inside `.luminachatbot/` and can be opened right from **Studio 3D**.',
+          '- Confirm clearly to the user that the `.lumina3d.json` file was created inside `lumina-3d/` and can be opened right from **Studio 3D**.',
         ].join('\n'),
       };
     } catch {
@@ -329,7 +329,7 @@ export function maybeBuildVaultAssetFromPrompt(prompt: string): GeneratedVaultAs
 
     try {
       const saved = saveVaultFile({
-        folder: LUMINA_VAULT_INTERNAL_FOLDER,
+        folder: LUMINA_CHAT_FOLDER,
         name: `${title}.lumina.json`,
         content: JSON.stringify(scenePayload, null, 2),
         overwrite: false,

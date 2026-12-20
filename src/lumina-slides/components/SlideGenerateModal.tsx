@@ -413,7 +413,7 @@ export function SlideGenerateModal({
               <input
                 ref={importInputRef}
                 type="file"
-                accept=".pptx,.xlsx,.csv,.tsv,.md,.markdown,.txt"
+                accept=".pptx,.ppt,.xlsx,.csv,.tsv,.md,.markdown,.txt"
                 onChange={handleFileChange}
                 className="hidden"
               />

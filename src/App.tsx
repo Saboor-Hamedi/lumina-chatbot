@@ -258,6 +258,7 @@ function LuminaWorkspace() {
     id: number;
   } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [commandPaletteMode, setCommandPaletteMode] = useState<'data' | 'commands'>('data');
   // Global error log (shown as a single small pill on the Statusbar; click to open modal & copy error code).
   const [globalErrors, setGlobalErrors] = useState<GlobalErrorEntry[]>([]);
   const [showErrorModal, setShowErrorModal] = useState(false);
@@ -1407,8 +1408,25 @@ function LuminaWorkspace() {
     void handleSendPrompt(prompt, quotedText, undefined, undefined, kept);
   };
 
+  // Dedicated VS Code-style Ctrl+Shift+P / Cmd+Shift+P listener (commands & settings with `>` prefix).
+  useEffect(() => {
+    const onShiftP = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        e.stopPropagation();
+        setCommandPaletteMode('commands');
+        setCommandPaletteOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onShiftP, true);
+    return () => window.removeEventListener('keydown', onShiftP, true);
+  }, []);
+
   useGlobalShortcuts({
-    openCommandPalette: () => setCommandPaletteOpen((prev) => !prev),
+    openCommandPalette: () => {
+      setCommandPaletteMode('data');
+      setCommandPaletteOpen(true);
+    },
     openSettings: () => setShowSettings((prev) => {
       if (!prev) setSettingsInitialSection('ai');
       return !prev;
@@ -1591,7 +1609,10 @@ function LuminaWorkspace() {
           }}
           onOpenChangeVaultDir={handlePickVaultDirectory}
           onOpenVaultFile={handleOpenVaultFileFromUi}
-          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onOpenCommandPalette={() => {
+            setCommandPaletteMode('data');
+            setCommandPaletteOpen(true);
+          }}
         />
       )}
 
@@ -2166,6 +2187,7 @@ function LuminaWorkspace() {
 
       <GlobalCommandPalette
         open={commandPaletteOpen}
+        initialMode={commandPaletteMode}
         onClose={() => setCommandPaletteOpen(false)}
         sessions={sessions}
         activeSessionId={activeSessionId}
@@ -2197,9 +2219,15 @@ function LuminaWorkspace() {
           notify('Develop Mode', next ? 'Develop Mode enabled' : 'Clean Smart Mode enabled', 'info');
         }}
         onOpenSettings={(section) => {
-          if (section === 'database') openDatabaseSettings();
+          if (section === 'database' || section === 'migration') openDatabaseSettings();
           else if (section === 'shortcuts') openShortcutsSettings();
-          else openSettings();
+          else if (section === 'apps') {
+            setSettingsInitialSection('apps');
+            setShowSettings(true);
+          } else if (section === 'localModels' || section === 'account' || section === 'updates' || section === 'ai') {
+            setSettingsInitialSection(section);
+            setShowSettings(true);
+          } else openSettings();
         }}
       />
 

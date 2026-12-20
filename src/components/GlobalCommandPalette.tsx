@@ -32,11 +32,35 @@ export interface PaletteVaultFileItem {
   folder: string;
 }
 
+export interface PalettePresentationItem {
+  id: string;
+  title: string;
+  slideCount: number;
+  templateId?: string;
+}
+
 export type WorkspaceTabId = 'chat' | 'library' | 'database' | 'search' | 'draw' | 'studio3d' | 'slides';
+export type PaletteSettingsSection =
+  | 'ai'
+  | 'apps'
+  | 'shortcuts'
+  | 'migration'
+  | 'localModels'
+  | 'account'
+  | 'updates'
+  | 'general'
+  | 'database';
 
 interface PaletteItem {
   id: string;
-  group: 'Quick Actions' | 'Workspaces' | 'Chat Threads' | 'Drawing Vault' | 'Offline Papers';
+  group:
+    | 'Quick Actions'
+    | 'Settings'
+    | 'Workspaces'
+    | 'Presentations'
+    | 'Chat Threads'
+    | 'Drawing Vault'
+    | 'Offline Papers';
   title: string;
   subtitle?: string;
   shortcut?: string;
@@ -51,6 +75,7 @@ interface PaletteItem {
 
 interface GlobalCommandPaletteProps {
   open: boolean;
+  initialMode?: 'data' | 'commands';
   onClose: () => void;
   sessions: ChatSessionRecord[];
   activeSessionId: number | null;
@@ -62,6 +87,7 @@ interface GlobalCommandPaletteProps {
   onSelectSession: (session: ChatSessionRecord) => void;
   onNewThread: () => void;
   onOpenVaultFile: (relativePath: string) => void;
+  onOpenPresentation?: (deckId: string) => void;
   onNewVaultFile: () => void;
   onOpenPaperPdf: (arxivId: string) => void;
   onSendPaperToCanvas: (paper: PaperCanvasCardPayload) => void;
@@ -69,11 +95,12 @@ interface GlobalCommandPaletteProps {
   onCycleTheme: () => void;
   onToggleLeftSidebar: () => void;
   onToggleDevelopMode: () => void;
-  onOpenSettings: (tab?: 'general' | 'database' | 'shortcuts') => void;
+  onOpenSettings: (tab?: PaletteSettingsSection) => void;
 }
 
 export function GlobalCommandPalette({
   open,
+  initialMode = 'data',
   onClose,
   sessions,
   activeSessionId,
@@ -85,6 +112,7 @@ export function GlobalCommandPalette({
   onSelectSession,
   onNewThread,
   onOpenVaultFile,
+  onOpenPresentation,
   onNewVaultFile,
   onOpenPaperPdf,
   onSendPaperToCanvas,
@@ -98,6 +126,7 @@ export function GlobalCommandPalette({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [papers, setPapers] = useState<PaperRecord[]>([]);
+  const [presentations, setPresentations] = useState<PalettePresentationItem[]>([]);
   const [loadingPapers, setLoadingPapers] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -106,10 +135,15 @@ export function GlobalCommandPalette({
 
   useEffect(() => {
     if (!open) return;
-    setQuery('');
+    const starter = initialMode === 'commands' ? '> ' : '';
+    setQuery(starter);
     setActiveIndex(0);
     const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(starter.length, starter.length);
+      }
     }, 10);
 
     let cancelled = false;
@@ -118,18 +152,22 @@ export function GlobalCommandPalette({
       .then((res) => {
         if (!cancelled) setPapers(res.papers || []);
       })
-      .catch(() => {
-        if (!cancelled) setPapers([]);
-      })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) setLoadingPapers(false);
       });
+
+    apiJson<{ decks: PalettePresentationItem[] }>('/api/slides/vault')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.decks)) setPresentations(res.decks);
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open]);
+  }, [open, initialMode]);
 
   const allItems = useMemo<PaletteItem[]>(() => {
     const run = (fn: () => void) => () => {
@@ -382,30 +420,132 @@ export function GlobalCommandPalette({
     zenMode,
   ]);
 
+  const isCommandMode = query.trimStart().startsWith('>');
+
   const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      // Show a crisp, balanced default view before typing
-      const groupLimits: Record<PaletteItem['group'], number> = {
-        'Quick Actions': 6,
-        Workspaces: 5,
-        'Chat Threads': 4,
-        'Drawing Vault': 4,
-        'Offline Papers': 5,
-      };
+    const commandItems: PaletteItem[] = [
+      {
+        id: 'setting-ai',
+        group: 'Settings',
+        title: 'Settings: AI & Retrieval',
+        subtitle: 'Providers, models, API keys, RAG & judge',
+        keywords: 'provider model api key gemini deepseek claude openrouter rag hybrid',
+        icon: <Sparkles className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
+        onSelect: () => {
+          onClose();
+          onOpenSettings('ai');
+        },
+      },
+      {
+        id: 'setting-apps',
+        group: 'Settings',
+        title: 'Settings: Apps (MCP)',
+        subtitle: 'Connect Codex, Claude, Antigravity · Read / Write',
+        keywords: 'mcp apps codex claude antigravity server connect read write',
+        icon: <Command className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+        onSelect: () => {
+          onClose();
+          onOpenSettings('apps');
+        },
+      },
+      {
+        id: 'setting-shortcuts',
+        group: 'Settings',
+        title: 'Settings: Keyboard Shortcuts',
+        subtitle: 'Customize global hotkeys & bindings',
+        keywords: 'keyboard shortcut keybind hotkey ctrl',
+        icon: <Keyboard className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
+        onSelect: () => {
+          onClose();
+          onOpenSettings('shortcuts');
+        },
+      },
+      {
+        id: 'setting-database',
+        group: 'Settings',
+        title: 'Settings: Migration & Database',
+        subtitle: 'PostgreSQL connection, pgvector & schema',
+        keywords: 'postgres postgresql pgvector database migrate sql',
+        icon: <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+        onSelect: () => {
+          onClose();
+          onOpenSettings('migration');
+        },
+      },
+      {
+        id: 'setting-local',
+        group: 'Settings',
+        title: 'Settings: Local Models',
+        subtitle: 'Offline GGUF models, Ollama & GPU',
+        keywords: 'local offline gguf ollama huggingface gpu',
+        icon: <Layers className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />,
+        onSelect: () => {
+          onClose();
+          onOpenSettings('localModels');
+        },
+      },
+      {
+        id: 'setting-appearance',
+        group: 'Settings',
+        title: 'Settings: Appearance',
+        subtitle: 'Theme, density, font scale & accent',
+        keywords: 'theme light dark system font color accent density',
+        icon: <SunMoon className="w-4 h-4 text-violet-600 dark:text-violet-400" />,
+        onSelect: () => {
+          onClose();
+          onOpenSettings('account');
+        },
+      },
+      {
+        id: 'setting-updates',
+        group: 'Settings',
+        title: 'Settings: App Update',
+        subtitle: 'Version info & desktop updates',
+        keywords: 'update version release upgrade desktop',
+        icon: <Settings2 className="w-4 h-4 text-slate-600 dark:text-slate-300" />,
+        onSelect: () => {
+          onClose();
+          onOpenSettings('updates');
+        },
+      },
+    ];
+
+    const presentationItems: PaletteItem[] = presentations.map((deck) => ({
+      id: `deck-${deck.id}`,
+      group: 'Presentations',
+      title: deck.title || 'Untitled Presentation',
+      subtitle: `${deck.slideCount} slides`,
+      keywords: 'presentation ppt pptx slides deck',
+      icon: <Presentation className="w-4 h-4 text-orange-500" />,
+      onSelect: () => {
+        onClose();
+        if (onOpenPresentation) onOpenPresentation(deck.id);
+        else onSelectTab('slides');
+      },
+    }));
+
+    const modePool = isCommandMode
+      ? [...commandItems, ...allItems.filter((i) => i.group === 'Quick Actions' || i.group === 'Workspaces')]
+      : [...presentationItems, ...allItems.filter((i) => i.group === 'Drawing Vault' || i.group === 'Chat Threads' || i.group === 'Offline Papers')];
+
+    const rawQ = isCommandMode ? query.trimStart().slice(1).trim().toLowerCase() : query.trim().toLowerCase();
+    if (!rawQ) {
+      const limits: Partial<Record<PaletteItem['group'], number>> = isCommandMode
+        ? { Settings: 8, 'Quick Actions': 6, Workspaces: 6 }
+        : { Presentations: 8, 'Drawing Vault': 8, 'Chat Threads': 6, 'Offline Papers': 6 };
       const counts: Record<string, number> = {};
-      return allItems.filter((item) => {
+      return modePool.filter((item) => {
         counts[item.group] = (counts[item.group] ?? 0) + 1;
-        return counts[item.group] <= groupLimits[item.group];
+        return counts[item.group] <= (limits[item.group] ?? 6);
       });
     }
 
-    const terms = q.split(/\s+/).filter(Boolean);
-    return allItems.filter((item) => {
+    const terms = rawQ.split(/\s+/).filter(Boolean);
+    return modePool.filter((item) => {
       const hay = `${item.title} ${item.subtitle || ''} ${item.group} ${item.keywords || ''}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     });
-  }, [allItems, query]);
+  }, [allItems, isCommandMode, onClose, onOpenPresentation, onOpenSettings, onSelectTab, presentations, query]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -488,9 +628,16 @@ export function GlobalCommandPalette({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search chats, canvases, offline papers, or actions…"
+            placeholder={
+              isCommandMode
+                ? 'Search settings & commands…'
+                : 'Search presentations, canvas, chats, papers… (type > for settings)'
+            }
             className="flex-1 bg-transparent text-[13.5px] text-[#181B20] dark:text-[#F3F5FA] placeholder:text-[#8E95A5] focus:outline-none"
           />
+          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#64748B] dark:text-[#94A3B8] shrink-0">
+            {isCommandMode ? 'Ctrl+Shift+P' : 'Ctrl+P'}
+          </span>
           {query && (
             <button
               type="button"

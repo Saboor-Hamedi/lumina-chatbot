@@ -185,14 +185,14 @@ export function getMcpClientConfigs(endpointUrl = 'http://127.0.0.1:3000/api/mcp
     },
     tools: LUMINA_MCP_TOOLS.map((t) => ({ name: t.name, access: t.access })),
     configs: {
-      codex: `[mcp_servers.lumina]\nurl = "${endpointUrl}"\nenabled = true\n`,
+      codex: `[mcp_servers.lumina-chatbot]\nurl = "${endpointUrl}"\nenabled = true\n`,
       claude: JSON.stringify(
-        { mcpServers: { lumina: { type: 'http', url: endpointUrl } } },
+        { mcpServers: { 'lumina-chatbot': { type: 'http', url: endpointUrl } } },
         null,
         2
       ),
       antigravity: JSON.stringify(
-        { mcpServers: { lumina: { serverUrl: endpointUrl } } },
+        { mcpServers: { 'lumina-chatbot': { serverUrl: endpointUrl } } },
         null,
         2
       ),

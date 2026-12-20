@@ -41,6 +41,7 @@ import {
   removeSlideDeckFromWorkspace,
   renameSlideDeckWorkspaceFile,
   syncSlideDeckToWorkspace,
+  syncUnindexedWorkspacePresentations,
 } from './src/services/slideWorkspaceService.ts';
 import {
   sanitizeSlideDeck,
@@ -2123,6 +2124,7 @@ async function startServer() {
 
   app.get('/api/slides/vault', (_req, res) => {
     try {
+      syncUnindexedWorkspacePresentations();
       res.json({ decks: listSlideVaultDecks() });
     } catch (error) {
       logError('Failed to list slide vault:', error);

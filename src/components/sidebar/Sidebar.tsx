@@ -391,9 +391,19 @@ export const Sidebar = memo(function Sidebar({
   const innerWidth = Math.max(width, MIN_INNER_WIDTH);
   const vaultFolders = useMemo(
     () =>
-      (vaultTree?.folders ?? []).filter(
-        (folder) => folder.relativePath !== '3D Studio' && !folder.relativePath.startsWith('3D Studio/')
-      ),
+      (vaultTree?.folders ?? []).filter((folder) => {
+        const rel = folder.relativePath.toLowerCase();
+        return (
+          rel !== 'lumina-3d' &&
+          !rel.startsWith('lumina-3d/') &&
+          rel !== '3d studio' &&
+          !rel.startsWith('3d studio/') &&
+          rel !== 'lumina-ppt' &&
+          !rel.startsWith('lumina-ppt/') &&
+          rel !== 'presentations' &&
+          !rel.startsWith('presentations/')
+        );
+      }),
     [vaultTree?.folders]
   );
   const rootDrawings = mergedFilesByFolder.get('') ?? [];
@@ -950,7 +960,7 @@ export const Sidebar = memo(function Sidebar({
       <input
         ref={slideImportInputRef}
         type="file"
-        accept=".pptx,.md,.markdown,.txt,.json"
+        accept=".pptx,.ppt,.md,.markdown,.txt,.json"
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';

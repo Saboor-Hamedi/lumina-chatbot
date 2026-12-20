@@ -351,7 +351,56 @@ function ensureDir(dirPath: string) {
   }
 }
 
-export const LUMINA_VAULT_INTERNAL_FOLDER = '.luminachatbot';
+export const LUMINA_CHAT_FOLDER = 'lumina-chat';
+export const LUMINA_PPT_FOLDER = 'lumina-ppt';
+export const LUMINA_3D_FOLDER = 'lumina-3d';
+export const LUMINA_VAULT_INTERNAL_FOLDER = LUMINA_CHAT_FOLDER;
+
+const LEGACY_VAULT_FOLDER_MAP: Array<{ legacy: string; canonical: string }> = [
+  { legacy: '.luminachatbot', canonical: LUMINA_CHAT_FOLDER },
+  { legacy: 'Presentations', canonical: LUMINA_PPT_FOLDER },
+  { legacy: '3D Studio', canonical: LUMINA_3D_FOLDER },
+];
+
+function migrateFolderContents(fromDir: string, toDir: string): void {
+  if (!fs.existsSync(fromDir) || !fs.statSync(fromDir).isDirectory()) return;
+  if (!fs.existsSync(toDir)) {
+    try {
+      fs.renameSync(fromDir, toDir);
+      return;
+    } catch {
+      // Fall back to recursive merge below if target exists or rename is blocked
+    }
+  }
+  ensureDir(toDir);
+  for (const entry of fs.readdirSync(fromDir, { withFileTypes: true })) {
+    const src = path.join(fromDir, entry.name);
+    const dst = path.join(toDir, entry.name);
+    if (entry.isDirectory()) {
+      migrateFolderContents(src, dst);
+    } else if (!fs.existsSync(dst)) {
+      try {
+        fs.renameSync(src, dst);
+      } catch {
+        // Ignore locked file
+      }
+    }
+  }
+  try {
+    if (fs.readdirSync(fromDir).length === 0) {
+      fs.rmdirSync(fromDir);
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
+export function enforceCanonicalVaultFolders(vaultRoot: string): void {
+  for (const { legacy, canonical } of LEGACY_VAULT_FOLDER_MAP) {
+    migrateFolderContents(path.join(vaultRoot, legacy), path.join(vaultRoot, canonical));
+    ensureDir(path.join(vaultRoot, canonical));
+  }
+}
 
 export function getActiveVaultRoot(): string {
   migrateLegacyDefaultVault();
@@ -362,7 +411,7 @@ export function getActiveVaultRoot(): string {
   try {
     ensureDir(target);
     if (fs.statSync(target).isDirectory()) {
-      ensureDir(path.join(target, LUMINA_VAULT_INTERNAL_FOLDER));
+      enforceCanonicalVaultFolders(target);
       return target;
     }
   } catch {
@@ -370,7 +419,7 @@ export function getActiveVaultRoot(): string {
   }
   const fallback = getDefaultVaultPath();
   ensureDir(fallback);
-  ensureDir(path.join(fallback, LUMINA_VAULT_INTERNAL_FOLDER));
+  enforceCanonicalVaultFolders(fallback);
   return fallback;
 }
 

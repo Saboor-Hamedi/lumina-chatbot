@@ -1144,14 +1144,14 @@ export function createSlideForLayout(layout: SlideLayoutId, index: number): Slid
 }
 
 export function createStarterSlideDeck(
-  title = 'Executive Strategy Deck',
+  title = 'Untitled Presentation',
   templateId: SlideTemplateId = 'obsidian-executive'
 ): SlideDeckDocument {
   const now = new Date().toISOString();
   return {
     id: makeSlideId('deck'),
     title,
-    subtitle: 'Prepared with Lumina Slide Studio',
+    subtitle: '',
     author: 'Lumina Workspace',
     templateId,
     aspectRatio: '16:9',
@@ -1162,17 +1162,9 @@ export function createStarterSlideDeck(
       {
         id: makeSlideId('s1'),
         layout: 'title',
-        section: 'Overview',
-        kicker: 'Strategic Briefing · 2026',
-        title,
-        subtitle: 'A structured narrative covering vision, measurable impact, and execution milestones.',
-        notes: 'Open with the core thesis and frame the three decisions needed today.',
+        title: '',
+        subtitle: '',
       },
-      createSlideForLayout('visual', 1),
-      createSlideForLayout('chart', 2),
-      createSlideForLayout('metrics', 3),
-      createSlideForLayout('timeline', 4),
-      createSlideForLayout('closing', 5),
     ],
   };
 }
