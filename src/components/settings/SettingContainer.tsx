@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Cpu, Database, Keyboard, MonitorDown, Palette, Search, X } from 'lucide-react';
+import { Bot, Cpu, Database, Keyboard, MonitorDown, Palette, Plug2, Search, X } from 'lucide-react';
+import { McpAppsPanel } from '../McpAppsPanel';
 import { useShortcuts } from '../../contexts/ShortcutsContext';
 import { Titlebar } from '../titlebar/Titlebar';
 import { useUpdater } from '../../contexts/UpdaterContext';
@@ -11,7 +12,7 @@ import { SettingMigration, type SettingMigrationProps } from './SettingMigration
 import { SettingShortcuts } from './SettingShortcuts';
 import { SettingUpdates } from './SettingUpdates';
 
-export type SettingsSectionId = 'ai' | 'shortcuts' | 'migration' | 'localModels' | 'account' | 'updates';
+export type SettingsSectionId = 'ai' | 'apps' | 'shortcuts' | 'migration' | 'localModels' | 'account' | 'updates';
 
 export interface SettingContainerProps extends SettingAiProps, SettingMigrationProps, SettingLocalModelsProps {
   open: boolean;
@@ -34,6 +35,13 @@ const SECTIONS: SettingsSectionMeta[] = [
     shortLabel: 'AI',
     icon: <Bot className="w-4 h-4" strokeWidth={1.7} />,
     keywords: ['provider', 'model', 'api key', 'gemini', 'deepseek', 'claude', 'anthropic', 'openrouter', 'rag', 'hybrid', 'bm25', 'rrf', 'semantic', 'judge', 'develop', 'test'],
+  },
+  {
+    id: 'apps',
+    label: 'Apps (MCP)',
+    shortLabel: 'Apps',
+    icon: <Plug2 className="w-4 h-4" strokeWidth={1.7} />,
+    keywords: ['mcp', 'apps', 'codex', 'claude', 'antigravity', 'protocol', 'connect', 'canvas', '3d', 'ppt', 'read', 'write'],
   },
   {
     id: 'shortcuts',
@@ -257,6 +265,22 @@ export function SettingContainer(props: SettingContainerProps) {
 
           <div className="lumina-island flex-1 min-w-0 overflow-y-auto island-scroll p-5 sm:p-6">
             {section === 'ai' && <SettingAi {...props} />}
+            {section === 'apps' && (
+              <div className="max-w-2xl space-y-4">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-[#111318] dark:text-[#F4F6FA]">
+                    Apps & Model Context Protocol (MCP)
+                  </h2>
+                  <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-1 leading-relaxed">
+                    Connect Codex, Claude, or Antigravity to Lumina Chatbot over local loopback HTTP JSON-RPC 2.0.
+                    Use Read only for inspection or switch to Read &amp; Write to let connected agents create Canvas diagrams, 3D scenes, and PowerPoint presentations.
+                  </p>
+                </div>
+                <div className="rounded-[14px] border border-black/[0.07] dark:border-white/[0.08] bg-white/70 dark:bg-[#171B26]/70 overflow-hidden">
+                  <McpAppsPanel />
+                </div>
+              </div>
+            )}
             {section === 'shortcuts' && <SettingShortcuts onNotify={props.onNotify} />}
             {section === 'migration' && <SettingMigration {...props} />}
             {section === 'localModels' && <SettingLocalModels {...props} />}

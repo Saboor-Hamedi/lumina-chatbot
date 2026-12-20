@@ -1220,7 +1220,7 @@ function safeFilename(title: string, ext: string): string {
 export async function exportSlideDeckToPdf(
   deck: SlideDeckDocument,
   onProgress?: (current: number, total: number) => void
-): Promise<void> {
+): Promise<{ saved: boolean; canceled: boolean; path?: string }> {
   if (typeof document !== 'undefined' && 'fonts' in document) {
     try {
       await document.fonts.ready;
@@ -1249,8 +1249,14 @@ export async function exportSlideDeckToPdf(
   const pdfBytes = buildMultiPagePdfFromJpegs(pages);
   const pdfCopy = new Uint8Array(pdfBytes.length);
   pdfCopy.set(pdfBytes);
-  const blob = new Blob([pdfCopy.buffer], { type: 'application/pdf' });
-  triggerDownload(blob, safeFilename(deck.title, 'pdf'));
+  const { saveExportBytesWithPicker } = await import('./slideSaveFile');
+  return saveExportBytesWithPicker({
+    bytes: pdfCopy,
+    defaultFileName: safeFilename(deck.title, 'pdf'),
+    mimeType: 'application/pdf',
+    extension: 'pdf',
+    filterLabel: 'PDF Document',
+  });
 }
 
 export async function exportSingleSlideToPng(

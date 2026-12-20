@@ -1,5 +1,7 @@
-import dotenv from 'dotenv';
+﻿import dotenv from 'dotenv';
 
+import { saveNativeFileWithDialog } from './src/services/nativeSaveDialog.ts';
+import { getMcpClientConfigs, handleMcpJsonRpc } from './src/services/luminaMcpServer.ts';
 import { spawn } from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
@@ -254,7 +256,7 @@ async function startServer() {
     const origin = req.headers.origin;
     if (origin && ALLOWED_ORIGINS.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       res.setHeader('Vary', 'Origin');
     }
@@ -329,6 +331,68 @@ async function startServer() {
       res.json(pickNativeFolder(initialDir));
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to open folder picker.' });
+    }
+  });
+
+  // Model Context Protocol (MCP) endpoints — DB-free loopback routes for Codex, Claude & Antigravity
+  app.get('/api/mcp/config', (_req, res) => {
+    try {
+      res.json(getMcpClientConfigs(`http://127.0.0.1:${PORT}/api/mcp`));
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load MCP config.' });
+    }
+  });
+
+  app.post('/api/mcp', async (req, res) => {
+    try {
+      const response = await handleMcpJsonRpc(req.body);
+      res.json(response);
+    } catch (error) {
+      res.status(500).json({
+        jsonrpc: '2.0',
+        id: (req.body as { id?: unknown } | undefined)?.id ?? null,
+        error: { code: -32603, message: error instanceof Error ? error.message : 'Internal MCP error' },
+      });
+    }
+  });
+
+  app.post('/api/system/save-file', (req, res) => {
+    try {
+      const defaultFileName =
+        typeof req.body?.defaultFileName === 'string' ? req.body.defaultFileName : 'Lumina_Export';
+      const extension = typeof req.body?.extension === 'string' ? req.body.extension : 'pptx';
+      const filterLabel =
+        typeof req.body?.filterLabel === 'string' ? req.body.filterLabel : 'Presentation';
+      const extraFilters = Array.isArray(req.body?.extraFilters)
+        ? req.body.extraFilters.filter(
+            (f: unknown): f is { label: string; extension: string } =>
+              Boolean(
+                f &&
+                  typeof f === 'object' &&
+                  typeof (f as { label?: unknown }).label === 'string' &&
+                  typeof (f as { extension?: unknown }).extension === 'string'
+              )
+          )
+        : undefined;
+      const contentBase64 = typeof req.body?.contentBase64 === 'string' ? req.body.contentBase64 : '';
+      if (!contentBase64) {
+        return res.status(400).json({ error: 'File content is required.' });
+      }
+      if (contentBase64.length > 48_000_000) {
+        return res.status(413).json({ error: 'Exported file is too large.' });
+      }
+      const result = saveNativeFileWithDialog({
+        defaultFileName,
+        extension,
+        filterLabel,
+        extraFilters,
+        bytes: Buffer.from(contentBase64, 'base64'),
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to save file.',
+      });
     }
   });
 

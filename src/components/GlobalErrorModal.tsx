@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Copy, Trash2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Plug2, Trash2, X, XCircle } from 'lucide-react';
+import { McpAppsPanel } from './McpAppsPanel';
 
 export interface GlobalErrorEntry {
   id: string;
@@ -32,6 +33,7 @@ export function GlobalErrorModal({
   onDismissOne,
 }: GlobalErrorModalProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [panelTab, setPanelTab] = useState<'alerts' | 'apps'>('alerts');
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -74,21 +76,41 @@ export function GlobalErrorModal({
       data-placement="top"
       className="lumina-popover lumina-select-menu rounded-[14px] fixed bottom-8 right-3 z-50 w-[390px] max-w-[calc(100vw-24px)] max-h-[340px] flex flex-col overflow-hidden"
     >
-      <header className="px-3.5 py-2 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5">
-          <XCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-          <span className="font-display font-semibold text-xs text-[#181B20] dark:text-[#ECEFF4]">
-            Notifications
-          </span>
-          {errors.length > 0 && (
-            <span className="px-1.5 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 text-[10px] font-mono font-semibold tabular-nums">
-              {errors.length}
-            </span>
-          )}
+      <header className="px-3 py-2 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
+        <div className="inline-flex items-center p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06] gap-0.5">
+          <button
+            type="button"
+            onClick={() => setPanelTab('alerts')}
+            className={`h-6 px-2.5 rounded-[6px] text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              panelTab === 'alerts'
+                ? 'bg-white dark:bg-[#232A3B] text-[#0F172A] dark:text-white shadow-xs'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+            }`}
+          >
+            <XCircle className="w-3 h-3 text-rose-500" />
+            <span>Notifications</span>
+            {errors.length > 0 && (
+              <span className="px-1 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[9.5px] font-mono tabular-nums">
+                {errors.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPanelTab('apps')}
+            className={`h-6 px-2.5 rounded-[6px] text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              panelTab === 'apps'
+                ? 'bg-white dark:bg-[#232A3B] text-[#0F172A] dark:text-white shadow-xs'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+            }`}
+          >
+            <Plug2 className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA]" />
+            <span>Apps</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1">
-          {errors.length > 0 && (
+          {panelTab === 'alerts' && errors.length > 0 && (
             <button
               type="button"
               onClick={onClearAll}
@@ -110,7 +132,9 @@ export function GlobalErrorModal({
       </header>
 
       <div className="flex-1 overflow-y-auto island-scroll divide-y divide-black/[0.05] dark:divide-white/[0.06]">
-        {errors.length === 0 ? (
+        {panelTab === 'apps' ? (
+          <McpAppsPanel />
+        ) : errors.length === 0 ? (
           <div className="p-5 text-center text-xs text-[#6B7280] dark:text-[#8E95A5]">
             No active errors.
           </div>

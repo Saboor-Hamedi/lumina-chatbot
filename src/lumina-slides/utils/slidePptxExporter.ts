@@ -412,7 +412,9 @@ function buildChartXml(chart: SlideChartSpec, tpl: SlideTemplateSpec): string {
     data.length
   }"/>${catPts}</c:strLit></c:cat><c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${
     data.length
-  }"/>${valPts}</c:numLit></c:val></c:ser>`;
+  }"/>${valPts}</c:numLit></c:val>${
+    chart.type === 'line' ? '<c:smooth val="1"/>' : ''
+  }</c:ser>`;
 
   const axesXml = `<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${
     chart.type === 'horizontal-bar' ? 'l' : 'b'
@@ -424,7 +426,7 @@ function buildChartXml(chart: SlideChartSpec, tpl: SlideTemplateSpec): string {
   if (chart.type === 'donut') {
     plotInnerXml = `<c:doughnutChart><c:varyColors val="1"/>${seriesXml}<c:firstSliceAng val="0"/><c:holeSize val="55"/></c:doughnutChart>`;
   } else if (chart.type === 'line') {
-    plotInnerXml = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${seriesXml}<c:marker val="1"/><c:smooth val="1"/><c:axId val="1001"/><c:axId val="1002"/></c:lineChart>${axesXml}`;
+    plotInnerXml = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${seriesXml}<c:marker val="1"/><c:axId val="1001"/><c:axId val="1002"/></c:lineChart>${axesXml}`;
   } else {
     const barDir = chart.type === 'horizontal-bar' ? 'bar' : 'col';
     plotInnerXml = `<c:barChart><c:barDir val="${barDir}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${seriesXml}<c:gapWidth val="120"/><c:axId val="1001"/><c:axId val="1002"/></c:barChart>${axesXml}`;
@@ -1208,6 +1210,27 @@ function buildNotesMasterXml(): string {
     <p:spTree>
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
       <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/>
+          <a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln>
+        </p:spPr>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="4457700"/><a:ext cx="5486400" cy="3600450"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0"/>
+          <a:lstStyle/>
+          <a:p><a:endParaRPr lang="en-US"/></a:p>
+        </p:txBody>
+      </p:sp>
     </p:spTree>
   </p:cSld>
   <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
@@ -1222,6 +1245,7 @@ function buildNotesMasterXml(): string {
 function safeFilename(title: string, ext: string): string {
   const slug =
     title
+      .replace(/[—–―]/g, '-')
       .replace(/[^a-zA-Z0-9\s-]/g, ' ')
       .trim()
       .replace(/\s+/g, '_')
@@ -1361,15 +1385,18 @@ export async function buildPptxArchiveBytes(
       `<Relationship Id="${notesMasterRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="notesMasters/notesMaster1.xml"/>`
     );
     addText('ppt/notesMasters/notesMaster1.xml', buildNotesMasterXml());
+    // Microsoft PowerPoint strictly requires notesMaster to reference its own
+    // dedicated theme part (theme2.xml), never sharing theme1.xml with slideMaster.
     addText(
       'ppt/notesMasters/_rels/notesMaster1.xml.rels',
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme2.xml"/>
 </Relationships>`
     );
     contentTypeOverrides.push(
-      '<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>'
+      '<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>',
+      '<Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
     );
   }
 
@@ -1541,9 +1568,7 @@ export async function buildPptxArchiveBytes(
   );
 
   // Strict ECMA-376 theme with >= 3 fillStyleLst, lnStyleLst, effectStyleLst & bgFillStyleLst entries
-  addText(
-    'ppt/theme/theme1.xml',
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  const themeXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Lumina Theme">
   <a:themeElements>
     <a:clrScheme name="Lumina">
@@ -1589,8 +1614,11 @@ export async function buildPptxArchiveBytes(
   </a:themeElements>
   <a:objectDefaults/>
   <a:extraClrSchemeLst/>
-</a:theme>`
-  );
+</a:theme>`;
+  addText('ppt/theme/theme1.xml', themeXml);
+  if (hasAnyNotes) {
+    addText('ppt/theme/theme2.xml', themeXml);
+  }
 
   return buildStoredZip(entries);
 }
@@ -1598,19 +1626,14 @@ export async function buildPptxArchiveBytes(
 export async function exportSlideDeckToPptx(
   deck: SlideDeckDocument,
   onProgress?: (current: number, total: number) => void
-): Promise<void> {
+): Promise<{ saved: boolean; canceled: boolean; path?: string }> {
   const zipBytes = await buildPptxArchiveBytes(deck, onProgress);
-  const copy = new Uint8Array(zipBytes.length);
-  copy.set(zipBytes);
-  const blob = new Blob([copy.buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  const { saveExportBytesWithPicker } = await import('./slideSaveFile');
+  return saveExportBytesWithPicker({
+    bytes: zipBytes,
+    defaultFileName: safeFilename(deck.title, 'pptx'),
+    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    extension: 'pptx',
+    filterLabel: 'PowerPoint Presentation',
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = safeFilename(deck.title, 'pptx');
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

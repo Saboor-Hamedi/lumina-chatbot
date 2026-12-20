@@ -348,51 +348,71 @@ function pickNeuralCloudVoice(bcp47: string): string {
   return 'en-US-AndrewMultilingualNeural';
 }
 
+function cleanTextForNeuralTts(raw: string): string {
+  return String(raw ?? '')
+    .replace(/[*_`#>~]+/g, ' ')
+    .replace(/&/g, ' and ')
+    .replace(/[<>]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function synthesizeWithNeuralCloudTts(params: {
   text: string;
   language: string;
 }): Promise<{ audioBase64: string; mimeType: string; engine: string } | null> {
-  try {
+  const safeText = cleanTextForNeuralTts(params.text);
+  if (!safeText) return null;
+  const voice = pickNeuralCloudVoice(params.language);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
     const tts = new MsEdgeTTS();
-    const voice = pickNeuralCloudVoice(params.language);
-    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
-    const { audioStream } = tts.toStream(params.text);
-    const chunks: Buffer[] = [];
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        try {
-          tts.close();
-        } catch {
-          // ignore
-        }
-        reject(new Error('Neural TTS timeout'));
-      }, 15000);
-      audioStream.on('data', (chunk: Buffer) => chunks.push(chunk));
-      audioStream.on('end', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      audioStream.on('error', (err: Error) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-    });
     try {
-      tts.close();
-    } catch {
-      // ignore
+      await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+      const { audioStream } = tts.toStream(safeText);
+      const chunks: Buffer[] = [];
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          try {
+            tts.close();
+          } catch {
+            // ignore
+          }
+          reject(new Error('Neural TTS timeout'));
+        }, 18000);
+        audioStream.on('data', (chunk: Buffer) => chunks.push(chunk));
+        audioStream.on('end', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        audioStream.on('error', (err: Error) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+      const buf = Buffer.concat(chunks);
+      if (buf.length >= 512) {
+        return {
+          audioBase64: buf.toString('base64'),
+          mimeType: 'audio/mpeg',
+          engine: 'neural-cloud-tts',
+        };
+      }
+    } catch (err) {
+      console.warn(
+        `[SlideTTS:NeuralCloud] Attempt ${attempt + 1} error:`,
+        err instanceof Error ? err.message : err
+      );
+    } finally {
+      try {
+        tts.close();
+      } catch {
+        // ignore
+      }
     }
-    const buf = Buffer.concat(chunks);
-    if (buf.length < 512) return null;
-    return {
-      audioBase64: buf.toString('base64'),
-      mimeType: 'audio/mpeg',
-      engine: 'neural-cloud-tts',
-    };
-  } catch (err) {
-    console.warn('[SlideTTS:NeuralCloud] Error:', err instanceof Error ? err.message : err);
-    return null;
   }
+  return null;
 }
 
 export async function synthesizeSlideSpeechWithAi(params: {

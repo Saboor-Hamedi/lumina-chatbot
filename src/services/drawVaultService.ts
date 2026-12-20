@@ -1947,7 +1947,18 @@ export function pickNativeFolder(initialDir?: string): { path: string | null; ca
   if (process.platform === 'win32') {
     const escapedStart = startDir.replace(/'/g, "''");
     const psScript = [
+      'Add-Type -TypeDefinition @"',
+      'using System; using System.Runtime.InteropServices;',
+      'public static class LuminaFolderDpi {',
+      '  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);',
+      '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
+      '  public static void Enable() { try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); } catch { try { SetProcessDPIAware(); } catch {} } }',
+      '}',
+      '"@ -ErrorAction SilentlyContinue',
+      'try { [LuminaFolderDpi]::Enable() } catch {}',
       'Add-Type -AssemblyName System.Windows.Forms',
+      'Add-Type -AssemblyName System.Drawing',
+      '[System.Windows.Forms.Application]::EnableVisualStyles()',
       '$dialog = New-Object System.Windows.Forms.FolderBrowserDialog',
       "$dialog.Description = 'Choose your Lumina Chatbot vault folder'",
       '$dialog.UseDescriptionForTitle = $true',

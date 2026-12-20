@@ -131,12 +131,15 @@ export function SlidePresentModal({
     setIsExportingVideo(true);
     setVideoExportStatus('Preparing…');
     try {
-      await exportSlideDeckToVideo(deck, {
+      const result = await exportSlideDeckToVideo(deck, {
         narrate: true,
         voiceProvider: (activeProvider as 'gemini' | 'openai' | 'deepseek' | 'anthropic') || 'auto',
         voiceName: selectedVoice,
         onProgress: (label) => setVideoExportStatus(label),
       });
+      if (!result.canceled && !result.hasAudio) {
+        setVoiceError('Video saved, but voice narration was unavailable for this export.');
+      }
     } catch (err) {
       setVoiceError(err instanceof Error ? err.message : 'Unable to export narrated video.');
     } finally {

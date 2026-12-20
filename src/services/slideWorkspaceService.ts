@@ -31,7 +31,7 @@ function readIndex(): SlideWorkspaceIndex {
     if (raw && typeof raw.files === 'object' && raw.files) {
       const files: Record<string, string> = {};
       for (const [id, name] of Object.entries(raw.files)) {
-        if (typeof id === 'string' && typeof name === 'string' && /^[^<>:"/\|?*]+\.pptx$/i.test(name)) {
+        if (typeof id === 'string' && typeof name === 'string' && /^[^<>:"/\\|?*]+\.pptx$/i.test(name)) {
           files[id] = name;
         }
       }

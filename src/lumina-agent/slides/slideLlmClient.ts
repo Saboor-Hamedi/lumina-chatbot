@@ -69,6 +69,10 @@ export async function callOpenAiCompatibleJson(params: {
     // Avoid temperature param on reasoning models that reject it
     if (!/^(o1|o3|o4|deepseek-reasoner)/i.test(params.model)) {
       bodyPayload.temperature = 0.45;
+      // Encourage strict JSON object output on DeepSeek / OpenAI chat models
+      if (params.engine === 'deepseek' || params.engine === 'openai') {
+        bodyPayload.response_format = { type: 'json_object' };
+      }
     }
 
     const res = await fetch(params.url, {
@@ -83,12 +87,15 @@ export async function callOpenAiCompatibleJson(params: {
       return null;
     }
     const data = (await res.json()) as {
-      choices?: { message?: { content?: string; reasoning_content?: string } }[];
+      choices?: { message?: { content?: string; reasoning_content?: string }; finish_reason?: string }[];
     };
-    const text = data.choices?.[0]?.message?.content || '';
+    const choice = data.choices?.[0];
+    const text = choice?.message?.content || '';
     const parsed = text ? extractJsonObject(text) : null;
     if (!parsed) {
-      console.warn(`[SlidesAgent:${params.engine}] Could not parse JSON from model output.`);
+      console.warn(
+        `[SlidesAgent:${params.engine}] Could not parse JSON (len=${text.length}, finish=${choice?.finish_reason ?? 'unknown'}).`
+      );
     }
     return parsed ? { json: parsed, engine: params.engine } : null;
   } catch (err) {

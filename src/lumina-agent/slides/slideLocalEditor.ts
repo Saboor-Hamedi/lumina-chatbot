@@ -202,23 +202,100 @@ export async function applyDeterministicLocalUpdate(
     };
   }
 
-  if (/\b(insert|add)\s+(a\s+)?(new\s+)?(quiz|dialogue|code|diagram|practice|summary|chart|visual|timeline)?\s*slide\b/.test(lower)) {
-    const afterMatch = lower.match(/after\s+slide\s+#?(\d{1,2})/);
-    const insertAt = afterMatch
-      ? Math.max(1, Math.min(deck.slides.length, parseInt(afterMatch[1], 10)))
-      : Math.min(deck.slides.length, activeSlideIndex + 1);
-    const chosenLayout = inferLayoutFromInstruction(lower, 'bullets');
-    const created = createSlideForLayout(chosenLayout, insertAt);
-    const slides = [...deck.slides.slice(0, insertAt), created, ...deck.slides.slice(insertAt)];
+  if (/\b(duplicate|clone|copy)\s+(this|the|current|slide)\b/.test(lower)) {
+    const numMatch = lower.match(/\bslide\s+#?(\d{1,2})\b/);
+    const srcIdx = numMatch
+      ? Math.max(0, Math.min(deck.slides.length - 1, (parseInt(numMatch[1], 10) || 1) - 1))
+      : Math.max(0, Math.min(deck.slides.length - 1, activeSlideIndex));
+    const original = deck.slides[srcIdx];
+    const cloned: SlideItem = {
+      ...JSON.parse(JSON.stringify(original)),
+      id: makeSlideId(),
+      title: `${original.title} (Copy)`,
+    };
+    const slides = [...deck.slides.slice(0, srcIdx + 1), cloned, ...deck.slides.slice(srcIdx + 1)];
     return {
       deck: { ...deck, slides, updatedAt },
-      summary: `Inserted a new ${chosenLayout} slide at position ${insertAt + 1}.`,
+      summary: `Duplicated Slide ${srcIdx + 1} to position ${srcIdx + 2}.`,
     };
   }
 
-  if (/\b(delete|remove)\s+slide\s+#?(\d{1,2})\b/.test(lower) && deck.slides.length > 1) {
-    const delMatch = lower.match(/\b(?:delete|remove)\s+slide\s+#?(\d{1,2})\b/);
-    const delIdx = Math.max(0, Math.min(deck.slides.length - 1, (parseInt(delMatch![1], 10) || 1) - 1));
+  if (/\bmove\s+(this|the|current|slide)\b/.test(lower) && deck.slides.length > 1) {
+    const fromMatch = lower.match(/\bslide\s+#?(\d{1,2})\b/);
+    const fromIdx = fromMatch
+      ? Math.max(0, Math.min(deck.slides.length - 1, (parseInt(fromMatch[1], 10) || 1) - 1))
+      : Math.max(0, Math.min(deck.slides.length - 1, activeSlideIndex));
+    const toMatch = lower.match(/\b(?:to|position)\s+#?(\d{1,2})\b/);
+    let toIdx = fromIdx;
+    if (toMatch) {
+      toIdx = Math.max(0, Math.min(deck.slides.length - 1, (parseInt(toMatch[1], 10) || 1) - 1));
+    } else if (/\b(up|left|earlier|back|first|start|top)\b/.test(lower)) {
+      toIdx = /\b(first|start|top)\b/.test(lower) ? 0 : Math.max(0, fromIdx - 1);
+    } else if (/\b(down|right|later|forward|last|end|bottom)\b/.test(lower)) {
+      toIdx = /\b(last|end|bottom)\b/.test(lower) ? deck.slides.length - 1 : Math.min(deck.slides.length - 1, fromIdx + 1);
+    }
+    if (toIdx !== fromIdx) {
+      const slides = [...deck.slides];
+      const [moved] = slides.splice(fromIdx, 1);
+      slides.splice(toIdx, 0, moved);
+      return {
+        deck: { ...deck, slides, updatedAt },
+        summary: `Moved Slide ${fromIdx + 1} to position ${toIdx + 1}.`,
+      };
+    }
+  }
+
+  if (
+    /\b(create|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*(?:(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\s+)?slides?\b/.test(
+      lower
+    )
+  ) {
+    const countMatch = lower.match(/\b(?:create|insert|add)\s+(\d{1,2})\b/);
+    const requestedCount = countMatch ? Math.max(1, Math.min(12, parseInt(countMatch[1], 10) || 1)) : 1;
+    const afterMatch = lower.match(/after\s+slide\s+#?(\d{1,2})/);
+    const beforeMatch = lower.match(/before\s+slide\s+#?(\d{1,2})/);
+    const atEnd = /\b(at\s+the\s+end|end\s+of\s+(the\s+)?deck|last)\b/.test(lower);
+    const insertAt = atEnd
+      ? deck.slides.length
+      : beforeMatch
+        ? Math.max(0, Math.min(deck.slides.length, (parseInt(beforeMatch[1], 10) || 1) - 1))
+        : afterMatch
+          ? Math.max(1, Math.min(deck.slides.length, parseInt(afterMatch[1], 10)))
+          : Math.min(deck.slides.length, activeSlideIndex + 1);
+    const hasExplicitLayout = /\b(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\b/.test(
+      lower
+    );
+    const explicitLayout = /role\s*-?\s*play/.test(lower)
+      ? 'dialogue'
+      : inferLayoutFromInstruction(lower, 'bullets');
+    const safePool: SlideLayoutId[] = ['bullets', 'two-column', 'metrics', 'dialogue', 'quiz'];
+    const createdSlides: SlideItem[] = Array.from({ length: requestedCount }, (_, offset) => {
+      const chosenLayout = hasExplicitLayout
+        ? explicitLayout
+        : requestedCount > 1
+          ? safePool[offset % safePool.length]
+          : 'bullets';
+      const base = createSlideForLayout(chosenLayout, insertAt + offset);
+      return {
+        ...base,
+        title: requestedCount > 1 ? `${deck.title} — Part ${deck.slides.length + offset + 1}` : base.title,
+      };
+    });
+    const slides = [...deck.slides.slice(0, insertAt), ...createdSlides, ...deck.slides.slice(insertAt)];
+    return {
+      deck: { ...deck, slides, updatedAt },
+      summary:
+        requestedCount === 1
+          ? `Inserted a new ${createdSlides[0].layout} slide at position ${insertAt + 1}.`
+          : `Added ${requestedCount} new slides starting at position ${insertAt + 1}.`,
+    };
+  }
+
+  if (/\b(delete|remove)\s+(this|the|current)?\s*slide(?:\s+#?(\d{1,2}))?\b/.test(lower) && deck.slides.length > 1) {
+    const delMatch = lower.match(/\b(?:delete|remove)\s+(?:this|the|current)?\s*slide(?:\s+#?(\d{1,2}))?\b/);
+    const delIdx = delMatch?.[1]
+      ? Math.max(0, Math.min(deck.slides.length - 1, (parseInt(delMatch[1], 10) || 1) - 1))
+      : Math.max(0, Math.min(deck.slides.length - 1, activeSlideIndex));
     const slides = deck.slides.filter((_, i) => i !== delIdx);
     return {
       deck: { ...deck, slides, updatedAt },

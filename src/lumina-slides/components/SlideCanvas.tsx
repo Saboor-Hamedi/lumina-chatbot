@@ -913,27 +913,8 @@ export function SlideCanvas({
             </div>
           ) : (
             <div className="flex-1 flex flex-col min-h-0">
-              {/* Slide Header */}
-              <div className="mb-4">
-                {(slide.kicker || editable) &&
-                  (editable ? (
-                    <input
-                      type="text"
-                      value={slide.kicker ?? ''}
-                      placeholder="Section label"
-                      onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
-                      className={`${inputBase} text-[11px] font-semibold tracking-wide mb-0.5`}
-                      style={{ color: tpl.accent }}
-                    />
-                  ) : (
-                    <div
-                      className="text-[11px] font-semibold tracking-wide mb-0.5"
-                      style={{ color: tpl.accent }}
-                    >
-                      {slide.kicker}
-                    </div>
-                  ))}
-
+              {/* Slide Header — clean top title without oversized eyebrow badges or empty subtitle placeholders */}
+              <div className={slide.subtitle ? 'mb-3.5' : 'mb-3'}>
                 {editable ? (
                   <input
                     type="text"
@@ -955,12 +936,11 @@ export function SlideCanvas({
                   </h2>
                 )}
 
-                {(slide.subtitle || editable) &&
+                {slide.subtitle &&
                   (editable ? (
                     <input
                       type="text"
-                      value={slide.subtitle ?? ''}
-                      placeholder="Optional subtitle"
+                      value={slide.subtitle}
                       onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
                       className={`${inputBase} text-[13px] mt-0.5`}
                       style={{ color: tpl.mutedColor }}

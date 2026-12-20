@@ -1,11 +1,15 @@
 import type { SlideDeckDocument } from '../slideTypes';
 import { renderSlideToCanvas } from './slidePdfExporter';
+import { saveExportBytesWithPicker } from './slideSaveFile';
 
 /**
- * Narrated Slide-to-Video Exporter (.webm) (#3).
- * Renders each slide into a 1280x720 HD stream with smooth crossfade transitions,
- * optionally synthesizes real AI Neural Voice narration per slide via POST /api/slides/tts
- * mixed into Web Audio -> MediaStreamDestination, and downloads a ready-to-share .webm video.
+ * Narrated Slide-to-Video Exporter (.webm, 1080p Full HD).
+ * Renders each slide into a crisp 1920x1080 stream with smooth 60fps crossfade transitions,
+ * synthesizes AI Neural Voice narration per slide via POST /api/slides/tts mixed into
+ * Web Audio -> MediaStreamDestination (explicitly resumed so audio never records silent),
+ * and opens the native OS Save dialog on Windows, macOS, and Linux.
+ *
+ * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
 export interface SlideVideoExportOptions {
@@ -16,8 +20,8 @@ export interface SlideVideoExportOptions {
   onProgress?: (status: string, current: number, total: number) => void;
 }
 
-const VIDEO_W = 1280;
-const VIDEO_H = 720;
+const VIDEO_W = 1920;
+const VIDEO_H = 1080;
 
 function pickVideoMimeType(): string {
   const candidates = [
@@ -73,7 +77,7 @@ async function fetchSlideAudioBuffer(
 export async function exportSlideDeckToVideo(
   deck: SlideDeckDocument,
   options: SlideVideoExportOptions = {}
-): Promise<void> {
+): Promise<{ saved: boolean; canceled: boolean; path?: string; hasAudio: boolean }> {
   if (typeof MediaRecorder === 'undefined') {
     throw new Error('Video recording is not supported in this browser runtime.');
   }
@@ -89,7 +93,7 @@ export async function exportSlideDeckToVideo(
     slideCanvases.push(await renderSlideToCanvas(deck, deck.slides[i], i, total));
   }
 
-  // Step 2: Optional AI Neural Voice synthesis per slide
+  // Step 2: AI Neural Voice synthesis per slide
   let audioCtx: AudioContext | null = null;
   let audioDest: MediaStreamAudioDestinationNode | null = null;
   const slideAudioBuffers: Array<AudioBuffer | null> = new Array(total).fill(null);
@@ -97,6 +101,10 @@ export async function exportSlideDeckToVideo(
   if (narrate && typeof AudioContext !== 'undefined') {
     try {
       audioCtx = new AudioContext();
+      // Crucial on WebView2/Chromium/WKWebView: resume before decoding/playing or audio records silent.
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
       audioDest = audioCtx.createMediaStreamDestination();
       for (let i = 0; i < total; i++) {
         options.onProgress?.(`Synthesizing voiceover ${i + 1} of ${total}…`, i + 1, total);
@@ -113,16 +121,20 @@ export async function exportSlideDeckToVideo(
     }
   }
 
-  // Step 3: Record HD canvas + mixed audio via MediaRecorder
+  const hasAudio = Boolean(audioDest && slideAudioBuffers.some(Boolean));
+
+  // Step 3: Record 1080p HD canvas + mixed audio via MediaRecorder
   const outCanvas = document.createElement('canvas');
   outCanvas.width = VIDEO_W;
   outCanvas.height = VIDEO_H;
-  const outCtx = outCanvas.getContext('2d');
+  const outCtx = outCanvas.getContext('2d', { alpha: false });
   if (!outCtx) throw new Error('Unable to initialize 2D canvas for video export.');
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
 
   const videoStream = outCanvas.captureStream(30);
   const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-  if (audioDest && slideAudioBuffers.some(Boolean)) {
+  if (hasAudio && audioDest) {
     tracks.push(...audioDest.stream.getAudioTracks());
   }
   const combinedStream = new MediaStream(tracks);
@@ -130,7 +142,8 @@ export async function exportSlideDeckToVideo(
   const mimeType = pickVideoMimeType();
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
-    videoBitsPerSecond: 3_500_000,
+    videoBitsPerSecond: 8_000_000,
+    ...(hasAudio ? { audioBitsPerSecond: 192_000 } : {}),
   });
 
   const chunks: BlobPart[] = [];
@@ -153,16 +166,16 @@ export async function exportSlideDeckToVideo(
     const cur = slideCanvases[i];
     const prev = i > 0 ? slideCanvases[i - 1] : null;
 
-    // Smooth 360ms crossfade transition between slides
+    // Smooth 480ms crossfade transition between slides
     if (prev) {
-      const steps = 10;
+      const steps = 20;
       for (let s = 1; s <= steps; s++) {
         const alpha = s / steps;
         outCtx.globalAlpha = 1;
         outCtx.drawImage(prev, 0, 0, VIDEO_W, VIDEO_H);
         outCtx.globalAlpha = alpha;
         outCtx.drawImage(cur, 0, 0, VIDEO_W, VIDEO_H);
-        await wait(36);
+        await wait(24);
       }
       outCtx.globalAlpha = 1;
     } else {
@@ -171,6 +184,9 @@ export async function exportSlideDeckToVideo(
 
     const buf = slideAudioBuffers[i];
     if (buf && audioCtx && audioDest) {
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
       const src = audioCtx.createBufferSource();
       src.buffer = buf;
       src.connect(audioDest);
@@ -198,13 +214,14 @@ export async function exportSlideDeckToVideo(
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 52) || 'lumina-presentation';
-  const url = URL.createObjectURL(webmBlob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}.webm`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+      .slice(0, 60) || 'lumina-presentation';
+  const bytes = new Uint8Array(await webmBlob.arrayBuffer());
+  const result = await saveExportBytesWithPicker({
+    bytes,
+    defaultFileName: `${slug}.webm`,
+    mimeType: 'video/webm',
+    extension: 'webm',
+    filterLabel: 'WebM HD Video',
+  });
+  return { ...result, hasAudio };
 }

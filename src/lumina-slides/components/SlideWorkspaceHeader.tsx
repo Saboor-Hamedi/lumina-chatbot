@@ -1,0 +1,703 @@
+/**
+ * SlideWorkspaceHeader
+ * Polished PowerPoint-style tabbed Ribbon header for Lumina Slides Studio.
+ * Uses smooth Left/Right paging buttons instead of horizontal scrollbars,
+ * refined icon-over-label Insert tiles, clean underline tab indicators,
+ * and an inline Design gallery showing all 26 templates with thumbnails.
+ *
+ * Module guideline: Keep this file focused and strictly under 700 lines of code.
+ */
+
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react';
+import {
+  ArrowLeft,
+  BarChart3,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Columns2,
+  Download,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  GitBranch,
+  GraduationCap,
+  HelpCircle,
+  Image as ImageIcon,
+  LayoutGrid,
+  List,
+  Loader2,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Palette,
+  PanelLeft,
+  Pin,
+  PinOff,
+  Play,
+  Plus,
+  Presentation,
+  Printer,
+  Redo2,
+  SlidersHorizontal,
+  Sparkles,
+  StickyNote,
+  Table2,
+  Undo2,
+  Upload,
+} from 'lucide-react';
+import {
+  SLIDE_LAYOUT_OPTIONS,
+  type SlideBackgroundTexture,
+  type SlideBrandKit,
+  type SlideDeckDocument,
+  type SlideItem,
+  type SlideLayoutId,
+  type SlideMasterTheme,
+  type SlideNumberStyle,
+  type SlideTemplateId,
+} from '../slideTypes';
+import { SLIDE_TEMPLATES } from '../data/slideTemplates';
+import { exportSingleSlideToPng } from '../utils/slidePdfExporter';
+
+type RibbonTab = 'home' | 'insert' | 'design' | 'brand' | 'master' | 'export';
+
+const DISPLAY_FONTS = [
+  'Inter, system-ui, sans-serif',
+  'Plus Jakarta Sans, system-ui, sans-serif',
+  'Playfair Display, Georgia, serif',
+  'Merriweather, Georgia, serif',
+  'Space Grotesk, system-ui, sans-serif',
+  'DM Sans, system-ui, sans-serif',
+  'Sora, system-ui, sans-serif',
+  'JetBrains Mono, monospace',
+];
+
+const BODY_FONTS = [
+  'Inter, system-ui, sans-serif',
+  'DM Sans, system-ui, sans-serif',
+  'Plus Jakarta Sans, system-ui, sans-serif',
+  'Source Sans 3, system-ui, sans-serif',
+  'Georgia, serif',
+  'JetBrains Mono, monospace',
+];
+
+const QUICK_SWATCHES = ['#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#0F172A'];
+
+export interface SlideWorkspaceHeaderProps {
+  deck: SlideDeckDocument;
+  activeSlide: SlideItem;
+  safeIndex: number;
+  studioView: 'slides' | 'document';
+  vaultSaveState: 'idle' | 'saving' | 'saved';
+  canUndo: boolean;
+  canRedo: boolean;
+  showLeftRail: boolean;
+  ribbonPinned: boolean;
+  showNotes: boolean;
+  isExporting: boolean;
+  exportProgress: string;
+  isAgentBusy: boolean;
+  isFullscreen?: boolean;
+  fileInputRef: RefObject<HTMLInputElement | null>;
+  onClose?: () => void;
+  onToggleFullscreen?: () => void;
+  onToggleLeftRail: () => void;
+  onToggleRibbonPin: () => void;
+  onSetStudioView: (view: 'slides' | 'document') => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onAddSlide: (layout: SlideLayoutId) => void;
+  onSwitchLayout: (layout: SlideLayoutId) => void;
+  onSelectTemplate: (templateId: SlideTemplateId) => void;
+  onSaveBrandKit: (brand: SlideBrandKit | undefined) => void;
+  onSaveMaster: (master: SlideMasterTheme | undefined) => void;
+  onToggleNotes: () => void;
+  onOpenGenerateModal: (mode: 'prompt' | 'import') => void;
+  onOpenMediaModal: () => void;
+  onOpenStudyModal: () => void;
+  onOpenReviewModal: () => void;
+  onStartPresenting: () => void;
+  onExportPptx: () => void;
+  onExportPdf: () => void;
+  onExportDocx: () => void;
+  onExportXlsx: () => void;
+  onExportHandout: () => void;
+  onExportJson: (deck: SlideDeckDocument) => void;
+  onImportJson: (e: ChangeEvent<HTMLInputElement>) => void;
+}
+
+const INSERT_TILES: Array<{
+  layout: SlideLayoutId;
+  label: string;
+  icon: typeof List;
+  tint: string;
+}> = [
+  { layout: 'bullets', label: 'Bullets', icon: List, tint: 'bg-blue-500/10 text-blue-600 dark:text-blue-400' },
+  { layout: 'two-column', label: 'Columns', icon: Columns2, tint: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400' },
+  { layout: 'metrics', label: 'Metrics', icon: LayoutGrid, tint: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400' },
+  { layout: 'table', label: 'Table', icon: Table2, tint: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
+  { layout: 'chart', label: 'Chart', icon: BarChart3, tint: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' },
+  { layout: 'quiz', label: 'Quiz', icon: HelpCircle, tint: 'bg-violet-500/10 text-violet-600 dark:text-violet-400' },
+  { layout: 'dialogue', label: 'Dialogue', icon: MessageSquare, tint: 'bg-rose-500/10 text-rose-600 dark:text-rose-400' },
+  { layout: 'code', label: 'Code', icon: Code2, tint: 'bg-slate-500/12 text-slate-700 dark:text-slate-300' },
+  { layout: 'diagram', label: 'Diagram', icon: GitBranch, tint: 'bg-teal-500/10 text-teal-600 dark:text-teal-400' },
+];
+
+/** Horizontal viewport with Prev/Next chevron buttons and zero scrollbar. */
+function RibbonCarousel({ children, resetKey }: { children: ReactNode; resetKey: string }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  const syncEdges = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    setCanLeft(el.scrollLeft > 4);
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (el) el.scrollLeft = 0;
+    const raf = window.requestAnimationFrame(syncEdges);
+    const t = window.setTimeout(syncEdges, 80);
+    window.addEventListener('resize', syncEdges);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+      window.removeEventListener('resize', syncEdges);
+    };
+  }, [resetKey]);
+
+  const shift = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(220, Math.round(el.clientWidth * 0.65)), behavior: 'smooth' });
+  };
+
+  return (
+    <div className="relative flex items-center w-full min-w-0 gap-1">
+      <button
+        type="button"
+        onClick={() => shift(-1)}
+        disabled={!canLeft}
+        aria-label="Scroll ribbon left"
+        className={`h-8 w-6 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer ${
+          canLeft
+            ? 'text-[#334155] dark:text-[#CBD5E1] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
+            : 'opacity-20 pointer-events-none text-[#64748B]'
+        }`}
+      >
+        <ChevronLeft className="w-3.5 h-3.5" />
+      </button>
+
+      <div
+        ref={scrollerRef}
+        onScroll={syncEdges}
+        className="flex-1 min-w-0 flex flex-nowrap items-center gap-1.5 overflow-x-hidden scroll-smooth"
+      >
+        {children}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => shift(1)}
+        disabled={!canRight}
+        aria-label="Scroll ribbon right"
+        className={`h-8 w-6 rounded-full shrink-0 flex items-center justify-center transition-all cursor-pointer ${
+          canRight
+            ? 'text-[#334155] dark:text-[#CBD5E1] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]'
+            : 'opacity-20 pointer-events-none text-[#64748B]'
+        }`}
+      >
+        <ChevronRight className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function RibbonTile({
+  icon,
+  label,
+  tint,
+  active,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  tint: string;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`group shrink-0 min-w-[58px] px-2 py-1.5 rounded-[9px] flex flex-col items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-40 ${
+        active
+          ? 'bg-black/[0.06] dark:bg-white/[0.1]'
+          : 'hover:bg-black/[0.045] dark:hover:bg-white/[0.065]'
+      }`}
+    >
+      <span className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition-transform group-hover:scale-105 ${tint}`}>
+        {icon}
+      </span>
+      <span className="text-[10px] font-medium leading-none text-[#334155] dark:text-[#CBD5E1] whitespace-nowrap">
+        {label}
+      </span>
+    </button>
+  );
+}
+
+function RibbonDivider() {
+  return <span aria-hidden="true" className="w-px h-9 bg-black/[0.07] dark:bg-white/[0.08] mx-1 shrink-0" />;
+}
+
+export function SlideWorkspaceHeader({
+  deck,
+  activeSlide,
+  safeIndex,
+  studioView,
+  vaultSaveState,
+  canUndo,
+  canRedo,
+  showLeftRail,
+  ribbonPinned,
+  showNotes,
+  isExporting,
+  exportProgress,
+  isAgentBusy,
+  isFullscreen,
+  fileInputRef,
+  onClose,
+  onToggleFullscreen,
+  onToggleLeftRail,
+  onToggleRibbonPin,
+  onSetStudioView,
+  onUndo,
+  onRedo,
+  onAddSlide,
+  onSwitchLayout,
+  onSelectTemplate,
+  onSaveBrandKit,
+  onSaveMaster,
+  onToggleNotes,
+  onOpenGenerateModal,
+  onOpenMediaModal,
+  onOpenStudyModal,
+  onOpenReviewModal,
+  onStartPresenting,
+  onExportPptx,
+  onExportPdf,
+  onExportDocx,
+  onExportXlsx,
+  onExportHandout,
+  onExportJson,
+  onImportJson,
+}: SlideWorkspaceHeaderProps) {
+  const [activeTab, setActiveTab] = useState<RibbonTab>('home');
+
+  const handleTabClick = (tab: RibbonTab) => {
+    // Never fold on click/double-click — use the Pin toggle to pin/unpin the ribbon.
+    setActiveTab(tab);
+  };
+
+  return (
+    <header className="shrink-0 bg-white dark:bg-[#141822] border-b border-black/[0.07] dark:border-white/[0.08] select-none">
+      {/* Row 1: Crisp Office 365-style underline tab bar */}
+      <div className="h-9 px-2.5 flex items-center justify-between gap-2 border-b border-black/[0.05] dark:border-white/[0.06]">
+        <div className="flex items-center gap-1 min-w-0 h-full">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Back to Chat"
+              className="h-7 px-2 rounded-[6px] text-[11.5px] font-medium text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Chat</span>
+            </button>
+          )}
+
+          {/* Always keep left rail toggle visible across both Slides and Doc modes */}
+          <button
+            type="button"
+            onClick={onToggleLeftRail}
+            title={showLeftRail ? 'Hide left panel' : 'Show left panel'}
+            className={`h-7 w-7 rounded-[6px] inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+              showLeftRail
+                ? 'bg-black/[0.06] dark:bg-white/[0.09] text-[#0F172A] dark:text-white'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+            }`}
+          >
+            <PanelLeft className="w-3.5 h-3.5" />
+          </button>
+
+          <span aria-hidden="true" className="w-px h-3.5 bg-black/[0.1] dark:bg-white/[0.1] mx-1" />
+
+          <nav className="flex items-center gap-0.5 h-full" aria-label="Presentation ribbon tabs">
+            {(['home', 'insert', 'design', 'brand', 'master', 'export'] as RibbonTab[]).map((tab) => {
+              const isActive = activeTab === tab && ribbonPinned;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => handleTabClick(tab)}
+                  className={`relative h-full px-3 text-[12px] font-medium capitalize transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-[#0F172A] dark:text-white font-semibold'
+                      : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+                  }`}
+                >
+                  {tab}
+                  {isActive && (
+                    <span className="absolute left-2.5 right-2.5 bottom-0 h-[2px] rounded-full bg-[#2563EB] dark:bg-[#60A5FA]" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Right: Quiet auto-save + Slides/Doc switch + Present */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {vaultSaveState !== 'idle' && (
+            <span className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8] inline-flex items-center gap-1 px-1">
+              {vaultSaveState === 'saving' ? (
+                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+              ) : (
+                <Check className="w-2.5 h-2.5 text-emerald-500" />
+              )}
+              <span>{vaultSaveState === 'saving' ? 'Saving' : 'Saved'}</span>
+            </span>
+          )}
+
+          <div className="inline-flex items-center p-0.5 rounded-full bg-black/[0.045] dark:bg-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => onSetStudioView('slides')}
+              className={`h-6 px-2.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                studioView === 'slides'
+                  ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                  : 'text-[#64748B] dark:text-[#94A3B8]'
+              }`}
+            >
+              Slides
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetStudioView('document')}
+              className={`h-6 px-2.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors ${
+                studioView === 'document'
+                  ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                  : 'text-[#64748B] dark:text-[#94A3B8]'
+              }`}
+            >
+              Doc
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onStartPresenting}
+            className="h-7 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Play className="w-3 h-3 fill-current" />
+            <span>Present</span>
+          </button>
+
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen studio'}
+              className="h-7 w-7 rounded-full inline-flex items-center justify-center text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleRibbonPin}
+            title={ribbonPinned ? 'Unpin ribbon (hide tools row)' : 'Pin ribbon (keep tools row open)'}
+            className={`h-7 w-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+              ribbonPinned
+                ? 'bg-black/[0.06] dark:bg-white/[0.1] text-[#2563EB] dark:text-[#60A5FA]'
+                : 'text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+            }`}
+          >
+            {ribbonPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Row 2: Fixed-height Ribbon Strip (identical height on every tab, zero jump, zero scrollbar) */}
+      {ribbonPinned && (
+        <div className="h-[62px] px-2 flex items-center bg-[#F8FAFC] dark:bg-[#10131C]">
+          <RibbonCarousel resetKey={activeTab}>
+            {activeTab === 'home' && (
+              <>
+                <RibbonTile icon={<Undo2 className="w-3.5 h-3.5" />} label="Undo" tint="bg-black/[0.05] dark:bg-white/[0.08] text-[#334155] dark:text-[#CBD5E1]" disabled={!canUndo} onClick={onUndo} />
+                <RibbonTile icon={<Redo2 className="w-3.5 h-3.5" />} label="Redo" tint="bg-black/[0.05] dark:bg-white/[0.08] text-[#334155] dark:text-[#CBD5E1]" disabled={!canRedo} onClick={onRedo} />
+                <RibbonDivider />
+                <RibbonTile icon={<Plus className="w-4 h-4" />} label="New Slide" tint="bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]" onClick={() => onAddSlide?.('bullets')} />
+                <div className="shrink-0 flex flex-col justify-center gap-0.5 px-2">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Layout</span>
+                  <select
+                    aria-label="Slide layout"
+                    value={activeSlide?.layout ?? 'bullets'}
+                    onChange={(e) => onSwitchLayout(e.target.value as SlideLayoutId)}
+                    className="h-7 px-2 rounded-[7px] text-[11.5px] font-medium bg-white dark:bg-[#1A2030] text-[#0F172A] dark:text-[#F1F5F9] border border-black/[0.08] dark:border-white/[0.1] focus:outline-none focus:ring-1 focus:ring-[#2563EB] cursor-pointer"
+                  >
+                    {SLIDE_LAYOUT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id} className="bg-white dark:bg-[#171B26]">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <RibbonDivider />
+                <RibbonTile icon={<StickyNote className="w-3.5 h-3.5" />} label="Notes" tint="bg-amber-500/10 text-amber-600 dark:text-amber-400" active={showNotes} onClick={onToggleNotes} />
+                <RibbonTile icon={<GraduationCap className="w-3.5 h-3.5" />} label="Study" tint="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" onClick={onOpenStudyModal} />
+                <RibbonTile icon={<Sparkles className="w-3.5 h-3.5" />} label="AI Coach" tint="bg-violet-500/10 text-violet-600 dark:text-violet-400" onClick={onOpenReviewModal} />
+              </>
+            )}
+
+            {activeTab === 'insert' && (
+              <>
+                {INSERT_TILES.map(({ layout, label, icon: Icon, tint }) => (
+                  <RibbonTile
+                    key={layout}
+                    icon={<Icon className="w-3.5 h-3.5" />}
+                    label={label}
+                    tint={tint}
+                    onClick={() => onAddSlide?.(layout)}
+                  />
+                ))}
+                <RibbonDivider />
+                <RibbonTile icon={<ImageIcon className="w-3.5 h-3.5" />} label="Image" tint="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" onClick={onOpenMediaModal} />
+                <RibbonTile icon={<Sparkles className="w-3.5 h-3.5" />} label="AI Deck" tint="bg-violet-500/10 text-violet-600 dark:text-violet-400" disabled={isAgentBusy} onClick={() => onOpenGenerateModal('prompt')} />
+                <RibbonTile icon={<Upload className="w-3.5 h-3.5" />} label="Import" tint="bg-sky-500/10 text-sky-600 dark:text-sky-400" disabled={isAgentBusy} onClick={() => onOpenGenerateModal('import')} />
+              </>
+            )}
+
+            {activeTab === 'design' && (
+              <>
+                {SLIDE_TEMPLATES.map((tpl) => {
+                  const active = tpl.id === deck.templateId;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => onSelectTemplate(tpl.id)}
+                      title={tpl.name}
+                      className={`shrink-0 min-w-[74px] flex flex-col items-start gap-0.5 p-1 rounded-[8px] border transition-all cursor-pointer ${
+                        active
+                          ? 'border-[#2563EB] bg-white dark:bg-[#1B2233] shadow-sm'
+                          : 'border-black/[0.06] dark:border-white/[0.08] bg-white/70 dark:bg-[#151A26] hover:border-[#2563EB]/50'
+                      }`}
+                    >
+                      <div
+                        className="w-[68px] h-[36px] rounded-[4px] relative overflow-hidden border border-black/[0.06]"
+                        style={{ background: tpl.bg }}
+                      >
+                        <div className="w-full h-[3px]" style={{ background: tpl.accent }} />
+                        <div className="w-9 h-[4px] rounded-full mt-2 ml-1.5" style={{ background: tpl.titleColor }} />
+                        <div className="w-12 h-[2.5px] rounded-full mt-1 ml-1.5 opacity-60" style={{ background: tpl.textColor }} />
+                        <div className="w-3 h-3 rounded-full absolute bottom-1 right-1" style={{ background: tpl.accentSecondary }} />
+                      </div>
+                      <span className="text-[9.5px] font-medium text-[#475569] dark:text-[#94A3B8] max-w-[68px] truncate px-0.5">
+                        {tpl.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+
+            {activeTab === 'brand' && (
+              <div className="flex items-center gap-2.5 px-1 shrink-0">
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Company</span>
+                  <input
+                    type="text"
+                    value={deck.brand?.companyName ?? ''}
+                    placeholder="Brand name"
+                    onChange={(e) => onSaveBrandKit({ ...deck.brand, companyName: e.target.value })}
+                    className="h-7 w-32 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Footer</span>
+                  <input
+                    type="text"
+                    value={deck.brand?.footerText ?? ''}
+                    placeholder="Confidential · 2026"
+                    onChange={(e) => onSaveBrandKit({ ...deck.brand, footerText: e.target.value })}
+                    className="h-7 w-36 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Logo URL</span>
+                  <input
+                    type="text"
+                    value={deck.brand?.logoUrl ?? ''}
+                    placeholder="https://…/logo.png"
+                    onChange={(e) => onSaveBrandKit({ ...deck.brand, logoUrl: e.target.value || undefined })}
+                    className="h-7 w-40 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                  />
+                </label>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Brand Accent</span>
+                  <div className="flex items-center gap-1 h-7">
+                    {QUICK_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        title={hex}
+                        onClick={() => onSaveBrandKit({ ...deck.brand, accentOverride: hex })}
+                        className={`w-4 h-4 rounded-full cursor-pointer transition-transform hover:scale-110 ${
+                          deck.brand?.accentOverride === hex ? 'ring-2 ring-offset-1 ring-[#2563EB]' : ''
+                        }`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom brand accent color"
+                      value={deck.brand?.accentOverride || '#2563EB'}
+                      onChange={(e) => onSaveBrandKit({ ...deck.brand, accentOverride: e.target.value })}
+                      className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                    />
+                  </div>
+                </div>
+                {deck.brand && (
+                  <button
+                    type="button"
+                    onClick={() => onSaveBrandKit(undefined)}
+                    className="h-7 px-2.5 mt-3 rounded-[7px] text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'master' && (
+              <div className="flex items-center gap-2.5 px-1 shrink-0">
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Heading Font</span>
+                  <select
+                    value={deck.master?.displayFont ?? ''}
+                    onChange={(e) => onSaveMaster({ ...deck.master, displayFont: e.target.value || undefined })}
+                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                  >
+                    <option value="">Template Default</option>
+                    {DISPLAY_FONTS.map((f) => (
+                      <option key={f} value={f}>{f.split(',')[0]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Body Font</span>
+                  <select
+                    value={deck.master?.bodyFont ?? ''}
+                    onChange={(e) => onSaveMaster({ ...deck.master, bodyFont: e.target.value || undefined })}
+                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                  >
+                    <option value="">Template Default</option>
+                    {BODY_FONTS.map((f) => (
+                      <option key={f} value={f}>{f.split(',')[0]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Texture</span>
+                  <select
+                    value={deck.master?.texture ?? 'none'}
+                    onChange={(e) => onSaveMaster({ ...deck.master, texture: e.target.value as SlideBackgroundTexture })}
+                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                  >
+                    <option value="none">Clean</option>
+                    <option value="mesh">Soft Mesh</option>
+                    <option value="dots">Dots</option>
+                    <option value="grid">Grid</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Slide #</span>
+                  <select
+                    value={deck.master?.slideNumberStyle ?? 'fraction'}
+                    onChange={(e) => onSaveMaster({ ...deck.master, slideNumberStyle: e.target.value as SlideNumberStyle })}
+                    className="h-7 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] cursor-pointer"
+                  >
+                    <option value="fraction">1 / N</option>
+                    <option value="number">1</option>
+                    <option value="hidden">Hidden</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Header Text</span>
+                  <input
+                    type="text"
+                    value={deck.master?.headerText ?? ''}
+                    placeholder="Optional top label"
+                    onChange={(e) => onSaveMaster({ ...deck.master, headerText: e.target.value || undefined })}
+                    className="h-7 w-32 px-2 rounded-[7px] text-[11.5px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] text-[#0F172A] dark:text-[#F1F5F9] focus:outline-none focus:ring-1 focus:ring-[#2563EB]"
+                  />
+                </label>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Accent</span>
+                  <input
+                    type="color"
+                    aria-label="Master accent color"
+                    value={deck.master?.accentColor || '#2563EB'}
+                    onChange={(e) => onSaveMaster({ ...deck.master, accentColor: e.target.value })}
+                    className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0"
+                  />
+                </div>
+                {deck.master && (
+                  <button
+                    type="button"
+                    onClick={() => onSaveMaster(undefined)}
+                    className="h-7 px-2.5 mt-3 rounded-[7px] text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'export' && (
+              <>
+                <RibbonTile
+                  icon={isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Presentation className="w-3.5 h-3.5" />}
+                  label={isExporting && exportProgress ? exportProgress : 'PowerPoint'}
+                  tint="bg-orange-500/12 text-orange-600 dark:text-orange-400"
+                  disabled={isExporting}
+                  onClick={onExportPptx}
+                />
+                <RibbonTile icon={<Download className="w-3.5 h-3.5" />} label="PDF" tint="bg-rose-500/10 text-rose-600 dark:text-rose-400" disabled={isExporting} onClick={onExportPdf} />
+                <RibbonTile icon={<FileText className="w-3.5 h-3.5" />} label="Word" tint="bg-blue-500/10 text-blue-600 dark:text-blue-400" disabled={isExporting} onClick={onExportDocx} />
+                <RibbonTile icon={<FileSpreadsheet className="w-3.5 h-3.5" />} label="Excel" tint="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" disabled={isExporting} onClick={onExportXlsx} />
+                <RibbonTile icon={<Printer className="w-3.5 h-3.5" />} label="Handout" tint="bg-violet-500/10 text-violet-600 dark:text-violet-400" disabled={isExporting} onClick={onExportHandout} />
+                <RibbonDivider />
+                <RibbonTile icon={<ImageIcon className="w-3.5 h-3.5" />} label="Slide PNG" tint="bg-cyan-500/10 text-cyan-600 dark:text-cyan-400" onClick={() => void exportSingleSlideToPng(deck, safeIndex)} />
+                <RibbonTile icon={<FileJson className="w-3.5 h-3.5" />} label="JSON" tint="bg-slate-500/12 text-slate-700 dark:text-slate-300" onClick={() => onExportJson(deck)} />
+                <RibbonTile icon={<Upload className="w-3.5 h-3.5" />} label="Open JSON" tint="bg-sky-500/10 text-sky-600 dark:text-sky-400" onClick={() => fileInputRef.current?.click()} />
+              </>
+            )}
+          </RibbonCarousel>
+        </div>
+      )}
+
+      <input ref={fileInputRef} type="file" accept=".json" className="hidden" onChange={onImportJson} />
+    </header>
+  );
+}

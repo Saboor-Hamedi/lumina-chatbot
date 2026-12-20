@@ -77,22 +77,17 @@ export const DocumentStudioView: React.FC<DocumentStudioViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-slate-100/80 dark:bg-[#0D1017] overflow-hidden">
-      {/* Slim Document Paper Toolbar */}
-      <div className="shrink-0 h-11 px-5 border-b border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#131722]/90 backdrop-blur flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
-            <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            Document Studio
-          </span>
-          <span className="text-slate-300 dark:text-white/20">|</span>
-          <div className="inline-flex rounded-md border border-slate-200 dark:border-white/10 overflow-hidden">
+      {/* Calm Unified Paper Bar (exports live cleanly in the top Export ribbon tab) */}
+      <div className="shrink-0 h-9 px-5 border-b border-black/[0.06] dark:border-white/[0.07] bg-white/75 dark:bg-[#131722]/80 backdrop-blur flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-[11.5px] text-slate-600 dark:text-slate-300">
+          <div className="inline-flex p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08]">
             <button
               type="button"
               onClick={() => setPaperSize('a4')}
-              className={`px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
                 paperSize === 'a4'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5'
+                  ? 'bg-white dark:bg-[#242B3D] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
               }`}
             >
               A4
@@ -100,93 +95,75 @@ export const DocumentStudioView: React.FC<DocumentStudioViewProps> = ({
             <button
               type="button"
               onClick={() => setPaperSize('letter')}
-              className={`px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
                 paperSize === 'letter'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5'
+                  ? 'bg-white dark:bg-[#242B3D] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
               }`}
             >
-              US Letter
+              Letter
             </button>
           </div>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
             {deck.slides.length} {deck.slides.length === 1 ? 'section' : 'sections'}
           </span>
           {savedNotice && (
             <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-              <Check className="w-3 h-3" /> Section updated
+              <Check className="w-3 h-3" /> Updated
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => onAddSection('bullets')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
             title="Append new text section"
           >
-            <List className="w-3.5 h-3.5" /> + Section
+            <List className="w-3 h-3" /> Section
           </button>
           <button
             type="button"
             onClick={() => onAddSection('table')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
             title="Append data table section"
           >
-            <Table2 className="w-3.5 h-3.5" /> + Table
+            <Table2 className="w-3 h-3" /> Table
           </button>
           <button
             type="button"
             onClick={() => onAddSection('math')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
             title="Append LaTeX equation section"
           >
-            <Sigma className="w-3.5 h-3.5" /> + Formula
-          </button>
-          <span className="text-slate-300 dark:text-white/15">|</span>
-          <button
-            type="button"
-            onClick={onExportDocx}
-            disabled={isExporting}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export .docx
-          </button>
-          <button
-            type="button"
-            onClick={onExportPdf}
-            disabled={isExporting}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-white/15 bg-white dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/10 transition-colors disabled:opacity-50"
-          >
-            <FileDown className="w-3.5 h-3.5" />
-            PDF
+            <Sigma className="w-3 h-3" /> Formula
           </button>
         </div>
       </div>
 
       {/* Scrollable A4/Letter Paper Canvas */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-8">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-7 lg:px-10">
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className={`mx-auto bg-white text-slate-900 rounded-sm shadow-[0_8px_36px_rgba(15,23,42,0.12)] border border-slate-200/90 transition-all ${
-            paperSize === 'a4' ? 'max-w-[794px]' : 'max-w-[816px]'
-          } min-h-[1040px] px-12 sm:px-16 py-14`}
+          className={`mx-auto bg-white text-slate-900 rounded-[10px] shadow-[0_14px_44px_rgba(15,23,42,0.11)] dark:shadow-[0_18px_52px_rgba(0,0,0,0.42)] ring-1 ring-black/[0.06] dark:ring-white/[0.08] transition-all ${
+            paperSize === 'a4' ? 'max-w-[820px]' : 'max-w-[840px]'
+          } min-h-[1040px] px-10 sm:px-16 py-12`}
           style={{ fontFamily: tpl.bodyFont }}
         >
           {/* Running Header */}
           {(deck.master?.headerText || deck.brand?.companyName) && (
-            <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-3 mb-8">
+            <div className="flex items-center justify-between text-[11px] tracking-wide text-slate-400 border-b border-slate-100 pb-3 mb-7">
               <span>{deck.master?.headerText || deck.brand?.companyName}</span>
-              <span>{new Date(deck.updatedAt).toLocaleDateString()}</span>
+              <span className="tabular-nums">{new Date(deck.updatedAt).toLocaleDateString()}</span>
             </div>
           )}
 
-          {/* Editable Document Title & Subtitle */}
-          <div className="mb-10 pb-6 border-b-2" style={{ borderColor: tpl.accent }}>
-            <input
-              type="text"
+          {/* Fully Visible Wrapping Document Title & Subtitle */}
+          <div className="mb-9 pb-6 border-b" style={{ borderColor: `${tpl.accent}40` }}>
+            <div className="w-12 h-[3px] rounded-full mb-4" style={{ backgroundColor: tpl.accent }} />
+            <textarea
+              rows={1}
               value={deck.title}
               onChange={(e) =>
                 onChangeDeck((prev) => ({
@@ -195,40 +172,50 @@ export const DocumentStudioView: React.FC<DocumentStudioViewProps> = ({
                   updatedAt: new Date().toISOString(),
                 }))
               }
-              className="w-full text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 bg-transparent outline-none focus:bg-slate-50 rounded px-1 -mx-1"
-              style={{ fontFamily: tpl.displayFont }}
+              className="w-full text-[28px] sm:text-[34px] leading-[1.18] font-bold tracking-tight text-slate-950 bg-transparent outline-none focus:bg-slate-50/80 rounded-lg px-1.5 -mx-1.5 py-0.5 resize-none overflow-hidden"
+              style={{ fontFamily: tpl.displayFont, fieldSizing: 'content' } as React.CSSProperties}
               placeholder="Document Title"
             />
-            <input
-              type="text"
-              value={deck.subtitle || ''}
-              onChange={(e) =>
-                onChangeDeck((prev) => ({
-                  ...prev,
-                  subtitle: e.target.value,
-                  updatedAt: new Date().toISOString(),
-                }))
-              }
-              className="w-full mt-2 text-base text-slate-600 bg-transparent outline-none focus:bg-slate-50 rounded px-1 -mx-1"
-              placeholder="Subtitle, summary, or author note…"
-            />
+            {deck.subtitle && (
+              <textarea
+                rows={1}
+                value={deck.subtitle}
+                onChange={(e) =>
+                  onChangeDeck((prev) => ({
+                    ...prev,
+                    subtitle: e.target.value,
+                    updatedAt: new Date().toISOString(),
+                  }))
+                }
+                className="w-full mt-2 text-[15.5px] leading-relaxed text-slate-600 bg-transparent outline-none focus:bg-slate-50/80 rounded-lg px-1.5 -mx-1.5 py-0.5 resize-none overflow-hidden"
+                style={{ fieldSizing: 'content' } as React.CSSProperties}
+                placeholder="Subtitle or summary…"
+              />
+            )}
           </div>
 
           {/* Document Sections */}
-          <div className="space-y-9">
+          <div className="space-y-8">
             {deck.slides.map((slide, idx) => (
               <section
                 key={slide.id}
-                className="group relative rounded-lg p-3 -mx-3 hover:bg-slate-50/70 transition-colors"
+                id={`doc-section-${idx}`}
+                className="group relative rounded-xl p-3.5 -mx-3.5 hover:bg-slate-50/80 transition-colors"
               >
-                {/* Hover Section Controls */}
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span
-                    className="text-[11px] font-bold uppercase tracking-wider"
-                    style={{ color: tpl.accent }}
-                  >
-                    {slide.kicker || `Section ${String(idx + 1).padStart(2, '0')}`}
-                  </span>
+                {/* Minimal Hover Section Controls (no oversized SECTION 01 badge) */}
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  {slide.kicker ? (
+                    <span
+                      className="text-[11px] font-semibold tracking-wide"
+                      style={{ color: tpl.accent }}
+                    >
+                      {slide.kicker}
+                    </span>
+                  ) : (
+                    <span className="text-[10.5px] font-medium text-slate-400 tabular-nums">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                  )}
                   <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-1.5 transition-opacity">
                     <button
                       type="button"
@@ -236,20 +223,20 @@ export const DocumentStudioView: React.FC<DocumentStudioViewProps> = ({
                       onClick={() =>
                         setCustomRewriteIdx(customRewriteIdx === idx ? null : idx)
                       }
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors disabled:opacity-50 cursor-pointer"
                     >
                       {rewritingIdx === idx ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
                       ) : (
                         <Sparkles className="w-3 h-3" />
                       )}
-                      AI Rewrite
+                      Rewrite
                     </button>
                     {deck.slides.length > 1 && (
                       <button
                         type="button"
                         onClick={() => onDeleteSection(idx)}
-                        className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                        className="p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                         title="Delete section"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -260,7 +247,7 @@ export const DocumentStudioView: React.FC<DocumentStudioViewProps> = ({
 
                 {/* Per-Section AI Rewrite Mini Bar */}
                 {customRewriteIdx === idx && (
-                  <div className="mb-3 p-2.5 rounded-lg bg-blue-50/80 border border-blue-200 flex items-center gap-2">
+                  <div className="mb-3 p-2 rounded-xl bg-blue-50/80 border border-blue-200 flex items-center gap-2">
                     <input
                       type="text"
                       value={customRewritePrompt}
@@ -270,36 +257,37 @@ export const DocumentStudioView: React.FC<DocumentStudioViewProps> = ({
                           void triggerRewrite(idx, customRewritePrompt.trim());
                         }
                       }}
-                      placeholder="e.g., Expand with concrete examples, make more formal, or add a comparison…"
-                      className="flex-1 text-xs bg-white border border-blue-200 rounded px-2.5 py-1.5 text-slate-800 outline-none focus:border-blue-500"
+                      placeholder="e.g., Expand with concrete examples, simplify, or convert to a comparison…"
+                      className="flex-1 text-xs bg-white border border-blue-200 rounded-lg px-2.5 py-1.5 text-slate-800 outline-none focus:border-blue-500"
                     />
                     <button
                       type="button"
                       disabled={rewritingIdx !== null || !customRewritePrompt.trim()}
                       onClick={() => void triggerRewrite(idx, customRewritePrompt.trim())}
-                      className="px-2.5 py-1.5 rounded text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                     >
                       Apply
                     </button>
                   </div>
                 )}
 
-                {/* Section Heading */}
-                <input
-                  type="text"
+                {/* Fully Visible Wrapping Section Heading */}
+                <textarea
+                  rows={1}
                   value={slide.title}
                   onChange={(e) => updateSlide(idx, { title: e.target.value })}
-                  className="w-full text-xl font-bold text-slate-900 bg-transparent outline-none focus:bg-white rounded px-1 -mx-1"
-                  style={{ fontFamily: tpl.displayFont }}
+                  className="w-full text-[21px] leading-[1.3] font-bold text-slate-900 bg-transparent outline-none focus:bg-white rounded-lg px-1.5 -mx-1.5 py-0.5 resize-none overflow-hidden"
+                  style={{ fontFamily: tpl.displayFont, fieldSizing: 'content' } as React.CSSProperties}
                 />
 
-                {slide.subtitle !== undefined && (
-                  <input
-                    type="text"
-                    value={slide.subtitle || ''}
+                {slide.subtitle && (
+                  <textarea
+                    rows={1}
+                    value={slide.subtitle}
                     onChange={(e) => updateSlide(idx, { subtitle: e.target.value })}
-                    className="w-full mt-1 text-sm text-slate-500 bg-transparent outline-none focus:bg-white rounded px-1 -mx-1"
-                    placeholder="Optional section lead-in…"
+                    className="w-full mt-1 text-[13.5px] leading-relaxed text-slate-500 bg-transparent outline-none focus:bg-white rounded-lg px-1.5 -mx-1.5 resize-none overflow-hidden"
+                    style={{ fieldSizing: 'content' } as React.CSSProperties}
+                    placeholder="Section lead-in…"
                   />
                 )}
 

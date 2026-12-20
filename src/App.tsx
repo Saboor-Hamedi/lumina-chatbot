@@ -348,7 +348,7 @@ function LuminaWorkspace() {
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = window.setTimeout(() => {
         setStatusNotice(null);
-      }, 3800);
+      }, 4500);
     },
     []
   );
@@ -510,15 +510,30 @@ function LuminaWorkspace() {
   // Capture uncaught runtime errors / promise rejections into the single Statusbar error indicator,
   // disable default WebView2 browser context menu and accidental pinch-zoom.
   useEffect(() => {
+    const formatCompactLocation = (filename?: string, lineno?: number, colno?: number) => {
+      if (!filename) return '';
+      const shortFile = filename.split(/[\\/]/).pop()?.split('?')[0] ?? filename;
+      return lineno ? ` (${shortFile}:${lineno}${colno ? `:${colno}` : ''})` : ` (${shortFile})`;
+    };
+    const extractStackHint = (err: unknown) => {
+      if (!(err instanceof Error) || !err.stack) return '';
+      const lines = err.stack.split('\n').slice(1);
+      const appLine = lines.find((l) => l.includes('/src/') || l.includes('\\src\\')) ?? lines[0];
+      if (!appLine) return '';
+      const cleaned = appLine.trim().replace(/^at\s+/, '').slice(0, 96);
+      return cleaned ? ` — ${cleaned}` : '';
+    };
     const onWindowError = (event: ErrorEvent) => {
       const msg = event.message || 'An unexpected error occurred.';
       if (isBenignWebSocketNoise(msg)) return;
-      notify('Runtime error', msg, 'error');
+      const loc = formatCompactLocation(event.filename, event.lineno, event.colno);
+      const hint = loc || extractStackHint(event.error);
+      notify('Runtime error', `${msg}${hint}`, 'error');
     };
     const onUnhandledRejection = (event: PromiseRejectionEvent) => {
       const reason = event.reason instanceof Error ? event.reason.message : String(event.reason ?? 'Unhandled rejection');
       if (isBenignWebSocketNoise(reason)) return;
-      notify('Async error', reason, 'error');
+      notify('Async error', `${reason}${extractStackHint(event.reason)}`, 'error');
     };
     const onContextMenu = (event: MouseEvent) => {
       event.preventDefault();
@@ -2087,6 +2102,19 @@ function LuminaWorkspace() {
           )}
         </main>
       </div>
+
+      {statusNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          onClick={() => setStatusNotice(null)}
+          title="Click to dismiss"
+          className="fixed right-4 bottom-9 z-[160] max-w-[380px] px-3.5 py-2.5 rounded-[12px] bg-white/95 dark:bg-[#171C28]/95 backdrop-blur-md text-[12px] font-medium text-[#0F172A] dark:text-[#F1F5F9] shadow-[0_12px_32px_rgba(15,23,42,0.16)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.48)] ring-1 ring-black/[0.08] dark:ring-white/[0.12] flex items-center gap-2.5 cursor-pointer transition-all"
+        >
+          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+          <span className="leading-snug">{statusNotice}</span>
+        </div>
+      )}
 
       {!zenMode && (
         <Statusbar

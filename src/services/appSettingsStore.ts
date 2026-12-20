@@ -5,6 +5,20 @@ import path from 'path';
 import type { AIProviderId, FontScale, JudgeMode, SearchAlgorithm, ShellAccent, ThemeMode, UiDensity } from '../types/lumina.ts';
 import { sanitizeShortcutMap, type ShortcutOverrideMap } from '../shortcuts/shortcutRegistry.ts';
 
+export type McpAccessMode = 'read' | 'read-write';
+
+export interface McpAppConnections {
+  codex: boolean;
+  claude: boolean;
+  antigravity: boolean;
+}
+
+export interface McpSettingsConfig {
+  enabled: boolean;
+  mode: McpAccessMode;
+  apps: McpAppConnections;
+}
+
 export type CloudProviderKeyId = 'gemini' | 'openai' | 'deepseek' | 'anthropic' | 'openrouter';
 export type DrawGridMode = 'dots' | 'lines' | 'clean';
 
@@ -68,6 +82,8 @@ export interface AppSettingsPayload {
   resultCount: number;
   judgeMode: JudgeMode;
   drawGridMode: DrawGridMode;
+  slidesRibbonPinned?: boolean;
+  mcpConfig?: McpSettingsConfig;
   shortcuts: ShortcutOverrideMap;
   vaultPath?: string;
   recentVaults?: string[];
@@ -99,6 +115,8 @@ interface StoredSettingsFile {
   resultCount: number;
   judgeMode: JudgeMode;
   drawGridMode?: DrawGridMode;
+  slidesRibbonPinned?: boolean;
+  mcpConfig?: McpSettingsConfig;
   shortcuts?: ShortcutOverrideMap;
   vaultPath?: string;
   recentVaults?: string[];
@@ -318,6 +336,12 @@ const DEFAULT_STORED: StoredSettingsFile = {
   resultCount: 5,
   judgeMode: 'ai',
   drawGridMode: 'dots',
+  slidesRibbonPinned: true,
+  mcpConfig: {
+    enabled: true,
+    mode: 'read',
+    apps: { codex: false, claude: false, antigravity: false },
+  },
   shortcuts: {},
   studio3dPrefs: { ...DEFAULT_STUDIO3D_PREFS },
   encryptedKeys: {},
@@ -389,6 +413,16 @@ export function getAppSettings(): AppSettingsPayload {
       raw.drawGridMode === 'dots' || raw.drawGridMode === 'lines' || raw.drawGridMode === 'clean'
         ? raw.drawGridMode
         : 'dots',
+    slidesRibbonPinned: raw.slidesRibbonPinned !== false,
+    mcpConfig: {
+      enabled: raw.mcpConfig?.enabled !== false,
+      mode: raw.mcpConfig?.mode === 'read-write' ? 'read-write' : 'read',
+      apps: {
+        codex: Boolean(raw.mcpConfig?.apps?.codex),
+        claude: Boolean(raw.mcpConfig?.apps?.claude),
+        antigravity: Boolean(raw.mcpConfig?.apps?.antigravity),
+      },
+    },
     shortcuts: sanitizeShortcutMap(raw.shortcuts),
     vaultPath: typeof raw.vaultPath === 'string' && raw.vaultPath.trim() ? raw.vaultPath.trim() : undefined,
     recentVaults: Array.isArray(raw.recentVaults)
@@ -509,6 +543,38 @@ export function updateAppSettings(patch: Partial<AppSettingsPayload>): AppSettin
     patch.drawGridMode === 'clean'
   ) {
     raw.drawGridMode = patch.drawGridMode;
+  }
+  if (typeof patch.slidesRibbonPinned === 'boolean') {
+    raw.slidesRibbonPinned = patch.slidesRibbonPinned;
+  }
+  if (patch.mcpConfig && typeof patch.mcpConfig === 'object') {
+    const prev = raw.mcpConfig ?? {
+      enabled: true,
+      mode: 'read' as McpAccessMode,
+      apps: { codex: false, claude: false, antigravity: false },
+    };
+    raw.mcpConfig = {
+      enabled:
+        typeof patch.mcpConfig.enabled === 'boolean' ? patch.mcpConfig.enabled : prev.enabled,
+      mode:
+        patch.mcpConfig.mode === 'read' || patch.mcpConfig.mode === 'read-write'
+          ? patch.mcpConfig.mode
+          : prev.mode,
+      apps: {
+        codex:
+          typeof patch.mcpConfig.apps?.codex === 'boolean'
+            ? patch.mcpConfig.apps.codex
+            : prev.apps.codex,
+        claude:
+          typeof patch.mcpConfig.apps?.claude === 'boolean'
+            ? patch.mcpConfig.apps.claude
+            : prev.apps.claude,
+        antigravity:
+          typeof patch.mcpConfig.apps?.antigravity === 'boolean'
+            ? patch.mcpConfig.apps.antigravity
+            : prev.apps.antigravity,
+      },
+    };
   }
   if (patch.shortcuts !== undefined) {
     raw.shortcuts = sanitizeShortcutMap(patch.shortcuts);

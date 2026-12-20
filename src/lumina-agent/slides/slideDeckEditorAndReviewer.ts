@@ -89,7 +89,7 @@ export async function updateSlideDeckWithAgent(params: {
     effectiveScope = 'range';
   } else if (
     effectiveScope === 'single' &&
-    /\b(split\s+(this|the)?\s*slide|insert\s+a?\s*.*slide|add\s+\d*\s*.*slides?|delete\s+slide|remove\s+slide|merge\s+slides?)\b/i.test(
+    /\b(split\s+(this|the)?\s*slide|create\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|insert\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|add\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|delete\s+(this|the|current)?\s*slide|remove\s+(this|the|current)?\s*slide|duplicate\s+(this|the|current)?\s*slide|clone\s+(this|the|current)?\s*slide|move\s+(this|the|current)?\s*slide|reorder\s+slides?|merge\s+slides?)\b/i.test(
       params.instruction
     )
   ) {
@@ -270,6 +270,106 @@ export async function updateSlideDeckWithAgent(params: {
     return { ...fallback, engine: 'local' };
   }
 
+  // Fast, focused path for "create/add/insert N new slides" — asks the LLM for
+  // ONLY the new slides (grounded on the deck title + outline) so it never
+  // truncates, never drops existing slides, and always stays strictly on topic.
+  const lowerInstr = params.instruction.toLowerCase();
+  const isAddSlidesRequest =
+    /\b(create|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*(?:(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\s+)?slides?\b/i.test(
+      params.instruction
+    ) && !/\b(delete|remove|split|merge|translate)\b/i.test(params.instruction);
+
+  if (isAddSlidesRequest) {
+    const countMatch = lowerInstr.match(/\b(?:create|insert|add)\s+(\d{1,2})\b/);
+    const requestedCount = countMatch ? Math.max(1, Math.min(12, parseInt(countMatch[1], 10) || 1)) : 1;
+    const afterMatch = lowerInstr.match(/after\s+slide\s+#?(\d{1,2})/);
+    const beforeMatch = lowerInstr.match(/before\s+slide\s+#?(\d{1,2})/);
+    const atEnd = /\b(at\s+the\s+end|end\s+of\s+(the\s+)?deck|last)\b/.test(lowerInstr);
+    const insertAt = atEnd
+      ? cleanDeck.slides.length
+      : beforeMatch
+        ? Math.max(0, Math.min(cleanDeck.slides.length, (parseInt(beforeMatch[1], 10) || 1) - 1))
+        : afterMatch
+          ? Math.max(1, Math.min(cleanDeck.slides.length, parseInt(afterMatch[1], 10)))
+          : Math.min(cleanDeck.slides.length, idx + 1);
+
+    const existingOutline = cleanDeck.slides
+      .map((s, i) => `${i + 1}. [${s.layout}] ${s.title}`)
+      .join('\n');
+    const activeSlide = cleanDeck.slides[idx];
+    const addSystemPrompt = `You are an expert presentation author. Generate ONLY ${requestedCount} brand-new slide(s) to insert into an existing presentation deck.
+STRICT RULES:
+- Return ONLY a valid JSON object: { "summary": "short confirmation", "slides": [ ... ] }.
+- Every new slide MUST directly continue and deepen the EXACT topic of the presentation below. NEVER invent an unrelated topic.
+- Do NOT repeat titles or points that already exist in the outline.
+- Use natural, crisp slide titles (no "Slide X:" prefix, no repetitive phrasing).
+- For dialogue/role-play slides, use layout "dialogue" with speakerA, speakerB, context, and turns: [{ "speaker": "A" | "B", "text": "..." }].
+- For quiz slides, use layout "quiz" with quiz: { "question": "...", "options": ["...","...","...","..."], "correctIndex": 0, "explanation": "..." }.
+- Valid layouts: "bullets", "two-column", "metrics", "timeline", "table", "chart", "quiz", "dialogue", "code", "diagram", "quote".
+- Keep text concise and scannable so every slide fits comfortably on a single 16:9 canvas.
+- Include brief 1-2 sentence speaker notes in "notes".`;
+
+    const addUserPrompt = [
+      `Deck Title: ${cleanDeck.title}`,
+      cleanDeck.subtitle ? `Deck Subtitle: ${cleanDeck.subtitle}` : '',
+      cleanDeck.language ? `Language: ${cleanDeck.language}` : '',
+      cleanDeck.audience ? `Audience: ${cleanDeck.audience}` : '',
+      `Active Slide (#${idx + 1}): [${activeSlide.layout}] ${activeSlide.title}${activeSlide.bullets?.length ? ` — ${activeSlide.bullets.slice(0, 3).join('; ')}` : ''}`,
+      `Existing Slide Outline (do NOT repeat these):\n${existingOutline}`,
+      `User Request: ${params.instruction}`,
+      `Generate exactly ${requestedCount} new slide(s) in JSON.`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const addRes = await invokeMultiProviderSlideJson({
+      systemPrompt: addSystemPrompt,
+      userPrompt: addUserPrompt,
+      maxTokens: Math.min(4800, Math.max(1200, requestedCount * 750)),
+      preferredProvider: params.provider,
+      preferredModel: params.model,
+    });
+
+    const rawNewSlides = Array.isArray(addRes?.json?.slides)
+      ? addRes.json.slides.filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+      : [];
+
+    if (addRes && rawNewSlides.length > 0) {
+      const sanitizedNew: SlideItem[] = rawNewSlides.slice(0, requestedCount).map((raw, offset) =>
+        sanitizeSlideItem(
+          {
+            ...raw,
+            id: makeSlideId(),
+            section: raw.section ?? activeSlide.section,
+          },
+          insertAt + offset
+        )
+      );
+      const nextSlides = [
+        ...cleanDeck.slides.slice(0, insertAt),
+        ...sanitizedNew,
+        ...cleanDeck.slides.slice(insertAt),
+      ];
+      const mergedDeck: SlideDeckDocument = polishDeckQuality(
+        {
+          ...cleanDeck,
+          slides: nextSlides,
+          updatedAt: now,
+        },
+        cleanDeck.title,
+        'general'
+      );
+      return {
+        deck: mergedDeck,
+        summary:
+          typeof addRes.json.summary === 'string' && addRes.json.summary.trim()
+            ? addRes.json.summary.trim()
+            : `Added ${sanitizedNew.length} new slide${sanitizedNew.length === 1 ? '' : 's'} on "${cleanDeck.title}".`,
+        engine: addRes.engine,
+      };
+    }
+  }
+
   // Whole-deck & structural update
   const compactDeck = {
     title: cleanDeck.title,
@@ -296,7 +396,7 @@ export async function updateSlideDeckWithAgent(params: {
   const res = await invokeMultiProviderSlideJson({
     systemPrompt: UPDATE_ALL_SLIDES_PROMPT,
     userPrompt,
-    maxTokens: Math.min(7200, Math.max(3200, cleanDeck.slides.length * 360)),
+    maxTokens: Math.min(8192, Math.max(4096, (cleanDeck.slides.length + 4) * 420)),
     preferredProvider: params.provider,
     preferredModel: params.model,
   });
