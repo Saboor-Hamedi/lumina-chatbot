@@ -113,14 +113,34 @@ async function streamOpenAiCompatible(params: {
   messages: StreamChatMessage[];
   maxTokens: number;
   engine: string;
+  jsonMode?: boolean;
   extraHeaders?: Record<string, string>;
   callbacks: StreamSlideLlmCallbacks;
   signal?: AbortSignal;
 }): Promise<StreamSlideLlmResult | null> {
   if (params.signal?.aborted) return null;
 
-  const attemptModel = async (modelName: string): Promise<Response | null> => {
-    const linked = createLinkedTimeoutSignal(params.signal, 20_000);
+  const normalizeModelForEngine = (m: string) => {
+    // DeepSeek official API only accepts 'deepseek-chat' or 'deepseek-reasoner' (not 'deepseek-flash')
+    if (params.engine === 'deepseek' && !/^(deepseek-chat|deepseek-reasoner)$/i.test(m)) {
+      return 'deepseek-chat';
+    }
+    return m;
+  };
+
+  const clampMaxTokensForModel = (m: string, requested: number) => {
+    if (params.engine === 'deepseek' && /deepseek-chat/i.test(m)) {
+      return Math.min(8192, requested);
+    }
+    return requested;
+  };
+
+  const attemptModel = async (
+    modelName: string,
+    maxTokensOverride?: number,
+    useJsonFormat = true
+  ): Promise<Response | null> => {
+    const linked = createLinkedTimeoutSignal(params.signal, 30_000);
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -128,14 +148,30 @@ async function streamOpenAiCompatible(params: {
       };
       if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
 
+      const effectiveMaxTokens = clampMaxTokensForModel(
+        modelName,
+        maxTokensOverride ?? params.maxTokens
+      );
       const bodyPayload: Record<string, unknown> = {
         model: modelName,
-        max_tokens: params.maxTokens,
+        max_tokens: effectiveMaxTokens,
         stream: true,
         messages: params.messages,
       };
-      if (!/^(o1|o3|o4|deepseek-reasoner)/i.test(modelName)) {
-        bodyPayload.temperature = 0.4;
+      const isReasoningModel = /^(o1|o3|o4|deepseek-reasoner)/i.test(modelName);
+      if (!isReasoningModel) {
+        bodyPayload.temperature = 0.35;
+        if (
+          useJsonFormat &&
+          params.jsonMode &&
+          (params.engine === 'deepseek' || params.engine === 'openai')
+        ) {
+          bodyPayload.response_format = { type: 'json_object' };
+        }
+        if (params.jsonMode && params.engine === 'openrouter') {
+          // Prevent OpenRouter free reasoning models from burning 20k tokens on thinking before emitting JSON
+          bodyPayload.reasoning = { effort: 'low' };
+        }
       }
 
       const res = await fetch(params.url, {
@@ -145,7 +181,8 @@ async function streamOpenAiCompatible(params: {
         body: JSON.stringify(bodyPayload),
       });
       return res;
-    } catch {
+    } catch (err) {
+      console.warn(`[SlidesStream:${params.engine}] Fetch error:`, err instanceof Error ? err.message : err);
       return null;
     } finally {
       linked.clear();
@@ -153,7 +190,7 @@ async function streamOpenAiCompatible(params: {
   };
 
   try {
-    let activeModel = params.model;
+    let activeModel = normalizeModelForEngine(params.model);
     params.callbacks.onProviderAttempt?.({
       provider: params.engine,
       model: activeModel,
@@ -162,7 +199,13 @@ async function streamOpenAiCompatible(params: {
 
     let res = await attemptModel(activeModel);
 
-    // Automatic fallback if a newer DeepSeek alias (e.g. deepseek-flash) is unavailable on the user's tier
+    // If a provider rejects max_tokens > 8192 or response_format with HTTP 400, retry cleanly
+    if (res && !res.ok && res.status === 400) {
+      const errPreview = await res.clone().text().catch(() => '');
+      console.warn(`[SlidesStream:${params.engine}] HTTP 400 (${activeModel}): ${errPreview.slice(0, 220)}`);
+      res = await attemptModel(activeModel, Math.min(8192, params.maxTokens), false);
+    }
+
     if (
       res &&
       !res.ok &&
@@ -174,13 +217,17 @@ async function streamOpenAiCompatible(params: {
         provider: params.engine,
         model: 'deepseek-chat',
         status: 'fallback',
-        detail: `${activeModel} unavailable (HTTP ${res.status}), switching to deepseek-chat`,
+        detail: 'Retrying connection',
       });
       activeModel = 'deepseek-chat';
-      res = await attemptModel(activeModel);
+      res = await attemptModel(activeModel, Math.min(8192, params.maxTokens));
     }
 
     if (!res || !res.ok || !res.body) {
+      if (res && !res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.warn(`[SlidesStream:${params.engine}] Failed HTTP ${res.status}: ${errText.slice(0, 220)}`);
+      }
       params.callbacks.onProviderAttempt?.({
         provider: params.engine,
         model: activeModel,
@@ -239,43 +286,46 @@ async function streamOpenAiCompatible(params: {
     };
 
     try {
+      const processSseLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') return;
+        try {
+          const parsed = JSON.parse(payload) as {
+            choices?: Array<{
+              delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+            }>;
+          };
+          const delta = parsed.choices?.[0]?.delta;
+          if (!delta) return;
+          const thinkDelta = delta.reasoning_content ?? delta.reasoning;
+          if (typeof thinkDelta === 'string' && thinkDelta) {
+            fullThinking += thinkDelta;
+            params.callbacks.onThinking?.(thinkDelta);
+          }
+          if (typeof delta.content === 'string' && delta.content) {
+            emitParsedChunk(delta.content);
+          }
+        } catch {
+          // Ignore partial or malformed SSE line
+        }
+      };
+
       while (true) {
         if (params.signal?.aborted) {
           await reader.cancel().catch(() => {});
           return null;
         }
-        const { value, done } = await raceWithTimeout(reader.read(), 22_000, params.signal);
+        const { value, done } = await raceWithTimeout(reader.read(), 28_000, params.signal);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-          try {
-            const parsed = JSON.parse(payload) as {
-              choices?: Array<{
-                delta?: { content?: string; reasoning_content?: string; reasoning?: string };
-              }>;
-            };
-            const delta = parsed.choices?.[0]?.delta;
-            if (!delta) continue;
-            const thinkDelta = delta.reasoning_content ?? delta.reasoning;
-            if (typeof thinkDelta === 'string' && thinkDelta) {
-              fullThinking += thinkDelta;
-              params.callbacks.onThinking?.(thinkDelta);
-            }
-            if (typeof delta.content === 'string' && delta.content) {
-              emitParsedChunk(delta.content);
-            }
-          } catch {
-            // Ignore partial or malformed SSE line
-          }
-        }
+        for (const rawLine of lines) processSseLine(rawLine);
       }
+      // Flush any trailing SSE line without a final newline
+      if (buffer.trim()) processSseLine(buffer);
     } catch {
       await reader.cancel().catch(() => {});
       if (params.signal?.aborted) return null;
@@ -509,6 +559,7 @@ export async function invokeStreamingSlideLlm(params: {
   maxTokens: number;
   preferredProvider?: AIProviderId;
   preferredModel?: string;
+  jsonMode?: boolean;
   callbacks: StreamSlideLlmCallbacks;
   signal?: AbortSignal;
 }): Promise<StreamSlideLlmResult | null> {
@@ -526,9 +577,9 @@ export async function invokeStreamingSlideLlm(params: {
   const openRouterKey = process.env.OPENROUTER_API_KEY || keys.openrouter || '';
   const localBaseUrl = (process.env.LOCAL_LLM_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
 
-  const trimmedHistory = (params.history ?? []).slice(-6).map((m) => ({
+  const trimmedHistory = (params.history ?? []).slice(-4).map((m) => ({
     role: m.role,
-    content: m.content.slice(0, 700),
+    content: m.content.slice(0, 500),
   }));
 
   const fullMessages: StreamChatMessage[] = [
@@ -566,6 +617,7 @@ export async function invokeStreamingSlideLlm(params: {
             messages: fullMessages,
             maxTokens: params.maxTokens,
             engine: 'openai',
+            jsonMode: params.jsonMode,
             callbacks: params.callbacks,
             signal: params.signal,
           })
@@ -590,6 +642,7 @@ export async function invokeStreamingSlideLlm(params: {
             messages: fullMessages,
             maxTokens: params.maxTokens,
             engine: 'deepseek',
+            jsonMode: params.jsonMode,
             callbacks: params.callbacks,
             signal: params.signal,
           })
@@ -606,6 +659,7 @@ export async function invokeStreamingSlideLlm(params: {
             messages: fullMessages,
             maxTokens: params.maxTokens,
             engine: 'openrouter',
+            jsonMode: params.jsonMode,
             extraHeaders: {
               'HTTP-Referer': process.env.APP_URL || 'http://127.0.0.1:3000',
               'X-Title': 'lumina-chatbot',

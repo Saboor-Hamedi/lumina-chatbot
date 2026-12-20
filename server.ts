@@ -1929,11 +1929,10 @@ async function startServer() {
     const abortController = new AbortController();
     let closed = false;
     const handleClose = () => {
-      if (closed) return;
+      if (closed || res.writableEnded) return;
       closed = true;
       abortController.abort();
     };
-    req.on('close', handleClose);
     res.on('close', handleClose);
 
     const emit = (evt: unknown) => {

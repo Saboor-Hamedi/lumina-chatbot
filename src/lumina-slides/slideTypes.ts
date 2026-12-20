@@ -219,7 +219,33 @@ export type SlideOverlayKind =
   | 'arrow'
   | 'icon'
   | 'freehand'
-  | '3d-model';
+  | '3d-model'
+  | '3d-text'
+  | '3d-shape';
+
+export type Slide3DShapeKind =
+  | 'cube'
+  | 'sphere'
+  | 'cylinder'
+  | 'pyramid'
+  | 'torus'
+  | 'diamond'
+  | 'star'
+  | 'hex-logo'
+  | 'shield-logo'
+  | 'ring';
+
+export type Slide3DFinish = 'metallic' | 'matte' | 'glossy' | 'neon' | 'glass';
+
+export interface Slide3DStyle {
+  shape3d?: Slide3DShapeKind;
+  depth?: number;
+  rotateX?: number;
+  rotateY?: number;
+  finish?: Slide3DFinish;
+  accentColor?: string;
+  monogram?: string;
+}
 
 export type SlideOverlayShapeVariant =
   | 'rect'
@@ -255,6 +281,8 @@ export interface SlideOverlayElement {
   vaultPath?: string;
   /** Normalized 0..100 points inside the overlay bounding box for freehand strokes */
   points?: Array<{ x: number; y: number }>;
+  /** Procedural 3D appearance settings for '3d-text' and '3d-shape' overlays */
+  style3d?: Slide3DStyle;
 }
 
 export interface SlideOutlineItem {
@@ -298,6 +326,16 @@ export interface SlideItem {
   code?: SlideCodeSpec;
   diagram?: SlideDiagramSpec;
   image?: SlideImageSpec;
+  /** When true, hides the title-slide author/date metadata line ("Lumina Workspace · date") */
+  hideMeta?: boolean;
+  /** When true, hides the subtle footer text line */
+  hideFooter?: boolean;
+  /** When true, renders the entire slide (title + depth stage) in native 3D */
+  is3D?: boolean;
+  /** When true, renders ONLY the slide title in 3D extruded typography (normal 2D body) */
+  title3D?: boolean;
+  /** When true, renders the slide footer in 3D extruded typography */
+  footer3D?: boolean;
   overlays?: SlideOverlayElement[];
   /** Optional source citation shown subtly in the slide footer */
   citation?: string;
@@ -485,7 +523,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     ? src.bullets
         .map((b) => cleanOptStr(b, 200))
         .filter((b): b is string => Boolean(b))
-        .slice(0, 8)
+        .slice(0, 14)
     : undefined;
 
   const metrics = Array.isArray(src.metrics)
@@ -507,7 +545,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
         ? rec.points
             .map((p) => cleanOptStr(p, 160))
             .filter((p): p is string => Boolean(p))
-            .slice(0, 6)
+            .slice(0, 12)
         : [];
       return {
         heading: cleanStr(rec.heading, fallbackHeading, 72),
@@ -520,7 +558,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
   const timeline = Array.isArray(src.timeline)
     ? src.timeline
         .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
-        .slice(0, 5)
+        .slice(0, 10)
         .map((t, i) => ({
           phase: cleanStr(t.phase, `Phase ${i + 1}`, 28),
           title: cleanStr(t.title, `Milestone ${i + 1}`, 64),
@@ -534,7 +572,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     const rows = Array.isArray(comp.rows)
       ? comp.rows
           .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
-          .slice(0, 6)
+          .slice(0, 12)
           .map((r) => ({
             label: cleanStr(r.label, 'Criterion', 56),
             left: cleanStr(r.left, '—', 110),
@@ -618,7 +656,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     const turns = Array.isArray(dlg.turns)
       ? dlg.turns
           .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
-          .slice(0, 6)
+          .slice(0, 20)
           .map((t, i) => ({
             speaker: (t.speaker === 'B' ? 'B' : t.speaker === 'A' ? 'A' : i % 2 === 0 ? 'A' : 'B') as
               | 'A'
@@ -658,7 +696,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     const nodes = Array.isArray(dg.nodes)
       ? dg.nodes
           .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
-          .slice(0, 6)
+          .slice(0, 10)
           .map((n, i) => ({
             id: cleanStr(n.id, `n${i + 1}`, 24),
             label: cleanStr(n.label, `Step ${i + 1}`, 42),
@@ -732,6 +770,27 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
       'icon',
       'freehand',
       '3d-model',
+      '3d-text',
+      '3d-shape',
+    ]);
+    const valid3DShapes = new Set<Slide3DShapeKind>([
+      'cube',
+      'sphere',
+      'cylinder',
+      'pyramid',
+      'torus',
+      'diamond',
+      'star',
+      'hex-logo',
+      'shield-logo',
+      'ring',
+    ]);
+    const valid3DFinishes = new Set<Slide3DFinish>([
+      'metallic',
+      'matte',
+      'glossy',
+      'neon',
+      'glass',
     ]);
     const validShapes = new Set<SlideOverlayShapeVariant>([
       'rect',
@@ -811,6 +870,28 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
           imageUrl,
           vaultPath: cleanOptStr(o.vaultPath, 240),
           points: points && points.length >= 2 ? points : undefined,
+          style3d: (() => {
+            if (!o.style3d || typeof o.style3d !== 'object') return undefined;
+            const s3 = o.style3d as Record<string, unknown>;
+            const depthNum = Number(s3.depth);
+            const rxNum = Number(s3.rotateX);
+            const ryNum = Number(s3.rotateY);
+            const clampNum = (n: number, min: number, max: number) =>
+              Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : undefined;
+            return {
+              shape3d: valid3DShapes.has(s3.shape3d as Slide3DShapeKind)
+                ? (s3.shape3d as Slide3DShapeKind)
+                : undefined,
+              depth: clampNum(depthNum, 1, 24),
+              rotateX: clampNum(rxNum, -45, 45),
+              rotateY: clampNum(ryNum, -45, 45),
+              finish: valid3DFinishes.has(s3.finish as Slide3DFinish)
+                ? (s3.finish as Slide3DFinish)
+                : undefined,
+              accentColor: cleanHexColor(s3.accentColor),
+              monogram: cleanOptStr(s3.monogram, 12),
+            };
+          })(),
         };
       });
     if (parsed.length > 0) overlays = parsed;
@@ -876,6 +957,11 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     code,
     diagram,
     image,
+    hideMeta: Boolean(src.hideMeta) || undefined,
+    hideFooter: Boolean(src.hideFooter) || undefined,
+    is3D: Boolean(src.is3D) || undefined,
+    title3D: Boolean(src.title3D) || undefined,
+    footer3D: Boolean(src.footer3D) || undefined,
     overlays,
     citation: cleanOptStr(src.citation, 140),
     notes: cleanOptStr(src.notes, 700),
@@ -894,7 +980,7 @@ export function sanitizeSlideDeck(
 ): SlideDeckDocument {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const now = new Date().toISOString();
-  const rawSlides = Array.isArray(src.slides) ? src.slides.slice(0, 30) : [];
+  const rawSlides = Array.isArray(src.slides) ? src.slides.slice(0, 60) : [];
   const slides =
     rawSlides.length > 0
       ? rawSlides.map((s, idx) => sanitizeSlideItem(s, idx))

@@ -35,6 +35,7 @@ import {
   type SlideOverlayElement,
   type SlideTemplateSpec,
 } from '../slideTypes';
+import { Slide3DOverlayRenderer } from './Slide3DOverlayRenderer';
 
 const OVERLAY_ICON_MAP = {
   star: Star,
@@ -244,6 +245,8 @@ export function SlideOverlayLayer({
               ov.kind === 'freehand' ||
               ov.kind === 'icon' ||
               ov.kind === '3d-model' ||
+              ov.kind === '3d-text' ||
+              ov.kind === '3d-shape' ||
               (ov.kind === 'shape' && (ov.shape === 'triangle' || ov.shape === 'diamond' || ov.shape === 'callout'));
 
             const radiusClass =
@@ -297,7 +300,13 @@ export function SlideOverlayLayer({
                 }}
               >
                 {/* Kind-Specific Visual Body */}
-                {ov.kind === '3d-model' ? (
+                {ov.kind === '3d-text' || ov.kind === '3d-shape' ? (
+                  <Slide3DOverlayRenderer
+                    overlay={ov}
+                    fallbackColor={tpl.accent}
+                    editable={editable}
+                  />
+                ) : ov.kind === '3d-model' ? (
                   <div className="relative w-full h-full rounded-xl overflow-hidden bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center group/model">
                     {ov.imageUrl ? (
                       <img
@@ -479,7 +488,9 @@ export function SlideOverlayLayer({
                               ov.kind === 'line' ||
                               ov.kind === 'arrow' ||
                               ov.kind === 'freehand' ||
-                              ov.kind === 'icon'
+                              ov.kind === 'icon' ||
+                              ov.kind === '3d-text' ||
+                              ov.kind === '3d-shape'
                                 ? 'color'
                                 : 'bgColor';
                             const currentVal = targetProp === 'color' ? ov.color : ov.bgColor;

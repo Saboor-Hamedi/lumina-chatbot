@@ -76,9 +76,18 @@ export async function callOpenAiCompatibleJson(params: {
     }
 
     const sendReq = async (modelName: string) => {
+      const normalized =
+        params.engine === 'deepseek' && !/^(deepseek-chat|deepseek-reasoner)$/i.test(modelName)
+          ? 'deepseek-chat'
+          : modelName;
+      const effectiveMax =
+        params.engine === 'deepseek' && /deepseek-chat/i.test(normalized)
+          ? Math.min(8192, params.maxTokens)
+          : params.maxTokens;
       const payload: Record<string, unknown> = {
         ...bodyPayload,
-        model: modelName,
+        model: normalized,
+        max_tokens: effectiveMax,
       };
       return fetch(params.url, {
         method: 'POST',

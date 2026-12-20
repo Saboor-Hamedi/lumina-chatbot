@@ -38,14 +38,19 @@ import {
   polishDeckQuality,
 } from './slideMediaAndQuality.ts';
 import {
+  applyNative3DModeToSlides,
+  applyProcedural3DOverlayCommand,
   buildInlineSystemPrompt,
   create3DModelOverlay,
+  detectSlideTextOverflow,
   extractCompletedArrayObjects,
+  isExplicitVault3DImport,
+  isProcedural3DRequest,
   isPureQuestion,
+  isSlideEmptyOrIncomplete,
   matchVault3DAsset,
   SLIDE_STREAM_JSON_MARKER as JSON_MARKER,
   summarizeSlideForContext,
-  WANTS_3D_STUDIO_RE,
 } from './slideStreamHelpers.ts';
 import { invokeStreamingSlideLlm, type ProviderAttemptEvent } from './slideStreamLlm.ts';
 
@@ -61,7 +66,7 @@ export type SlideStreamEvent =
   | { type: 'thinking'; text: string }
   | { type: 'status'; label: string }
   | { type: 'message_delta'; text: string }
-  | { type: 'preview_slide'; slide: SlideItem; index: number; totalHint?: number }
+  | { type: 'preview_slide'; slide: SlideItem; index: number; action?: 'insert' | 'replace'; totalHint?: number }
   | {
       type: 'done';
       deck: SlideDeckDocument;
@@ -90,7 +95,8 @@ export async function streamSlideAgentUpdate(params: {
   const cleanDeck = sanitizeSlideDeck(params.deck);
   const now = new Date().toISOString();
   const wantsImage = WANTS_IMAGE_RE.test(params.instruction);
-  const wants3D = WANTS_3D_STUDIO_RE.test(params.instruction);
+  const wantsVault3D = isExplicitVault3DImport(params.instruction);
+  const wantsProcedural3D = isProcedural3DRequest(params.instruction);
   const profile = extractPromptProfile(params.instruction);
   let idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex));
 
@@ -102,29 +108,29 @@ export async function streamSlideAgentUpdate(params: {
     let activeStepId = 'model';
     return (info: ProviderAttemptEvent) => {
       if (info.status === 'connecting') {
-        emitStep(activeStepId, `Connecting to ${info.provider}`, 'running', info.model);
-        emit({ type: 'thinking', text: `→ Connecting to ${info.provider} (${info.model})…\n` });
+        emitStep(activeStepId, 'Preparing response', 'running');
+        emit({ type: 'thinking', text: '→ Preparing response…\n' });
       } else if (info.status === 'fallback') {
-        emitStep(activeStepId, `Switching ${info.provider} model`, 'running', info.detail || info.model);
-        emit({ type: 'thinking', text: `→ ${info.detail || `Switched to ${info.model}`}\n` });
+        emitStep(activeStepId, 'Retrying connection', 'running');
+        emit({ type: 'thinking', text: '→ Retrying connection…\n' });
       } else if (info.status === 'streaming') {
-        emitStep(activeStepId, `Connected to ${info.provider}`, 'done', info.model);
-        emitStep('write', 'Writing response', 'running', `Streaming from ${info.model}`);
-        emit({ type: 'thinking', text: `✓ Streaming live from ${info.provider}/${info.model}\n` });
+        emitStep(activeStepId, 'Connected', 'done');
+        emitStep('write', 'Thinking & writing live', 'running');
+        emit({ type: 'thinking', text: '✓ Connected — streaming live\n' });
       } else if (info.status === 'failed') {
-        emitStep(activeStepId, `${info.provider} unavailable`, 'error', info.detail || info.model);
+        emitStep(activeStepId, 'Connection interrupted', 'error');
         emit({
           type: 'thinking',
-          text: `× ${info.provider}/${info.model} failed (${info.detail || 'unavailable'}), trying next option…\n`,
+          text: '× Connection interrupted, trying backup path…\n',
         });
-        activeStepId = `model-${info.provider}`;
+        activeStepId = `model-retry`;
       }
     };
   };
 
-  // Scan 3D Studio assets if the user mentions 3D models/text/editor
+  // Scan 3D Studio vault ONLY when user explicitly asks to import/bring a saved scene
   let assets3d: VaultVisualAsset[] = [];
-  if (wants3D) {
+  if (wantsVault3D) {
     emitStep('vault3d', 'Scanning 3D Studio vault', 'running', 'Checking saved 3D models & 3D texts');
     try {
       assets3d = listVaultVisualAssets(40).filter((a) => a.kind === '3d');
@@ -148,9 +154,113 @@ export async function streamSlideAgentUpdate(params: {
     }
   }
 
-  // 0. Direct fast-path: bring/insert/add a 3D Studio model or 3D text onto the active slide
+  // 0a-deck. Native 3D Slide Mode conversion (for 1 slide OR all slides — zero overlapping text,
+  //          true 3D titles + elevated 3D cards + corner 3D accents visible on canvas AND thumbnails!)
+  const isNative3DConvertCmd =
+    !wantsVault3D &&
+    /\b3d\b/i.test(params.instruction) &&
+    /\b(make|turn|convert|switch|set|create|style|apply)\b/i.test(params.instruction) &&
+    /\b(all\s+slides?|every\s+slide|whole\s+deck|entire\s+deck|deck|this\s+slide|current\s+slide|slides?\s+3d|3d\s+slides?|into\s+3d|to\s+3d|in\s+3d|off\s+3d|disable\s+3d|remove\s+3d\s+mode)\b/i.test(
+      params.instruction
+    ) &&
+    !/\b(create|add|insert)\s+(?:\d+\s+|a\s+new\s+|new\s+)?(?:3d\s+)?slides?\s+(?:about|on|for)\b/i.test(
+      params.instruction
+    );
+
+  if (isNative3DConvertCmd) {
+    const disable3D = /\b(off|disable|remove|flat|2d)\b/i.test(params.instruction);
+    const titleOnly =
+      /\b(only\s+(?:the\s+)?titles?|titles?\s+(?:only|should\s+be|in)\s+3d|normal\s+(?:text|body|content))\b/i.test(
+        params.instruction
+      );
+    const footerOnly = /\bfooters?\b/i.test(params.instruction) && !/\btitles?\b/i.test(params.instruction);
+    const wantsShapes =
+      /\b(shapes?|cubes?|spheres?|logos?|accents?|objects?|stuff)\b/i.test(params.instruction) ||
+      (!titleOnly && !footerOnly);
+    const mode3d: 'full' | 'title-only' | 'footer-only' | 'off' = disable3D
+      ? 'off'
+      : titleOnly
+        ? 'title-only'
+        : footerOnly
+          ? 'footer-only'
+          : 'full';
+    const applyAll =
+      params.scope === 'all' ||
+      /\b(all|every|whole|entire|deck|slides)\b/i.test(params.instruction);
+    const targets = applyAll
+      ? cleanDeck.slides.map((_, i) => i)
+      : [idx];
+    const nextSlides = applyNative3DModeToSlides(cleanDeck.slides, targets, mode3d, wantsShapes);
+    const nextDeck: SlideDeckDocument = {
+      ...cleanDeck,
+      slides: nextSlides,
+      updatedAt: now,
+    };
+    const scopeLabel = applyAll ? `all ${nextSlides.length} slides` : `Slide ${idx + 1}`;
+    const summary =
+      mode3d === 'off'
+        ? `Switched ${scopeLabel} back to flat 2D.`
+        : mode3d === 'title-only'
+          ? `Styled ${scopeLabel} with 3D titles${wantsShapes ? ' & 3D accents' : ''} while keeping body text clean and normal.`
+          : mode3d === 'footer-only'
+            ? `Styled the footer in 3D on ${scopeLabel}.`
+            : `Converted ${scopeLabel} to native 3D mode (3D titles, depth stage & corner 3D accents).`;
+    emitStep('proc3d', disable3D ? 'Disabled 3D mode' : 'Applied 3D styling', 'done', summary);
+    emit({ type: 'message_delta', text: summary });
+    emit({
+      type: 'done',
+      deck: nextDeck,
+      summary,
+      reply: summary,
+      modified: true,
+      focusIndex: idx,
+      engine: 'native-3d',
+    });
+    return nextDeck;
+  }
+
+  // 0a. Procedural 3D fast-path: create, write, draw, update, recolor, rotate, or delete
+  //     3D title, 3D text, 3D shape, or 3D logo directly on the slide (never hijacks vault scenes!).
+  const isPureProcedural3D =
+    wantsProcedural3D &&
+    !/\b(create|generate|make|build|add)\s+(?:\d+\s+|new\s+)?slides?\b/i.test(params.instruction) &&
+    !/\b(rewrite|translate|all\s+slides|entire\s+deck|whole\s+deck)\b/i.test(params.instruction);
+
+  if (isPureProcedural3D) {
+    const explicitSlide = params.instruction.match(/\bslide\s+#?(\d{1,2})\b/i);
+    if (explicitSlide) {
+      idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, parseInt(explicitSlide[1], 10) - 1));
+    }
+    emitStep('proc3d', 'Crafting 3D element', 'running', `Slide ${idx + 1}`);
+    emit({
+      type: 'thinking',
+      text: `Generating editable procedural 3D element directly on Slide ${idx + 1} (without pulling unrelated vault scenes).\n`,
+    });
+    const res3d = applyProcedural3DOverlayCommand(cleanDeck.slides[idx], params.instruction);
+    const nextDeck: SlideDeckDocument = res3d.modified
+      ? {
+          ...cleanDeck,
+          slides: cleanDeck.slides.map((s, i) => (i === idx ? res3d.slide : s)),
+          updatedAt: now,
+        }
+      : cleanDeck;
+    emitStep('proc3d', res3d.modified ? '3D element ready' : 'No 3D change made', 'done', res3d.summary);
+    emit({ type: 'message_delta', text: res3d.summary });
+    emit({
+      type: 'done',
+      deck: nextDeck,
+      summary: res3d.summary,
+      reply: res3d.summary,
+      modified: res3d.modified,
+      focusIndex: idx,
+      engine: 'procedural-3d',
+    });
+    return res3d.modified ? nextDeck : null;
+  }
+
+  // 0b. Explicit vault import path: bring/import a saved 3D Studio scene onto the active slide
   const isDirect3DInsert =
-    wants3D &&
+    wantsVault3D &&
     /\b(add|insert|bring|place|put|import|use|drop|attach)\b/i.test(params.instruction) &&
     !/\b(create|generate|make)\s+(?:\d+\s+|new\s+)?slides?\b/i.test(params.instruction) &&
     !/\b(rewrite|translate|all\s+slides|entire\s+deck)\b/i.test(params.instruction);
@@ -204,12 +314,77 @@ export async function streamSlideAgentUpdate(params: {
     return nextDeck;
   }
 
+  // 0c. Direct chrome/label/shape fast-path: delete/hide "Lumina Workspace" or footer,
+  //     or add/remove/move/resize labels and shapes directly from the inline agent.
+  const isHideMetaCmd =
+    /\b(delete|remove|hide|clear)\b/i.test(params.instruction) &&
+    /\b(lumina\s*workspace|author|date\s*label|meta\s*line|metadata)\b/i.test(params.instruction);
+  const isHideFooterCmd =
+    /\b(delete|remove|hide|clear)\b/i.test(params.instruction) &&
+    /\b(footer|bottom\s*text|citation\s*line)\b/i.test(params.instruction);
+  const isOverlayDeleteCmd =
+    /\b(delete|remove|clear)\b/i.test(params.instruction) &&
+    /\b(labels?|badges?|text\s*box(?:es)?|shapes?|overlays?)\b/i.test(params.instruction) &&
+    !/\ball\s+slides\b/i.test(params.instruction);
+
+  if (isHideMetaCmd || isHideFooterCmd || isOverlayDeleteCmd) {
+    const targetSlide = cleanDeck.slides[idx];
+    let updatedSlide: SlideItem = { ...targetSlide };
+    const actions: string[] = [];
+
+    if (isHideMetaCmd) {
+      updatedSlide = { ...updatedSlide, hideMeta: true };
+      actions.push('Removed author/date line ("Lumina Workspace")');
+    }
+    if (isHideFooterCmd) {
+      updatedSlide = { ...updatedSlide, hideFooter: true };
+      actions.push('Removed footer line');
+    }
+    if (isOverlayDeleteCmd) {
+      const wantAll = /\b(all|every)\b/i.test(params.instruction);
+      const wantShape = /\bshapes?\b/i.test(params.instruction);
+      const wantLabel = /\b(labels?|badges?)\b/i.test(params.instruction);
+      const wantText = /\btext\s*box(?:es)?\b/i.test(params.instruction);
+      const prev = updatedSlide.overlays ?? [];
+      const next = prev.filter((o) => {
+        if (wantAll) return false;
+        if (wantShape && o.kind === 'shape') return false;
+        if (wantLabel && (o.kind === 'label' || o.kind === 'badge')) return false;
+        if (wantText && (o.kind === 'textbox' || o.kind === 'text')) return false;
+        return true;
+      });
+      const removed = prev.length - next.length;
+      updatedSlide = { ...updatedSlide, overlays: next };
+      if (removed > 0) actions.push(`Removed ${removed} layer(s)`);
+    }
+
+    const summary = actions.length > 0 ? `${actions.join(' · ')} on Slide ${idx + 1}.` : `No matching labels or shapes found on Slide ${idx + 1}.`;
+    const nextDeck: SlideDeckDocument = {
+      ...cleanDeck,
+      slides: cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s)),
+      updatedAt: now,
+    };
+    emitStep('chrome', 'Updated slide layers', 'done', summary);
+    emit({ type: 'message_delta', text: summary });
+    emit({
+      type: 'done',
+      deck: nextDeck,
+      summary,
+      reply: summary,
+      modified: actions.length > 0,
+      focusIndex: idx,
+      engine: 'local-layer',
+    });
+    return actions.length > 0 ? nextDeck : null;
+  }
+
   // 1. Instant local fast-path for pure theme switches or instant structural commands
   const wantsThemeOnly =
     SLIDE_THEME_RE.test(params.instruction) &&
     SLIDE_THEME_VERB_RE.test(params.instruction) &&
     !wantsImage &&
-    !wants3D &&
+    !wantsVault3D &&
+    !wantsProcedural3D &&
     !SLIDE_CONCISE_RE.test(params.instruction) &&
     !SLIDE_MORE_TEXT_RE.test(params.instruction) &&
     !/\b(add|insert|delete|remove|split|translate|quiz|diagram|chart|code|dialogue|comparison|timeline|visual|image|photo)\b/i.test(
@@ -266,7 +441,7 @@ export async function streamSlideAgentUpdate(params: {
       systemPrompt: buildInlineSystemPrompt('qa', undefined, assets3d),
       history: params.history,
       userPrompt: qaPrompt,
-      maxTokens: 900,
+      maxTokens: 6000,
       preferredProvider: params.provider,
       preferredModel: params.model,
       signal,
@@ -275,6 +450,7 @@ export async function streamSlideAgentUpdate(params: {
         onThinking: (chunk) => emit({ type: 'thinking', text: chunk }),
         onContent: (chunk) => {
           reply += chunk;
+          emit({ type: 'thinking', text: chunk });
           emit({ type: 'message_delta', text: chunk });
         },
       },
@@ -283,9 +459,9 @@ export async function streamSlideAgentUpdate(params: {
     if (signal?.aborted) return null;
 
     if (reply.trim()) {
-      emitStep('write', 'Answer complete', 'done', qaRes?.engine);
+      emitStep('write', 'Answer complete', 'done');
     } else {
-      emitStep('write', 'Answered locally', 'done', 'No cloud model responded in time');
+      emitStep('write', 'Answered locally', 'done', 'No response received in time');
     }
 
     const finalReply =
@@ -383,7 +559,7 @@ export async function streamSlideAgentUpdate(params: {
   // Build compact, high-signal user prompt (including OOXML text if present)
   const outline = cleanDeck.slides.map((s, i) => summarizeSlideForContext(s, i)).join('\n');
   let userPrompt = '';
-  let maxTokens = 1400;
+  let maxTokens = 8000;
 
   if (mode === 'single') {
     const target = cleanDeck.slides[idx];
@@ -403,7 +579,7 @@ export async function streamSlideAgentUpdate(params: {
     ]
       .filter(Boolean)
       .join('\n\n');
-    maxTokens = 1400;
+    maxTokens = 8000;
   } else if (mode === 'add') {
     const active = cleanDeck.slides[idx];
     userPrompt = [
@@ -417,7 +593,7 @@ export async function streamSlideAgentUpdate(params: {
     ]
       .filter(Boolean)
       .join('\n\n');
-    maxTokens = Math.min(4600, Math.max(1200, requestedAddCount * 700));
+    maxTokens = Math.min(20_000, Math.max(4096, requestedAddCount * 1600));
   } else if (mode === 'range') {
     const sNum = Math.max(1, Math.min(cleanDeck.slides.length, Math.round(rangeStart ?? idx + 1)));
     const eNum = Math.max(sNum, Math.min(cleanDeck.slides.length, Math.round(rangeEnd ?? sNum)));
@@ -434,7 +610,7 @@ export async function streamSlideAgentUpdate(params: {
       `Slides ${sNum}–${eNum}:\n${JSON.stringify(slice)}`,
       `Request: ${params.instruction}`,
     ].join('\n\n');
-    maxTokens = Math.min(4600, Math.max(1800, slice.length * 420));
+    maxTokens = Math.min(20_000, Math.max(6000, slice.length * 1200));
   } else {
     // Keep full-deck payload compact even on 20+ slide imported decks so LLM responds fast
     const compactDeck = {
@@ -449,19 +625,47 @@ export async function streamSlideAgentUpdate(params: {
         layout: s.layout,
         title: s.title,
         subtitle: s.subtitle,
-        bullets: s.bullets?.slice(0, 5),
+        bullets: s.bullets?.slice(0, 6),
         callout: s.callout,
+        chart: s.chart,
+        metrics: s.metrics,
+        columns: s.columns,
+        timeline: s.timeline,
+        comparison: s.comparison,
+        quote: s.quote,
+        quiz: s.quiz,
+        dialogue: s.dialogue,
+        code: s.code,
+        diagram: s.diagram,
+        table: s.table,
         ooxmlTextSummary: s.ooxmlScene ? summarizeSlideForContext(s, i) : undefined,
       })),
     };
+    const emptyList = cleanDeck.slides
+      .map((s, i) => ({ s, num: i + 1 }))
+      .filter(({ s }) => isSlideEmptyOrIncomplete(s))
+      .map(({ s, num }) => `#${num} (${s.layout}: "${s.title || 'Untitled'}")`);
+    const overflowList = cleanDeck.slides
+      .map((s, i) => ({ num: i + 1, title: s.title || 'Untitled', ov: detectSlideTextOverflow(s) }))
+      .filter(({ ov }) => ov.overflowing)
+      .map(({ num, title, ov }) => `#${num} ("${title}": ${ov.reason})`);
     userPrompt = [
-      `Current Deck (${cleanDeck.slides.length} slides, active #${idx + 1}):\n${JSON.stringify(compactDeck)}`,
+      `Deck: "${cleanDeck.title}" (${cleanDeck.slides.length} slides, active #${idx + 1})`,
+      `Slide Outline:\n${outline}`,
+      emptyList.length > 0
+        ? `Empty / Incomplete Slides Detected (${emptyList.length}): ${emptyList.join(', ')}`
+        : 'All slides currently have content.',
+      overflowList.length > 0
+        ? `Slides with Hidden / Overflowing Text Risk (${overflowList.length}): ${overflowList.join(', ')}`
+        : '',
+      `Current Deck JSON:\n${JSON.stringify(compactDeck)}`,
       profile.language ? `Target Language: ${profile.language} (${profile.direction})` : '',
-      `Request: ${params.instruction}`,
+      `User Request: ${params.instruction}`,
+      `IMPORTANT: Return ONLY changed/filled slides inside "updates": [{ "slideNumber": 1-based, "slide": { ... } }] so existing unchanged slides are preserved intact.`,
     ]
       .filter(Boolean)
       .join('\n\n');
-    maxTokens = Math.min(6400, Math.max(2600, (cleanDeck.slides.length + 2) * 320));
+    maxTokens = Math.min(20_000, Math.max(8192, (cleanDeck.slides.length + 2) * 1000));
   }
 
   let rawBuffer = '';
@@ -476,21 +680,28 @@ export async function streamSlideAgentUpdate(params: {
     maxTokens,
     preferredProvider: params.provider,
     preferredModel: params.model,
+    jsonMode: true,
     signal,
     callbacks: {
       onProviderAttempt: makeProviderHook(),
       onThinking: (chunk) => emit({ type: 'thinking', text: chunk }),
       onContent: (chunk) => {
         rawBuffer += chunk;
+        // Stream every single character live into the thinking panel so it never looks frozen.
+        emit({ type: 'thinking', text: chunk });
         if (!seenMarker) {
           const markerPos = rawBuffer.indexOf(JSON_MARKER);
-          const braceFallback = markerPos === -1 ? rawBuffer.indexOf('\n{') : -1;
-          const splitAt = markerPos !== -1 ? markerPos : braceFallback;
+          const trimmedStart = rawBuffer.trimStart();
+          const startsWithJson = trimmedStart.startsWith('{') || trimmedStart.startsWith('```');
+          const braceFallback = markerPos === -1 && !startsWithJson ? rawBuffer.indexOf('\n{') : -1;
+          const splitAt = markerPos !== -1 ? markerPos : braceFallback !== -1 ? braceFallback : startsWithJson ? 0 : -1;
           if (splitAt !== -1) {
-            const remainingProse = rawBuffer.slice(proseEmittedLen, splitAt);
-            if (remainingProse) {
-              emit({ type: 'message_delta', text: remainingProse });
-              proseEmittedLen = splitAt;
+            if (splitAt > 0) {
+              const remainingProse = rawBuffer.slice(proseEmittedLen, splitAt);
+              if (remainingProse) {
+                emit({ type: 'message_delta', text: remainingProse });
+                proseEmittedLen = splitAt;
+              }
             }
             seenMarker = true;
             emitStep('write', 'Drafting slide structure', 'running', 'Generating structured layout');
@@ -510,41 +721,72 @@ export async function streamSlideAgentUpdate(params: {
         if (seenMarker && (mode === 'add' || mode === 'all' || mode === 'range')) {
           const markerPos = rawBuffer.indexOf(JSON_MARKER);
           const jsonPart = markerPos !== -1 ? rawBuffer.slice(markerPos + JSON_MARKER.length) : rawBuffer;
-          const completed = extractCompletedArrayObjects(jsonPart, '"slides"');
-          while (emittedSlideCount < completed.length) {
-            const rawSlide = completed[emittedSlideCount];
-            const targetPosition =
-              mode === 'add'
-                ? insertAt + emittedSlideCount
-                : mode === 'range'
-                  ? Math.max(0, (rangeStart ?? idx + 1) - 1) + emittedSlideCount
+          const completedUpdates = mode === 'all' ? extractCompletedArrayObjects(jsonPart, '"updates"') : [];
+          if (completedUpdates.length > 0) {
+            while (emittedSlideCount < completedUpdates.length) {
+              const entry = completedUpdates[emittedSlideCount];
+              const rawSlide =
+                entry.slide && typeof entry.slide === 'object'
+                  ? (entry.slide as Record<string, unknown>)
+                  : entry;
+              const slideNum = Math.round(Number(entry.slideNumber ?? entry.index ?? 0));
+              const targetPosition =
+                slideNum >= 1 && slideNum <= cleanDeck.slides.length
+                  ? slideNum - 1
                   : emittedSlideCount;
-            const preview = sanitizeSlideItem(
-              { ...rawSlide, id: makeSlideId(`stream-${emittedSlideCount}`) },
-              targetPosition
-            );
-            emit({
-              type: 'preview_slide',
-              slide: preview,
-              index: targetPosition,
-              totalHint: mode === 'add' ? requestedAddCount : undefined,
-            });
-            emitStep(
-              'write',
-              mode === 'add'
-                ? `Drafted slide ${emittedSlideCount + 1} of ${requestedAddCount}`
-                : `Drafted slide ${emittedSlideCount + 1}`,
-              'running',
-              preview.title
-            );
-            emit({
-              type: 'status',
-              label:
+              const orig = cleanDeck.slides[targetPosition];
+              const preview = sanitizeSlideItem(
+                { ...rawSlide, id: orig?.id ?? makeSlideId(`stream-${emittedSlideCount}`) },
+                targetPosition
+              );
+              emit({
+                type: 'preview_slide',
+                slide: preview,
+                index: targetPosition,
+                action: 'replace',
+              });
+              emitStep('write', `Updated Slide ${targetPosition + 1}`, 'running', preview.title);
+              emit({ type: 'status', label: `Updated Slide ${targetPosition + 1}…` });
+              emittedSlideCount += 1;
+            }
+          } else {
+            const completed = extractCompletedArrayObjects(jsonPart, '"slides"');
+            while (emittedSlideCount < completed.length) {
+              const rawSlide = completed[emittedSlideCount];
+              const targetPosition =
                 mode === 'add'
-                  ? `Drafted slide ${emittedSlideCount + 1} of ${requestedAddCount}…`
-                  : `Drafted slide ${emittedSlideCount + 1}…`,
-            });
-            emittedSlideCount += 1;
+                  ? insertAt + emittedSlideCount
+                  : mode === 'range'
+                    ? Math.max(0, (rangeStart ?? idx + 1) - 1) + emittedSlideCount
+                    : emittedSlideCount;
+              const preview = sanitizeSlideItem(
+                { ...rawSlide, id: makeSlideId(`stream-${emittedSlideCount}`) },
+                targetPosition
+              );
+              emit({
+                type: 'preview_slide',
+                slide: preview,
+                index: targetPosition,
+                action: mode === 'add' ? 'insert' : 'replace',
+                totalHint: mode === 'add' ? requestedAddCount : undefined,
+              });
+              emitStep(
+                'write',
+                mode === 'add'
+                  ? `Drafted slide ${emittedSlideCount + 1} of ${requestedAddCount}`
+                  : `Drafted slide ${emittedSlideCount + 1}`,
+                'running',
+                preview.title
+              );
+              emit({
+                type: 'status',
+                label:
+                  mode === 'add'
+                    ? `Drafted slide ${emittedSlideCount + 1} of ${requestedAddCount}…`
+                    : `Drafted slide ${emittedSlideCount + 1}…`,
+              });
+              emittedSlideCount += 1;
+            }
           }
         }
       },
@@ -557,17 +799,53 @@ export async function streamSlideAgentUpdate(params: {
   const markerPos = fullText.indexOf(JSON_MARKER);
   const proseLead = (markerPos !== -1 ? fullText.slice(0, markerPos) : '').trim();
   const jsonSlice = markerPos !== -1 ? fullText.slice(markerPos + JSON_MARKER.length) : fullText;
-  const parsed = jsonSlice ? extractJsonObject(jsonSlice) : null;
+  let parsed = jsonSlice ? extractJsonObject(jsonSlice) : null;
+
+  // Recover complete slide objects or patch updates if output truncated before final closing '}'
+  if (!parsed && jsonSlice) {
+    const recoveredUpdates = extractCompletedArrayObjects(jsonSlice, '"updates"');
+    if (recoveredUpdates.length > 0) {
+      parsed = { updates: recoveredUpdates, summary: `Updated ${recoveredUpdates.length} slide(s).` };
+      console.warn(`[SlidesStream] Recovered ${recoveredUpdates.length} partial slide update(s) from truncated JSON.`);
+    } else {
+      const recoveredSlides = extractCompletedArrayObjects(jsonSlice, '"slides"');
+      if (recoveredSlides.length > 0) {
+        parsed = { slides: recoveredSlides, summary: `Created ${recoveredSlides.length} slide(s).` };
+        console.warn(`[SlidesStream] Recovered ${recoveredSlides.length} partial slide(s) from truncated JSON.`);
+      }
+    }
+  }
+
+  // Handle LLM wrapping a single new slide in `{ "slide": { ... } }` during add mode
+  if (parsed && mode === 'add' && !Array.isArray(parsed.slides) && parsed.slide && typeof parsed.slide === 'object') {
+    parsed = { ...parsed, slides: [parsed.slide] };
+  }
 
   const attach3DIfRequested = (slide: SlideItem, rawSlide: Record<string, unknown>): SlideItem => {
+    let nextOverlays = [...(slide.overlays ?? [])];
+
+    // Attach procedural 3D text/shapes/logos emitted by the LLM
+    if (Array.isArray(rawSlide.overlays3d)) {
+      const sanitized3d = sanitizeSlideItem({ ...slide, overlays: rawSlide.overlays3d }, idx).overlays ?? [];
+      for (const ov of sanitized3d) {
+        if (ov.kind === '3d-text' || ov.kind === '3d-shape') {
+          nextOverlays.push({ ...ov, id: makeSlideId(ov.kind === '3d-text' ? '3dt' : '3ds') });
+        }
+      }
+    }
+
+    // Attach explicit saved 3D Studio vault scene if requested
     const requested3dId = typeof rawSlide.vault3dAssetId === 'string' ? rawSlide.vault3dAssetId.trim() : '';
-    if (!requested3dId || assets3d.length === 0) return slide;
-    const found = assets3d.find((a) => a.id === requested3dId || a.name.toLowerCase() === requested3dId.toLowerCase());
-    if (!found) return slide;
-    return {
-      ...slide,
-      overlays: [...(slide.overlays ?? []), create3DModelOverlay(found, slide.overlays)],
-    };
+    if (requested3dId && assets3d.length > 0) {
+      const found = assets3d.find((a) => a.id === requested3dId || a.name.toLowerCase() === requested3dId.toLowerCase());
+      if (found) {
+        nextOverlays.push(create3DModelOverlay(found, nextOverlays));
+      }
+    }
+
+    return nextOverlays.length === (slide.overlays?.length ?? 0)
+      ? slide
+      : { ...slide, overlays: nextOverlays };
   };
 
   // Apply parsed JSON cleanly per mode
@@ -730,6 +1008,77 @@ export async function streamSlideAgentUpdate(params: {
     return nextDeck;
   }
 
+  // Apply targeted patch updates (`"updates": [{ slideNumber, slide }]`) without EVER deleting unchanged slides!
+  if (parsed && Array.isArray(parsed.updates) && parsed.updates.length > 0) {
+    const mergedSlides = [...cleanDeck.slides];
+    let updatedCount = 0;
+    let firstUpdatedIdx = idx;
+
+    for (const entry of parsed.updates) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      const rawSlide =
+        rec.slide && typeof rec.slide === 'object' ? (rec.slide as Record<string, unknown>) : rec;
+      const slideNum = Math.round(Number(rec.slideNumber ?? 0));
+      let targetIdx =
+        slideNum >= 1 && slideNum <= mergedSlides.length ? slideNum - 1 : -1;
+      if (targetIdx === -1 && typeof rawSlide.id === 'string') {
+        targetIdx = mergedSlides.findIndex((s) => s.id === rawSlide.id);
+      }
+      if (targetIdx === -1 && typeof rawSlide.title === 'string') {
+        const tLower = rawSlide.title.trim().toLowerCase();
+        targetIdx = mergedSlides.findIndex((s) => s.title.trim().toLowerCase() === tLower);
+      }
+      if (targetIdx === -1) continue;
+
+      const orig = mergedSlides[targetIdx];
+      let nextSlide = sanitizeSlideItem(
+        { ...rawSlide, id: orig.id, templateId: orig.templateId },
+        targetIdx
+      );
+      nextSlide = attach3DIfRequested(
+        {
+          ...nextSlide,
+          image: nextSlide.image?.url ? nextSlide.image : orig.image,
+          overlays: nextSlide.overlays ?? orig.overlays,
+          hideMeta: nextSlide.hideMeta ?? orig.hideMeta,
+          hideFooter: nextSlide.hideFooter ?? orig.hideFooter,
+          is3D: nextSlide.is3D ?? orig.is3D,
+          title3D: nextSlide.title3D ?? orig.title3D,
+          footer3D: nextSlide.footer3D ?? orig.footer3D,
+        },
+        rawSlide
+      );
+      mergedSlides[targetIdx] = nextSlide;
+      if (updatedCount === 0) firstUpdatedIdx = targetIdx;
+      updatedCount += 1;
+    }
+
+    if (updatedCount > 0) {
+      const nextDeck: SlideDeckDocument = {
+        ...cleanDeck,
+        slides: mergedSlides,
+        updatedAt: now,
+      };
+      emitStep('write', `Updated ${updatedCount} slide${updatedCount === 1 ? '' : 's'}`, 'done');
+      const summary =
+        (typeof parsed.summary === 'string' && parsed.summary.trim()) ||
+        proseLead ||
+        `Updated ${updatedCount} slide${updatedCount === 1 ? '' : 's'} while keeping the rest of your deck intact.`;
+      if (!proseLead) emit({ type: 'message_delta', text: summary });
+      emit({
+        type: 'done',
+        deck: nextDeck,
+        summary,
+        reply: proseLead || summary,
+        modified: true,
+        focusIndex: firstUpdatedIdx,
+        engine: llmRes?.engine ?? 'ai',
+      });
+      return nextDeck;
+    }
+  }
+
   const candidateDeck =
     parsed?.deck && typeof parsed.deck === 'object'
       ? (parsed.deck as Record<string, unknown>)
@@ -741,6 +1090,73 @@ export async function streamSlideAgentUpdate(params: {
     const rawSlides = candidateDeck.slides.filter(
       (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object')
     );
+    const userAskedToDeleteOrShorten =
+      /\b(delete|remove|drop|trim|shorten|cut|reduce|fewer|keep\s+only)\b/i.test(params.instruction);
+
+    // SAFETY GUARD: If the LLM returned fewer slides than the current deck (e.g. only the filled
+    // empty slides or truncated output) and the user did NOT ask to delete slides, merge them
+    // into cleanDeck.slides instead of accidentally wiping out the rest of the deck!
+    if (rawSlides.length < cleanDeck.slides.length && !userAskedToDeleteOrShorten) {
+      const mergedSlides = [...cleanDeck.slides];
+      let firstMatched = idx;
+      let matchedAny = false;
+      rawSlides.forEach((raw, rIdx) => {
+        let targetIdx =
+          typeof raw.id === 'string' ? mergedSlides.findIndex((s) => s.id === raw.id) : -1;
+        if (targetIdx === -1 && typeof raw.title === 'string') {
+          const tl = raw.title.trim().toLowerCase();
+          targetIdx = mergedSlides.findIndex((s) => s.title.trim().toLowerCase() === tl);
+        }
+        if (targetIdx === -1) targetIdx = Math.min(mergedSlides.length - 1, rIdx);
+        const prev = mergedSlides[targetIdx];
+        const nextSlide = attach3DIfRequested(
+          sanitizeSlideItem({ ...raw, id: prev.id, templateId: prev.templateId }, targetIdx),
+          raw
+        );
+        mergedSlides[targetIdx] = {
+          ...nextSlide,
+          bullets: nextSlide.bullets?.length ? nextSlide.bullets : prev.bullets,
+          chart: nextSlide.chart ?? prev.chart,
+          metrics: nextSlide.metrics?.length ? nextSlide.metrics : prev.metrics,
+          columns: nextSlide.columns ?? prev.columns,
+          timeline: nextSlide.timeline?.length ? nextSlide.timeline : prev.timeline,
+          comparison: nextSlide.comparison ?? prev.comparison,
+          quote: nextSlide.quote ?? prev.quote,
+          quiz: nextSlide.quiz ?? prev.quiz,
+          dialogue: nextSlide.dialogue ?? prev.dialogue,
+          code: nextSlide.code ?? prev.code,
+          diagram: nextSlide.diagram ?? prev.diagram,
+          table: nextSlide.table ?? prev.table,
+          image: nextSlide.image?.url ? nextSlide.image : prev.image,
+          overlays: nextSlide.overlays ?? prev.overlays,
+          hideMeta: nextSlide.hideMeta ?? prev.hideMeta,
+          hideFooter: nextSlide.hideFooter ?? prev.hideFooter,
+        };
+        if (!matchedAny) firstMatched = targetIdx;
+        matchedAny = true;
+      });
+      const safeDeck: SlideDeckDocument = {
+        ...cleanDeck,
+        slides: mergedSlides,
+        updatedAt: now,
+      };
+      emitStep('write', `Merged ${rawSlides.length} updated slide(s)`, 'done');
+      const summary =
+        (typeof parsed?.summary === 'string' && parsed.summary.trim()) ||
+        proseLead ||
+        `Updated ${rawSlides.length} slide(s) and preserved all ${mergedSlides.length} slides.`;
+      if (!proseLead) emit({ type: 'message_delta', text: summary });
+      emit({
+        type: 'done',
+        deck: safeDeck,
+        summary,
+        reply: proseLead || summary,
+        modified: true,
+        focusIndex: firstMatched,
+        engine: llmRes?.engine ?? 'ai',
+      });
+      return safeDeck;
+    }
     const baseDeck = sanitizeSlideDeck(
       {
         ...cleanDeck,
@@ -765,9 +1181,23 @@ export async function streamSlideAgentUpdate(params: {
         const prev = cleanDeck.slides.find((p) => p.id === s.id) ?? cleanDeck.slides[i];
         return {
           ...s,
+          bullets: s.bullets?.length ? s.bullets : prev?.bullets,
+          chart: s.chart ?? prev?.chart,
+          metrics: s.metrics?.length ? s.metrics : prev?.metrics,
+          columns: s.columns ?? prev?.columns,
+          timeline: s.timeline?.length ? s.timeline : prev?.timeline,
+          comparison: s.comparison ?? prev?.comparison,
+          quote: s.quote ?? prev?.quote,
+          quiz: s.quiz ?? prev?.quiz,
+          dialogue: s.dialogue ?? prev?.dialogue,
+          code: s.code ?? prev?.code,
+          diagram: s.diagram ?? prev?.diagram,
+          table: s.table ?? prev?.table,
           image: s.image?.url ? s.image : prev?.image,
           overlays: s.overlays ?? prev?.overlays,
           templateId: s.templateId ?? prev?.templateId,
+          hideMeta: s.hideMeta ?? prev?.hideMeta,
+          hideFooter: s.hideFooter ?? prev?.hideFooter,
         };
       }),
     };
@@ -795,8 +1225,11 @@ export async function streamSlideAgentUpdate(params: {
   }
 
   // Deterministic fallback when no LLM provider key is configured or JSON failed
-  emitStep('fallback', 'Applying local slide assistant', 'running', 'Cloud model unavailable — applying deterministic update');
-  emit({ type: 'thinking', text: 'Cloud LLM unavailable or returned non-JSON — applying smart local fallback.\n' });
+  console.warn(
+    `[SlidesStream] Falling back to local assistant (engine=${llmRes?.engine ?? 'none'}, textLen=${fullText.length}, hasMarker=${markerPos !== -1}, mode=${mode}).`
+  );
+  emitStep('fallback', 'Applying local slide assistant', 'running', 'Applying local fallback update');
+  emit({ type: 'thinking', text: 'Cloud response could not be parsed as slide JSON — applying local fallback.\n' });
   const fallback = await applyDeterministicLocalUpdate(
     cleanDeck,
     params.instruction,

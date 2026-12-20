@@ -712,8 +712,8 @@ export function LuminaSlidesWorkspace({
               </div>
             </div>
 
-            {/* Anchored Bottom Inline AI Composer Dock */}
-            <div className="shrink-0 px-6 pb-4 pt-2 lg:px-10 flex justify-center">
+            {/* Anchored Bottom Inline AI Composer Dock (z-50 keeps floating tray strictly above all 3D slide shapes) */}
+            <div className="relative z-50 shrink-0 px-6 pb-4 pt-2 lg:px-10 flex justify-center">
               <div className="w-full max-w-[780px]">
                 <SlideAgentBar
                   activeSlideNumber={safeIndex + 1}

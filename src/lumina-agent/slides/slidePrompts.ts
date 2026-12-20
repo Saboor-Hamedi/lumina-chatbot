@@ -64,6 +64,10 @@ JSON schema:
   "slides": [
     {
       "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing",
+      "is3D": false,
+      "title3D": false,
+      "footer3D": false,
+      "overlays": [{ "kind": "3d-shape", "text": "cube", "color": "#2563EB", "x": 84, "y": 6, "w": 11, "h": 18, "style3d": { "shape3d": "cube|sphere|cylinder|pyramid|torus|diamond|star|hex-logo|shield-logo|ring", "finish": "metallic|glossy|neon|glass" } }],
       "section": "Optional short chapter label (e.g. Warm-Up, Core Rules, Practice)",
       "kicker": "Short 2-4 word label matching the genre",
       "title": "Crisp slide headline (max 9 words)",
@@ -233,6 +237,10 @@ Return ONLY a valid JSON object:
     {
       "title": "Crisp slide headline (max 9 words)",
       "layout": "title|bullets|visual|chart|two-column|metrics|timeline|comparison|quote|quiz|dialogue|code|diagram|closing",
+      "is3D": false,
+      "title3D": false,
+      "footer3D": false,
+      "overlays": [{ "kind": "3d-shape", "text": "cube", "color": "#2563EB", "x": 84, "y": 6, "w": 11, "h": 18, "style3d": { "shape3d": "cube|sphere|cylinder|pyramid|torus|diamond|star|hex-logo|shield-logo|ring", "finish": "metallic|glossy|neon|glass" } }],
       "section": "Short chapter label",
       "summary": "1-sentence description of the concrete content/examples on this slide"
     }

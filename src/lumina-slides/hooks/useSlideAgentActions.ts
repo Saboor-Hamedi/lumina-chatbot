@@ -36,6 +36,7 @@ interface SlideStreamSseEvent {
   label?: string;
   slide?: SlideItem;
   index?: number;
+  action?: 'insert' | 'replace';
   totalHint?: number;
   deck?: SlideDeckDocument;
   summary?: string;
@@ -301,14 +302,14 @@ export function useSlideAgentActions({
     abortControllerRef.current = controller;
     let timedOutByWatchdog = false;
     let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
-    const armWatchdog = (ms = 32_000) => {
+    const armWatchdog = (ms = 60_000) => {
       if (watchdogTimer) clearTimeout(watchdogTimer);
       watchdogTimer = setTimeout(() => {
         timedOutByWatchdog = true;
         controller.abort();
       }, ms);
     };
-    armWatchdog(32_000);
+    armWatchdog(60_000);
 
     let receivedAnyEvent = false;
     let receivedDone = false;
@@ -352,9 +353,9 @@ export function useSlideAgentActions({
         setStreamReply(replyText);
       }
       agentHistoryRef.current = [
-        ...agentHistoryRef.current.slice(-6),
+        ...agentHistoryRef.current.slice(-2),
         { role: 'user', content: instruction },
-        { role: 'assistant', content: (replyText || cleanSummary).slice(0, 700) },
+        { role: 'assistant', content: (replyText || cleanSummary).slice(0, 400) },
       ];
     };
 
@@ -386,7 +387,7 @@ export function useSlideAgentActions({
 
       const processEvent = (evt: SlideStreamSseEvent) => {
         receivedAnyEvent = true;
-        armWatchdog(32_000);
+        armWatchdog(60_000);
         if (evt.type === 'step' && evt.step) {
           const incoming = evt.step;
           setStreamSteps((prev) => {
@@ -408,10 +409,12 @@ export function useSlideAgentActions({
         } else if (evt.type === 'preview_slide' && evt.slide && typeof evt.index === 'number') {
           const cleanSlide = sanitizeSlideItem(evt.slide, evt.index);
           const nextArr = [...previewSlides];
-          if (evt.index < nextArr.length) {
+          if (evt.action === 'insert') {
+            nextArr.splice(Math.max(0, Math.min(nextArr.length, evt.index)), 0, cleanSlide);
+          } else if (evt.index >= 0 && evt.index < nextArr.length) {
             nextArr[evt.index] = cleanSlide;
           } else {
-            nextArr.splice(evt.index, 0, cleanSlide);
+            nextArr.push(cleanSlide);
           }
           previewSlides = nextArr;
           setStreamSlideCount((c) => c + 1);
@@ -465,16 +468,32 @@ export function useSlideAgentActions({
       }
     } catch (err) {
       if (controller.signal.aborted) {
-        if (pushedUndoForPreview && preAgentDeckRef.current) {
-          commitDeck(preAgentDeckRef.current, false);
+        // KEEP every slide already generated/streamed before Stop or timeout!
+        if (pushedUndoForPreview) {
+          setCanRevertAgentEdit(true);
+          const partialDeck: SlideDeckDocument = {
+            ...baseDeck,
+            slides: previewSlides,
+            updatedAt: new Date().toISOString(),
+          };
+          onVaultSaved?.();
+          void syncDeckToWorkspace(partialDeck).catch(() => {
+            // Non-fatal background mirror
+          });
         }
         setStreamStatus(null);
         if (timedOutByWatchdog && !userStoppedRef.current) {
           setStreamSteps((prev) =>
             prev.map((s) => (s.status === 'running' ? { ...s, status: 'error', detail: 'Timed out' } : s))
           );
-          setStreamReply(
-            'Timed out waiting for the AI provider to respond. Check your active provider/API key in Settings, or try a shorter scope.'
+          setStreamReply((prev) =>
+            pushedUndoForPreview
+              ? `${prev ? `${prev}\n\n` : ''}Timed out — kept the slides generated so far. Click Undo to revert.`
+              : 'Timed out waiting for a response. Please try again or shorten the request.'
+          );
+        } else if (pushedUndoForPreview) {
+          setStreamReply((prev) =>
+            `${prev ? `${prev}\n\n` : ''}Stopped — kept the slides created so far. Click Undo to revert.`
           );
         } else {
           setStreamReply((prev) => prev || 'Stopped.');

@@ -953,6 +953,50 @@ export function SlideCanvas({
           </div>
         )}
 
+        {/* Native 3D Perspective Stage Backdrop (visible on canvas AND thumbnails) */}
+        {slide.is3D && (
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none z-0"
+            viewBox="0 0 960 540"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id={`s3d-floor-${slide.id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={tpl.accent} stopOpacity="0" />
+                <stop offset="100%" stopColor={tpl.accent} stopOpacity={tpl.isDark ? '0.22' : '0.12'} />
+              </linearGradient>
+              <radialGradient id={`s3d-glow-${slide.id}`} cx="80%" cy="20%" r="55%">
+                <stop offset="0%" stopColor={tpl.accent} stopOpacity={tpl.isDark ? '0.28' : '0.16'} />
+                <stop offset="100%" stopColor={tpl.accent} stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <rect width="960" height="540" fill={`url(#s3d-glow-${slide.id})`} />
+            <polygon points="0,390 960,390 1120,540 -160,540" fill={`url(#s3d-floor-${slide.id})`} />
+            {[420, 455, 495].map((yPos) => (
+              <line
+                key={yPos}
+                x1="0"
+                y1={yPos}
+                x2="960"
+                y2={yPos}
+                stroke={hexToRgba(tpl.accent, tpl.isDark ? 0.24 : 0.16)}
+                strokeWidth="1"
+              />
+            ))}
+            {[160, 320, 480, 640, 800].map((xPos) => (
+              <line
+                key={xPos}
+                x1={xPos}
+                y1="390"
+                x2={480 + (xPos - 480) * 1.45}
+                y2="540"
+                stroke={hexToRgba(tpl.accent, tpl.isDark ? 0.22 : 0.14)}
+                strokeWidth="1"
+              />
+            ))}
+          </svg>
+        )}
+
         <div className="relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7">
           {slide.layout === 'title' ? (
             <div
@@ -978,7 +1022,7 @@ export function SlideCanvas({
                     </div>
                   ))}
 
-                {editable ? (
+                {!slide.overlays?.some((o) => o.kind === '3d-text' && o.y < 42) && (editable ? (
                   <textarea
                     rows={1}
                     value={slide.title}
@@ -987,7 +1031,17 @@ export function SlideCanvas({
                     className={`${inputBase} ${
                       hasSplitImage ? 'text-[38px]' : 'text-[44px]'
                     } leading-[1.15] font-bold tracking-tight resize-none overflow-hidden`}
-                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fieldSizing: 'content' } as React.CSSProperties}
+                    style={{
+                      color: tpl.titleColor,
+                      fontFamily: tpl.displayFont,
+                      fieldSizing: 'content',
+                      ...(slide.is3D || slide.title3D
+                        ? {
+                            transform: 'perspective(680px) rotateX(8deg) rotateY(-5deg)',
+                            textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.72)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.62)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.52)}, 4px 4px 0 ${hexToRgba(tpl.accent, 0.42)}, 5px 5px 0 ${hexToRgba(tpl.accent, 0.32)}, 8px 10px 18px rgba(15,23,42,0.34)`,
+                          }
+                        : {}),
+                    } as React.CSSProperties}
                   />
                 ) : (
                   <h1
@@ -998,11 +1052,17 @@ export function SlideCanvas({
                       color: tpl.titleColor,
                       fontFamily: tpl.displayFont,
                       textWrap: 'balance',
+                      ...(slide.is3D || slide.title3D
+                        ? {
+                            transform: 'perspective(680px) rotateX(8deg) rotateY(-5deg)',
+                            textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.72)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.62)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.52)}, 4px 4px 0 ${hexToRgba(tpl.accent, 0.42)}, 5px 5px 0 ${hexToRgba(tpl.accent, 0.32)}, 8px 10px 18px rgba(15,23,42,0.34)`,
+                          }
+                        : {}),
                     }}
                   >
                     {slide.title}
                   </h1>
-                )}
+                ))}
 
                 <div className="w-14 h-[3px] my-5" style={{ backgroundColor: tpl.accent }} />
 
@@ -1022,56 +1082,153 @@ export function SlideCanvas({
                     </p>
                   ))}
 
-                <div className="mt-8 text-[12px] font-medium" style={{ color: tpl.mutedColor }}>
-                  {deckAuthor || 'Lumina Workspace'} · {dateLabel}
-                </div>
+                {!slide.hideMeta && (
+                  <div
+                    tabIndex={editable ? 0 : undefined}
+                    onKeyDown={(e) => {
+                      if (!editable) return;
+                      if (e.key === 'Delete' || e.key === 'Backspace') {
+                        e.preventDefault();
+                        onChangeSlide?.({ hideMeta: true }, true);
+                      }
+                    }}
+                    className={`mt-8 inline-flex items-center gap-2 text-[12px] font-medium rounded-md transition-colors group/meta ${
+                      editable
+                        ? 'px-1.5 -ml-1.5 py-0.5 hover:ring-1 hover:ring-[#2563EB]/45 focus:outline-none focus:ring-2 focus:ring-[#2563EB]'
+                        : ''
+                    }`}
+                    style={{ color: tpl.mutedColor }}
+                    title={editable ? 'Click & press Delete to remove, or drag via Freeform button' : undefined}
+                  >
+                    <span>{deckAuthor || 'Lumina Workspace'} · {dateLabel}</span>
+                    {editable && (
+                      <span className="inline-flex items-center gap-0.5 opacity-0 group-hover/meta:opacity-100 group-focus/meta:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          title="Convert to draggable/resizable layer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const newOv: SlideOverlayElement = {
+                              id: makeSlideId('lbl'),
+                              kind: 'text',
+                              x: 6,
+                              y: 78,
+                              w: 36,
+                              h: 8,
+                              text: `${deckAuthor || 'Lumina Workspace'} · ${dateLabel}`,
+                              color: tpl.mutedColor,
+                              fontSize: 12,
+                              fontWeight: 'normal',
+                              opacity: 1,
+                            };
+                            onChangeSlide?.(
+                              {
+                                hideMeta: true,
+                                overlays: [...(slide.overlays ?? []), newOv],
+                              },
+                              true
+                            );
+                            setSelectedOverlayId(newOv.id);
+                          }}
+                          className="p-0.5 rounded bg-black/10 hover:bg-[#2563EB] hover:text-white cursor-pointer"
+                        >
+                          <MoveHorizontal className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete (Del)"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onChangeSlide?.({ hideMeta: true }, true);
+                          }}
+                          className="p-0.5 rounded bg-black/10 hover:bg-rose-500 hover:text-white cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {hasSplitImage && <div className="w-[46%] h-[340px] shrink-0">{renderImageFrame()}</div>}
             </div>
           ) : (
             <div className="flex-1 flex flex-col min-h-0">
-              {/* Slide Header — clean top title without oversized eyebrow badges or empty subtitle placeholders */}
-              <div className={slide.subtitle ? 'mb-3.5' : 'mb-3'}>
-                {editable ? (
-                  <input
-                    type="text"
-                    value={slide.title}
-                    onChange={(e) => onChangeSlide?.({ title: e.target.value })}
-                    className={`${inputBase} text-[27px] leading-tight font-bold tracking-tight`}
-                    style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
-                  />
-                ) : (
-                  <h2
-                    className="text-[27px] leading-tight font-bold tracking-tight"
-                    style={{
-                      color: tpl.titleColor,
-                      fontFamily: tpl.displayFont,
-                      textWrap: 'balance',
-                    }}
-                  >
-                    {slide.title}
-                  </h2>
-                )}
-
-                {slide.subtitle &&
-                  (editable ? (
+              {/* Slide Header — auto-suppresses flat 2D title if a 3D text overlay sits in the title zone */}
+              {!slide.overlays?.some((o) => o.kind === '3d-text' && o.y < 36) && (
+                <div className={slide.subtitle ? 'mb-3.5' : 'mb-3'}>
+                  {editable ? (
                     <input
                       type="text"
-                      value={slide.subtitle}
-                      onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
-                      className={`${inputBase} text-[13px] mt-0.5`}
-                      style={{ color: tpl.mutedColor }}
+                      value={slide.title}
+                      onChange={(e) => onChangeSlide?.({ title: e.target.value })}
+                      className={`${inputBase} text-[27px] leading-tight font-bold tracking-tight`}
+                      style={{
+                        color: tpl.titleColor,
+                        fontFamily: tpl.displayFont,
+                        ...(slide.is3D || slide.title3D
+                          ? {
+                              transform: 'perspective(680px) rotateX(6deg) rotateY(-4deg)',
+                              transformOrigin: 'left center',
+                              textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.5)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.35)}, 5px 7px 14px rgba(15,23,42,0.28)`,
+                            }
+                          : {}),
+                      }}
                     />
                   ) : (
-                    <p className="text-[13px] mt-0.5 line-clamp-2" style={{ color: tpl.mutedColor }}>
-                      {slide.subtitle}
-                    </p>
-                  ))}
-              </div>
+                    <h2
+                      className="text-[27px] leading-tight font-bold tracking-tight"
+                      style={{
+                        color: tpl.titleColor,
+                        fontFamily: tpl.displayFont,
+                        textWrap: 'balance',
+                        ...(slide.is3D || slide.title3D
+                          ? {
+                              transform: 'perspective(680px) rotateX(6deg) rotateY(-4deg)',
+                              transformOrigin: 'left center',
+                              textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.5)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.35)}, 5px 7px 14px rgba(15,23,42,0.28)`,
+                            }
+                          : {}),
+                      }}
+                    >
+                      {slide.title}
+                    </h2>
+                  )}
 
-              {/* Layout Body */}
-              <div className="flex-1 min-h-0 flex flex-col justify-center">
+                  {slide.subtitle &&
+                    (editable ? (
+                      <input
+                        type="text"
+                        value={slide.subtitle}
+                        onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
+                        className={`${inputBase} text-[13px] mt-0.5`}
+                        style={{ color: tpl.mutedColor }}
+                      />
+                    ) : (
+                      <p className="text-[13px] mt-0.5 line-clamp-2" style={{ color: tpl.mutedColor }}>
+                        {slide.subtitle}
+                      </p>
+                    ))}
+                </div>
+              )}
+
+              {/* Layout Body (elevated 3D glass/bevel stage when slide.is3D is active) */}
+              <div
+                className={`flex-1 min-h-0 flex flex-col justify-center ${
+                  slide.is3D ? 'rounded-2xl p-4' : ''
+                }`}
+                style={
+                  slide.is3D
+                    ? {
+                        backgroundColor: tpl.isDark ? 'rgba(15,23,42,0.52)' : 'rgba(255,255,255,0.72)',
+                        border: `1.5px solid ${hexToRgba(tpl.accent, 0.28)}`,
+                        boxShadow: `0 16px 32px rgba(15,23,42,${tpl.isDark ? '0.46' : '0.14'}), 0 5px 0 ${hexToRgba(tpl.accent, 0.26)}`,
+                        transform: 'perspective(1100px) rotateX(2.5deg)',
+                      }
+                    : undefined
+                }
+              >
                 {slide.layout === 'metrics' && slide.metrics && slide.metrics.length > 0 ? (
                   <div className="space-y-4">
                     <div
@@ -1553,10 +1710,29 @@ export function SlideCanvas({
                     const totalChars = turns.reduce((acc, t) => acc + (t.text?.length ?? 0), 0);
                     const isCompact = turnCount >= 5 || totalChars > 340;
                     const isDense = turnCount >= 7 || totalChars > 560;
-                    const rowPad = isDense ? 'px-3 py-1.5' : isCompact ? 'px-3 py-1.5' : 'px-3.5 py-2';
-                    const textSize = isDense ? 'text-[10.5px] leading-[1.3]' : isCompact ? 'text-[11.5px] leading-[1.32]' : 'text-[13px] leading-snug';
-                    const nameSize = isDense ? 'text-[10.5px]' : isCompact ? 'text-[11.5px]' : 'text-[12px]';
-                    const rowGap = isDense ? 'gap-1' : isCompact ? 'gap-1.5' : 'gap-2';
+                    const isUltraDense = turnCount >= 9 || totalChars > 760;
+                    const rowPad = isUltraDense
+                      ? 'px-2.5 py-0.5'
+                      : isDense
+                        ? 'px-3 py-1'
+                        : isCompact
+                          ? 'px-3 py-1.5'
+                          : 'px-3.5 py-2';
+                    const textSize = isUltraDense
+                      ? 'text-[9.5px] leading-[1.22]'
+                      : isDense
+                        ? 'text-[10.5px] leading-[1.28]'
+                        : isCompact
+                          ? 'text-[11.5px] leading-[1.32]'
+                          : 'text-[13px] leading-snug';
+                    const nameSize = isUltraDense
+                      ? 'text-[9.5px]'
+                      : isDense
+                        ? 'text-[10.5px]'
+                        : isCompact
+                          ? 'text-[11.5px]'
+                          : 'text-[12px]';
+                    const rowGap = isUltraDense ? 'gap-0.5' : isDense ? 'gap-1' : isCompact ? 'gap-1.5' : 'gap-2';
                     return (
                       <div className="flex flex-col gap-1.5 h-full min-h-0">
                         {slide.dialogue.context && (
@@ -2074,22 +2250,98 @@ export function SlideCanvas({
             </div>
           )}
 
-          {/* Subtle Footer */}
-          <div
-            className="pt-2.5 mt-auto flex items-center justify-between text-[10.5px] font-medium"
-            style={{ color: tpl.mutedColor }}
-          >
-            <span className="truncate max-w-[680px]">
-              {slide.citation || brand?.footerText || brand?.companyName || deckTitle}
-            </span>
-            {(master?.slideNumberStyle ?? 'fraction') !== 'hidden' && (
-              <span className="tabular-nums shrink-0">
-                {master?.slideNumberStyle === 'number'
-                  ? String(slideIndex + 1)
-                  : `${String(slideIndex + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`}
-              </span>
-            )}
-          </div>
+          {/* Subtle Footer — hover to convert to draggable/resizable layer or press Delete to remove */}
+          {!slide.hideFooter && (
+            <div
+              className="pt-2.5 mt-auto flex items-center justify-between text-[10.5px] font-medium group/ftr"
+              style={{ color: tpl.mutedColor }}
+            >
+              <div
+                tabIndex={editable ? 0 : undefined}
+                onKeyDown={(e) => {
+                  if (!editable) return;
+                  if (e.key === 'Delete' || e.key === 'Backspace') {
+                    e.preventDefault();
+                    onChangeSlide?.({ hideFooter: true }, true);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 max-w-[700px] rounded transition-colors ${
+                  editable
+                    ? 'px-1 -ml-1 py-0.5 hover:ring-1 hover:ring-[#2563EB]/40 focus:outline-none focus:ring-2 focus:ring-[#2563EB]'
+                    : ''
+                }`}
+              >
+                <span
+                  className={`truncate max-w-[640px] ${slide.footer3D ? 'font-bold tracking-wide' : ''}`}
+                  style={
+                    slide.footer3D
+                      ? {
+                          color: tpl.titleColor,
+                          transform: 'perspective(500px) rotateX(6deg) rotateY(-3deg)',
+                          textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.4)}, 3px 4px 8px rgba(15,23,42,0.28)`,
+                        }
+                      : undefined
+                  }
+                >
+                  {slide.citation || brand?.footerText || brand?.companyName || deckTitle}
+                </span>
+                {editable && (
+                  <span className="inline-flex items-center gap-0.5 opacity-0 group-hover/ftr:opacity-100 group-focus/ftr:opacity-100 transition-opacity shrink-0">
+                    <button
+                      type="button"
+                      title="Convert footer to draggable/resizable layer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const text = slide.citation || brand?.footerText || brand?.companyName || deckTitle;
+                        const newOv: SlideOverlayElement = {
+                          id: makeSlideId('lbl'),
+                          kind: 'text',
+                          x: 5,
+                          y: 90,
+                          w: 50,
+                          h: 7,
+                          text,
+                          color: tpl.mutedColor,
+                          fontSize: 11,
+                          fontWeight: 'normal',
+                          opacity: 1,
+                        };
+                        onChangeSlide?.(
+                          {
+                            hideFooter: true,
+                            overlays: [...(slide.overlays ?? []), newOv],
+                          },
+                          true
+                        );
+                        setSelectedOverlayId(newOv.id);
+                      }}
+                      className="p-0.5 rounded bg-black/10 hover:bg-[#2563EB] hover:text-white cursor-pointer"
+                    >
+                      <MoveHorizontal className="w-2.5 h-2.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete footer (Del)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onChangeSlide?.({ hideFooter: true }, true);
+                      }}
+                      className="p-0.5 rounded bg-black/10 hover:bg-rose-500 hover:text-white cursor-pointer"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                    </button>
+                  </span>
+                )}
+              </div>
+              {(master?.slideNumberStyle ?? 'fraction') !== 'hidden' && (
+                <span className="tabular-nums shrink-0">
+                  {master?.slideNumberStyle === 'number'
+                    ? String(slideIndex + 1)
+                    : `${String(slideIndex + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
       </div>
