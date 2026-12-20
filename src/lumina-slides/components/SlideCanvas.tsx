@@ -1189,7 +1189,14 @@ export function SlideCanvas({
           </svg>
         )}
 
-        <div className="relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7 pointer-events-none [&_input]:pointer-events-auto [&_textarea]:pointer-events-auto [&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_a]:pointer-events-auto [&_video]:pointer-events-auto">
+        <div
+          className="relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7 pointer-events-none [&_input]:pointer-events-auto [&_textarea]:pointer-events-auto [&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_a]:pointer-events-auto [&_video]:pointer-events-auto"
+          style={
+            slide.fontScale && slide.fontScale !== 1
+              ? ({ zoom: slide.fontScale } as React.CSSProperties)
+              : undefined
+          }
+        >
           {slide.layout === 'blank' ? (
             <div className="flex-1 min-h-0" />
           ) : slide.layout === 'title' ? (

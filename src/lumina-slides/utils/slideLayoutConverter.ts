@@ -275,9 +275,17 @@ function hexLuminance(hex?: string): number | null {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+function hexChroma(hex?: string): number {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return 0;
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  return Math.max(r, g, b) - Math.min(r, g, b);
+}
+
 /**
- * Restyles an imported OOXML scene's background & contrasting text colors to match
- * the selected Design template while preserving 100% of the slide's exact topic and text.
+ * Restyles an imported OOXML scene's background, cards, borders, accents & text colors
+ * to match the selected Design template while preserving 100% of the slide's text.
  */
 export function rethemeOoxmlSceneDesignOnly(
   scene: OoxmlSlideScene,
@@ -290,30 +298,48 @@ export function rethemeOoxmlSceneDesignOnly(
     backgroundImage: undefined,
     elements: scene.elements.map((el) => {
       if (el.kind === 'shape') {
+        const hasFill = Boolean(el.fill && el.fill !== 'transparent' && el.fill !== 'none');
         const fillLum = hexLuminance(el.fill);
-        const remappedFill =
-          el.fill && fillLum !== null
-            ? tpl.isDark && fillLum > 0.82
-              ? tpl.surface
-              : !tpl.isDark && fillLum < 0.16
-                ? tpl.surface
-                : el.fill
-            : el.fill;
+        const fillChroma = hexChroma(el.fill);
+        const isLargeCard = el.w >= 16 && el.h >= 12;
+        const isAccentFill = hasFill && fillChroma >= 0.22 && !isLargeCard;
+
+        let remappedFill = el.fill;
+        if (hasFill && fillLum !== null) {
+          if (isAccentFill) {
+            remappedFill = tpl.accent;
+          } else if (isLargeCard || fillChroma < 0.22) {
+            // Card / surface panel — always adopt the new template's card surface
+            remappedFill = tpl.surface;
+          } else {
+            remappedFill = tpl.bgSecondary;
+          }
+        }
+
+        const remappedBorder =
+          el.borderColor && el.borderColor !== 'transparent' && el.borderColor !== 'none'
+            ? isAccentFill
+              ? tpl.accent
+              : tpl.surfaceBorder
+            : el.borderColor;
 
         const paragraphs = el.paragraphs?.map((p) => ({
           ...p,
           runs: p.runs.map((r) => {
-            const lum = hexLuminance(r.color);
-            if (lum === null) return { ...r, color: tpl.textColor };
-            if (tpl.isDark && lum < 0.28) return { ...r, color: tpl.textColor };
-            if (!tpl.isDark && lum > 0.78) return { ...r, color: tpl.titleColor };
-            return r;
+            if (isAccentFill) return { ...r, color: tpl.accentText };
+            const rChroma = hexChroma(r.color);
+            if (rChroma >= 0.25) return { ...r, color: tpl.accent };
+            if (r.bold || (r.fontSizePt && r.fontSizePt >= 18)) {
+              return { ...r, color: tpl.titleColor };
+            }
+            return { ...r, color: tpl.textColor };
           }),
         }));
 
         return {
           ...el,
           fill: remappedFill,
+          borderColor: remappedBorder,
           paragraphs,
         };
       }
@@ -336,15 +362,51 @@ export function rethemeOoxmlSceneDesignOnly(
 
 /**
  * Applies a Design template to a single slide WITHOUT modifying its topic or words.
+ * Rethemes both imported OOXML cards and native card/shape/label overlays.
  */
 export function applyDesignTemplateToSlide(
   slide: SlideItem,
   templateId: SlideTemplateId,
   clearOverride = false
 ): SlideItem {
+  const tpl = getSlideTemplate(templateId);
+  const rethemedOverlays = slide.overlays?.map((ov) => {
+    if (ov.kind === 'textbox' || ov.kind === 'shape') {
+      if (ov.bgColor === 'transparent') {
+        return { ...ov, color: tpl.titleColor };
+      }
+      const isCard = ov.w >= 18 && ov.h >= 14;
+      if (isCard || ov.kind === 'textbox') {
+        return {
+          ...ov,
+          bgColor: tpl.surface,
+          borderColor: tpl.surfaceBorder,
+          color: tpl.titleColor,
+        };
+      }
+      return {
+        ...ov,
+        bgColor: tpl.accent,
+        color: tpl.accentText,
+      };
+    }
+    if (ov.kind === 'label' || ov.kind === 'badge') {
+      if (ov.bgColor === 'transparent') {
+        return { ...ov, color: tpl.titleColor };
+      }
+      return {
+        ...ov,
+        bgColor: tpl.accent,
+        color: tpl.accentText,
+      };
+    }
+    return ov;
+  });
+
   return {
     ...slide,
     templateId: clearOverride ? undefined : templateId,
+    overlays: rethemedOverlays,
     ooxmlScene: slide.ooxmlScene
       ? rethemeOoxmlSceneDesignOnly(slide.ooxmlScene, templateId)
       : undefined,

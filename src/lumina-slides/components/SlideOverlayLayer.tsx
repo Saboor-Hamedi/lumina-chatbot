@@ -350,6 +350,45 @@ export function SlideOverlayLayer({
               </button>
             )}
 
+            {/* Direct 1-click Font Size A- / A+ for any text, label, badge, textbox, shape, or 3D text */}
+            {(selectedOverlay.kind === 'text' ||
+              selectedOverlay.kind === 'textbox' ||
+              selectedOverlay.kind === 'label' ||
+              selectedOverlay.kind === 'badge' ||
+              selectedOverlay.kind === 'shape' ||
+              selectedOverlay.kind === '3d-text' ||
+              selectedOverlay.kind === 'icon') && (
+              <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-white/8">
+                <button
+                  type="button"
+                  title="Decrease font size"
+                  onClick={() =>
+                    onUpdateOverlay(selectedOverlay.id, {
+                      fontSize: Math.max(8, (selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)) - 2),
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 cursor-pointer"
+                >
+                  A-
+                </button>
+                <span className="text-[10px] tabular-nums text-white/75 min-w-[20px] text-center">
+                  {selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)}
+                </span>
+                <button
+                  type="button"
+                  title="Increase font size"
+                  onClick={() =>
+                    onUpdateOverlay(selectedOverlay.id, {
+                      fontSize: Math.min(96, (selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)) + 2),
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 cursor-pointer"
+                >
+                  A+
+                </button>
+              </div>
+            )}
+
             {/* Color / Style subpanel trigger */}
             {selectedOverlay.kind !== '3d-model' && selectedOverlay.kind !== 'video' && selectedOverlay.kind !== 'image' && (
               <button

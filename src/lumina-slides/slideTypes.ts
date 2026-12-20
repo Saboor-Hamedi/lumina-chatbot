@@ -353,6 +353,8 @@ export interface SlideItem {
   title3D?: boolean;
   /** When true, renders the slide footer in 3D extruded typography */
   footer3D?: boolean;
+  /** Per-slide font size multiplier (0.7 to 1.5, default 1.0) */
+  fontScale?: number;
   overlays?: SlideOverlayElement[];
   /** Optional source citation shown subtly in the slide footer */
   citation?: string;
@@ -999,6 +1001,10 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     is3D: Boolean(src.is3D) || undefined,
     title3D: Boolean(src.title3D) || undefined,
     footer3D: Boolean(src.footer3D) || undefined,
+    fontScale:
+      typeof src.fontScale === 'number' && Number.isFinite(src.fontScale)
+        ? Math.max(0.7, Math.min(1.5, Math.round(src.fontScale * 100) / 100))
+        : undefined,
     overlays,
     citation: cleanOptStr(src.citation, 140),
     notes: cleanOptStr(src.notes, 700),

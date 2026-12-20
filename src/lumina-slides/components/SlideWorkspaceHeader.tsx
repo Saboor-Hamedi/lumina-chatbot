@@ -138,6 +138,7 @@ export interface SlideWorkspaceHeaderProps {
   onRedo: () => void;
   onAddSlide: (layout: SlideLayoutId) => void;
   onSwitchLayout: (layout: SlideLayoutId) => void;
+  onChangeFontScale?: (delta: number | 'reset') => void;
   onSelectTemplate: (templateId: SlideTemplateId, applyTo: 'slide' | 'deck') => void;
   onApplyStyleToAll?: () => void;
   onInsertOverlay?: (ov: SlideOverlayElement) => void;
@@ -317,6 +318,7 @@ export function SlideWorkspaceHeader({
   onRedo,
   onAddSlide,
   onSwitchLayout,
+  onChangeFontScale,
   onSelectTemplate,
   onApplyStyleToAll,
   onInsertOverlay,
@@ -520,6 +522,37 @@ export function SlideWorkspaceHeader({
                     ))}
                   </select>
                 </div>
+                {onChangeFontScale && (
+                  <div className="shrink-0 flex flex-col justify-center gap-0.5 px-1.5">
+                    <span className="text-[9.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">Font</span>
+                    <div className="inline-flex items-center h-7 rounded-[7px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] overflow-hidden">
+                      <button
+                        type="button"
+                        title="Decrease slide font size"
+                        onClick={() => onChangeFontScale(-0.1)}
+                        className="h-full px-2 text-[11px] font-semibold text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        A-
+                      </button>
+                      <button
+                        type="button"
+                        title="Reset slide font size to 100%"
+                        onClick={() => onChangeFontScale('reset')}
+                        className="h-full px-1.5 text-[10.5px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] border-x border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+                      >
+                        {Math.round((activeSlide?.fontScale ?? 1) * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        title="Increase slide font size"
+                        onClick={() => onChangeFontScale(0.1)}
+                        className="h-full px-2 text-[11px] font-semibold text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        A+
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <RibbonDivider />
                 <RibbonTile icon={<StickyNote className="w-3.5 h-3.5" />} label="Notes" tint="bg-amber-500/10 text-amber-600 dark:text-amber-400" active={showNotes} onClick={onToggleNotes} />
                 <RibbonTile icon={<Box className="w-3.5 h-3.5" />} label={activeSlide?.is3D ? '3D On' : '3D Slide'} tint="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400" active={Boolean(activeSlide?.is3D)} onClick={() => onToggleSlide3D?.()} />

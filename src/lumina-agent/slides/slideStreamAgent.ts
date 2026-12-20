@@ -233,31 +233,27 @@ export async function streamSlideAgentUpdate(params: {
     if (explicitSlide) {
       idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, parseInt(explicitSlide[1], 10) - 1));
     }
-    emitStep('proc3d', 'Crafting 3D element', 'running', `Slide ${idx + 1}`);
-    emit({
-      type: 'thinking',
-      text: `Generating editable procedural 3D element directly on Slide ${idx + 1} (without pulling unrelated vault scenes).\n`,
-    });
     const res3d = applyProcedural3DOverlayCommand(cleanDeck.slides[idx], params.instruction);
-    const nextDeck: SlideDeckDocument = res3d.modified
-      ? {
-          ...cleanDeck,
-          slides: cleanDeck.slides.map((s, i) => (i === idx ? res3d.slide : s)),
-          updatedAt: now,
-        }
-      : cleanDeck;
-    emitStep('proc3d', res3d.modified ? '3D element ready' : 'No 3D change made', 'done', res3d.summary);
-    emit({ type: 'message_delta', text: res3d.summary });
-    emit({
-      type: 'done',
-      deck: nextDeck,
-      summary: res3d.summary,
-      reply: res3d.summary,
-      modified: res3d.modified,
-      focusIndex: idx,
-      engine: 'procedural-3d',
-    });
-    return res3d.modified ? nextDeck : null;
+    if (res3d.modified) {
+      emitStep('proc3d', 'Updated slide 3D & labels', 'done', res3d.summary);
+      const nextDeck: SlideDeckDocument = {
+        ...cleanDeck,
+        slides: cleanDeck.slides.map((s, i) => (i === idx ? res3d.slide : s)),
+        updatedAt: now,
+      };
+      emit({ type: 'message_delta', text: res3d.summary });
+      emit({
+        type: 'done',
+        deck: nextDeck,
+        summary: res3d.summary,
+        reply: res3d.summary,
+        modified: true,
+        focusIndex: idx,
+        engine: 'procedural-3d',
+      });
+      return nextDeck;
+    }
+    // If no direct deterministic match, fall through to the full LLM agent so it can inspect all text/labels.
   }
 
   // 0b. Explicit vault import path: bring/import a saved 3D Studio scene onto the active slide

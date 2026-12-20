@@ -131,10 +131,49 @@ function extractQuotedOrAfterKeyword(instruction: string): string | undefined {
   return undefined;
 }
 
+function stripMatchingLineOrPhrase(
+  raw: string,
+  targetPhrase?: string,
+  strip3D = false
+): { next: string; changed: boolean } {
+  if (!raw) return { next: raw, changed: false };
+  const phrase = targetPhrase?.trim();
+  const escapedPhrase = phrase ? phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+  const phraseRe = escapedPhrase ? new RegExp(escapedPhrase, 'i') : null;
+  const lines = raw.split(/\r?\n/);
+  let changed = false;
+
+  const cleanedLines: string[] = [];
+  for (const line of lines) {
+    let cur = line;
+    if (phraseRe && phraseRe.test(cur)) {
+      cur = cur.replace(new RegExp(escapedPhrase, 'gi'), '').replace(/\s{2,}/g, ' ').trim();
+      changed = true;
+    } else if (strip3D && /\b3d\b/i.test(cur)) {
+      // If the entire line is a secondary "with 3D..." / "3D ..." line on a multi-line label, drop that line;
+      // otherwise strip the 3D phrase inline so the main topic remains intact.
+      if (lines.length > 1 && /^\s*(?:with\s+|in\s+|by\s+|using\s+|—\s*|-\s*)?3d\b/i.test(cur)) {
+        cur = '';
+        changed = true;
+      } else {
+        cur = cur
+          .replace(/\s*(?:with|in|using|featuring|—|-)?\s*\b3d(?:\s+(?:design|text|style|effect|mode|graphics?|visuals?|logo|title))?\b/gi, '')
+          .replace(/\s{2,}/g, ' ')
+          .replace(/^[\s·—–,-]+|[\s·—–,-]+$/g, '')
+          .trim();
+        changed = true;
+      }
+    }
+    if (cur.length > 0) cleanedLines.push(cur);
+  }
+
+  return { next: cleanedLines.join('\n'), changed };
+}
+
 /**
  * Deterministically creates, updates, or deletes procedural '3d-text' and
- * '3d-shape' overlays on a slide so 3D title, text, shape, and logo commands
- * always respond immediately and accurately without hijacking vault scenes.
+ * '3d-shape' overlays on a slide — and also strips matching "3D" or quoted
+ * phrases from multi-line labels, titles, subtitles, and imported OOXML text.
  */
 export function applyProcedural3DOverlayCommand(
   slide: SlideItem,
@@ -148,15 +187,103 @@ export function applyProcedural3DOverlayCommand(
   const shape = parse3DShapeFromText(instruction);
   const quotedText = extractQuotedOrAfterKeyword(instruction);
 
-  const isDelete = /\b(delete|remove|clear)\b/i.test(lower) && /\b3d\b/i.test(lower);
+  const isDelete = /\b(delete|remove|clear|strip)\b/i.test(lower) && /\b3d\b/i.test(lower);
   if (isDelete) {
-    const filtered = existing.filter((o) => o.kind !== '3d-text' && o.kind !== '3d-shape');
-    if (filtered.length === existing.length) {
-      return { slide, summary: 'No 3D text or shapes found on this slide.', modified: false };
+    const actions: string[] = [];
+    let nextSlide: SlideItem = { ...slide };
+
+    // 1. Remove dedicated 3d-text / 3d-shape overlays & clean matching text inside all other label/textbox/shape overlays
+    const nextOverlays: SlideOverlayElement[] = [];
+    let removed3DOverlays = 0;
+    let cleanedTextOverlays = 0;
+    for (const ov of existing) {
+      if (ov.kind === '3d-text' || ov.kind === '3d-shape') {
+        removed3DOverlays++;
+        continue;
+      }
+      if (ov.text && (/\b3d\b/i.test(ov.text) || (quotedText && ov.text.toLowerCase().includes(quotedText.toLowerCase())))) {
+        const res = stripMatchingLineOrPhrase(ov.text, quotedText, true);
+        if (res.changed) {
+          cleanedTextOverlays++;
+          if (res.next.trim()) {
+            nextOverlays.push({ ...ov, text: res.next });
+          }
+          continue;
+        }
+      }
+      nextOverlays.push(ov);
+    }
+    if (removed3DOverlays > 0) actions.push(`removed ${removed3DOverlays} 3D overlay(s)`);
+    if (cleanedTextOverlays > 0) actions.push(`cleaned ${cleanedTextOverlays} label(s)`);
+    nextSlide = { ...nextSlide, overlays: nextOverlays };
+
+    // 2. Clean multi-line title / subtitle / kicker / callout / citation / bullets containing 3D or quoted phrase
+    const cleanField = (key: 'title' | 'subtitle' | 'kicker' | 'callout' | 'citation', label: string) => {
+      const val = nextSlide[key];
+      if (!val) return;
+      const res = stripMatchingLineOrPhrase(val, quotedText, true);
+      if (res.changed) {
+        nextSlide = { ...nextSlide, [key]: res.next || (key === 'title' ? 'Untitled' : undefined) };
+        actions.push(`updated ${label}`);
+      }
+    };
+    cleanField('title', 'title');
+    cleanField('subtitle', 'subtitle');
+    cleanField('kicker', 'kicker');
+    cleanField('callout', 'callout');
+    cleanField('citation', 'footer');
+
+    if (nextSlide.bullets?.length) {
+      let bulletChanged = false;
+      const nextBullets = nextSlide.bullets
+        .map((b) => {
+          const res = stripMatchingLineOrPhrase(b, quotedText, true);
+          if (res.changed) bulletChanged = true;
+          return res.next;
+        })
+        .filter((b) => b.trim().length > 0);
+      if (bulletChanged) {
+        nextSlide = { ...nextSlide, bullets: nextBullets };
+        actions.push('updated bullets');
+      }
+    }
+
+    // 3. Clean imported OOXML scene text runs/paragraphs if present
+    if (nextSlide.ooxmlScene?.elements?.length) {
+      let ooxmlChanged = false;
+      const nextElements = nextSlide.ooxmlScene.elements
+        .map((el) => {
+          if (el.kind !== 'shape' || !el.paragraphs?.length) return el;
+          const nextParas = el.paragraphs
+            .map((p) => {
+              const joined = p.runs.map((r) => r.text).join('');
+              const res = stripMatchingLineOrPhrase(joined, quotedText, true);
+              if (!res.changed) return p;
+              ooxmlChanged = true;
+              if (!res.next.trim()) return null;
+              return { ...p, runs: [{ ...(p.runs[0] ?? {}), text: res.next }] };
+            })
+            .filter((p): p is NonNullable<typeof p> => p !== null);
+          return { ...el, paragraphs: nextParas };
+        });
+      if (ooxmlChanged) {
+        nextSlide = { ...nextSlide, ooxmlScene: { ...nextSlide.ooxmlScene, elements: nextElements } };
+        actions.push('updated slide text');
+      }
+    }
+
+    // 4. Turn off slide-level 3D flags if active
+    if (nextSlide.is3D || nextSlide.title3D || nextSlide.footer3D) {
+      nextSlide = { ...nextSlide, is3D: false, title3D: false, footer3D: false };
+      actions.push('disabled 3D styling');
+    }
+
+    if (actions.length === 0) {
+      return { slide, summary: 'No matching 3D text or shapes found on this slide.', modified: false };
     }
     return {
-      slide: { ...slide, overlays: filtered },
-      summary: `Removed ${existing.length - filtered.length} 3D overlay(s) from the slide.`,
+      slide: nextSlide,
+      summary: `Cleaned slide: ${actions.join(', ')}.`,
       modified: true,
     };
   }
@@ -492,6 +619,14 @@ export function summarizeSlideForContext(slide: SlideItem, idx: number): string 
                         : slide.quote?.text
                           ? `"${slide.quote.text.slice(0, 80)}"`
                           : '';
+  const overlaySummary = (slide.overlays ?? [])
+    .map((ov) => {
+      const txt = (ov.text ?? '').replace(/\r?\n/g, ' / ').trim();
+      if (txt) return `[${ov.kind}] "${txt.slice(0, 70)}"`;
+      return `[${ov.kind}]`;
+    })
+    .slice(0, 8)
+    .join(', ');
   const emptyTag = isSlideEmptyOrIncomplete(slide) ? ' [EMPTY]' : '';
   const overflow = detectSlideTextOverflow(slide);
   const overflowTag = overflow.overflowing ? ` [TEXT OVERFLOW: ${overflow.reason}]` : '';
@@ -501,7 +636,8 @@ export function summarizeSlideForContext(slide: SlideItem, idx: number): string 
     slide.bullets?.slice(0, 4).join(' • ') ||
     slide.subtitle ||
     '';
-  return `${idx + 1}. [${slide.layout}${slide.ooxmlScene ? '/imported' : ''}${slide.is3D ? '/3D' : ''}${emptyTag}${overflowTag}] ${slide.title || 'Untitled'}${body ? ` — ${body.slice(0, 220)}` : ''}`;
+  const titleOneLine = (slide.title || 'Untitled').replace(/\r?\n/g, ' / ');
+  return `${idx + 1}. [${slide.layout}${slide.ooxmlScene ? '/imported' : ''}${slide.is3D ? '/3D' : ''}${emptyTag}${overflowTag}] ${titleOneLine}${body ? ` — ${body.slice(0, 220)}` : ''}${overlaySummary ? ` | Labels/Overlays: ${overlaySummary}` : ''}`;
 }
 
 export function isPureQuestion(instruction: string): boolean {

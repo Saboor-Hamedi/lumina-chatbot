@@ -584,6 +584,43 @@ export function LuminaSlidesWorkspace({
         onRedo={handleRedo}
         onAddSlide={handleAddSlide}
         onSwitchLayout={handleSwitchLayout}
+        onChangeFontScale={(delta) => {
+          const cur = activeSlide.fontScale ?? 1;
+          const nextScale =
+            delta === 'reset'
+              ? 1
+              : Math.max(0.7, Math.min(1.5, Math.round((cur + delta) * 100) / 100));
+          const ratio = cur > 0 ? nextScale / cur : 1;
+          // Also scale OOXML text runs proportionally when editing an imported PPTX slide
+          const nextOoxml = activeSlide.ooxmlScene
+            ? {
+                ...activeSlide.ooxmlScene,
+                elements: activeSlide.ooxmlScene.elements.map((el) =>
+                  el.kind === 'shape' && el.paragraphs
+                    ? {
+                        ...el,
+                        paragraphs: el.paragraphs.map((p) => ({
+                          ...p,
+                          runs: p.runs.map((r) => ({
+                            ...r,
+                            fontSizePt: r.fontSizePt
+                              ? Math.max(8, Math.min(96, Math.round(r.fontSizePt * ratio * 10) / 10))
+                              : r.fontSizePt,
+                          })),
+                        })),
+                      }
+                    : el
+                ),
+              }
+            : undefined;
+          handleUpdateActiveSlide(
+            {
+              fontScale: nextScale === 1 ? undefined : nextScale,
+              ...(nextOoxml ? { ooxmlScene: nextOoxml } : {}),
+            },
+            true
+          );
+        }}
         onSelectTemplate={handleSelectTemplate}
         onApplyStyleToAll={() => {
           const targetTemplate = activeSlide.templateId ?? deck.templateId;
