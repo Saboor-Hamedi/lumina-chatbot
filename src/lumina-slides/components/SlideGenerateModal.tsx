@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  BookOpen,
-  FileText,
   FileUp,
   ListTree,
   Loader2,
@@ -24,17 +22,9 @@ import {
 } from '../slideTypes';
 import { SLIDE_TEMPLATES } from '../data/slideTemplates';
 
-interface LocalPaperSummary {
-  id: string;
-  title: string;
-  abstract?: string;
-  authors?: string;
-  year?: number | string;
-}
-
 interface SlideGenerateModalProps {
   initialTemplateId: SlideTemplateId;
-  initialMode?: 'prompt' | 'source' | 'import';
+  initialMode?: 'prompt' | 'import';
   isBusy: boolean;
   activeProvider?: AIProviderId;
   activeModel?: string;
@@ -43,12 +33,6 @@ interface SlideGenerateModalProps {
     slideCount: number;
     templateId: SlideTemplateId;
     outline?: SlideOutlineItem[];
-  }) => Promise<void>;
-  onGenerateFromSource?: (params: {
-    sourceTitle: string;
-    sourceText: string;
-    slideCount: number;
-    templateId: SlideTemplateId;
   }) => Promise<void>;
   onImportFile?: (params: {
     fileName: string;
@@ -69,15 +53,11 @@ export function SlideGenerateModal({
   activeProvider,
   activeModel,
   onGenerate,
-  onGenerateFromSource,
   onImportFile,
   onClose,
 }: SlideGenerateModalProps) {
-  const [mode, setMode] = useState<'prompt' | 'source' | 'import'>(initialMode);
+  const [mode, setMode] = useState<'prompt' | 'import'>(initialMode);
   const [prompt, setPrompt] = useState('');
-  const [sourceTitle, setSourceTitle] = useState('');
-  const [sourceText, setSourceText] = useState('');
-  const [papers, setPapers] = useState<LocalPaperSummary[]>([]);
   const [slideCount, setSlideCount] = useState(10);
   const [templateId, setTemplateId] = useState<SlideTemplateId>(initialTemplateId);
 
@@ -97,24 +77,6 @@ export function SlideGenerateModal({
   const [importRestyleAi, setImportRestyleAi] = useState(true);
   const [importError, setImportError] = useState<string | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
-
-  // Opportunistically fetch ingested local papers if DB is connected (gracefully optional)
-  useEffect(() => {
-    if (mode !== 'source') return;
-    let active = true;
-    apiJson<{ papers?: LocalPaperSummary[] } | LocalPaperSummary[]>('/api/papers')
-      .then((res) => {
-        if (!active) return;
-        const list = Array.isArray(res) ? res : Array.isArray(res?.papers) ? res.papers : [];
-        setPapers(list.slice(0, 20));
-      })
-      .catch(() => {
-        if (active) setPapers([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [mode]);
 
   const handlePreviewOutline = async () => {
     const clean = prompt.trim();
@@ -223,18 +185,6 @@ export function SlideGenerateModal({
       return;
     }
 
-    if (mode === 'source' && onGenerateFromSource) {
-      const cleanText = sourceText.trim();
-      if (!cleanText) return;
-      await onGenerateFromSource({
-        sourceTitle: sourceTitle.trim() || 'Research Summary',
-        sourceText: cleanText,
-        slideCount,
-        templateId,
-      });
-      return;
-    }
-
     const clean = prompt.trim();
     if (!clean) return;
     await onGenerate({
@@ -246,11 +196,7 @@ export function SlideGenerateModal({
   };
 
   const canSubmit =
-    mode === 'import'
-      ? Boolean(importFile)
-      : mode === 'source'
-        ? Boolean(sourceText.trim())
-        : Boolean(prompt.trim());
+    mode === 'import' ? Boolean(importFile) : Boolean(prompt.trim());
 
   const busyNow = isBusy || isLoadingOutline;
 
@@ -274,7 +220,7 @@ export function SlideGenerateModal({
             <p className="text-[12px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
               {outlineItems
                 ? 'Reorder slides, rename titles, or switch layouts before generating the full deck.'
-                : 'Build 3 to 25 slides from a topic, research notes, or import a .pptx / .csv / .xlsx / .md file.'}
+                : 'Build 3 to 25 slides from a topic or import a .pptx / .csv / .xlsx / .md file.'}
             </p>
           </div>
           <button
@@ -287,7 +233,7 @@ export function SlideGenerateModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
-          {/* 3-Tab Mode Switcher (hidden while editing outline blueprint) */}
+          {/* Mode Switcher (hidden while editing outline blueprint) */}
           {!outlineItems && (
             <div className="inline-flex items-center p-0.5 rounded-[9px] bg-black/[0.045] dark:bg-white/[0.06] w-full">
               <button
@@ -302,20 +248,6 @@ export function SlideGenerateModal({
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>From Prompt</span>
               </button>
-              {onGenerateFromSource && (
-                <button
-                  type="button"
-                  onClick={() => setMode('source')}
-                  className={`flex-1 h-8 rounded-[7px] text-[12px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    mode === 'source'
-                      ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-white shadow-xs'
-                      : 'text-[#64748B] dark:text-[#94A3B8]'
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>From Notes</span>
-                </button>
-              )}
               {onImportFile && (
                 <button
                   type="button"
@@ -475,73 +407,6 @@ export function SlideGenerateModal({
               {outlineError && (
                 <p className="text-[11.5px] text-rose-500">{outlineError}</p>
               )}
-            </div>
-          ) : mode === 'source' ? (
-            <div className="space-y-3">
-              {papers.length > 0 && (
-                <label className="block space-y-1">
-                  <span className="text-[11.5px] font-medium text-[#374151] dark:text-[#CBD5E1] inline-flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span>Pick from Ingested Research Papers (optional)</span>
-                  </span>
-                  <select
-                    defaultValue=""
-                    onChange={(e) => {
-                      const picked = papers.find((p) => p.id === e.target.value);
-                      if (picked) {
-                        setSourceTitle(picked.title);
-                        setSourceText(
-                          [
-                            `Title: ${picked.title}`,
-                            picked.authors ? `Authors: ${picked.authors}` : '',
-                            picked.year ? `Year: ${picked.year}` : '',
-                            picked.abstract ? `\nAbstract / Content:\n${picked.abstract}` : '',
-                          ]
-                            .filter(Boolean)
-                            .join('\n')
-                        );
-                      }
-                    }}
-                    className="w-full h-9 px-3 rounded-[9px] text-[12.5px] bg-[#F8FAFC] dark:bg-[#11151E] border border-black/[0.1] dark:border-white/[0.11] focus:outline-none focus:border-[#2563EB]"
-                  >
-                    <option value="">Select a local paper…</option>
-                    {papers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title.slice(0, 76)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-[#374151] dark:text-[#CBD5E1]">
-                  Source Title / Citation
-                </span>
-                <input
-                  type="text"
-                  disabled={busyNow}
-                  value={sourceTitle}
-                  onChange={(e) => setSourceTitle(e.target.value)}
-                  placeholder="e.g., Q4 Architecture RFC or Paper Title"
-                  className="w-full h-9 px-3 rounded-[9px] text-[12.5px] bg-[#F8FAFC] dark:bg-[#11151E] border border-black/[0.1] dark:border-white/[0.11] focus:outline-none focus:border-[#2563EB]"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-[#374151] dark:text-[#CBD5E1]">
-                  Research Paper Abstract, Report, or Notes
-                </span>
-                <textarea
-                  rows={4}
-                  required
-                  disabled={busyNow}
-                  value={sourceText}
-                  onChange={(e) => setSourceText(e.target.value)}
-                  placeholder="Paste research excerpts, meeting notes, or a long document to convert into a structured, cited presentation…"
-                  className="w-full rounded-[10px] px-3 py-2.5 text-[12.5px] bg-[#F8FAFC] dark:bg-[#11151E] border border-black/[0.1] dark:border-white/[0.11] text-[#181B20] dark:text-[#ECEFF4] placeholder:text-[#64748B] focus:outline-none focus:border-[#2563EB] resize-none"
-                />
-              </label>
             </div>
           ) : (
             <div className="space-y-3">
@@ -718,11 +583,9 @@ export function SlideGenerateModal({
                         ? importRestyleAi
                           ? 'Import & Redesign'
                           : 'Import Slides'
-                        : mode === 'source'
-                          ? 'Turn into Slides'
-                          : outlineItems
-                            ? `Generate ${outlineItems.length} Slides`
-                            : 'Generate Deck'}
+                        : outlineItems
+                          ? `Generate ${outlineItems.length} Slides`
+                          : 'Generate Deck'}
                     </span>
                   </>
                 )}

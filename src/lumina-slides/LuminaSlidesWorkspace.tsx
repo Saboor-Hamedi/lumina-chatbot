@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
   Check,
   ChevronDown,
   Clock,
@@ -14,6 +13,8 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   Palette,
   PanelRight,
@@ -30,6 +31,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiJson } from '../lib/apiClient';
+import { syncDeckToWorkspace } from '../services/slideWorkspaceClient';
 import type { AIProviderId } from '../types/lumina';
 import {
   createSlideForLayout,
@@ -79,8 +81,14 @@ interface LuminaSlidesWorkspaceProps {
   onDeckChange?: (deck: SlideDeckDocument) => void;
   /** Called whenever the deck is persisted to the local Slides Vault so the Sidebar refreshes immediately. */
   onVaultSaved?: () => void;
+  /** Reports the currently selected slide index to the parent shell (used for contextual chat edits). */
+  onActiveSlideChange?: (index: number) => void;
   /** When provided, displays a "Back" button (full-screen overlay modal mode over Chat). */
   onClose?: () => void;
+  /** Whether the study overlay is expanded to fullscreen. */
+  isFullscreen?: boolean;
+  /** Toggles fullscreen mode for the study overlay. */
+  onToggleFullscreen?: () => void;
   activeProvider?: AIProviderId;
   activeModel?: string;
   onNotify?: (title: string, message: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -129,7 +137,10 @@ export function LuminaSlidesWorkspace({
   deck: externalDeck,
   onDeckChange,
   onVaultSaved,
+  onActiveSlideChange,
   onClose,
+  isFullscreen,
+  onToggleFullscreen,
   activeProvider,
   activeModel,
   onNotify,
@@ -146,7 +157,7 @@ export function LuminaSlidesWorkspace({
   const [isPresenting, setIsPresenting] = useState(false);
   const [generateModalState, setGenerateModalState] = useState<{
     open: boolean;
-    mode: 'prompt' | 'source' | 'import';
+    mode: 'prompt' | 'import';
   }>({ open: false, mode: 'prompt' });
   const [showVaultModal, setShowVaultModal] = useState(false);
   const [showBrandModal, setShowBrandModal] = useState(false);
@@ -200,6 +211,9 @@ export function LuminaSlidesWorkspace({
         lastSavedKeyRef.current = saveKey;
         setVaultSaveState('saved');
         onVaultSaved?.();
+        void syncDeckToWorkspace(deck).catch(() => {
+          // Non-fatal workspace mirror fallback
+        });
       } catch {
         setVaultSaveState('idle');
       }
@@ -221,7 +235,19 @@ export function LuminaSlidesWorkspace({
       onDeckChange?.(deckToSave);
       setVaultSaveState('saved');
       onVaultSaved?.();
-      onNotify?.('Presentation saved', `"${deckToSave.title}" is saved in the Presentations sidebar.`, 'success');
+      let workspacePath: string | null = null;
+      try {
+        workspacePath = await syncDeckToWorkspace(deckToSave);
+      } catch {
+        // Non-fatal workspace mirror fallback
+      }
+      onNotify?.(
+        'Presentation saved',
+        workspacePath
+          ? `"${deckToSave.title}" saved to workspace ${workspacePath} and Presentations sidebar.`
+          : `"${deckToSave.title}" saved in the Presentations sidebar and workspace folder.`,
+        'success'
+      );
     } catch (err) {
       setVaultSaveState('idle');
       onNotify?.(
@@ -264,6 +290,10 @@ export function LuminaSlidesWorkspace({
 
   const safeIndex = Math.max(0, Math.min(deck.slides.length - 1, activeIndex));
   const activeSlide = deck.slides[safeIndex] ?? deck.slides[0];
+
+  useEffect(() => {
+    onActiveSlideChange?.(safeIndex);
+  }, [safeIndex, onActiveSlideChange]);
 
   const density = useMemo(() => analyzeSlideDensity(activeSlide), [activeSlide]);
 
@@ -779,6 +809,10 @@ export function LuminaSlidesWorkspace({
         }
         setCanRevertAgentEdit(true);
         setLastAgentSummary(resp.summary || 'Updated.');
+        onVaultSaved?.();
+        void syncDeckToWorkspace(sanitized).catch(() => {
+          // Non-fatal workspace mirror fallback
+        });
       }
     } catch (err) {
       preAgentDeckRef.current = null;
@@ -816,52 +850,15 @@ export function LuminaSlidesWorkspace({
         setGenerateModalState({ open: false, mode: 'prompt' });
         setCanRevertAgentEdit(false);
         setLastAgentSummary(`Created "${sanitized.title}" (${sanitized.slides.length} slides).`);
+        onVaultSaved?.();
+        void syncDeckToWorkspace(sanitized).catch(() => {
+          // Non-fatal workspace mirror fallback
+        });
       }
     } catch (err) {
       onNotify?.(
         'Deck generation failed',
         err instanceof Error ? err.message : 'Could not generate presentation.',
-        'error'
-      );
-    } finally {
-      setIsAgentBusy(false);
-    }
-  };
-
-  const handleGenerateFromSource = async (params: {
-    sourceTitle: string;
-    sourceText: string;
-    slideCount: number;
-    templateId: SlideTemplateId;
-  }) => {
-    setIsAgentBusy(true);
-    try {
-      const resp = await apiJson<{ deck: SlideDeckDocument; engine: string }>(
-        '/api/slides/from-source',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            sourceTitle: params.sourceTitle,
-            sourceText: params.sourceText,
-            slideCount: params.slideCount,
-            templateId: params.templateId,
-            provider: activeProvider,
-            model: activeModel,
-          }),
-        }
-      );
-      if (resp?.deck) {
-        const sanitized = sanitizeSlideDeck(resp.deck, params.sourceTitle);
-        commitDeck(sanitized);
-        setActiveIndex(0);
-        setGenerateModalState({ open: false, mode: 'source' });
-        setCanRevertAgentEdit(false);
-        setLastAgentSummary(`Built "${sanitized.title}" from source (${sanitized.slides.length} slides).`);
-      }
-    } catch (err) {
-      onNotify?.(
-        'Conversion failed',
-        err instanceof Error ? err.message : 'Could not build slides from source text.',
         'error'
       );
     } finally {
@@ -900,6 +897,9 @@ export function LuminaSlidesWorkspace({
         setGenerateModalState({ open: false, mode: 'prompt' });
         setCanRevertAgentEdit(false);
         onVaultSaved?.();
+        void syncDeckToWorkspace(sanitized).catch(() => {
+          // Non-fatal workspace mirror fallback
+        });
         setLastAgentSummary(`Imported "${sanitized.title}" (${sanitized.slides.length} slides).`);
         onNotify?.(
           'Presentation imported',
@@ -1075,6 +1075,17 @@ export function LuminaSlidesWorkspace({
             </button>
           )}
 
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              className="w-7 h-7 rounded-[7px] flex items-center justify-center text-[#525A69] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] cursor-pointer"
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setIsPresenting(true)}
@@ -1107,17 +1118,6 @@ export function LuminaSlidesWorkspace({
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                   <span>New AI Deck…</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    setGenerateModalState({ open: true, mode: 'source' });
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
-                >
-                  <BookOpen className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>From Research & Notes…</span>
                 </button>
                 <button
                   type="button"
@@ -1506,7 +1506,6 @@ export function LuminaSlidesWorkspace({
           activeProvider={activeProvider}
           activeModel={activeModel}
           onGenerate={handleGenerateNewDeck}
-          onGenerateFromSource={handleGenerateFromSource}
           onImportFile={handleImportExternalPresentation}
           onClose={() => setGenerateModalState((s) => ({ ...s, open: false }))}
         />

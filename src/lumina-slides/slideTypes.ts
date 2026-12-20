@@ -101,7 +101,13 @@ export type SlideTemplateId =
   | 'titanium-pro'
   | 'velvet-plum'
   | 'oceanic-strategy'
-  | 'graphite-minimal';
+  | 'graphite-minimal'
+  | 'atelier-espresso'
+  | 'atelier-parchment'
+  | 'arctic-glass'
+  | 'botanical-sage'
+  | 'solstice-indigo'
+  | 'coral-editorial';
 
 export interface SlideTemplateSpec {
   id: SlideTemplateId;

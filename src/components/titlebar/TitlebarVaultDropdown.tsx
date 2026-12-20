@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check,
   ChevronDown,
   Clock,
   Folder,
@@ -23,14 +22,7 @@ interface TitlebarVaultDropdownProps {
 function getFolderName(dirPath: string): string {
   const norm = dirPath.replace(/[\\/]+$/, '');
   const parts = norm.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || 'lumina-chatbot';
-}
-
-function shortenDisplayPath(raw: string): string {
-  const norm = raw.replace(/\\/g, '/');
-  const parts = norm.split('/').filter(Boolean);
-  if (parts.length <= 3) return norm;
-  return `…/${parts.slice(-3).join('/')}`;
+  return parts[parts.length - 1] || 'Lumina Chatbot';
 }
 
 function formatCompactCount(n: number): string {
@@ -42,7 +34,6 @@ function formatCompactCount(n: number): string {
 
 type NavigableItem =
   | { kind: 'project'; folderPath: string; name: string; fileCount: number }
-  | { kind: 'vault'; dir: string }
   | {
       kind: 'recent';
       absPath: string;
@@ -67,7 +58,7 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
   const menuId = useId();
 
   const activeRoot = vaultTree?.vaultRoot || '';
-  const displayRoot = vaultTree?.displayRoot || '~/Documents/lumina-chatbot';
+  const displayRoot = vaultTree?.displayRoot || '~/Documents/Lumina Chatbot';
   const defaultRoot = vaultTree?.defaultVaultRoot || '';
   const folderName = useMemo(() => getFolderName(displayRoot), [displayRoot]);
   const totalFiles = vaultTree?.totalFiles ?? vaultTree?.files.length ?? 0;
@@ -144,14 +135,8 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
   }, [open]);
 
   const projectFolders = useMemo(() => {
-    return (vaultTree?.folders ?? []).slice(0, 6);
+    return (vaultTree?.folders ?? []).slice(0, 8);
   }, [vaultTree?.folders]);
-
-  const directories = useMemo(() => {
-    const list = vaultTree?.recentVaults ?? [];
-    const merged = activeRoot && !list.includes(activeRoot) ? [activeRoot, ...list] : list;
-    return merged.slice(0, 5);
-  }, [vaultTree?.recentVaults, activeRoot]);
 
   // Show only the single most recently opened canvas file
   const latestRecentFile = useMemo(() => {
@@ -169,9 +154,6 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
         fileCount: f.fileCount,
       });
     }
-    for (const dir of directories) {
-      items.push({ kind: 'vault', dir });
-    }
     if (latestRecentFile) {
       items.push({
         kind: 'recent',
@@ -183,7 +165,7 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
       });
     }
     return items;
-  }, [directories, projectFolders, latestRecentFile]);
+  }, [projectFolders, latestRecentFile]);
 
   useEffect(() => {
     setHighlightIndex((prev) =>
@@ -209,17 +191,13 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
         }
         return;
       }
-      if (item.kind === 'vault') {
-        if (item.dir !== activeRoot) onSwitchVaultRoot(item.dir);
-        return;
-      }
       onOpenVaultFile(
         item.inActiveVault && item.relativePath
           ? { relativePath: item.relativePath, absPath: item.absPath }
           : { absPath: item.absPath }
       );
     },
-    [activeRoot, onOpenVaultFile, onSelectProjectFolder, onSwitchVaultRoot, vaultTree?.files]
+    [onOpenVaultFile, onSelectProjectFolder, vaultTree?.files]
   );
 
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
@@ -238,8 +216,7 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
 
   const isDefaultVault = !defaultRoot || activeRoot === defaultRoot;
   const projectOffset = 0;
-  const dirOffset = projectFolders.length;
-  const recentOffset = dirOffset + directories.length;
+  const recentOffset = projectFolders.length;
 
   return (
     <>
@@ -371,62 +348,11 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
                 </div>
               )}
 
-              {/* Vault Directories */}
-              <div className={projectFolders.length > 0 ? 'pt-1.5 border-t border-black/[0.055] dark:border-white/[0.065]' : ''}>
-                <div className="px-2 py-0.5 text-[11px] font-medium text-[#7A8291] dark:text-[#7D8596]">
-                  Vault Directories
+              {projectFolders.length === 0 && !latestRecentFile && (
+                <div className="px-2.5 py-2 text-[11.5px] text-[#8E95A5]">
+                  No folders in this vault yet.
                 </div>
-                <div className="space-y-0.5 mt-1">
-                  {directories.length === 0 ? (
-                    <div className="px-2.5 py-2 text-[11.5px] text-[#8E95A5]">
-                      No saved directories yet.
-                    </div>
-                  ) : (
-                    directories.map((dir, idx) => {
-                      const flatIdx = dirOffset + idx;
-                      const dirName = getFolderName(dir);
-                      const isCurrent = dir === activeRoot;
-                      const isHighlighted = highlightIndex === flatIdx;
-                      return (
-                        <button
-                          key={dir}
-                          type="button"
-                          role="option"
-                          aria-selected={isCurrent}
-                          onMouseEnter={() => setHighlightIndex(flatIdx)}
-                          onClick={() => activateItem(navigableItems[flatIdx])}
-                          title={dir}
-                          className={`relative w-full px-2 py-1.5 rounded-[8px] flex items-center gap-2 text-left transition-colors cursor-pointer ${
-                            isCurrent
-                              ? 'bg-[#2563EB]/[0.08] dark:bg-[#3B82F6]/[0.16] text-[#1D4ED8] dark:text-[#93C5FD]'
-                              : isHighlighted
-                                ? 'bg-black/[0.045] dark:bg-white/[0.065] text-[#181B20] dark:text-[#ECEFF4]'
-                                : 'text-[#374151] dark:text-[#CBD5E1]'
-                          }`}
-                        >
-                          <FolderOpen
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              isCurrent
-                                ? 'text-[#2563EB] dark:text-[#60A5FA]'
-                                : 'text-[#7A8291] dark:text-[#7D8596]'
-                            }`}
-                            strokeWidth={1.75}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[12px] font-medium truncate leading-tight">{dirName}</p>
-                            <p className="text-[10px] font-mono text-[#7A8291] dark:text-[#7D8596] truncate mt-0.5">
-                              {shortenDisplayPath(dir)}
-                            </p>
-                          </div>
-                          {isCurrent && (
-                            <Check className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              )}
 
               {/* Single Most Recent File */}
               {latestRecentFile && (
@@ -476,7 +402,7 @@ export const TitlebarVaultDropdown = memo(function TitlebarVaultDropdown({
                 className="flex-1 h-8 px-2.5 rounded-[8px] text-[11.5px] font-medium text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
               >
                 <FolderSearch className="w-3.5 h-3.5 text-[#525A69] dark:text-[#9CA3B4]" />
-                <span>Change Vault Directory…</span>
+                <span>Choose Vault Folder…</span>
               </button>
               {!isDefaultVault && defaultRoot && (
                 <button

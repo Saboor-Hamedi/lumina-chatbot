@@ -25,6 +25,7 @@ import {
   updateSlideDeckWithAgent,
 } from './luminaAgentSlides.ts';
 import { saveSlideVaultDeck } from '../services/slideVaultStore.ts';
+import { syncSlideDeckToWorkspace } from '../services/slideWorkspaceService.ts';
 import type { SlideDeckDocument } from '../lumina-slides/slideTypes.ts';
 import type {
   AIProviderId,
@@ -66,6 +67,7 @@ export interface UnifiedStreamRequest {
   mediaRequest?: MediaGenerationRequest;
   attachedImages?: AttachedImageInput[];
   activeSlideDeck?: SlideDeckDocument;
+  activeSlideIndex?: number;
 }
 
 export type StreamEvent =
@@ -785,7 +787,7 @@ export class LuminaAgent {
           '- When analyzing images, screenshots, charts, Mermaid graphs, or numeric tables present in the conversation, read every label, trend, node/edge relationship, and data point accurately.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
           '- Creative Visual & Cinema Studio (Images, Multi-Image Galleries, Animated GIFs & Borderless Videos): you CAN generate single or multiple Images (PNG), Animated Looping GIFs (real binary GIF89a export), and Cinema Videos (borderless player with WebM & GIF export) directly inside the response UI. Users can ask naturally or type `/image`, `/gif`, or `/video`. NEVER tell the user you cannot create images, GIFs, or videos.\n' +
-          '- Document & Presentation Studio (PowerPoint .pptx, Word .docx, and PDF): you CAN automatically create complete 3-to-25-slide PowerPoint (.pptx) decks, downloadable 16:9 PDFs, and Word (.docx) documents with 20 curated visual templates, live slide-by-slide editing, and single-slide, range, or whole-deck AI updates inside Lumina Slide Studio. Users can ask naturally (e.g., "create 18 slides about English", "make a Word doc on...", "build a PDF report...") or use `/slides`, `/ppt`, `/pdf`, or `/docx`. ALWAYS match the exact format the user requested. NEVER tell the user you cannot create PowerPoint, Word, or PDF files.\n' +
+          '- Document & Presentation Studio (PowerPoint .pptx, Word .docx, and PDF): you CAN automatically create complete 3-to-25-slide PowerPoint (.pptx) decks, downloadable 16:9 PDFs, and Word (.docx) documents with 20 curated visual templates, live slide-by-slide editing, and single-slide, range, or whole-deck AI updates inside Lumina Slide Studio. Users can ask naturally (e.g., "create 18 slides about English", "make a Word doc on...", "build a PDF report...") or use `/slides`, `/ppt`, `/pdf`, or `/docx`. ALWAYS match the exact format the user requested. NEVER tell the user you cannot create PowerPoint, Word, or PDF files, and NEVER output python-pptx, pptxgenjs, or other code/scripts to build the file unless the user explicitly asks for code — the Slide Studio pipeline generates and saves the file automatically.\n' +
           '- Visual & Graph Comprehension: you can inspect and reason over generated images, pasted/dropped screenshots or charts, Mermaid diagrams, and tabular results.\n' +
           '- Persistent cross-session memory: you naturally remember the user\'s name, goals, projects, preferences, and things they want to learn, and seamlessly weave that context into your answers.\n' +
           '- Website scraping & live online discovery: when the user pastes any URL or asks to scrape/search a site, you extract clean structured Markdown, headings, links, code blocks, metadata, and HTML tables (plus the user can save scraped pages in 1 click). You also search the web, YouTube (clickable cards), GitHub, arXiv, and Wikipedia.\n' +
@@ -1003,15 +1005,19 @@ export class LuminaAgent {
         lastUserMessage
       );
     const detectedSlideEdit =
-      req.useRag && !req.mediaRequest && !isExplicitMediaSlash && !wantsBrandNewDeck && req.activeSlideDeck
-        ? detectSlideEditIntent(lastUserMessage, req.activeSlideDeck.slides.length)
+      !req.mediaRequest && !isExplicitMediaSlash && !wantsBrandNewDeck && req.activeSlideDeck
+        ? detectSlideEditIntent(
+            lastUserMessage,
+            req.activeSlideDeck.slides.length,
+            req.activeSlideIndex
+          )
         : null;
     const detectedSlideIntent =
-      req.useRag && !req.mediaRequest && !isExplicitMediaSlash && !detectedSlideEdit
+      !req.mediaRequest && !isExplicitMediaSlash && !detectedSlideEdit
         ? detectSlideDeckIntent(lastUserMessage)
         : null;
     const detectedMedia =
-      req.useRag && !req.mediaRequest && !detectedSlideIntent && !detectedSlideEdit
+      !req.mediaRequest && !detectedSlideIntent && !detectedSlideEdit
         ? detectMediaGenerationIntent(lastUserMessage)
         : null;
 
@@ -1068,11 +1074,13 @@ export class LuminaAgent {
               : 'Hybrid';
 
       const dbOnlyText =
-        req.userId == null
-          ? 'No local PostgreSQL database is connected yet. Open **Settings → Migration & Database** to connect one, or turn **RAG ON** to chat with Lumina directly without a database.'
-          : citations.length === 0
-            ? `No matching records in your local PostgreSQL database for **"${lastUserMessage}"** (${algLabel}).`
-            : `Found **${citations.length}** matching record${citations.length === 1 ? '' : 's'} in your local PostgreSQL database (${algLabel}).`;
+        detectedSlideIntent || detectedSlideEdit
+          ? 'Slide generation and deck editing use AI synthesis. Turn **RAG ON** to let Lumina build or update presentations.'
+          : req.userId == null
+            ? 'No local PostgreSQL database is connected yet. Open **Settings → Migration & Database** to connect one, or turn **RAG ON** to chat with Lumina directly without a database.'
+            : citations.length === 0
+              ? `No matching records in your local PostgreSQL database for **"${lastUserMessage}"** (${algLabel}).`
+              : `Found **${citations.length}** matching record${citations.length === 1 ? '' : 's'} in your local PostgreSQL database (${algLabel}).`;
 
       emit({ type: 'delta', text: dbOnlyText });
       const latencyMs = Math.round(performance.now() - startedAt);
@@ -1155,13 +1163,15 @@ export class LuminaAgent {
       emit({ type: 'scraped', pages: scrapedPages });
     }
 
-    // Run built-in deterministic agent tools (exact tiktoken BPE tokenizer, safe calculator, CSV/JSON inspector, DuckDB table helper)
+    // Run built-in deterministic agent tools (tokenizer, calculator, CSV/JSON inspector, DuckDB, Canvas/3D/PPT/PDF/Search tools)
     const toolCtx =
       !isDevelopMode && !isSlideTask
         ? runDeterministicAgentTools({
             prompt: lastUserMessage,
             recentMessages: compactMessages,
             onlineCtx,
+            citations,
+            activeSlideDeck: req.activeSlideDeck ?? null,
             onStatus: (label) => emit({ type: 'status', label }),
           })
         : { usedTools: [], promptBlock: '' };
@@ -1240,6 +1250,7 @@ export class LuminaAgent {
         slideDeck = updated.deck;
         try {
           saveSlideVaultDeck(slideDeck);
+          await syncSlideDeckToWorkspace(slideDeck);
         } catch {
           // Non-fatal
         }
@@ -1336,6 +1347,7 @@ export class LuminaAgent {
         }
         try {
           saveSlideVaultDeck(slideDeck);
+          await syncSlideDeckToWorkspace(slideDeck);
         } catch {
           // Non-fatal
         }

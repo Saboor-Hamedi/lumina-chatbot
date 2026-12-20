@@ -32,6 +32,7 @@ import { useDrawingVault } from './hooks/useDrawingVault';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useIslandResize } from './hooks/useIslandResize';
 import { apiJson, streamChatMessage } from './lib/apiClient';
+import { syncDeckToWorkspace } from './services/slideWorkspaceClient';
 import type {
   AIProviderId,
   AlgorithmAccuracySummary,
@@ -223,7 +224,13 @@ function LuminaWorkspace() {
   const [activeSlideDeck, setActiveSlideDeck] = useState<SlideDeckDocument | null>(null);
   const [slideDeckSourceMsgId, setSlideDeckSourceMsgId] = useState<number | null>(null);
   const [slideOverlayOpen, setSlideOverlayOpen] = useState(false);
+  const [slideOverlayFullscreen, setSlideOverlayFullscreen] = useState(false);
+  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [slideVaultDecks, setSlideVaultDecks] = useState<SlideVaultSummary[]>([]);
+
+  useEffect(() => {
+    if (!slideOverlayOpen) setSlideOverlayFullscreen(false);
+  }, [slideOverlayOpen]);
   const [memoryBadge, setMemoryBadge] = useState<{
     action: 'saved' | 'updated' | 'deleted';
     summary: string;
@@ -795,6 +802,7 @@ function LuminaWorkspace() {
         );
         if (res?.deck) {
           setActiveSlideDeck(sanitizeSlideDeck(res.deck, res.deck.title));
+          setActiveSlideIndex(0);
           setSlideDeckSourceMsgId(null);
           setSlideOverlayOpen(false);
           selectTab('slides');
@@ -813,6 +821,7 @@ function LuminaWorkspace() {
   const handleCreateNewSlideDeck = useCallback(async () => {
     const fresh = createStarterSlideDeck('Untitled Presentation', 'nordic-frost');
     setActiveSlideDeck(fresh);
+    setActiveSlideIndex(0);
     setSlideDeckSourceMsgId(null);
     setSlideOverlayOpen(false);
     selectTab('slides');
@@ -1172,6 +1181,7 @@ function LuminaWorkspace() {
           judgeMode,
           localBaseUrl: localConfig.endpointUrl,
           activeSlideDeck: activeSlideDeck ?? undefined,
+          activeSlideIndex,
         },
         {
           onSession: (sid) => {
@@ -1204,7 +1214,11 @@ function LuminaWorkspace() {
             accSlideDeck = deck;
             setStreamingSlideDeck(deck);
             setActiveSlideDeck(deck);
+            setActiveSlideIndex(0);
             void refreshSlideVault();
+            void syncDeckToWorkspace(deck).catch(() => {
+              // Non-fatal workspace mirror fallback
+            });
           },
           onDelta: (delta) => {
             accText += delta;
@@ -1531,6 +1545,17 @@ function LuminaWorkspace() {
     slides: 'Slides & PDF Studio',
   };
 
+  const handlePickVaultDirectory = useCallback(() => {
+    void vault.pickVaultFolder(vault.vaultTree?.vaultRoot).then((picked) => {
+      if (!picked) return;
+      void flushPendingVaultEdit()
+        .then(() => vault.switchVaultRoot(picked, true))
+        .then((tree) => {
+          if (tree) notify('Vault directory switched', tree.displayRoot, 'info');
+        });
+    });
+  }, [flushPendingVaultEdit, notify, vault]);
+
   // Island window shell: unified atmospheric gradient canvas behind
   // Titlebar, Activity bars, and Statusbar, with floating rounded
   // islands separated by 8px smooth-resize gaps.
@@ -1549,7 +1574,7 @@ function LuminaWorkspace() {
                 if (tree) notify('Vault directory switched', tree.displayRoot, 'info');
               });
           }}
-          onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
+          onOpenChangeVaultDir={handlePickVaultDirectory}
           onOpenVaultFile={handleOpenVaultFileFromUi}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         />
@@ -1657,7 +1682,7 @@ function LuminaWorkspace() {
           </>
         )}
 
-        <main className="flex-1 min-w-0 min-h-0 flex overflow-hidden">
+        <main className="relative flex-1 min-w-0 min-h-0 flex overflow-hidden">
           <div className={activeTab === 'chat' ? 'flex-1 min-w-0 min-h-0 flex overflow-hidden' : 'hidden'}>
             <ChatWorkspace
               session={activeSession}
@@ -1694,8 +1719,13 @@ function LuminaWorkspace() {
               onOpenCitationPaper={handleOpenPaperPdf}
               onOpenSlideStudio={(deck, messageId) => {
                 setActiveSlideDeck(deck);
+                setActiveSlideIndex(0);
                 setSlideDeckSourceMsgId(messageId ?? null);
                 setSlideOverlayOpen(true);
+                void refreshSlideVault();
+                void syncDeckToWorkspace(deck).catch(() => {
+                  // Non-fatal workspace mirror fallback
+                });
               }}
               onScrapedPageSaved={handleScrapedPageSaved}
               onNotify={notify}
@@ -1909,7 +1939,7 @@ function LuminaWorkspace() {
                       if (tree) notify('Vault directory changed', tree.displayRoot, 'info');
                     });
                 }}
-                onOpenChangeVaultDir={() => setVaultDialog({ open: true, mode: 'vaultRoot' })}
+                onOpenChangeVaultDir={handlePickVaultDirectory}
                 onImportExcalidrawToVault={handleImportExcalidrawFromUi}
                 onSendToChat={({ boardName, summary, promptHint }) => {
                   setShowSettings(false);
@@ -1995,6 +2025,7 @@ function LuminaWorkspace() {
               >
                 <LuminaSlidesWorkspace
                   deck={activeSlideDeck}
+                  onActiveSlideChange={setActiveSlideIndex}
                   onDeckChange={(updated) => {
                     setActiveSlideDeck(updated);
                     if (slideDeckSourceMsgId != null) {
@@ -2011,42 +2042,51 @@ function LuminaWorkspace() {
               </Suspense>
             </div>
           )}
+          {slideOverlayOpen && (
+            <div
+              className={`${
+                slideOverlayFullscreen
+                  ? 'fixed inset-0 z-[110]'
+                  : 'absolute inset-2 z-[40] rounded-[14px] border border-white/10 shadow-2xl'
+              } bg-[#0F131B] flex flex-col overflow-hidden`}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Lumina Slide & PDF Studio"
+            >
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center bg-[#F4F6FA] dark:bg-[#131620] text-xs text-[#64748B] dark:text-[#94A3B8]">
+                    Loading Slides Studio…
+                  </div>
+                }
+              >
+                <LuminaSlidesWorkspace
+                  deck={activeSlideDeck}
+                  onActiveSlideChange={setActiveSlideIndex}
+                  onDeckChange={(updated) => {
+                    setActiveSlideDeck(updated);
+                    if (slideDeckSourceMsgId != null) {
+                      setMessages((prev) =>
+                        prev.map((m) => (m.id === slideDeckSourceMsgId ? { ...m, slideDeck: updated } : m))
+                      );
+                    }
+                  }}
+                  onVaultSaved={refreshSlideVault}
+                  onClose={() => {
+                    setSlideOverlayFullscreen(false);
+                    setSlideOverlayOpen(false);
+                  }}
+                  isFullscreen={slideOverlayFullscreen}
+                  onToggleFullscreen={() => setSlideOverlayFullscreen((v) => !v)}
+                  activeProvider={selectedProvider}
+                  activeModel={selectedModel}
+                  onNotify={notify}
+                />
+              </Suspense>
+            </div>
+          )}
         </main>
       </div>
-
-      {slideOverlayOpen && (
-        <div
-          className="fixed inset-0 z-[110] bg-[#0F131B] flex flex-col overflow-hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Lumina Slide & PDF Studio"
-        >
-          <Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center bg-[#F4F6FA] dark:bg-[#131620] text-xs text-[#64748B] dark:text-[#94A3B8]">
-                Loading Slides Studio…
-              </div>
-            }
-          >
-            <LuminaSlidesWorkspace
-              deck={activeSlideDeck}
-              onDeckChange={(updated) => {
-                setActiveSlideDeck(updated);
-                if (slideDeckSourceMsgId != null) {
-                  setMessages((prev) =>
-                    prev.map((m) => (m.id === slideDeckSourceMsgId ? { ...m, slideDeck: updated } : m))
-                  );
-                }
-              }}
-              onVaultSaved={refreshSlideVault}
-              onClose={() => setSlideOverlayOpen(false)}
-              activeProvider={selectedProvider}
-              activeModel={selectedModel}
-              onNotify={notify}
-            />
-          </Suspense>
-        </div>
-      )}
 
       {!zenMode && (
         <Statusbar
@@ -2080,7 +2120,7 @@ function LuminaWorkspace() {
       <VaultMoveDialog
         dialog={vaultDialog}
         vaultRoot={vault.vaultTree?.vaultRoot ?? ''}
-        vaultDisplayRoot={vault.vaultTree?.displayRoot ?? '~/Documents/lumina-chatbot'}
+        vaultDisplayRoot={vault.vaultTree?.displayRoot ?? '~/Documents/Lumina Chatbot'}
         folders={vault.vaultTree?.folders ?? []}
         onClose={() => setVaultDialog({ open: false })}
         onBrowseDirs={vault.browseDirectories}
@@ -2092,13 +2132,6 @@ function LuminaWorkspace() {
             res.newAbsPath,
             'info'
           );
-          return true;
-        }}
-        onSwitchVaultRoot={async (dirPath) => {
-          await flushPendingVaultEdit();
-          const tree = await vault.switchVaultRoot(dirPath, true);
-          if (!tree) return false;
-          notify('Vault directory switched', tree.displayRoot, 'info');
           return true;
         }}
       />

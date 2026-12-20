@@ -808,6 +808,25 @@ export function useDrawingVault(onError?: (msg: string) => void) {
     [reportErr]
   );
 
+  const pickVaultFolder = useCallback(
+    async (initialDir?: string): Promise<string | null> => {
+      try {
+        const res = await apiJson<{ path: string | null; canceled: boolean }>(
+          '/api/vault/pick-folder',
+          {
+            method: 'POST',
+            body: JSON.stringify({ initialDir }),
+          }
+        );
+        return res && !res.canceled && res.path ? res.path : null;
+      } catch (err) {
+        reportErr(err, 'Unable to open folder picker.');
+        return null;
+      }
+    },
+    [reportErr]
+  );
+
   const markDirty = useCallback(() => {
     setSaveStatus((prev) => (prev === 'saving' ? prev : 'dirty'));
   }, []);
@@ -848,5 +867,6 @@ export function useDrawingVault(onError?: (msg: string) => void) {
     bulkMoveEntries,
     switchVaultRoot,
     browseDirectories,
+    pickVaultFolder,
   };
 }

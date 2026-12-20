@@ -44,6 +44,10 @@ export {
   type AgentToolExecutionResult,
 } from './luminaAgentTools.ts';
 export {
+  runWorkspaceAgentTools,
+  type WorkspaceToolResult,
+} from './luminaAgentWorkspaceTools.ts';
+export {
   buildGraphAndVisualHistorySummary,
   describeImagesForTextOnlyModel,
   detectMediaGenerationIntent,

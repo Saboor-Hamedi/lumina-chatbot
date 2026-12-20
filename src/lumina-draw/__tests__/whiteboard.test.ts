@@ -42,7 +42,11 @@ import {
   hitTestElement,
   resizeBoundsByHandle,
 } from '../geometry/math.ts';
-import { measureTextBlock, resolveCommittedTextElements } from '../geometry/textMetrics.ts';
+import {
+  applyStylePatchToElements,
+  measureTextBlock,
+  resolveCommittedTextElements,
+} from '../geometry/textMetrics.ts';
 import { autoLayoutElements } from '../geometry/autoLayout.ts';
 import {
   applyCreateDragTransform,
@@ -1478,4 +1482,73 @@ test('Find & Replace locates and updates matches across shapes, research cards, 
   assert.equal(allRes.elements[0].text, 'semantic DB latency');
   assert.equal(allRes.elements[1].cardTitle, 'semantic Retrieval Study');
   assert.equal(allRes.elements[2].tableData?.[1]?.[1], 'pgsemantic HNSW');
+});
+
+test('applyStylePatchToElements updates all unlocked connectors in a whole-diagram selection without polluting shapes', () => {
+  const n1 = makeRect('n1', 0, 0, 120, 60);
+  const n2 = makeRect('n2', 240, 0, 120, 60);
+  const n3 = makeRect('n3', 480, 0, 120, 60);
+  const lockedArrow: DrawElement = {
+    ...makeRect('arr-locked', 0, 140, 120, 1, {
+      type: 'arrow',
+      isLocked: true,
+      points: [{ x: 0, y: 0 }, { x: 120, y: 0 }],
+      elbowed: false,
+      startArrowhead: 'none',
+      endArrowhead: 'arrow',
+    }),
+  };
+  const a1: DrawElement = {
+    ...makeRect('a1', 120, 30, 120, 1, {
+      type: 'arrow',
+      points: [{ x: 0, y: 0 }, { x: 120, y: 0 }],
+      elbowed: false,
+      startBinding: { elementId: 'n1', focus: 0, gap: 6 },
+      endBinding: { elementId: 'n2', focus: Math.PI, gap: 6 },
+      startArrowhead: 'none',
+      endArrowhead: 'arrow',
+    }),
+  };
+  const a2: DrawElement = {
+    ...makeRect('a2', 360, 30, 120, 1, {
+      type: 'line',
+      points: [{ x: 0, y: 0 }, { x: 120, y: 0 }],
+      elbowed: false,
+      startBinding: { elementId: 'n2', focus: 0, gap: 6 },
+      endBinding: { elementId: 'n3', focus: Math.PI, gap: 6 },
+      startArrowhead: 'none',
+      endArrowhead: 'none',
+    }),
+  };
+
+  const diagram = [n1, n2, n3, lockedArrow, a1, a2];
+  const allIds = diagram.map((e) => e.id);
+
+  // Switch all connectors to Curved in a single click
+  const curved = applyStylePatchToElements(diagram, allIds, { elbowed: false, curved: true });
+  assert.equal(curved.find((e) => e.id === 'n1'), n1);
+  assert.equal(curved.find((e) => e.id === 'arr-locked'), lockedArrow);
+  assert.ok(curved.find((e) => e.id === 'a1')?.curvePoint);
+  assert.ok(curved.find((e) => e.id === 'a2')?.curvePoint);
+
+  // Switch all connectors to Elbow in a single click
+  const elbowed = applyStylePatchToElements(curved, allIds, { elbowed: true, curved: false });
+  assert.equal(elbowed.find((e) => e.id === 'n1')?.elbowed, undefined);
+  assert.equal(elbowed.find((e) => e.id === 'arr-locked')?.elbowed, false);
+  assert.equal(elbowed.find((e) => e.id === 'a1')?.elbowed, true);
+  assert.equal(elbowed.find((e) => e.id === 'a1')?.curvePoint, null);
+  assert.equal(elbowed.find((e) => e.id === 'a2')?.elbowed, true);
+  assert.equal(elbowed.find((e) => e.id === 'a2')?.curvePoint, null);
+
+  // Update arrowheads across all unlocked connectors without polluting shapes
+  const headed = applyStylePatchToElements(elbowed, allIds, {
+    startArrowhead: 'dot',
+    endArrowhead: 'triangle',
+  });
+  assert.equal(headed.find((e) => e.id === 'n1')?.startArrowhead, undefined);
+  assert.equal(headed.find((e) => e.id === 'a1')?.startArrowhead, 'dot');
+  assert.equal(headed.find((e) => e.id === 'a1')?.endArrowhead, 'triangle');
+  assert.equal(headed.find((e) => e.id === 'a2')?.startArrowhead, 'dot');
+  assert.equal(headed.find((e) => e.id === 'a2')?.endArrowhead, 'triangle');
+  assert.equal(headed.find((e) => e.id === 'arr-locked')?.startArrowhead, 'none');
 });

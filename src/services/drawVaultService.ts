@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -182,9 +183,84 @@ export function invalidateVaultIndex() {
   activeIndex = null;
 }
 
-export function getDefaultVaultPath(): string {
+let cachedSystemDocumentsDir: string | null = null;
+
+/**
+ * Resolves the user's real OS Documents directory.
+ * On Windows with OneDrive Folder Backup enabled, `os.homedir()/Documents`
+ * differs from the actual File Explorer Documents library (`OneDrive/Documents`).
+ */
+export function getSystemDocumentsDir(): string {
+  if (cachedSystemDocumentsDir) return cachedSystemDocumentsDir;
   const home = os.homedir();
-  return path.join(home, 'Documents', 'lumina-chatbot');
+  const fallback = path.join(home, 'Documents');
+
+  if (process.platform === 'win32') {
+    try {
+      const resolved = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetFolderPath('MyDocuments')"],
+        { encoding: 'utf8', timeout: 3000, windowsHide: true }
+      ).trim();
+      if (resolved && path.isAbsolute(resolved)) {
+        cachedSystemDocumentsDir = resolved;
+        return resolved;
+      }
+    } catch {
+      // Fallback below
+    }
+    const oneDriveBase = process.env.OneDrive || process.env.OneDriveConsumer || process.env.OneDriveCommercial;
+    if (oneDriveBase) {
+      const oneDriveDocs = path.join(oneDriveBase, 'Documents');
+      if (fs.existsSync(oneDriveDocs)) {
+        cachedSystemDocumentsDir = oneDriveDocs;
+        return oneDriveDocs;
+      }
+    }
+  }
+
+  cachedSystemDocumentsDir = fallback;
+  return fallback;
+}
+
+export function getDefaultVaultPath(): string {
+  return path.join(getSystemDocumentsDir(), 'Lumina Chatbot');
+}
+
+function getLegacyDefaultVaultPaths(): string[] {
+  const home = os.homedir();
+  const nextLower = path.resolve(getDefaultVaultPath()).toLowerCase();
+  const candidates = [
+    path.join(home, 'Documents', 'Lumina Chatbot'),
+    path.join(home, 'Documents', 'lumina-chatbot'),
+  ];
+  return candidates.filter((c) => path.resolve(c).toLowerCase() !== nextLower);
+}
+
+function isLegacyDefaultVaultPath(targetPath: string): boolean {
+  const norm = path.resolve(targetPath).toLowerCase();
+  return getLegacyDefaultVaultPaths().some((c) => path.resolve(c).toLowerCase() === norm);
+}
+
+/**
+ * Moves old default vault folders (e.g. ~/Documents/lumina-chatbot or non-OneDrive
+ * ~/Documents/Lumina Chatbot) into the real OS Documents/Lumina Chatbot folder so
+ * existing canvases remain visible in File Explorer.
+ */
+function migrateLegacyDefaultVault(): void {
+  const next = getDefaultVaultPath();
+  if (fs.existsSync(next)) return;
+  for (const legacy of getLegacyDefaultVaultPaths()) {
+    try {
+      if (fs.existsSync(legacy)) {
+        ensureDir(path.dirname(next));
+        fs.renameSync(legacy, next);
+        return;
+      }
+    } catch {
+      // Try next candidate or keep using fallback if locked/cross-device.
+    }
+  }
 }
 
 function expandUserPath(raw: string): string {
@@ -276,8 +352,10 @@ function ensureDir(dirPath: string) {
 }
 
 export function getActiveVaultRoot(): string {
+  migrateLegacyDefaultVault();
   const settings = getAppSettings();
-  const candidate = settings.vaultPath ? path.resolve(expandUserPath(settings.vaultPath)) : getDefaultVaultPath();
+  const rawCandidate = settings.vaultPath ? path.resolve(expandUserPath(settings.vaultPath)) : getDefaultVaultPath();
+  const candidate = isLegacyDefaultVaultPath(rawCandidate) ? getDefaultVaultPath() : rawCandidate;
   const target = isBlockedSystemPath(candidate) ? getDefaultVaultPath() : candidate;
   try {
     ensureDir(target);
@@ -1797,7 +1875,7 @@ export function bulkMoveVaultEntries(params: {
 
 export function browseDirectories(rawDir?: string): BrowseDirPayload {
   const home = os.homedir();
-  const docs = path.join(home, 'Documents');
+  const docs = getSystemDocumentsDir();
   const desktop = path.join(home, 'Desktop');
   const defaultVault = getDefaultVaultPath();
   const activeVault = getActiveVaultRoot();
@@ -1830,7 +1908,7 @@ export function browseDirectories(rawDir?: string): BrowseDirPayload {
       : null;
 
   const shortcuts: { label: string; path: string }[] = [
-    { label: 'lumina-chatbot', path: defaultVault },
+    { label: 'Lumina Chatbot', path: defaultVault },
     { label: 'Documents', path: docs },
     ...(fs.existsSync(desktop) ? [{ label: 'Desktop', path: desktop }] : []),
     { label: 'Home', path: home },
@@ -1842,6 +1920,93 @@ export function browseDirectories(rawDir?: string): BrowseDirPayload {
     shortcuts,
     directories,
   };
+}
+
+/**
+ * Opens the native OS folder picker dialog so the user can choose a vault
+ * directory directly without an in-app path modal.
+ */
+export function pickNativeFolder(initialDir?: string): { path: string | null; canceled: boolean } {
+  const startDir =
+    initialDir && fs.existsSync(initialDir) ? path.resolve(initialDir) : getSystemDocumentsDir();
+
+  if (process.platform === 'win32') {
+    const escapedStart = startDir.replace(/'/g, "''");
+    const psScript = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$dialog = New-Object System.Windows.Forms.FolderBrowserDialog',
+      "$dialog.Description = 'Choose your Lumina Chatbot vault folder'",
+      '$dialog.UseDescriptionForTitle = $true',
+      '$dialog.ShowNewFolderButton = $true',
+      `if (Test-Path -LiteralPath '${escapedStart}') { $dialog.SelectedPath = '${escapedStart}' }`,
+      '$owner = New-Object System.Windows.Forms.Form',
+      '$owner.TopMost = $true',
+      '$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen',
+      '$owner.Size = New-Object System.Drawing.Size(0, 0)',
+      '$owner.ShowInTaskbar = $false',
+      '$owner.Opacity = 0',
+      '$owner.Show()',
+      '$owner.Activate()',
+      '$result = $dialog.ShowDialog($owner)',
+      '$owner.Close()',
+      '$owner.Dispose()',
+      'if ($result -eq [System.Windows.Forms.DialogResult]::OK -and $dialog.SelectedPath) { [Console]::Out.Write($dialog.SelectedPath) }',
+    ].join('; ');
+    try {
+      const selected = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-STA', '-Command', psScript],
+        { encoding: 'utf8', timeout: 120000, windowsHide: true }
+      ).trim();
+      if (!selected) return { path: null, canceled: true };
+      const resolved = path.resolve(selected);
+      if (isBlockedSystemPath(resolved)) {
+        throw new Error('Cannot use a system directory as a vault folder.');
+      }
+      return { path: resolved, canceled: false };
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('system directory')) throw err;
+      return { path: null, canceled: true };
+    }
+  }
+
+  if (process.platform === 'darwin') {
+    const escapedStart = startDir.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const script = `POSIX path of (choose folder with prompt "Choose your Lumina Chatbot vault folder" default location POSIX file "${escapedStart}")`;
+    try {
+      const selected = execFileSync('osascript', ['-e', script], {
+        encoding: 'utf8',
+        timeout: 120000,
+      }).trim();
+      if (!selected) return { path: null, canceled: true };
+      return { path: path.resolve(selected), canceled: false };
+    } catch {
+      return { path: null, canceled: true };
+    }
+  }
+
+  // Linux fallback: zenity -> kdialog
+  try {
+    const selected = execFileSync(
+      'zenity',
+      ['--file-selection', '--directory', '--title=Choose Lumina Chatbot Vault Folder', `--filename=${startDir}/`],
+      { encoding: 'utf8', timeout: 120000 }
+    ).trim();
+    if (!selected) return { path: null, canceled: true };
+    return { path: path.resolve(selected), canceled: false };
+  } catch {
+    try {
+      const selected = execFileSync(
+        'kdialog',
+        ['--getexistingdirectory', startDir, '--title', 'Choose Lumina Chatbot Vault Folder'],
+        { encoding: 'utf8', timeout: 120000 }
+      ).trim();
+      if (!selected) return { path: null, canceled: true };
+      return { path: path.resolve(selected), canceled: false };
+    } catch {
+      return { path: null, canceled: true };
+    }
+  }
 }
 
 // ------------------------------------------------------------------

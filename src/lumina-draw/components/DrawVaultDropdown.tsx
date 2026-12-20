@@ -246,7 +246,7 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
       const parts = activeFile.folder.split('/');
       return parts[parts.length - 1] || activeFile.folder;
     }
-    const base = vaultTree?.displayRoot || '~/Documents/lumina-chatbot';
+    const base = vaultTree?.displayRoot || '~/Documents/Lumina Chatbot';
     return base.split(/[\\/]/).filter(Boolean).pop() || 'Vault';
   }, [vaultTree?.displayRoot, activeFile?.folder]);
 
@@ -496,7 +496,7 @@ export const DrawVaultDropdown = memo(function DrawVaultDropdown({
                   title={vaultTree?.vaultRoot}
                   className="text-[11px] font-mono text-[#334155] dark:text-[#CBD5E1] truncate"
                 >
-                  {vaultTree?.displayRoot || '~/Documents/lumina-chatbot'}
+                  {vaultTree?.displayRoot || '~/Documents/Lumina Chatbot'}
                 </span>
               </div>
               <div className="flex items-center gap-0.5 shrink-0">

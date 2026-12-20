@@ -36,6 +36,11 @@ import {
   saveSlideVaultDeck,
 } from './src/services/slideVaultStore.ts';
 import {
+  removeSlideDeckFromWorkspace,
+  renameSlideDeckWorkspaceFile,
+  syncSlideDeckToWorkspace,
+} from './src/services/slideWorkspaceService.ts';
+import {
   sanitizeSlideDeck,
   type SlideAgentScope,
   type SlideDeckDocument,
@@ -63,6 +68,7 @@ import {
   listDrawingSnapshots,
   loadDrawingSnapshot,
   moveVaultEntry,
+  pickNativeFolder,
   queryVaultFilesPage,
   readVaultFile,
   renameVaultEntry,
@@ -260,7 +266,7 @@ async function startServer() {
   });
 
   // ------------------------------------------------------------------
-  // Local Drawing Vault API (DB-free, ~/Documents/lumina-chatbot default)
+  // Local Drawing Vault API (DB-free, ~/Documents/Lumina Chatbot default)
   // ------------------------------------------------------------------
   app.get('/api/vault/tree', (req, res) => {
     try {
@@ -314,6 +320,15 @@ async function startServer() {
       res.json(browseDirectories(dirPath));
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to browse directories.' });
+    }
+  });
+
+  app.post('/api/vault/pick-folder', (req, res) => {
+    try {
+      const initialDir = typeof req.body?.initialDir === 'string' ? req.body.initialDir : undefined;
+      res.json(pickNativeFolder(initialDir));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to open folder picker.' });
     }
   });
 
@@ -1018,6 +1033,10 @@ async function startServer() {
             mediaRequest,
             attachedImages: attachedImages.length > 0 ? attachedImages : undefined,
             activeSlideDeck,
+            activeSlideIndex:
+              typeof req.body?.activeSlideIndex === 'number' && Number.isFinite(req.body.activeSlideIndex)
+                ? Math.max(0, Math.round(req.body.activeSlideIndex))
+                : undefined,
           },
           (evt) => writeEvent(evt as unknown as Record<string, unknown>)
         );
@@ -1729,6 +1748,12 @@ async function startServer() {
         provider,
         model,
       });
+      try {
+        saveSlideVaultDeck(result.deck);
+        await syncSlideDeckToWorkspace(result.deck);
+      } catch (mirrorError) {
+        console.warn('Slide deck workspace mirror failed:', mirrorError);
+      }
       res.json(result);
     } catch (error) {
       logError('Slide deck generation failed:', error);
@@ -1772,6 +1797,12 @@ async function startServer() {
         provider,
         model,
       });
+      try {
+        saveSlideVaultDeck(result.deck);
+        await syncSlideDeckToWorkspace(result.deck);
+      } catch (mirrorError) {
+        console.warn('Slide deck workspace mirror failed:', mirrorError);
+      }
       res.json(result);
     } catch (error) {
       logError('Slide deck update failed:', error);
@@ -1820,8 +1851,9 @@ async function startServer() {
       });
       try {
         saveSlideVaultDeck(result.deck);
+        await syncSlideDeckToWorkspace(result.deck);
       } catch {
-        // Non-fatal if vault write fails
+        // Non-fatal if vault/workspace write fails
       }
       res.json(result);
     } catch (error) {
@@ -1899,6 +1931,12 @@ async function startServer() {
         provider,
         model,
       });
+      try {
+        saveSlideVaultDeck(result.deck);
+        await syncSlideDeckToWorkspace(result.deck);
+      } catch (mirrorError) {
+        console.warn('Slide deck workspace mirror failed:', mirrorError);
+      }
       res.json(result);
     } catch (error) {
       logError('Source-to-slides generation failed:', error);
@@ -2039,7 +2077,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/slides/vault/:id', (req, res) => {
+  app.put('/api/slides/vault/:id', async (req, res) => {
     try {
       const rawDeck = req.body?.deck as SlideDeckDocument | undefined;
       if (!rawDeck || !Array.isArray(rawDeck.slides)) {
@@ -2054,6 +2092,11 @@ async function startServer() {
             typeof req.body?.snapshotLabel === 'string' ? req.body.snapshotLabel : undefined,
         }
       );
+      try {
+        await renameSlideDeckWorkspaceFile(saved.deck);
+      } catch (mirrorError) {
+        console.warn('Slide deck workspace rename failed:', mirrorError);
+      }
       res.json(saved);
     } catch (error) {
       logError('Failed to save slide vault deck:', error);
@@ -2061,9 +2104,34 @@ async function startServer() {
     }
   });
 
+  app.post('/api/slides/workspace-save', async (req, res) => {
+    try {
+      const rawDeck = req.body?.deck as SlideDeckDocument | undefined;
+      if (!rawDeck || !Array.isArray(rawDeck.slides)) {
+        return res.status(400).json({ error: 'Valid slide deck payload is required.' });
+      }
+      const deck = sanitizeSlideDeck(rawDeck);
+      let pptxBytes: Buffer | undefined;
+      if (typeof req.body?.pptxBase64 === 'string' && req.body.pptxBase64.trim()) {
+        const encoded = req.body.pptxBase64.trim();
+        if (encoded.length > 22_000_000) {
+          return res.status(413).json({ error: 'Presentation is too large to mirror to the workspace.' });
+        }
+        pptxBytes = Buffer.from(encoded, 'base64');
+      }
+      const saved = await syncSlideDeckToWorkspace(deck, pptxBytes);
+      res.json(saved);
+    } catch (error) {
+      logError('Failed to mirror slide deck to workspace:', error);
+      res.status(500).json({ error: 'Unable to save presentation to workspace folder.' });
+    }
+  });
+
   app.delete('/api/slides/vault/:id', (req, res) => {
     try {
-      const deleted = deleteSlideVaultDeck(String(req.params.id ?? ''));
+      const id = String(req.params.id ?? '');
+      const deleted = deleteSlideVaultDeck(id);
+      removeSlideDeckFromWorkspace(id);
       res.json({ deleted });
     } catch (error) {
       logError('Failed to delete slide vault deck:', error);

@@ -110,6 +110,7 @@ export async function streamChatMessage(
     judgeMode?: JudgeMode;
     localBaseUrl?: string;
     activeSlideDeck?: SlideDeckDocument;
+    activeSlideIndex?: number;
   },
   callbacks: StreamChatCallbacks,
   signal?: AbortSignal

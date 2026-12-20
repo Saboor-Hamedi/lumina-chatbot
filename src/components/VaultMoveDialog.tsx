@@ -6,7 +6,6 @@ import {
   Copy,
   Folder,
   FolderInput,
-  FolderOpen,
   HardDrive,
   Home,
   X,
@@ -15,8 +14,7 @@ import type { BrowseDirPayload, VaultFileEntry, VaultFolderEntry } from '../type
 
 export type VaultDialogState =
   | { open: false }
-  | { open: true; mode: 'move'; file: VaultFileEntry }
-  | { open: true; mode: 'vaultRoot' };
+  | { open: true; mode: 'move'; file: VaultFileEntry };
 
 interface VaultMoveDialogProps {
   dialog: VaultDialogState;
@@ -32,7 +30,6 @@ interface VaultMoveDialogProps {
     destinationDir?: string;
     mode: 'move' | 'copy';
   }) => Promise<boolean>;
-  onSwitchVaultRoot: (vaultPath: string) => Promise<boolean>;
 }
 
 export function VaultMoveDialog({
@@ -43,7 +40,6 @@ export function VaultMoveDialog({
   onClose,
   onBrowseDirs,
   onMoveFile,
-  onSwitchVaultRoot,
 }: VaultMoveDialogProps) {
   const [targetScope, setTargetScope] = useState<'vault' | 'disk'>('vault');
   const [selectedVaultFolder, setSelectedVaultFolder] = useState<string>('');
@@ -68,17 +64,11 @@ export function VaultMoveDialog({
 
   useEffect(() => {
     if (!dialog.open) return;
-    if (dialog.mode === 'move') {
-      setTargetScope('vault');
-      setSelectedVaultFolder(dialog.file.folder || '');
-      setTransferMode('move');
-      setCustomPath(vaultRoot);
-      void loadDirectory(vaultRoot);
-    } else {
-      setTargetScope('disk');
-      setCustomPath(vaultRoot);
-      void loadDirectory(vaultRoot);
-    }
+    setTargetScope('vault');
+    setSelectedVaultFolder(dialog.file.folder || '');
+    setTransferMode('move');
+    setCustomPath(vaultRoot);
+    void loadDirectory(vaultRoot);
   }, [dialog, vaultRoot, loadDirectory]);
 
   useEffect(() => {
@@ -92,26 +82,19 @@ export function VaultMoveDialog({
 
   if (!dialog.open) return null;
 
-  const isMoveMode = dialog.mode === 'move';
+  const isMoveMode = true;
 
   const handleConfirm = async () => {
     setSubmitting(true);
     try {
-      if (isMoveMode) {
-        const ok = await onMoveFile({
-          fromPath: dialog.file.relativePath,
-          fromAbsPath: dialog.file.absPath,
-          targetFolder: targetScope === 'vault' ? selectedVaultFolder : undefined,
-          destinationDir: targetScope === 'disk' ? customPath.trim() : undefined,
-          mode: transferMode,
-        });
-        if (ok) onClose();
-      } else {
-        const target = customPath.trim();
-        if (!target) return;
-        const ok = await onSwitchVaultRoot(target);
-        if (ok) onClose();
-      }
+      const ok = await onMoveFile({
+        fromPath: dialog.file.relativePath,
+        fromAbsPath: dialog.file.absPath,
+        targetFolder: targetScope === 'vault' ? selectedVaultFolder : undefined,
+        destinationDir: targetScope === 'disk' ? customPath.trim() : undefined,
+        mode: transferMode,
+      });
+      if (ok) onClose();
     } finally {
       setSubmitting(false);
     }
@@ -128,23 +111,21 @@ export function VaultMoveDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={isMoveMode ? `Move ${dialog.file.displayName}` : 'Change Vault Directory'}
+        aria-label={`Move ${dialog.file.displayName}`}
         className="w-full max-w-[520px] rounded-xl bg-white dark:bg-[#161922] border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-[#2563EB]/10 dark:bg-[#3B82F6]/15 text-[#2563EB] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
-              {isMoveMode ? <FolderInput className="w-4 h-4" /> : <FolderOpen className="w-4 h-4" />}
+              <FolderInput className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h2 className="text-[13px] font-semibold text-[#181B20] dark:text-[#ECEFF4] truncate">
-                {isMoveMode ? `Move "${dialog.file.displayName}"` : 'Change Vault Directory'}
+                {`Move "${dialog.file.displayName}"`}
               </h2>
               <p className="text-[11px] text-[#64748B] dark:text-[#8E95A5] truncate">
-                {isMoveMode
-                  ? 'Place in another vault folder or anywhere on your computer'
-                  : `Current vault: ${vaultDisplayRoot}`}
+                Place in another vault folder or anywhere on your computer
               </p>
             </div>
           </div>
@@ -300,7 +281,7 @@ export function VaultMoveDialog({
                       void loadDirectory(customPath);
                     }
                   }}
-                  placeholder="~/Documents/lumina-chatbot"
+                  placeholder="~/Documents/Lumina Chatbot"
                   className="flex-1 min-w-0 px-3 py-1.5 rounded-lg text-xs font-mono bg-[#F4F6FA] dark:bg-[#101218] border border-black/[0.08] dark:border-white/[0.1] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-1 focus:ring-[#2563EB]/50"
                 />
                 <button

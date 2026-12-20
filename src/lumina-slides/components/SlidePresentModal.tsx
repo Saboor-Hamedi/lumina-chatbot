@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Crosshair,
   Eraser,
+  LayoutGrid,
   Loader2,
   Pause,
   PenLine,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { apiJson } from '../../lib/apiClient';
 import type { AIProviderId } from '../../types/lumina';
+import { resolveSlideTemplate } from '../data/slideTemplates';
 import type { SlideDeckDocument, SlideTransitionId } from '../slideTypes';
 import { exportSlideDeckToVideo } from '../utils/slideVideoExporter';
 import { SlideCanvas } from './SlideCanvas';
@@ -37,20 +39,6 @@ interface InkStroke {
   points: Array<{ x: number; y: number }>;
 }
 
-const TRANSITIONS: Array<{ id: SlideTransitionId; label: string }> = [
-  { id: 'fade', label: 'Fade' },
-  { id: 'slide', label: 'Slide' },
-  { id: 'zoom', label: 'Zoom' },
-  { id: 'none', label: 'None' },
-];
-
-const AUTOPLAY_INTERVALS = [
-  { seconds: 0, label: 'Auto Off' },
-  { seconds: 5, label: '5s' },
-  { seconds: 8, label: '8s' },
-  { seconds: 12, label: '12s' },
-];
-
 const PEN_COLORS = [
   { hex: '#F43F5E', label: 'Rose' },
   { hex: '#3B82F6', label: 'Blue' },
@@ -65,24 +53,11 @@ const COUNTDOWN_PRESETS = [
   { sec: 300, label: '5m' },
 ];
 
-const AI_VOICE_OPTIONS = [
-  { id: 'deepseek-studio', label: 'DeepSeek Narrator' },
-  { id: 'claude-studio', label: 'Claude Narrator' },
-  { id: 'gemini-kore', label: 'Kore · Gemini' },
-  { id: 'gemini-puck', label: 'Puck · Gemini' },
-  { id: 'gemini-fenrir', label: 'Fenrir · Gemini' },
-  { id: 'gemini-charon', label: 'Charon · Gemini' },
-  { id: 'gemini-zephyr', label: 'Zephyr · Gemini' },
-  { id: 'openai-nova', label: 'Nova · OpenAI' },
-  { id: 'openai-onyx', label: 'Onyx · OpenAI' },
-  { id: 'openai-alloy', label: 'Alloy · OpenAI' },
-];
-
 function defaultVoiceForProvider(provider?: AIProviderId): string {
-  if (provider === 'deepseek') return 'deepseek-studio';
   if (provider === 'anthropic') return 'claude-studio';
   if (provider === 'openai') return 'openai-nova';
-  return 'gemini-kore';
+  if (provider === 'gemini') return 'gemini-kore';
+  return 'deepseek-studio';
 }
 
 function formatTimer(totalSec: number): string {
@@ -103,7 +78,6 @@ export function SlidePresentModal({
   activeIndex,
   activeProvider,
   onChangeIndex,
-  onChangeTransition,
   onClose,
 }: SlidePresentModalProps) {
   const total = deck.slides.length;
@@ -111,8 +85,13 @@ export function SlidePresentModal({
   const slide = deck.slides[safeIdx];
   const nextSlide = safeIdx + 1 < total ? deck.slides[safeIdx + 1] : null;
 
-  const [transition, setTransition] = useState<SlideTransitionId>(deck.transition ?? 'fade');
+  const transition: SlideTransitionId = deck.transition ?? 'fade';
   const [showHud, setShowHud] = useState(false);
+  const [showOverview, setShowOverview] = useState(false);
+  const [blackout, setBlackout] = useState(false);
+  const [dockAwake, setDockAwake] = useState(true);
+  const dockIdleTimerRef = useRef<number | null>(null);
+  const activeTemplate = resolveSlideTemplate(deck.templateId, deck.brand, deck.master);
   const [laserEnabled, setLaserEnabled] = useState(false);
   const [laserPos, setLaserPos] = useState<{ x: number; y: number; visible: boolean }>({
     x: 0,
@@ -132,11 +111,8 @@ export function SlidePresentModal({
   const [countdownSec, setCountdownSec] = useState(0);
   const [countdownRunning, setCountdownRunning] = useState(false);
 
-  // Auto-play & Real AI Neural Voice Narration (ZERO browser robotic speechSynthesis)
-  const [autoPlaySec, setAutoPlaySec] = useState(0);
-  const [selectedVoice, setSelectedVoice] = useState<string>(() =>
-    defaultVoiceForProvider(activeProvider)
-  );
+  // Narrated Auto-Play (defaults silently to DeepSeek / active provider)
+  const selectedVoice = defaultVoiceForProvider(activeProvider);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -209,15 +185,6 @@ export function SlidePresentModal({
     return () => window.cancelAnimationFrame(raf);
   }, [safeIdx, transition]);
 
-  // Auto-play kiosk advance (disabled while narrated auto-play is active)
-  useEffect(() => {
-    if (!autoPlaySec || narratedAutoPlay) return;
-    const id = window.setInterval(() => {
-      onChangeIndex(safeIdx + 1 < total ? safeIdx + 1 : 0);
-    }, autoPlaySec * 1000);
-    return () => window.clearInterval(id);
-  }, [autoPlaySec, narratedAutoPlay, safeIdx, total, onChangeIndex]);
-
   const stopSpeech = useCallback((stopNarratedMode = false) => {
     if (stopNarratedMode) {
       narratedRef.current = false;
@@ -234,9 +201,49 @@ export function SlidePresentModal({
       audioElRef.current.src = '';
       audioElRef.current = null;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     setIsLoadingAudio(false);
     setIsSpeaking(false);
   }, []);
+
+  const speakWithLocalVoice = useCallback(
+    (script: string, targetIdx: number, autoAdvance: boolean) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setVoiceError('Audio narration is unavailable on this device.');
+        setIsSpeaking(false);
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(script);
+      const voices = window.speechSynthesis.getVoices();
+      const preferred =
+        voices.find((v) => /natural|online|enhanced|neural/i.test(v.name) && v.lang.startsWith('en')) ||
+        voices.find((v) => /google|samantha|aria|jenny|zira/i.test(v.name) && v.lang.startsWith('en')) ||
+        voices.find((v) => v.lang.startsWith('en'));
+      if (preferred) utter.voice = preferred;
+      utter.rate = 0.98;
+      utter.pitch = 1.0;
+      utter.onstart = () => setIsSpeaking(true);
+      utter.onend = () => {
+        setIsSpeaking(false);
+        if (autoAdvance && narratedRef.current) {
+          if (targetIdx + 1 < total) {
+            onChangeIndex(targetIdx + 1);
+          } else {
+            narratedRef.current = false;
+            setNarratedAutoPlay(false);
+          }
+        }
+      };
+      utter.onerror = () => {
+        setIsSpeaking(false);
+      };
+      window.speechSynthesis.speak(utter);
+    },
+    [onChangeIndex, total]
+  );
 
   const speakSlideAt = useCallback(
     async (targetIdx: number, autoAdvance: boolean) => {
@@ -266,6 +273,7 @@ export function SlidePresentModal({
 
       const cacheKey = `${targetSlide.id}::${selectedVoice}::${spoken.slice(0, 120)}`;
       let dataUrl = audioCacheRef.current.get(cacheKey);
+      let spokenScript = spoken;
 
       if (!dataUrl) {
         const controller = new AbortController();
@@ -277,6 +285,8 @@ export function SlidePresentModal({
             mimeType: string;
             engine: string;
             voiceLabel: string;
+            spokenScript?: string;
+            fallbackSpeech?: boolean;
           }>('/api/slides/tts', {
             method: 'POST',
             signal: controller.signal,
@@ -289,24 +299,18 @@ export function SlidePresentModal({
             }),
           });
           if (controller.signal.aborted) return;
-          if (!resp?.audioBase64) {
-            throw new Error('AI voice service returned empty audio.');
+          if (resp?.spokenScript) spokenScript = resp.spokenScript;
+          if (resp?.fallbackSpeech || !resp?.audioBase64) {
+            setIsLoadingAudio(false);
+            speakWithLocalVoice(spokenScript, targetIdx, autoAdvance);
+            return;
           }
           dataUrl = `data:${resp.mimeType || 'audio/wav'};base64,${resp.audioBase64}`;
           audioCacheRef.current.set(cacheKey, dataUrl);
-        } catch (err) {
+        } catch {
           if (controller.signal.aborted) return;
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'Unable to generate AI voice narration. Check your Gemini or OpenAI key in Settings.';
-          setVoiceError(msg);
           setIsLoadingAudio(false);
-          setIsSpeaking(false);
-          if (autoAdvance) {
-            narratedRef.current = false;
-            setNarratedAutoPlay(false);
-          }
+          speakWithLocalVoice(spokenScript, targetIdx, autoAdvance);
           return;
         } finally {
           if (ttsAbortRef.current === controller) {
@@ -341,7 +345,7 @@ export function SlidePresentModal({
         setVoiceError(err instanceof Error ? err.message : 'Audio playback was blocked.');
       }
     },
-    [activeProvider, deck.language, deck.slides, onChangeIndex, selectedVoice, stopSpeech, total]
+    [activeProvider, deck.language, deck.slides, onChangeIndex, selectedVoice, speakWithLocalVoice, stopSpeech, total]
   );
 
   // Trigger AI narration automatically on slide advance when Narrated Auto-Play is on
@@ -450,17 +454,53 @@ export function SlidePresentModal({
     }));
   };
 
+  const wakeDock = useCallback(() => {
+    setDockAwake(true);
+    if (dockIdleTimerRef.current) window.clearTimeout(dockIdleTimerRef.current);
+    dockIdleTimerRef.current = window.setTimeout(() => setDockAwake(false), 2800);
+  }, []);
+
+  useEffect(() => {
+    wakeDock();
+    return () => {
+      if (dockIdleTimerRef.current) window.clearTimeout(dockIdleTimerRef.current);
+    };
+  }, [wakeDock, safeIdx]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      wakeDock();
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (blackout) {
+          setBlackout(false);
+          return;
+        }
+        if (showOverview) {
+          setShowOverview(false);
+          return;
+        }
         stopSpeech(true);
         onClose();
+      } else if (e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        setBlackout(false);
+        setShowOverview((v) => !v);
+      } else if (e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setBlackout((v) => !v);
       } else if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+        if (blackout) {
+          e.preventDefault();
+          setBlackout(false);
+          return;
+        }
+        if (showOverview) return;
         e.preventDefault();
         stopSpeech(true);
         onChangeIndex(Math.min(total - 1, safeIdx + 1));
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        if (showOverview) return;
         e.preventDefault();
         stopSpeech(true);
         onChangeIndex(Math.max(0, safeIdx - 1));
@@ -479,7 +519,7 @@ export function SlidePresentModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [safeIdx, total, onChangeIndex, onClose, stopSpeech]);
+  }, [blackout, onChangeIndex, onClose, safeIdx, showOverview, stopSpeech, total, wakeDock]);
 
   const handleStageMouseMove = (e: MouseEvent<HTMLDivElement>) => {
     if (!laserEnabled || !stageRef.current) return;
@@ -506,18 +546,112 @@ export function SlidePresentModal({
 
   return (
     <div
-      className="fixed inset-0 z-[140] bg-[#07090E] flex flex-col items-center justify-center p-5 select-none overflow-hidden"
+      onMouseMove={wakeDock}
+      className="fixed inset-0 z-[140] bg-[#06080D] flex flex-col items-center justify-center px-5 pt-4 pb-3 gap-3 select-none overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Presentation mode"
     >
-      {/* Subtle top progress strip */}
-      <div className="fixed top-0 left-0 right-0 h-[2px] bg-white/10">
+      {/* Subtle ambient stage glow harmonized with the active slide template */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 opacity-35 transition-all duration-700"
+        style={{
+          background: `radial-gradient(ellipse 68% 58% at 50% 48%, ${activeTemplate.accent}24 0%, transparent 72%)`,
+        }}
+      />
+
+      {/* Template-accented top progress hairline */}
+      <div className="fixed top-0 left-0 right-0 h-[2.5px] bg-white/10 z-50">
         <div
-          className="h-full bg-[#3B82F6] transition-all duration-300"
-          style={{ width: `${((safeIdx + 1) / Math.max(1, total)) * 100}%` }}
+          className="h-full transition-all duration-500 ease-out"
+          style={{
+            width: `${((safeIdx + 1) / Math.max(1, total)) * 100}%`,
+            backgroundColor: activeTemplate.accent,
+          }}
         />
       </div>
+
+      {/* Blackout Pause Overlay (press B or click to resume) */}
+      {blackout && (
+        <button
+          type="button"
+          onClick={() => setBlackout(false)}
+          className="fixed inset-0 z-[155] bg-black flex items-end justify-center pb-8 cursor-pointer"
+          aria-label="Resume presentation"
+        >
+          <span className="text-[11px] font-medium tracking-wide text-white/30">
+            Press B, Space, or click to resume
+          </span>
+        </button>
+      )}
+
+      {/* Slide Overview Grid Overlay (G key) */}
+      {showOverview && (
+        <div
+          className="fixed inset-0 z-[150] bg-[#06080D]/92 backdrop-blur-xl flex flex-col p-6 overflow-hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowOverview(false);
+          }}
+        >
+          <div className="flex items-center justify-between max-w-6xl w-full mx-auto mb-5">
+            <div>
+              <h2 className="text-[16px] font-semibold text-white tracking-tight">{deck.title}</h2>
+              <p className="text-[12px] text-white/50">{total} slides · Click any slide to jump</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowOverview(false)}
+              className="h-8 px-3 rounded-full bg-white/10 hover:bg-white/20 text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Close</span>
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto island-scroll max-w-6xl w-full mx-auto">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 pb-6">
+              {deck.slides.map((item, idx) => {
+                const isCurrent = idx === safeIdx;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      stopSpeech(true);
+                      onChangeIndex(idx);
+                      setShowOverview(false);
+                    }}
+                    className={`group text-left rounded-[12px] p-1.5 transition-all cursor-pointer ${
+                      isCurrent
+                        ? 'bg-white/12 ring-2 ring-sky-400 shadow-lg'
+                        : 'bg-white/[0.04] hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <div className="relative rounded-[8px] overflow-hidden border border-white/10 pointer-events-none">
+                      <SlideCanvas
+                        slide={item}
+                        deckTitle={deck.title}
+                        deckAuthor={deck.author}
+                        deckUpdatedAt={deck.updatedAt}
+                        templateId={deck.templateId}
+                        brand={deck.brand}
+                        master={deck.master}
+                        direction={deck.direction}
+                        slideIndex={idx}
+                        totalSlides={total}
+                      />
+                    </div>
+                    <div className="mt-1.5 px-1 flex items-center gap-1.5">
+                      <span className="text-[10.5px] font-mono tabular-nums text-white/45">{idx + 1}</span>
+                      <span className="text-[11.5px] font-medium text-white/85 truncate">{item.title}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Optional compact AI Voice error toast */}
       {voiceError && (
@@ -689,7 +823,7 @@ export function SlidePresentModal({
                   ) : (
                     <Volume2 className="w-3 h-3" />
                   )}
-                  <span>{isLoadingAudio ? 'Loading…' : isSpeaking ? 'Stop' : 'AI Voice'}</span>
+                  <span>{isLoadingAudio ? 'Loading…' : isSpeaking ? 'Stop' : 'Narrate'}</span>
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto rounded-[8px] bg-black/30 border border-white/8 p-3 text-[13px] leading-relaxed text-white/85">
@@ -697,7 +831,7 @@ export function SlidePresentModal({
                   slide.notes
                 ) : (
                   <span className="text-white/40">
-                    No speaker notes on this slide yet. AI Voice will narrate the slide points automatically.
+                    No speaker notes on this slide yet. Narrate will read the slide points automatically.
                   </span>
                 )}
               </div>
@@ -733,8 +867,19 @@ export function SlidePresentModal({
         )}
       </div>
 
-      {/* Clean Floating Presenter Control Bar */}
-      <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-white/85">
+      {/* Compact Glassmorphic Presenter Dock — sits cleanly UNDER the slide, never overlapping */}
+      <div
+        onMouseEnter={() => {
+          if (dockIdleTimerRef.current) window.clearTimeout(dockIdleTimerRef.current);
+          setDockAwake(true);
+        }}
+        onMouseLeave={wakeDock}
+        className={`relative shrink-0 z-30 px-1.5 py-1 rounded-full bg-[#10141E]/85 backdrop-blur-xl border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.45)] flex items-center justify-center gap-0.5 text-white/90 transition-opacity duration-300 ${
+          dockAwake || showHud || drawEnabled || laserEnabled || narratedAutoPlay
+            ? 'opacity-100'
+            : 'opacity-40 hover:opacity-100'
+        }`}
+      >
         <button
           type="button"
           disabled={safeIdx <= 0}
@@ -742,14 +887,15 @@ export function SlidePresentModal({
             stopSpeech(true);
             onChangeIndex(Math.max(0, safeIdx - 1));
           }}
-          className="h-8 px-2.5 rounded-[8px] bg-white/10 hover:bg-white/15 disabled:opacity-30 inline-flex items-center gap-1 text-[12px] font-medium transition-colors cursor-pointer"
+          title="Previous slide (←)"
+          aria-label="Previous slide"
+          className="h-7 w-7 rounded-full hover:bg-white/12 disabled:opacity-30 inline-flex items-center justify-center transition-colors cursor-pointer"
         >
-          <ChevronLeft className="w-4 h-4" />
-          <span>Prev</span>
+          <ChevronLeft className="w-3.5 h-3.5" />
         </button>
 
-        <span className="px-2 text-[12px] font-medium tabular-nums text-white/75">
-          {safeIdx + 1} / {total}
+        <span className="px-1.5 text-[11px] font-mono tabular-nums text-white/70">
+          {safeIdx + 1}/{total}
         </span>
 
         <button
@@ -759,94 +905,38 @@ export function SlidePresentModal({
             stopSpeech(true);
             onChangeIndex(Math.min(total - 1, safeIdx + 1));
           }}
-          className="h-8 px-2.5 rounded-[8px] bg-white/10 hover:bg-white/15 disabled:opacity-30 inline-flex items-center gap-1 text-[12px] font-medium transition-colors cursor-pointer"
+          title="Next slide (→)"
+          aria-label="Next slide"
+          className="h-7 w-7 rounded-full hover:bg-white/12 disabled:opacity-30 inline-flex items-center justify-center transition-colors cursor-pointer"
         >
-          <span>Next</span>
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight className="w-3.5 h-3.5" />
         </button>
 
-        <span aria-hidden="true" className="w-px h-4 bg-white/15 mx-0.5" />
+        <span aria-hidden="true" className="w-px h-3.5 bg-white/12 mx-1" />
 
-        {/* Transition selector */}
-        <select
-          aria-label="Slide transition"
-          value={transition}
-          onChange={(e) => {
-            const next = e.target.value as SlideTransitionId;
-            setTransition(next);
-            onChangeTransition?.(next);
-          }}
-          className="h-8 px-2 rounded-[8px] bg-white/10 hover:bg-white/15 text-[11.5px] font-medium text-white focus:outline-none cursor-pointer"
-        >
-          {TRANSITIONS.map((t) => (
-            <option key={t.id} value={t.id} className="bg-[#11151E] text-white">
-              {t.label}
-            </option>
-          ))}
-        </select>
-
-        {/* Auto-Play kiosk mode */}
-        <button
-          type="button"
-          onClick={() => {
-            stopSpeech(true);
-            const idx = AUTOPLAY_INTERVALS.findIndex((i) => i.seconds === autoPlaySec);
-            const next = AUTOPLAY_INTERVALS[(idx + 1) % AUTOPLAY_INTERVALS.length];
-            setAutoPlaySec(next.seconds);
-          }}
-          title="Cycle auto-play interval"
-          className={`h-8 px-2.5 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-            autoPlaySec > 0 ? 'bg-[#2563EB] text-white' : 'bg-white/10 hover:bg-white/15'
-          }`}
-        >
-          {autoPlaySec > 0 ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-          <span>{AUTOPLAY_INTERVALS.find((i) => i.seconds === autoPlaySec)?.label ?? 'Auto Off'}</span>
-        </button>
-
-        {/* AI Neural Voice Picker (DeepSeek / Claude / Gemini / OpenAI) */}
-        <select
-          aria-label="AI narration voice"
-          value={selectedVoice}
-          onChange={(e) => {
-            setSelectedVoice(e.target.value);
-            setVoiceError(null);
-            if (isSpeaking) stopSpeech(false);
-          }}
-          className="h-8 px-2 rounded-[8px] bg-white/10 hover:bg-white/15 text-[11.5px] font-medium text-white focus:outline-none cursor-pointer"
-        >
-          {AI_VOICE_OPTIONS.map((v) => (
-            <option key={v.id} value={v.id} className="bg-[#11151E] text-white">
-              {v.label}
-            </option>
-          ))}
-        </select>
-
-        {/* AI Narrated Auto-Play (uses real AI neural voices, never Microsoft browser voice) */}
+        {/* Narrate slide deck (uses active/default provider silently) */}
         <button
           type="button"
           onClick={() => {
             if (narratedAutoPlay || isSpeaking || isLoadingAudio) {
               stopSpeech(true);
             } else {
-              setAutoPlaySec(0);
               setNarratedAutoPlay(true);
             }
           }}
-          title="AI Narrated Auto-Play: speaks each slide with neural AI voice and advances automatically"
-          className={`h-8 px-2.5 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-            narratedAutoPlay ? 'bg-emerald-600 text-white' : 'bg-white/10 hover:bg-white/15'
+          title="Read slides aloud and advance automatically"
+          className={`h-7 px-2 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+            narratedAutoPlay ? 'bg-emerald-600 text-white' : 'hover:bg-white/12 text-white/85'
           }`}
         >
           {isLoadingAudio ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <Loader2 className="w-3 h-3 animate-spin" />
           ) : narratedAutoPlay ? (
-            <VolumeX className="w-3.5 h-3.5" />
+            <VolumeX className="w-3 h-3" />
           ) : (
-            <Volume2 className="w-3.5 h-3.5" />
+            <Volume2 className="w-3 h-3" />
           )}
-          <span>
-            {isLoadingAudio ? 'Synthesizing…' : narratedAutoPlay ? 'Stop AI Voice' : 'AI Narrate'}
-          </span>
+          <span>{isLoadingAudio ? '…' : narratedAutoPlay ? 'Stop' : 'Narrate'}</span>
         </button>
 
         {/* Live Annotation Pen toggle */}
@@ -856,25 +946,25 @@ export function SlidePresentModal({
             setLaserEnabled(false);
             setDrawEnabled((v) => !v);
           }}
-          title="Live Draw Pen (D)"
-          className={`h-8 px-2.5 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-            drawEnabled ? 'bg-[#2563EB] text-white' : 'bg-white/10 hover:bg-white/15'
+          title="Draw Pen (D)"
+          aria-label="Draw Pen"
+          className={`h-7 w-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+            drawEnabled ? 'bg-[#2563EB] text-white' : 'hover:bg-white/12 text-white/80'
           }`}
         >
-          <PenLine className="w-3.5 h-3.5" />
-          <span>Draw</span>
+          <PenLine className="w-3 h-3" />
         </button>
 
         {/* Color swatches + Clear (visible only when Draw Pen is active) */}
         {drawEnabled && (
-          <div className="inline-flex items-center gap-1 px-2 h-8 rounded-[8px] bg-white/10">
+          <div className="inline-flex items-center gap-1 px-1.5 h-7 rounded-full bg-white/10">
             {PEN_COLORS.map((c) => (
               <button
                 key={c.hex}
                 type="button"
                 title={c.label}
                 onClick={() => setPenColor(c.hex)}
-                className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                className={`w-3 h-3 rounded-full cursor-pointer transition-transform ${
                   penColor === c.hex ? 'scale-125 ring-2 ring-white' : 'opacity-75 hover:opacity-100'
                 }`}
                 style={{ backgroundColor: c.hex }}
@@ -890,9 +980,9 @@ export function SlidePresentModal({
                     [currentSlideKey]: [],
                   }))
                 }
-                className="ml-1 w-6 h-6 rounded-[5px] hover:bg-white/15 flex items-center justify-center text-white/80 cursor-pointer"
+                className="ml-0.5 w-5 h-5 rounded-full hover:bg-white/15 flex items-center justify-center text-white/80 cursor-pointer"
               >
-                <Eraser className="w-3.5 h-3.5" />
+                <Eraser className="w-3 h-3" />
               </button>
             )}
           </div>
@@ -905,43 +995,59 @@ export function SlidePresentModal({
             setDrawEnabled(false);
             setLaserEnabled((v) => !v);
           }}
-          title="Toggle Laser Pointer (L)"
-          className={`h-8 px-2.5 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-            laserEnabled ? 'bg-rose-600 text-white' : 'bg-white/10 hover:bg-white/15'
+          title="Laser Pointer (L)"
+          aria-label="Laser Pointer"
+          className={`h-7 w-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+            laserEnabled ? 'bg-rose-600 text-white' : 'hover:bg-white/12 text-white/80'
           }`}
         >
-          <Crosshair className="w-3.5 h-3.5" />
-          <span>Laser</span>
+          <Crosshair className="w-3 h-3" />
         </button>
 
-        {/* Presenter HUD toggle */}
+        {/* Slide Overview Grid toggle */}
+        <button
+          type="button"
+          onClick={() => setShowOverview((v) => !v)}
+          title="Slide Overview (G)"
+          aria-label="Slide Overview"
+          className={`h-7 w-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+            showOverview ? 'bg-[#2563EB] text-white' : 'hover:bg-white/12 text-white/80'
+          }`}
+        >
+          <LayoutGrid className="w-3 h-3" />
+        </button>
+
+        {/* Presenter Notes toggle */}
         <button
           type="button"
           onClick={() => setShowHud((v) => !v)}
-          title="Toggle Presenter HUD, Notes & Exercise Timer (P)"
-          className={`h-8 px-2.5 rounded-[8px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-            showHud ? 'bg-[#2563EB] text-white' : 'bg-white/10 hover:bg-white/15'
+          title="Speaker Notes & Timer (P)"
+          aria-label="Speaker Notes"
+          className={`h-7 w-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+            showHud ? 'bg-[#2563EB] text-white' : 'hover:bg-white/12 text-white/80'
           }`}
         >
-          <StickyNote className="w-3.5 h-3.5" />
-          <span>Presenter</span>
+          <StickyNote className="w-3 h-3" />
         </button>
 
-        {/* Export Narrated HD Video (.webm) (#3) */}
+        {/* Export Narrated HD Video (.webm) */}
         <button
           type="button"
           disabled={isExportingVideo}
           onClick={() => void handleExportVideo()}
-          title="Record and download a narrated HD .webm video of this presentation"
-          className="h-8 px-2.5 rounded-[8px] bg-white/10 hover:bg-white/20 disabled:opacity-60 inline-flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer"
+          title="Download narrated video"
+          aria-label="Download video"
+          className="h-7 px-2 rounded-full hover:bg-white/12 disabled:opacity-60 inline-flex items-center gap-1 text-[11px] font-medium text-white/85 transition-colors cursor-pointer"
         >
           {isExportingVideo ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+            <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
           ) : (
-            <Video className="w-3.5 h-3.5 text-sky-400" />
+            <Video className="w-3 h-3 text-sky-400" />
           )}
-          <span>{videoExportStatus || 'Export Video'}</span>
+          {videoExportStatus ? <span>{videoExportStatus}</span> : null}
         </button>
+
+        <span aria-hidden="true" className="w-px h-3.5 bg-white/12 mx-0.5" />
 
         <button
           type="button"
@@ -949,10 +1055,11 @@ export function SlidePresentModal({
             stopSpeech(true);
             onClose();
           }}
-          className="ml-1 h-8 px-2.5 rounded-[8px] bg-white/10 hover:bg-white/20 inline-flex items-center gap-1 text-[12px] font-medium transition-colors cursor-pointer"
+          title="Exit (Esc)"
+          aria-label="Exit presentation mode"
+          className="h-7 w-7 rounded-full hover:bg-white/15 inline-flex items-center justify-center text-white/80 hover:text-white transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
-          <span>Exit</span>
         </button>
       </div>
     </div>

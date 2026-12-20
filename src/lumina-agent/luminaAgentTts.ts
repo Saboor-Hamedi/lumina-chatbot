@@ -337,6 +337,7 @@ export async function synthesizeSlideSpeechWithAi(params: {
   engine: string;
   voiceLabel: string;
   spokenScript: string;
+  fallbackSpeech?: boolean;
 }> {
   const cleanText = params.text.replace(/\s+/g, ' ').trim().slice(0, 2200);
   if (!cleanText) {
@@ -391,9 +392,14 @@ export async function synthesizeSlideSpeechWithAi(params: {
   }
 
   if (!audio) {
-    throw new Error(
-      'No neural AI voice provider is configured yet. Add a Gemini or OpenAI API key in Settings to enable studio AI narration (browser robotic voice is disabled).'
-    );
+    return {
+      audioBase64: '',
+      mimeType: '',
+      engine: 'local-speech',
+      voiceLabel: 'Natural Voice',
+      spokenScript,
+      fallbackSpeech: true,
+    };
   }
 
   return {

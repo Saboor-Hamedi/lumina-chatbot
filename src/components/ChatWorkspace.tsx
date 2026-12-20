@@ -145,6 +145,51 @@ const ALGORITHM_DROPDOWN_OPTIONS: LuminaSelectOption<SearchAlgorithm>[] = [
   { value: 'bm25', label: 'BM25', description: 'Okapi BM25 + PostgreSQL FTS', meta: 'Lexical' },
 ];
 
+function deriveSlideSourceTitle(
+  responseText: string,
+  prevUser: string,
+  sessionTitle?: string
+): string {
+  const heading = responseText.match(/^\s{0,3}#{1,3}\s+(.{3,120})$/m)?.[1]?.trim();
+  if (heading) {
+    const cleanedHeading = heading.replace(/[*_`#]/g, '').trim();
+    if (
+      cleanedHeading &&
+      !/^(summary|overview|key points|conclusion|introduction|final answer|answer)$/i.test(cleanedHeading)
+    ) {
+      return cleanedHeading.slice(0, 90);
+    }
+  }
+
+  const cleanedUser = prevUser
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc|xlsx|excel)\b\s*/i, '')
+    .replace(
+      /^(?:(?:please|pls|hey|hi|hello)\s+)?(?:can\s+you|could\s+you|would\s+you|will\s+you|go\s+ahead\s+and|let'?s)\s+/i,
+      ''
+    )
+    .replace(
+      /^(?:create|make|build|generate|design|draft|prepare|produce|write|put\s+together|craft|give\s+me|need|want|turn|convert|explain|teach\s+me|tell\s+me)\s+/i,
+      ''
+    )
+    .replace(
+      /^(?:a|an|the|some|one|me)?\s*(?:\d{1,2}\s*)?(?:slides?|presentation|deck|powerpoint|ppt|pptx|pdf|docx|xlsx)?\s*/i,
+      ''
+    )
+    .replace(/^(?:about|on|of|for|regarding|covering)\s+/i, '')
+    .replace(/\b(?:as|in|into|to)\s+(?:a\s+)?(?:slides?|presentation|deck|powerpoint|ppt|pptx)\b.*$/i, '')
+    .replace(/[?.!]+$/g, '')
+    .trim();
+
+  if (cleanedUser && cleanedUser.length >= 3) return cleanedUser.slice(0, 90);
+  if (sessionTitle && !/^(new chat|untitled|chat)$/i.test(sessionTitle.trim())) {
+    return sessionTitle.trim().slice(0, 90);
+  }
+  return 'Chat Presentation';
+}
+
 const STARTER_PROMPTS = [
   {
     kicker: 'Motion GIF',
@@ -877,7 +922,7 @@ export function ChatWorkspace({
                         )}
 
                         {isEditing ? (
-                          <div className="w-full max-w-[86%] rounded-lg border border-[#2563EB]/50 bg-[#F8F9FB] dark:bg-[#161922] p-3 space-y-2.5">
+                          <div className="w-full max-w-[86%] rounded-lg p-0 space-y-2">
                             <textarea
                               rows={3}
                               autoFocus
@@ -897,7 +942,7 @@ export function ChatWorkspace({
                                   }
                                 }
                               }}
-                              className="w-full rounded-md bg-white dark:bg-[#1D2027] border border-black/[0.1] dark:border-white/[0.12] px-3 py-2 text-sm text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 resize-y"
+                              className="w-full bg-transparent border-0 ring-0 outline-none shadow-none px-0 py-1 text-sm text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-0 resize-none"
                             />
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11px] text-[#6B7280] dark:text-[#8E95A5]">
@@ -1069,7 +1114,7 @@ export function ChatWorkspace({
                                     {
                                       method: 'POST',
                                       body: JSON.stringify({
-                                        sourceTitle: prevUser ? prevUser.slice(0, 80) : session?.title || 'Chat Presentation',
+                                        sourceTitle: deriveSlideSourceTitle(msg.content, prevUser, session?.title),
                                         sourceText: msg.content,
                                         slideCount: 8,
                                         provider: selectedProvider,

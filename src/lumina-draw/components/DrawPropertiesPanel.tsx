@@ -321,6 +321,12 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
     setIsRenamingHeader(false);
   };
 
+  const selectedConnectors = selectedElements.filter(
+    (e) => e.type === 'arrow' || e.type === 'line'
+  );
+  const unlockedConnectors = selectedConnectors.filter((e) => !e.isLocked);
+  const connectorRef = selectedConnectors[0];
+
   const current: StyleConfig = first
     ? {
         strokeColor: first.strokeColor,
@@ -334,17 +340,35 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
         fontFamily: first.fontFamily,
         fontSize: first.fontSize,
         textAlign: first.textAlign,
-        startArrowhead: first.startArrowhead ?? 'none',
-        endArrowhead: first.endArrowhead ?? (first.type === 'arrow' ? 'arrow' : 'none'),
-        elbowed: Boolean(first.elbowed),
+        startArrowhead: connectorRef
+          ? (connectorRef.startArrowhead ?? 'none')
+          : styleConfig.startArrowhead,
+        endArrowhead: connectorRef
+          ? (connectorRef.endArrowhead ?? (connectorRef.type === 'arrow' ? 'arrow' : 'none'))
+          : styleConfig.endArrowhead,
+        elbowed: connectorRef ? Boolean(connectorRef.elbowed) : styleConfig.elbowed,
         cardKind: first.cardKind ?? 'paper',
       }
     : styleConfig;
 
-  const isCurved = Boolean(first?.curvePoint && !first?.elbowed);
+  const isConnectorCurved = (el: DrawElement) => Boolean(el.curvePoint && !el.elbowed);
+  const allConnectorsDirect =
+    selectedConnectors.length > 0
+      ? selectedConnectors.every((el) => !el.elbowed && !isConnectorCurved(el))
+      : !current.elbowed;
+  const allConnectorsCurved =
+    selectedConnectors.length > 0
+      ? selectedConnectors.every((el) => isConnectorCurved(el))
+      : false;
+  const allConnectorsElbow =
+    selectedConnectors.length > 0
+      ? selectedConnectors.every((el) => Boolean(el.elbowed))
+      : Boolean(current.elbowed);
+
   const anyLocked = selectedElements.some((el) => el.isLocked);
   const anyGrouped = selectedElements.some((el) => (el.groupIds?.length ?? 0) > 0);
   const hasSelection = selectedElements.length > 0;
+  const isOnlyCards = hasSelection && selectedElements.every((e) => e.type === 'card');
   const isGeoShape = (t: string) =>
     t === 'rectangle' ||
     t === 'diamond' ||
@@ -868,7 +892,7 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
       })()}
 
       {/* Compact Visual Stroke Width + Dash Row */}
-      {hasStrokeControls && !hasCards && (
+      {hasStrokeControls && !isOnlyCards && (
         <div className="space-y-1">
           <div className="grid grid-cols-2 gap-1">
             <div className={`${trackCls} grid-cols-3`} title="Stroke width">
@@ -949,31 +973,37 @@ export const DrawPropertiesPanel = memo(function DrawPropertiesPanel({
       {/* Connectors: Routing, Flip Direction & Arrowheads */}
       {hasConnectors && (
         <div className="space-y-1">
+          {selectedConnectors.length > 1 && selectedElements.length > selectedConnectors.length && (
+            <div className="flex items-center justify-between text-[9.5px] font-medium text-[#64748B] dark:text-[#8E95A5] px-0.5">
+              <span>Lines ({unlockedConnectors.length})</span>
+              <span>Apply to all</span>
+            </div>
+          )}
           <div className="flex items-center gap-1">
             <div className={`${trackCls} grid-cols-3 flex-1`}>
               <MiniSeg
-                active={!current.elbowed && !isCurved}
+                active={allConnectorsDirect}
                 onClick={() => onChangeStyle({ elbowed: false, curved: false })}
                 title="Straight line"
               >
                 Direct
               </MiniSeg>
               <MiniSeg
-                active={isCurved}
+                active={allConnectorsCurved}
                 onClick={() => onChangeStyle({ elbowed: false, curved: true })}
                 title="Curved Bezier"
               >
                 Curved
               </MiniSeg>
               <MiniSeg
-                active={current.elbowed}
+                active={allConnectorsElbow}
                 onClick={() => onChangeStyle({ elbowed: true, curved: false })}
                 title="Orthogonal elbow"
               >
                 Elbow
               </MiniSeg>
             </div>
-            {hasSelection && !anyLocked && onReverseConnectors && (
+            {hasSelection && unlockedConnectors.length > 0 && onReverseConnectors && (
               <button
                 type="button"
                 onClick={onReverseConnectors}

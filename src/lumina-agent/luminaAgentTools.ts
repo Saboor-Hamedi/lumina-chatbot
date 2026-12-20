@@ -5,6 +5,9 @@ import {
   formatTokenizationPromptBlock,
 } from './luminaAgentTokenizer.ts';
 import type { SmartOnlineContext } from './luminaAgentWebTools.ts';
+import { runWorkspaceAgentTools } from './luminaAgentWorkspaceTools.ts';
+import type { SlideDeckDocument } from '../lumina-slides/slideTypes.ts';
+import type { ChatCitation } from '../types/lumina.ts';
 
 export interface AgentToolExecutionResult {
   usedTools: string[];
@@ -350,9 +353,11 @@ export function runDeterministicAgentTools(params: {
   prompt: string;
   recentMessages: Array<{ role: string; content: string }>;
   onlineCtx?: SmartOnlineContext | null;
+  citations?: ChatCitation[];
+  activeSlideDeck?: SlideDeckDocument | null;
   onStatus?: (label: string) => void;
 }): AgentToolExecutionResult {
-  const { prompt, recentMessages, onlineCtx, onStatus } = params;
+  const { prompt, recentMessages, onlineCtx, citations, activeSlideDeck, onStatus } = params;
   const blocks: string[] = [];
   const usedTools: string[] = [];
 
@@ -406,7 +411,19 @@ export function runDeterministicAgentTools(params: {
     usedTools.push('web-table-sql');
   }
 
-  // 6. Interactive DuckDB-Wasm Execution Guidance
+  // 6. Workspace & Domain Tools (Canvas Vault, 3D Studio, PPT Presentations, PDFs, Search Score Analyzer)
+  const workspaceRes = runWorkspaceAgentTools({
+    prompt,
+    citations,
+    activeSlideDeck,
+    onStatus,
+  });
+  if (workspaceRes.blocks.length > 0) {
+    blocks.push(...workspaceRes.blocks);
+    usedTools.push(...workspaceRes.usedTools);
+  }
+
+  // 7. Interactive DuckDB-Wasm Execution Guidance
   const wantsDuckDb =
     DUCKDB_INTENT_RE.test(prompt) || Boolean(onlineCtx?.duckdbTableSql) || Boolean(structuredInspection);
   if (wantsDuckDb) {

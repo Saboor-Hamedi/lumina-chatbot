@@ -169,18 +169,35 @@ export function applyStylePatchToElements(
   selectedIds: string[],
   patch: Partial<StyleConfig> & { curved?: boolean; cardSource?: string }
 ): DrawElement[] {
-  const { curved, ...stylePatch } = patch;
+  const { curved, elbowed, startArrowhead, endArrowhead, ...sharedStylePatch } = patch;
+  const hasConnectorPatch =
+    curved !== undefined ||
+    elbowed !== undefined ||
+    startArrowhead !== undefined ||
+    endArrowhead !== undefined;
+  const hasSharedPatch = Object.keys(sharedStylePatch).length > 0;
   const selSet = new Set(selectedIds);
   const byId = new Map(elements.map((e) => [e.id, e]));
+  const now = Date.now();
+
   return elements.map((el) => {
     if (!selSet.has(el.id) || el.isLocked) return el;
-    const next: DrawElement = { ...el, ...stylePatch, updatedAt: Date.now() };
-    if (el.type === 'text' && el.text && ('fontSize' in stylePatch || 'fontFamily' in stylePatch)) {
+    const isConnector = el.type === 'arrow' || el.type === 'line';
+    if (!hasSharedPatch && !(isConnector && hasConnectorPatch)) return el;
+
+    const next: DrawElement = { ...el, ...sharedStylePatch, updatedAt: now };
+    if (isConnector) {
+      if (elbowed !== undefined) next.elbowed = elbowed;
+      if (startArrowhead !== undefined) next.startArrowhead = startArrowhead;
+      if (endArrowhead !== undefined) next.endArrowhead = endArrowhead;
+    }
+
+    if (el.type === 'text' && el.text && ('fontSize' in sharedStylePatch || 'fontFamily' in sharedStylePatch)) {
       const measured = measureTextBlock(el.text, next.fontFamily, next.fontSize);
       next.width = measured.width;
       next.height = measured.height;
     }
-    if ((el.type === 'arrow' || el.type === 'line') && el.points && el.points.length >= 2) {
+    if (isConnector && el.points && el.points.length >= 2) {
       const p0 = { x: el.x + el.points[0].x, y: el.y + el.points[0].y };
       const p1 = { x: el.x + el.points[el.points.length - 1].x, y: el.y + el.points[el.points.length - 1].y };
       if (curved === true) {
@@ -194,7 +211,7 @@ export function applyStylePatchToElements(
         next.waypoints = undefined;
         next.points = [{ x: 0, y: 0 }, { x: dx, y: dy }];
         next.curvePoint = { x: dx / 2 - (dy / len) * offset, y: dy / 2 + (dx / len) * offset };
-      } else if (curved === false || 'elbowed' in stylePatch) {
+      } else if (curved === false || elbowed !== undefined) {
         const startTarget = el.startBinding ? byId.get(el.startBinding.elementId) : undefined;
         const endTarget = el.endBinding ? byId.get(el.endBinding.elementId) : undefined;
         const excludeObs = new Set<string>([el.id]);
