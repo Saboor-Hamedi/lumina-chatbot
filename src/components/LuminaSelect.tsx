@@ -18,6 +18,7 @@ interface LuminaSelectProps<T extends string = string> {
   ariaLabel?: string;
   prefix?: string;
   placeholder?: string;
+  triggerIcon?: React.ReactNode;
   searchable?: boolean;
   align?: 'left' | 'right';
   direction?: 'down' | 'up';
@@ -48,6 +49,7 @@ export function LuminaSelect<T extends string = string>({
   ariaLabel,
   prefix,
   placeholder = 'Select…',
+  triggerIcon,
   searchable = false,
   align = 'left',
   direction = 'down',
@@ -278,9 +280,9 @@ export function LuminaSelect<T extends string = string>({
               {prefix}
             </span>
           )}
-          {selected?.icon && (
+          {(selected?.icon ?? triggerIcon) && (
             <span className="inline-flex items-center shrink-0 text-[#525A69] dark:text-[#9CA3B4]">
-              {selected.icon}
+              {selected?.icon ?? triggerIcon}
             </span>
           )}
           {!iconOnly && (

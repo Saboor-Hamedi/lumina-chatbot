@@ -12,6 +12,8 @@ import {
 interface StoredVaultRecord {
   deck: SlideDeckDocument;
   snapshots: SlideDeckSnapshot[];
+  /** Stable creation timestamp so opening or editing a deck keeps its position in the sidebar list. */
+  createdAt?: string;
 }
 
 const SAFE_DECK_ID_RE = /^[a-zA-Z0-9_-]{3,72}$/;
@@ -66,7 +68,17 @@ function readRecord(id: string): StoredVaultRecord | null {
             deck: sanitizeSlideDeck(s.deck, deck.title),
           }))
       : [];
-    return { deck, snapshots };
+    let createdAt = typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : undefined;
+    if (!createdAt) {
+      try {
+        const stat = fs.statSync(filePath);
+        const birth = stat.birthtimeMs && stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs;
+        createdAt = birth > 0 ? new Date(birth).toISOString() : deck.updatedAt;
+      } catch {
+        createdAt = deck.updatedAt;
+      }
+    }
+    return { deck, snapshots, createdAt };
   } catch {
     return null;
   }
@@ -75,24 +87,32 @@ function readRecord(id: string): StoredVaultRecord | null {
 export function listSlideVaultDecks(): SlideVaultSummary[] {
   const dir = ensureVaultDir();
   const entries = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
-  const summaries: SlideVaultSummary[] = [];
+  const items: Array<{ summary: SlideVaultSummary; sortKey: string }> = [];
 
   for (const file of entries) {
     const id = file.replace(/\.json$/i, '');
     const rec = readRecord(id);
     if (!rec) continue;
-    summaries.push({
-      id: rec.deck.id,
-      title: rec.deck.title,
-      templateId: rec.deck.templateId,
-      slideCount: rec.deck.slides.length,
-      updatedAt: rec.deck.updatedAt,
-      snapshotCount: rec.snapshots.length,
-      coverSlide: rec.deck.slides[0],
+    items.push({
+      sortKey: rec.createdAt || rec.deck.updatedAt,
+      summary: {
+        id: rec.deck.id,
+        title: rec.deck.title,
+        templateId: rec.deck.templateId,
+        slideCount: rec.deck.slides.length,
+        updatedAt: rec.deck.updatedAt,
+        snapshotCount: rec.snapshots.length,
+        coverSlide: rec.deck.slides[0],
+      },
     });
   }
 
-  return summaries.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+  return items
+    .sort((a, b) => {
+      if (a.sortKey !== b.sortKey) return b.sortKey > a.sortKey ? 1 : -1;
+      return a.summary.id.localeCompare(b.summary.id);
+    })
+    .map((x) => x.summary);
 }
 
 export function getSlideVaultDeck(id: string): StoredVaultRecord | null {
@@ -105,16 +125,18 @@ export function saveSlideVaultDeck(
 ): StoredVaultRecord {
   const deck = sanitizeSlideDeck(rawDeck);
   const safeId = SAFE_DECK_ID_RE.test(deck.id) ? deck.id : makeSlideId('deck');
+  const now = new Date().toISOString();
   const normalized: SlideDeckDocument = {
     ...deck,
     id: safeId,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
   };
   const filePath = resolveDeckPath(safeId);
   if (!filePath) throw new Error('Invalid presentation identifier.');
 
   const existing = readRecord(safeId);
   let snapshots = existing?.snapshots ?? [];
+  const createdAt = existing?.createdAt || existing?.deck.updatedAt || now;
 
   if (options?.createSnapshot) {
     const snap: SlideDeckSnapshot = {
@@ -129,7 +151,7 @@ export function saveSlideVaultDeck(
     snapshots = [snap, ...snapshots].slice(0, 12);
   }
 
-  const payload: StoredVaultRecord = { deck: normalized, snapshots };
+  const payload: StoredVaultRecord = { deck: normalized, snapshots, createdAt };
   const tmpPath = `${filePath}.${process.pid}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
   fs.renameSync(tmpPath, filePath);

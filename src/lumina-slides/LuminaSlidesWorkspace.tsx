@@ -157,7 +157,9 @@ export function LuminaSlidesWorkspace({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  const lastSavedKeyRef = useRef<string>('');
+  const lastSavedKeyRef = useRef<string>(
+    externalDeck ? `${externalDeck.id}::${externalDeck.updatedAt}` : ''
+  );
   const lastExternalDeckIdRef = useRef<string | null>(externalDeck?.id ?? null);
   const preAgentDeckRef = useRef<SlideDeckDocument | null>(null);
 
@@ -168,6 +170,8 @@ export function LuminaSlidesWorkspace({
     if (!externalDeck) return;
     const isDifferentDeck = externalDeck.id !== lastExternalDeckIdRef.current;
     lastExternalDeckIdRef.current = externalDeck.id;
+    // Mark this externally loaded deck as already persisted so merely opening it never triggers an auto-save
+    lastSavedKeyRef.current = `${externalDeck.id}::${externalDeck.updatedAt}`;
     setDeck((prev) => {
       if (prev.id === externalDeck.id && prev.updatedAt === externalDeck.updatedAt) return prev;
       return externalDeck;

@@ -87,7 +87,7 @@ export function SlideShapesPopover({
   onInsertOverlay,
 }: SlideShapesPopoverProps) {
   const menuRef = useRef<HTMLDivElement>(null);
-  const pos = usePopoverPosition(open, anchorEl, 296);
+  const pos = usePopoverPosition(open, anchorEl, 336);
 
   useEffect(() => {
     if (!open) return;
@@ -382,8 +382,9 @@ export function SlideShapesPopover({
   return createPortal(
     <div
       ref={menuRef}
-      style={{ top: pos.top, left: pos.left, width: 336 }}
-      className="fixed z-[160] rounded-xl bg-white/98 dark:bg-[#161B26]/98 border border-black/[0.09] dark:border-white/[0.11] shadow-[0_18px_44px_rgba(15,23,42,0.2)] dark:shadow-[0_20px_52px_rgba(0,0,0,0.65)] backdrop-blur-xl p-3 space-y-3 max-h-[70vh] overflow-y-auto"
+      style={{ top: pos.top, left: pos.left, width: 336, zIndex: 9999 }}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="fixed lumina-select-menu lumina-popover rounded-[12px] p-3 space-y-3 max-h-[70vh] overflow-y-auto"
     >
       <div className="flex items-center justify-between px-1 pb-1 border-b border-black/[0.06] dark:border-white/[0.07]">
         <span className="text-[12px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
@@ -489,8 +490,9 @@ export function Slide3DModelsPopover({
   return createPortal(
     <div
       ref={menuRef}
-      style={{ top: pos.top, left: pos.left, width: 340 }}
-      className="fixed z-[160] rounded-xl bg-white dark:bg-[#161B26] border border-black/[0.09] dark:border-white/[0.11] shadow-[0_16px_40px_rgba(15,23,42,0.18)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.6)] p-2.5"
+      style={{ top: pos.top, left: pos.left, width: 340, zIndex: 9999 }}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="fixed lumina-select-menu lumina-popover rounded-[12px] p-2.5"
     >
       <div className="flex items-center justify-between gap-2 px-1 pb-2">
         <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#0F172A] dark:text-[#F1F5F9]">

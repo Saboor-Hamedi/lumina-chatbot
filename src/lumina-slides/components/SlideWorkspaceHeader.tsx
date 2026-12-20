@@ -22,8 +22,10 @@ import {
   BarChart3,
   Box,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Code2,
   Columns2,
   Download,
@@ -31,6 +33,7 @@ import {
   FileSpreadsheet,
   FileText,
   GitBranch,
+  GitCompareArrows,
   GraduationCap,
   HelpCircle,
   Image as ImageIcon,
@@ -40,7 +43,6 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
-  Palette,
   PanelLeft,
   Pencil,
   Pin,
@@ -49,10 +51,11 @@ import {
   Plus,
   Presentation,
   Printer,
+  Quote,
   Redo2,
   RotateCcw,
   Shapes,
-  SlidersHorizontal,
+  Sigma,
   Sparkles,
   StickyNote,
   Table2,
@@ -64,13 +67,11 @@ import {
 import {
   makeSlideId,
   SLIDE_LAYOUT_OPTIONS,
-  type SlideBackgroundTexture,
   type SlideBrandKit,
   type SlideDeckDocument,
   type SlideItem,
   type SlideLayoutId,
   type SlideMasterTheme,
-  type SlideNumberStyle,
   type SlideOverlayElement,
   type SlideTemplateId,
 } from '../slideTypes';
@@ -179,22 +180,6 @@ export interface SlideWorkspaceHeaderProps {
   onImportJson: (e: ChangeEvent<HTMLInputElement>) => void;
 }
 
-const INSERT_TILES: Array<{
-  layout: SlideLayoutId;
-  label: string;
-  icon: typeof List;
-  tint: string;
-}> = [
-  { layout: 'bullets', label: 'Bullets', icon: List, tint: 'bg-blue-500/10 text-blue-600 dark:text-blue-400' },
-  { layout: 'two-column', label: 'Columns', icon: Columns2, tint: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400' },
-  { layout: 'metrics', label: 'Metrics', icon: LayoutGrid, tint: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400' },
-  { layout: 'table', label: 'Table', icon: Table2, tint: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
-  { layout: 'chart', label: 'Chart', icon: BarChart3, tint: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' },
-  { layout: 'quiz', label: 'Quiz', icon: HelpCircle, tint: 'bg-violet-500/10 text-violet-600 dark:text-violet-400' },
-  { layout: 'dialogue', label: 'Dialogue', icon: MessageSquare, tint: 'bg-rose-500/10 text-rose-600 dark:text-rose-400' },
-  { layout: 'code', label: 'Code', icon: Code2, tint: 'bg-slate-500/12 text-slate-700 dark:text-slate-300' },
-  { layout: 'diagram', label: 'Diagram', icon: GitBranch, tint: 'bg-teal-500/10 text-teal-600 dark:text-teal-400' },
-];
 
 /**
  * Horizontal ribbon carousel with centered non-overflowing content and
@@ -390,7 +375,6 @@ export function SlideWorkspaceHeader({
   onSelectTemplate,
   onApplyDefaultTemplate,
   onResetSlideTemplate,
-  onApplyStyleToAll,
   onInsertOverlay,
   onToggleDrawMode,
   onSaveBrandKit,
@@ -617,6 +601,109 @@ export function SlideWorkspaceHeader({
       {/* Row 2: Uniform 74px Ribbon Strip with centered content across every tab */}
       {ribbonPinned && (
         <div className="h-[74px] px-2.5 flex items-center bg-[#F8FAFC] dark:bg-[#10131C]">
+          {activeTab === 'design' ? (
+            <div className="flex items-center w-full min-w-0 gap-1.5">
+              {/* Pinned Left: Clean compact scope switcher */}
+              <div className="shrink-0 flex items-center gap-1">
+                <RibbonFieldGroup label="Apply to">
+                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] h-7">
+                    <button
+                      type="button"
+                      onClick={() => setDesignScope('slide')}
+                      className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                        designScope === 'slide'
+                          ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+                      }`}
+                    >
+                      Slide {safeIndex + 1}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDesignScope('deck')}
+                      className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        designScope === 'deck'
+                          ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
+                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
+                      }`}
+                    >
+                      All
+                    </button>
+                  </div>
+                </RibbonFieldGroup>
+                <RibbonDivider />
+              </div>
+
+              {/* Center: Scrollable horizontal template strip (Default always slot 0) */}
+              <div className="flex-1 min-w-0">
+                <RibbonCarousel resetKey="design">
+                  <button
+                    type="button"
+                    onClick={handleSelectDefault}
+                    title={`${userDefaultInfo.label} — ${userDefaultInfo.subtitle}`}
+                    className={`shrink-0 h-[54px] flex flex-col items-center justify-center gap-0.5 p-1 rounded-[8px] border transition-colors cursor-pointer ${
+                      isUsingDefault
+                        ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
+                        : 'border-dashed border-black/[0.16] dark:border-white/[0.18] bg-white/75 dark:bg-[#151A26] hover:border-[#2563EB]/60'
+                    }`}
+                  >
+                    <TemplateThumbnailPreview tpl={defaultSpec} size="ribbon" active={isUsingDefault} />
+                    <span
+                      className={`text-[9.5px] leading-none max-w-[68px] truncate ${
+                        isUsingDefault
+                          ? 'font-semibold text-[#181B20] dark:text-[#F8FAFC]'
+                          : 'font-medium text-[#475569] dark:text-[#94A3B8]'
+                      }`}
+                    >
+                      Default
+                    </span>
+                  </button>
+
+                  {ribbonCatalogTemplates.map((tpl) => {
+                    const active = !isUsingDefault && tpl.id === effectiveTemplateId;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => onSelectTemplate(tpl.id, designScope)}
+                        title={`${tpl.name} — ${tpl.tagline}`}
+                        className={`shrink-0 h-[54px] flex flex-col items-center justify-center gap-0.5 p-1 rounded-[8px] border transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
+                            : 'border-black/[0.06] dark:border-white/[0.08] bg-white/75 dark:bg-[#151A26] hover:border-[#2563EB]/50'
+                        }`}
+                      >
+                        <TemplateThumbnailPreview tpl={tpl} size="ribbon" active={active} />
+                        <span
+                          className={`text-[9.5px] leading-none max-w-[68px] truncate ${
+                            active
+                              ? 'font-semibold text-[#181B20] dark:text-[#F8FAFC]'
+                              : 'font-medium text-[#475569] dark:text-[#94A3B8]'
+                          }`}
+                        >
+                          {tpl.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </RibbonCarousel>
+              </div>
+
+              {/* Pinned Right: Single compact icon dropdown button for full template gallery */}
+              <div className="shrink-0 pl-0.5">
+                <TemplateGalleryDropdown
+                  defaultTemplate={userDefaultInfo}
+                  templates={SLIDE_TEMPLATES}
+                  activeTemplateId={effectiveTemplateId}
+                  isUsingDefault={isUsingDefault}
+                  applyScope={designScope}
+                  slideNumber={safeIndex + 1}
+                  onSelectDefault={handleSelectDefault}
+                  onSelectTemplate={(tplId) => onSelectTemplate(tplId, designScope)}
+                />
+              </div>
+            </div>
+          ) : (
           <RibbonCarousel resetKey={activeTab}>
             {activeTab === 'home' && (
               <>
@@ -625,19 +712,18 @@ export function SlideWorkspaceHeader({
                 <RibbonDivider />
                 <RibbonTile icon={<Plus className="w-4 h-4" />} label="New Slide" tint="bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]" onClick={() => onAddSlide?.('bullets')} />
                 <RibbonTile icon={<LayoutGrid className="w-3.5 h-3.5" />} label="Blank" tint="bg-slate-500/12 text-slate-600 dark:text-slate-300" onClick={() => onAddSlide?.('blank')} />
-                <RibbonFieldGroup label="Layout" className="px-1.5">
-                  <select
-                    aria-label="Slide layout"
+                <RibbonFieldGroup label="Layout" className="px-1 w-[138px]">
+                  <LuminaSelect
+                    size="sm"
+                    ariaLabel="Slide layout"
                     value={activeSlide?.layout ?? 'bullets'}
-                    onChange={(e) => onSwitchLayout(e.target.value as SlideLayoutId)}
-                    className="h-7 px-2 rounded-[7px] text-[11.5px] font-medium bg-white dark:bg-[#1A2030] text-[#0F172A] dark:text-[#F1F5F9] border border-black/[0.08] dark:border-white/[0.1] focus:outline-none focus:ring-1 focus:ring-[#2563EB] cursor-pointer"
-                  >
-                    {SLIDE_LAYOUT_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id} className="bg-white dark:bg-[#171B26]">
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => onSwitchLayout(val as SlideLayoutId)}
+                    minMenuWidth={184}
+                    options={SLIDE_LAYOUT_OPTIONS.map((opt) => ({
+                      value: opt.id,
+                      label: opt.label,
+                    }))}
+                  />
                 </RibbonFieldGroup>
                 {onChangeFontScale && (
                   <RibbonFieldGroup
@@ -709,95 +795,216 @@ export function SlideWorkspaceHeader({
             )}
 
             {activeTab === 'insert' && (
-              <>
-                {/* Direct Canvas Annotation, Shapes, Drawing & 3D Studio Models */}
-                <RibbonTile
-                  icon={<Tag className="w-3.5 h-3.5" />}
-                  label="Label"
-                  tint="bg-blue-500/12 text-blue-600 dark:text-blue-400"
-                  onClick={() =>
-                    onInsertOverlay?.({
-                      id: makeSlideId('lbl'),
-                      kind: 'label',
-                      x: 64,
-                      y: 12,
-                      w: 22,
-                      h: 8,
-                      text: 'KEY POINT',
-                      bgColor: deck.brand?.accentOverride || '#2563EB',
-                      color: '#FFFFFF',
-                      fontSize: 12,
-                      fontWeight: 'bold',
-                    })
-                  }
-                />
-                <RibbonTile
-                  icon={<Type className="w-3.5 h-3.5" />}
-                  label="Text Box"
-                  tint="bg-slate-500/12 text-slate-700 dark:text-slate-300"
-                  onClick={() =>
-                    onInsertOverlay?.({
-                      id: makeSlideId('txt'),
-                      kind: 'textbox',
-                      x: 16,
-                      y: 66,
-                      w: 36,
-                      h: 14,
-                      text: 'Type note…',
-                      bgColor: '#FFFFFF',
-                      color: '#0F172A',
-                      borderColor: deck.brand?.accentOverride || '#2563EB',
-                      fontSize: 14,
-                    })
-                  }
-                />
-                <RibbonTile
-                  icon={<Shapes className="w-3.5 h-3.5" />}
-                  label="Shapes"
-                  tint="bg-violet-500/12 text-violet-600 dark:text-violet-400"
-                  active={Boolean(shapesAnchor)}
-                  onClick={(e) => {
-                    setModels3dAnchor(null);
-                    const anchor = e.currentTarget;
-                    setShapesAnchor((prev) => (prev ? null : anchor));
-                  }}
-                />
-                <RibbonTile
-                  icon={<Pencil className="w-3.5 h-3.5" />}
-                  label={drawMode ? 'Stop Draw' : 'Draw'}
-                  tint={
-                    drawMode
-                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                      : 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
-                  }
-                  active={drawMode}
-                  onClick={() => onToggleDrawMode?.()}
-                />
-                <RibbonTile
-                  icon={<Box className="w-3.5 h-3.5" />}
-                  label="3D Model"
-                  tint="bg-indigo-500/14 text-indigo-600 dark:text-indigo-400"
-                  active={Boolean(models3dAnchor)}
-                  onClick={(e) => {
-                    setShapesAnchor(null);
-                    const anchor = e.currentTarget;
-                    setModels3dAnchor((prev) => (prev ? null : anchor));
-                  }}
-                />
-                <RibbonDivider />
-                {INSERT_TILES.map(({ layout, label, icon: Icon, tint }) => (
-                  <RibbonTile
-                    key={layout}
-                    icon={<Icon className="w-3.5 h-3.5" />}
-                    label={label}
-                    tint={tint}
-                    onClick={() => onAddSlide?.(layout)}
+              <div className="flex items-center justify-center gap-2.5 px-1 shrink-0">
+                <RibbonFieldGroup label="Slides">
+                  <LuminaSelect
+                    size="sm"
+                    ariaLabel="Insert new slide"
+                    value=""
+                    placeholder="Add Slide"
+                    triggerIcon={<Plus className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />}
+                    menuColumns={2}
+                    minMenuWidth={286}
+                    className="w-[126px]"
+                    onChange={(val) => {
+                      if (val) onAddSlide?.(val as SlideLayoutId);
+                    }}
+                    options={[
+                      { value: 'bullets', label: 'Bullets', icon: <List className="w-3.5 h-3.5 text-blue-500" /> },
+                      { value: 'two-column', label: 'Columns', icon: <Columns2 className="w-3.5 h-3.5 text-indigo-500" /> },
+                      { value: 'metrics', label: 'Metrics', icon: <LayoutGrid className="w-3.5 h-3.5 text-cyan-500" /> },
+                      { value: 'table', label: 'Table', icon: <Table2 className="w-3.5 h-3.5 text-emerald-500" /> },
+                      { value: 'chart', label: 'Chart', icon: <BarChart3 className="w-3.5 h-3.5 text-amber-500" /> },
+                      { value: 'diagram', label: 'Diagram', icon: <GitBranch className="w-3.5 h-3.5 text-teal-500" /> },
+                      { value: 'timeline', label: 'Timeline', icon: <Clock className="w-3.5 h-3.5 text-sky-500" /> },
+                      { value: 'comparison', label: 'Compare', icon: <GitCompareArrows className="w-3.5 h-3.5 text-orange-500" /> },
+                      { value: 'quote', label: 'Quote', icon: <Quote className="w-3.5 h-3.5 text-purple-500" /> },
+                      { value: 'quiz', label: 'Quiz', icon: <HelpCircle className="w-3.5 h-3.5 text-violet-500" /> },
+                      { value: 'dialogue', label: 'Dialogue', icon: <MessageSquare className="w-3.5 h-3.5 text-rose-500" /> },
+                      { value: 'code', label: 'Code', icon: <Code2 className="w-3.5 h-3.5 text-slate-500" /> },
+                      { value: 'math', label: 'Math', icon: <Sigma className="w-3.5 h-3.5 text-pink-500" /> },
+                      { value: 'blank', label: 'Blank', icon: <LayoutGrid className="w-3.5 h-3.5 text-slate-400" /> },
+                    ]}
                   />
-                ))}
+                </RibbonFieldGroup>
+
+                <RibbonFieldGroup label="Annotations">
+                  <LuminaSelect
+                    size="sm"
+                    ariaLabel="Insert annotation or draw"
+                    value={drawMode ? 'draw' : ''}
+                    placeholder="Elements"
+                    triggerIcon={<Tag className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />}
+                    minMenuWidth={196}
+                    className="w-[126px]"
+                    onChange={(val) => {
+                      const accent = deck.brand?.accentOverride || '#2563EB';
+                      if (val === 'label') {
+                        onInsertOverlay?.({
+                          id: makeSlideId('lbl'),
+                          kind: 'label',
+                          x: 64,
+                          y: 12,
+                          w: 22,
+                          h: 8,
+                          text: 'KEY POINT',
+                          bgColor: accent,
+                          color: '#FFFFFF',
+                          fontSize: 12,
+                          fontWeight: 'bold',
+                        });
+                      } else if (val === 'textbox') {
+                        onInsertOverlay?.({
+                          id: makeSlideId('txt'),
+                          kind: 'textbox',
+                          x: 16,
+                          y: 66,
+                          w: 36,
+                          h: 14,
+                          text: 'Type note…',
+                          bgColor: '#FFFFFF',
+                          color: '#0F172A',
+                          borderColor: accent,
+                          fontSize: 14,
+                        });
+                      } else if (val === 'badge') {
+                        onInsertOverlay?.({
+                          id: makeSlideId('bdg'),
+                          kind: 'badge',
+                          x: 64,
+                          y: 12,
+                          w: 18,
+                          h: 7,
+                          text: 'NEW',
+                          bgColor: accent,
+                          color: '#FFFFFF',
+                          fontSize: 11,
+                          fontWeight: 'bold',
+                        });
+                      } else if (val === 'callout') {
+                        onInsertOverlay?.({
+                          id: makeSlideId('shp'),
+                          kind: 'shape',
+                          shape: 'callout',
+                          x: 52,
+                          y: 20,
+                          w: 28,
+                          h: 22,
+                          text: 'Callout note',
+                          bgColor: accent,
+                          color: '#FFFFFF',
+                          fontSize: 13,
+                        });
+                      } else if (val === 'draw') {
+                        onToggleDrawMode?.();
+                      }
+                    }}
+                    options={[
+                      { value: 'label', label: 'Label', icon: <Tag className="w-3.5 h-3.5 text-blue-500" /> },
+                      { value: 'textbox', label: 'Text Box', icon: <Type className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" /> },
+                      { value: 'badge', label: 'Pill Badge', icon: <Tag className="w-3.5 h-3.5 text-indigo-500" /> },
+                      { value: 'callout', label: 'Callout', icon: <MessageSquare className="w-3.5 h-3.5 text-emerald-500" /> },
+                      {
+                        value: 'draw',
+                        label: drawMode ? 'Stop Draw' : 'Freehand Draw',
+                        icon: <Pencil className={`w-3.5 h-3.5 ${drawMode ? 'text-rose-500' : 'text-amber-500'}`} />,
+                      },
+                    ]}
+                  />
+                </RibbonFieldGroup>
+
+                <RibbonFieldGroup label="Graphics">
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={Boolean(shapesAnchor)}
+                    onClick={(e) => {
+                      setModels3dAnchor(null);
+                      const anchor = e.currentTarget;
+                      setShapesAnchor((prev) => (prev ? null : anchor));
+                    }}
+                    className={`h-[30px] w-[114px] px-2.5 text-[11.5px] gap-1.5 rounded-[8px] border transition-all duration-150 flex items-center justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/25 ${
+                      shapesAnchor
+                        ? 'border-[#2563EB]/55 dark:border-[#60A5FA]/55 bg-white dark:bg-[#1E222D] ring-2 ring-[#2563EB]/10 dark:ring-[#60A5FA]/15 shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                        : 'border-black/[0.09] dark:border-white/[0.09] bg-white/85 dark:bg-[#1B1E27] hover:bg-white dark:hover:bg-[#222632] hover:border-black/[0.14] dark:hover:border-white/[0.15] shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
+                    }`}
+                  >
+                    <span className="min-w-0 flex items-center gap-1.5 truncate text-[#181B20] dark:text-[#ECEFF4]">
+                      <Shapes className="w-3.5 h-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
+                      <span className="font-medium truncate">Shapes</span>
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                        shapesAnchor
+                          ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]'
+                          : 'text-[#7A8291] dark:text-[#7D8596]'
+                      }`}
+                    />
+                  </button>
+                </RibbonFieldGroup>
+
+                <RibbonFieldGroup label="3D Assets">
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={Boolean(models3dAnchor)}
+                    onClick={(e) => {
+                      setShapesAnchor(null);
+                      const anchor = e.currentTarget;
+                      setModels3dAnchor((prev) => (prev ? null : anchor));
+                    }}
+                    className={`h-[30px] w-[122px] px-2.5 text-[11.5px] gap-1.5 rounded-[8px] border transition-all duration-150 flex items-center justify-between text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/25 ${
+                      models3dAnchor
+                        ? 'border-[#2563EB]/55 dark:border-[#60A5FA]/55 bg-white dark:bg-[#1E222D] ring-2 ring-[#2563EB]/10 dark:ring-[#60A5FA]/15 shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
+                        : 'border-black/[0.09] dark:border-white/[0.09] bg-white/85 dark:bg-[#1B1E27] hover:bg-white dark:hover:bg-[#222632] hover:border-black/[0.14] dark:hover:border-white/[0.15] shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
+                    }`}
+                  >
+                    <span className="min-w-0 flex items-center gap-1.5 truncate text-[#181B20] dark:text-[#ECEFF4]">
+                      <Box className="w-3.5 h-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+                      <span className="font-medium truncate">3D Model</span>
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                        models3dAnchor
+                          ? 'rotate-180 text-[#2563EB] dark:text-[#60A5FA]'
+                          : 'text-[#7A8291] dark:text-[#7D8596]'
+                      }`}
+                    />
+                  </button>
+                </RibbonFieldGroup>
+
                 <RibbonDivider />
-                <RibbonTile icon={<Sparkles className="w-3.5 h-3.5" />} label="AI Deck" tint="bg-violet-500/10 text-violet-600 dark:text-violet-400" disabled={isAgentBusy} onClick={() => onOpenGenerateModal('prompt')} />
-                <RibbonTile icon={<Upload className="w-3.5 h-3.5" />} label="Import" tint="bg-sky-500/10 text-sky-600 dark:text-sky-400" disabled={isAgentBusy} onClick={() => onOpenGenerateModal('import')} />
-              </>
+
+                <RibbonFieldGroup label="Deck">
+                  <LuminaSelect
+                    size="sm"
+                    ariaLabel="Generate or import deck"
+                    value=""
+                    placeholder="AI & Import"
+                    triggerIcon={<Sparkles className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />}
+                    minMenuWidth={196}
+                    className="w-[128px]"
+                    onChange={(val) => {
+                      if (val === 'ai') onOpenGenerateModal('prompt');
+                      else if (val === 'import') onOpenGenerateModal('import');
+                    }}
+                    options={[
+                      {
+                        value: 'ai',
+                        label: 'AI Deck',
+                        icon: <Sparkles className="w-3.5 h-3.5 text-violet-500" />,
+                        disabled: isAgentBusy,
+                      },
+                      {
+                        value: 'import',
+                        label: 'Import File',
+                        icon: <Upload className="w-3.5 h-3.5 text-sky-500" />,
+                        disabled: isAgentBusy,
+                      },
+                    ]}
+                  />
+                </RibbonFieldGroup>
+              </div>
             )}
 
             {activeTab === 'media' && (
@@ -886,110 +1093,6 @@ export function SlideWorkspaceHeader({
               </>
             )}
 
-            {activeTab === 'design' && (
-              <>
-                <RibbonFieldGroup label="Apply to">
-                  <div className="inline-flex items-center p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] h-7">
-                    <button
-                      type="button"
-                      onClick={() => setDesignScope('slide')}
-                      className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-                        designScope === 'slide'
-                          ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
-                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
-                      }`}
-                    >
-                      Slide {safeIndex + 1}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDesignScope('deck')}
-                      className={`h-6 px-2 rounded-[5px] text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        designScope === 'deck'
-                          ? 'bg-white dark:bg-[#242B3D] text-[#0F172A] dark:text-white shadow-xs'
-                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-white'
-                      }`}
-                    >
-                      All slides
-                    </button>
-                  </div>
-                </RibbonFieldGroup>
-
-                <TemplateGalleryDropdown
-                  defaultTemplate={userDefaultInfo}
-                  templates={SLIDE_TEMPLATES}
-                  activeTemplateId={effectiveTemplateId}
-                  isUsingDefault={isUsingDefault}
-                  applyScope={designScope}
-                  slideNumber={safeIndex + 1}
-                  onSelectDefault={handleSelectDefault}
-                  onSelectTemplate={(tplId) => onSelectTemplate(tplId, designScope)}
-                />
-
-                {onApplyStyleToAll && (
-                  <RibbonTile
-                    icon={<Sparkles className="w-3.5 h-3.5" />}
-                    label="Sync Style"
-                    tint="bg-indigo-500/12 text-indigo-600 dark:text-indigo-400"
-                    onClick={() => onApplyStyleToAll()}
-                  />
-                )}
-
-                <RibbonDivider />
-
-                {/* Slot 0: Always the user's own Default template */}
-                <button
-                  type="button"
-                  onClick={handleSelectDefault}
-                  title={`${userDefaultInfo.label} — ${userDefaultInfo.subtitle}`}
-                  className={`shrink-0 h-[54px] flex flex-col items-center justify-center gap-0.5 p-1 rounded-[8px] border transition-colors cursor-pointer ${
-                    isUsingDefault
-                      ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
-                      : 'border-dashed border-black/[0.16] dark:border-white/[0.18] bg-white/75 dark:bg-[#151A26] hover:border-[#2563EB]/60'
-                  }`}
-                >
-                  <TemplateThumbnailPreview tpl={defaultSpec} size="ribbon" active={isUsingDefault} />
-                  <span
-                    className={`text-[9.5px] leading-none max-w-[68px] truncate ${
-                      isUsingDefault
-                        ? 'font-semibold text-[#181B20] dark:text-[#F8FAFC]'
-                        : 'font-medium text-[#475569] dark:text-[#94A3B8]'
-                    }`}
-                  >
-                    Default
-                  </span>
-                </button>
-
-                {/* Remaining horizontal template cards (compact 54px height) */}
-                {ribbonCatalogTemplates.map((tpl) => {
-                  const active = !isUsingDefault && tpl.id === effectiveTemplateId;
-                  return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => onSelectTemplate(tpl.id, designScope)}
-                      title={`${tpl.name} — ${tpl.tagline} (applies design only, keeps your topic)`}
-                      className={`shrink-0 h-[54px] flex flex-col items-center justify-center gap-0.5 p-1 rounded-[8px] border transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[#2563EB] dark:border-[#60A5FA] bg-white dark:bg-[#1B2233]'
-                          : 'border-black/[0.06] dark:border-white/[0.08] bg-white/75 dark:bg-[#151A26] hover:border-[#2563EB]/50'
-                      }`}
-                    >
-                      <TemplateThumbnailPreview tpl={tpl} size="ribbon" active={active} />
-                      <span
-                        className={`text-[9.5px] leading-none max-w-[68px] truncate ${
-                          active
-                            ? 'font-semibold text-[#181B20] dark:text-[#F8FAFC]'
-                            : 'font-medium text-[#475569] dark:text-[#94A3B8]'
-                        }`}
-                      >
-                        {tpl.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </>
-            )}
 
             {activeTab === 'brand' && (
               <div className="flex items-center justify-center gap-3 px-1 shrink-0">
@@ -1217,6 +1320,7 @@ export function SlideWorkspaceHeader({
               </>
             )}
           </RibbonCarousel>
+          )}
         </div>
       )}
 
