@@ -27,10 +27,12 @@ import { computeSlideSnap, type SnapGuideLine } from '../utils/slideSnapGuides';
 interface OoxmlSlideRendererProps {
   scene: OoxmlSlideScene;
   editable?: boolean;
+  selectedIndex?: number | null;
+  onSelectIndex?: (idx: number | null) => void;
   onChangeScene?: (next: OoxmlSlideScene, pushUndo?: boolean) => void;
 }
 
-type DragMode = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+type DragMode = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 const ptToCqw = (pt: number) => `${(pt / 960) * 100}cqw`;
 const snap5 = (v: number) => Math.round(v / 5) * 5;
@@ -75,13 +77,21 @@ function plainTextToParagraphs(text: string, existing?: OoxmlParagraph[]): Ooxml
 export function OoxmlSlideRenderer({
   scene,
   editable = false,
+  selectedIndex,
+  onSelectIndex,
   onChangeScene,
 }: OoxmlSlideRendererProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [internalSelectedIdx, setInternalSelectedIdx] = useState<number | null>(null);
+  const selectedIdx = selectedIndex !== undefined ? selectedIndex : internalSelectedIdx;
+  const setSelectedIdx = (idx: number | null) => {
+    setInternalSelectedIdx(idx);
+    onSelectIndex?.(idx);
+  };
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [draftText, setDraftText] = useState<string>('');
   const [snapGuides, setSnapGuides] = useState<SnapGuideLine[]>([]);
+  const [resizeHud, setResizeHud] = useState<{ idx: number; w: number; h: number } | null>(null);
 
   // Keep selection bounds valid if scene elements shrink or slide changes
   useEffect(() => {
@@ -90,6 +100,29 @@ export function OoxmlSlideRenderer({
       setEditingIdx(null);
     }
   }, [scene.elements.length, selectedIdx]);
+
+  const adjustSingleElementFontPt = (idx: number, deltaPt: number) => {
+    if (!editable || !onChangeScene) return;
+    const target = scene.elements[idx];
+    if (!target || target.kind !== 'shape' || !target.paragraphs?.length) return;
+    const nextElements = scene.elements.map((item, i) => {
+      if (i !== idx || item.kind !== 'shape' || !item.paragraphs) return item;
+      return {
+        ...item,
+        paragraphs: item.paragraphs.map((p) => ({
+          ...p,
+          runs: p.runs.map((r) => {
+            const curPt = r.fontSizePt ?? 16;
+            return {
+              ...r,
+              fontSizePt: Math.max(8, Math.min(96, Math.round((curPt + deltaPt) * 10) / 10)),
+            };
+          }),
+        })),
+      };
+    });
+    onChangeScene({ ...scene, elements: nextElements }, true);
+  };
 
   const commitInlineEdit = (idx: number, value: string) => {
     setEditingIdx(null);
@@ -176,6 +209,7 @@ export function OoxmlSlideRenderer({
 
   const startDrag = (e: ReactPointerEvent<HTMLElement>, idx: number, mode: DragMode) => {
     if (!editable || !onChangeScene || editingIdx === idx) return;
+    e.preventDefault();
     e.stopPropagation();
     setSelectedIdx(idx);
     const rect = hostRef.current?.getBoundingClientRect();
@@ -190,7 +224,17 @@ export function OoxmlSlideRenderer({
       .map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h }));
 
     let latestScene: OoxmlSlideScene | null = null;
+    let pendingScene: OoxmlSlideScene | null = null;
+    let rafId = 0;
     let didMove = false;
+
+    const flush = () => {
+      rafId = 0;
+      if (pendingScene) {
+        onChangeScene(pendingScene, false);
+        pendingScene = null;
+      }
+    };
 
     const onMove = (ev: PointerEvent) => {
       const dx = ((ev.clientX - startX) / rect.width) * 100;
@@ -205,8 +249,8 @@ export function OoxmlSlideRenderer({
       const minH = 2.5;
 
       if (mode === 'move') {
-        let rawX = Math.max(-5, Math.min(100 - Math.min(ow, 5), ox + dx));
-        let rawY = Math.max(-5, Math.min(100 - Math.min(oh, 5), oy + dy));
+        const rawX = Math.max(-5, Math.min(100 - Math.min(ow, 5), ox + dx));
+        const rawY = Math.max(-5, Math.min(100 - Math.min(oh, 5), oy + dy));
 
         if (ev.shiftKey) {
           x = snap5(rawX);
@@ -237,6 +281,11 @@ export function OoxmlSlideRenderer({
           h = oh + (oy - ny);
           y = ny;
         }
+        setResizeHud({
+          idx,
+          w: Math.round((w / 100) * 960),
+          h: Math.round((h / 100) * 540),
+        });
       }
 
       const nextElements = scene.elements.map((item, i) =>
@@ -251,11 +300,19 @@ export function OoxmlSlideRenderer({
           : item
       );
       latestScene = { ...scene, elements: nextElements };
-      onChangeScene(latestScene, false);
+      pendingScene = latestScene;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flush);
+      }
     };
 
     const onUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       setSnapGuides([]);
+      setResizeHud(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       if (didMove && latestScene) {
@@ -271,13 +328,20 @@ export function OoxmlSlideRenderer({
   const renderSelectionChrome = (idx: number, el: OoxmlSlideScene['elements'][number]) => {
     if (!editable || selectedIdx !== idx || editingIdx === idx) return null;
     const placeBelow = el.y < 11;
+    const hasTextRuns = el.kind === 'shape' && Boolean(el.paragraphs?.some((p) => p.runs.length > 0));
+    const currentPt =
+      el.kind === 'shape'
+        ? Math.round(el.paragraphs?.[0]?.runs?.[0]?.fontSizePt ?? 16)
+        : 16;
+
     return (
       <>
-        {/* Floating Element Micro-Toolbar */}
+        {/* Floating Element Micro-Toolbar with Scoped Font Sizing */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
-          className={`absolute left-1/2 -translate-x-1/2 z-40 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#0F172A]/92 text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md whitespace-nowrap ${
+          className={`absolute left-1/2 -translate-x-1/2 z-40 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#0F172A]/94 text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md whitespace-nowrap select-none ${
             placeBelow ? '-bottom-9' : '-top-9'
           }`}
         >
@@ -290,6 +354,29 @@ export function OoxmlSlideRenderer({
             >
               <Type className="w-3 h-3" />
             </button>
+          )}
+          {hasTextRuns && (
+            <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-white/10">
+              <button
+                type="button"
+                onClick={() => adjustSingleElementFontPt(idx, -2)}
+                title="Decrease font size for this label only"
+                className="px-1 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 transition-colors cursor-pointer"
+              >
+                A-
+              </button>
+              <span className="text-[10px] tabular-nums text-white/80 min-w-[22px] text-center">
+                {currentPt}
+              </span>
+              <button
+                type="button"
+                onClick={() => adjustSingleElementFontPt(idx, 2)}
+                title="Increase font size for this label only"
+                className="px-1 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 transition-colors cursor-pointer"
+              >
+                A+
+              </button>
+            </div>
           )}
           <button
             type="button"
@@ -328,24 +415,32 @@ export function OoxmlSlideRenderer({
           </button>
         </div>
 
-        {/* 4-Corner Resize Handles */}
-        {(['nw', 'ne', 'sw', 'se'] as const).map((dir) => {
-          const posCls =
-            dir === 'nw'
-              ? '-top-1.5 -left-1.5 cursor-nwse-resize'
-              : dir === 'ne'
-                ? '-top-1.5 -right-1.5 cursor-nesw-resize'
-                : dir === 'sw'
-                  ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
-                  : '-bottom-1.5 -right-1.5 cursor-nwse-resize';
-          return (
-            <div
-              key={dir}
-              onPointerDown={(e) => startDrag(e, idx, dir)}
-              className={`absolute z-30 w-2.5 h-2.5 rounded-full bg-white border-2 border-[#2563EB] shadow-sm hover:scale-125 transition-transform ${posCls}`}
-            />
-          );
-        })}
+        {/* 8-Way Smooth Resize Handles (4 corner dots + 4 side pills with generous hit zones) */}
+        {(
+          [
+            { dir: 'nw', cls: '-top-1.5 -left-1.5 w-3 h-3 cursor-nwse-resize' },
+            { dir: 'n', cls: '-top-1.5 left-1/2 -translate-x-1/2 w-5 h-2 cursor-ns-resize' },
+            { dir: 'ne', cls: '-top-1.5 -right-1.5 w-3 h-3 cursor-nesw-resize' },
+            { dir: 'e', cls: 'top-1/2 -right-1.5 -translate-y-1/2 w-2 h-5 cursor-ew-resize' },
+            { dir: 'se', cls: '-bottom-1.5 -right-1.5 w-3 h-3 cursor-nwse-resize' },
+            { dir: 's', cls: '-bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-2 cursor-ns-resize' },
+            { dir: 'sw', cls: '-bottom-1.5 -left-1.5 w-3 h-3 cursor-nesw-resize' },
+            { dir: 'w', cls: 'top-1/2 -left-1.5 -translate-y-1/2 w-2 h-5 cursor-ew-resize' },
+          ] as const
+        ).map(({ dir, cls }) => (
+          <div
+            key={dir}
+            onPointerDown={(e) => startDrag(e, idx, dir)}
+            title="Drag to resize (hold Shift to snap)"
+            className={`absolute z-30 rounded-full bg-white border-2 border-[#2563EB] shadow-sm hover:scale-120 transition-transform after:content-[''] after:absolute after:-inset-2 ${cls}`}
+          />
+        ))}
+
+        {resizeHud && resizeHud.idx === idx && (
+          <div className="absolute -bottom-7 right-0 z-50 px-1.5 py-0.5 rounded bg-[#0F172A]/90 text-white text-[9.5px] font-mono tabular-nums pointer-events-none shadow-sm">
+            {resizeHud.w} × {resizeHud.h}
+          </div>
+        )}
       </>
     );
   };

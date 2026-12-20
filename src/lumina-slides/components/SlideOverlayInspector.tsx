@@ -142,6 +142,7 @@ export function SlideOverlayInspector({
       {selectedOverlay && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
           className="absolute top-2 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5 pointer-events-auto"
         >
@@ -195,12 +196,17 @@ export function SlideOverlayInspector({
               <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-white/8">
                 <button
                   type="button"
-                  title="Decrease font size"
+                  title="Decrease font size for this element only"
                   onClick={() =>
                     onUpdateOverlay(selectedOverlay.id, {
                       fontSize: Math.max(
                         8,
-                        (selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)) - 2
+                        (selectedOverlay.fontSize ??
+                          (selectedOverlay.kind === '3d-text'
+                            ? 36
+                            : selectedOverlay.kind === 'label' || selectedOverlay.kind === 'badge'
+                              ? 12
+                              : 14)) - 2
                       ),
                     })
                   }
@@ -209,16 +215,26 @@ export function SlideOverlayInspector({
                   A-
                 </button>
                 <span className="text-[10px] tabular-nums text-white/75 min-w-[20px] text-center">
-                  {selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)}
+                  {selectedOverlay.fontSize ??
+                    (selectedOverlay.kind === '3d-text'
+                      ? 36
+                      : selectedOverlay.kind === 'label' || selectedOverlay.kind === 'badge'
+                        ? 12
+                        : 14)}
                 </span>
                 <button
                   type="button"
-                  title="Increase font size"
+                  title="Increase font size for this element only"
                   onClick={() =>
                     onUpdateOverlay(selectedOverlay.id, {
                       fontSize: Math.min(
                         96,
-                        (selectedOverlay.fontSize ?? (selectedOverlay.kind === '3d-text' ? 36 : 14)) + 2
+                        (selectedOverlay.fontSize ??
+                          (selectedOverlay.kind === '3d-text'
+                            ? 36
+                            : selectedOverlay.kind === 'label' || selectedOverlay.kind === 'badge'
+                              ? 12
+                              : 14)) + 2
                       ),
                     })
                   }

@@ -304,6 +304,31 @@ export interface SlideOutlineItem {
   summary: string;
 }
 
+export interface SlideElementStyleOverride {
+  /** Custom font size in logical 960x540 px */
+  fontSize?: number;
+  /** Custom resized width in logical 960x540 px */
+  widthPx?: number;
+  /** Custom resized height in logical 960x540 px */
+  heightPx?: number;
+  /** Smooth drag offset X in logical px */
+  offsetX?: number;
+  /** Smooth drag offset Y in logical px */
+  offsetY?: number;
+}
+
+export type ActiveSlideSelection =
+  | { kind: 'overlay'; id: string; label: string; fontSize?: number }
+  | { kind: 'ooxml'; index: number; label: string; fontSize?: number }
+  | {
+      kind: 'native';
+      blockKey: string;
+      label: string;
+      defaultFontSize: number;
+      fontSize?: number;
+    }
+  | null;
+
 export interface SlideItem {
   id: string;
   layout: SlideLayoutId;
@@ -355,6 +380,8 @@ export interface SlideItem {
   footer3D?: boolean;
   /** Per-slide font size multiplier (0.7 to 1.5, default 1.0) */
   fontScale?: number;
+  /** Per-element font size, width/height resize, and offset overrides for native template labels/blocks */
+  elementStyles?: Record<string, SlideElementStyleOverride>;
   overlays?: SlideOverlayElement[];
   /** Optional source citation shown subtly in the slide footer */
   citation?: string;
@@ -1009,6 +1036,36 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
       typeof src.fontScale === 'number' && Number.isFinite(src.fontScale)
         ? Math.max(0.7, Math.min(1.5, Math.round(src.fontScale * 100) / 100))
         : undefined,
+    elementStyles: (() => {
+      if (!src.elementStyles || typeof src.elementStyles !== 'object' || Array.isArray(src.elementStyles)) {
+        return undefined;
+      }
+      const out: Record<string, SlideElementStyleOverride> = {};
+      for (const [k, rawVal] of Object.entries(src.elementStyles as Record<string, unknown>)) {
+        if (!rawVal || typeof rawVal !== 'object') continue;
+        const v = rawVal as Record<string, unknown>;
+        const entry: SlideElementStyleOverride = {};
+        if (typeof v.fontSize === 'number' && Number.isFinite(v.fontSize)) {
+          entry.fontSize = Math.max(8, Math.min(96, Math.round(v.fontSize)));
+        }
+        if (typeof v.widthPx === 'number' && Number.isFinite(v.widthPx)) {
+          entry.widthPx = Math.max(48, Math.min(920, Math.round(v.widthPx)));
+        }
+        if (typeof v.heightPx === 'number' && Number.isFinite(v.heightPx)) {
+          entry.heightPx = Math.max(22, Math.min(480, Math.round(v.heightPx)));
+        }
+        if (typeof v.offsetX === 'number' && Number.isFinite(v.offsetX)) {
+          entry.offsetX = Math.max(-460, Math.min(460, Math.round(v.offsetX)));
+        }
+        if (typeof v.offsetY === 'number' && Number.isFinite(v.offsetY)) {
+          entry.offsetY = Math.max(-260, Math.min(260, Math.round(v.offsetY)));
+        }
+        if (Object.keys(entry).length > 0) {
+          out[k.slice(0, 64)] = entry;
+        }
+      }
+      return Object.keys(out).length > 0 ? out : undefined;
+    })(),
     overlays,
     citation: cleanOptStr(src.citation, 140),
     notes: cleanOptStr(src.notes, 700),

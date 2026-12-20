@@ -22,6 +22,7 @@ import {
   createStarterSlideDeck,
   makeSlideId,
   sanitizeSlideDeck,
+  type ActiveSlideSelection,
   type SlideAgentScope,
   type SlideBrandKit,
   type SlideDeckDocument,
@@ -102,6 +103,7 @@ export function LuminaSlidesWorkspace({
     () => externalDeck?.brand?.accentOverride || '#2563EB'
   );
   const [drawStrokeWidth, setDrawStrokeWidth] = useState<number>(3);
+  const [activeSelection, setActiveSelection] = useState<ActiveSlideSelection>(null);
 
   // Load persisted ribbon pin preference from OS app-data settings.json
   useEffect(() => {
@@ -280,6 +282,33 @@ export function LuminaSlidesWorkspace({
   useEffect(() => {
     onActiveSlideChange?.(safeIndex);
   }, [safeIndex, onActiveSlideChange]);
+
+  useEffect(() => {
+    setActiveSelection(null);
+  }, [activeSlide?.id]);
+
+  const selectedFontTarget = useMemo<{ label: string; displayValue: string } | null>(() => {
+    if (!activeSelection || !activeSlide) return null;
+    if (activeSelection.kind === 'overlay') {
+      const ov = (activeSlide.overlays ?? []).find((o) => o.id === activeSelection.id);
+      if (!ov) return null;
+      const fallback = ov.kind === '3d-text' ? 36 : ov.kind === 'label' || ov.kind === 'badge' ? 12 : 14;
+      const fs = ov.fontSize ?? fallback;
+      return { label: activeSelection.label, displayValue: `${Math.round(fs)}px` };
+    }
+    if (activeSelection.kind === 'ooxml') {
+      const el = activeSlide.ooxmlScene?.elements[activeSelection.index];
+      if (!el || el.kind !== 'shape') return null;
+      const firstPt =
+        el.paragraphs?.flatMap((p) => p.runs).find((r) => typeof r.fontSizePt === 'number')?.fontSizePt ?? 16;
+      return { label: activeSelection.label, displayValue: `${Math.round(firstPt)}pt` };
+    }
+    if (activeSelection.kind === 'native') {
+      const fs = activeSlide.elementStyles?.[activeSelection.blockKey]?.fontSize ?? activeSelection.defaultFontSize;
+      return { label: activeSelection.label, displayValue: `${Math.round(fs)}px` };
+    }
+    return null;
+  }, [activeSelection, activeSlide]);
 
   const density = useMemo(() => analyzeSlideDensity(activeSlide), [activeSlide]);
 
@@ -470,6 +499,18 @@ export function LuminaSlidesWorkspace({
         { overlays: [...(activeSlide.overlays ?? []), ov] },
         true
       );
+      const label =
+        ov.kind === 'label' || ov.kind === 'badge'
+          ? 'Label'
+          : ov.kind === 'text' || ov.kind === 'textbox'
+            ? 'Text Box'
+            : ov.kind === '3d-text'
+              ? '3D Text'
+              : ov.kind === 'shape'
+                ? 'Shape'
+                : 'Element';
+      const fallback = ov.kind === '3d-text' ? 36 : ov.kind === 'label' || ov.kind === 'badge' ? 12 : 14;
+      setActiveSelection({ kind: 'overlay', id: ov.id, label, fontSize: ov.fontSize ?? fallback });
     },
     [activeSlide.overlays, handleUpdateActiveSlide]
   );
@@ -648,14 +689,91 @@ export function LuminaSlidesWorkspace({
         onRedo={handleRedo}
         onAddSlide={handleAddSlide}
         onSwitchLayout={handleSwitchLayout}
+        selectedFontTarget={selectedFontTarget}
         onChangeFontScale={(delta) => {
+          // 1. Selected freeform overlay (Label, Text Box, Shape, 3D Text) -> resize ONLY that overlay
+          if (activeSelection?.kind === 'overlay') {
+            const target = (activeSlide.overlays ?? []).find((o) => o.id === activeSelection.id);
+            if (target) {
+              const fallback =
+                target.kind === '3d-text' ? 36 : target.kind === 'label' || target.kind === 'badge' ? 12 : 14;
+              const curFs = target.fontSize ?? fallback;
+              const nextFs =
+                delta === 'reset'
+                  ? fallback
+                  : Math.max(8, Math.min(96, Math.round(curFs + (delta > 0 ? 2 : -2))));
+              handleUpdateActiveSlide(
+                {
+                  overlays: (activeSlide.overlays ?? []).map((o) =>
+                    o.id === target.id ? { ...o, fontSize: nextFs } : o
+                  ),
+                },
+                true
+              );
+              return;
+            }
+          }
+
+          // 2. Selected imported PPTX / OOXML shape -> resize ONLY that single OOXML label
+          if (activeSelection?.kind === 'ooxml' && activeSlide.ooxmlScene) {
+            const el = activeSlide.ooxmlScene.elements[activeSelection.index];
+            if (el && el.kind === 'shape' && el.paragraphs) {
+              const stepPt = delta === 'reset' ? 0 : delta > 0 ? 2 : -2;
+              const nextScene = {
+                ...activeSlide.ooxmlScene,
+                elements: activeSlide.ooxmlScene.elements.map((item, idx) =>
+                  idx === activeSelection.index && item.kind === 'shape' && item.paragraphs
+                    ? {
+                        ...item,
+                        paragraphs: item.paragraphs.map((p) => ({
+                          ...p,
+                          runs: p.runs.map((r) => ({
+                            ...r,
+                            fontSizePt:
+                              delta === 'reset'
+                                ? 16
+                                : Math.max(8, Math.min(96, Math.round(((r.fontSizePt ?? 16) + stepPt) * 10) / 10)),
+                          })),
+                        })),
+                      }
+                    : item
+                ),
+              };
+              handleUpdateActiveSlide({ ooxmlScene: nextScene }, true);
+              return;
+            }
+          }
+
+          // 3. Selected native template label (Title, Subtitle, Bullet, Callout, Metric, Column, Quote, Footer) -> resize ONLY that label
+          if (activeSelection?.kind === 'native') {
+            const prevAll = { ...(activeSlide.elementStyles ?? {}) };
+            const prevEntry = { ...(prevAll[activeSelection.blockKey] ?? {}) };
+            if (delta === 'reset') {
+              delete prevEntry.fontSize;
+              if (Object.keys(prevEntry).length === 0) {
+                delete prevAll[activeSelection.blockKey];
+              } else {
+                prevAll[activeSelection.blockKey] = prevEntry;
+              }
+            } else {
+              const curFs = prevEntry.fontSize ?? activeSelection.defaultFontSize;
+              const nextFs = Math.max(8, Math.min(96, Math.round((curFs + (delta > 0 ? 2 : -2)) * 10) / 10));
+              prevAll[activeSelection.blockKey] = { ...prevEntry, fontSize: nextFs };
+            }
+            handleUpdateActiveSlide(
+              { elementStyles: Object.keys(prevAll).length > 0 ? prevAll : undefined },
+              true
+            );
+            return;
+          }
+
+          // 4. No individual label selected -> scale the entire slide intentionally
           const cur = activeSlide.fontScale ?? 1;
           const nextScale =
             delta === 'reset'
               ? 1
               : Math.max(0.7, Math.min(1.5, Math.round((cur + delta) * 100) / 100));
           const ratio = cur > 0 ? nextScale / cur : 1;
-          // Also scale OOXML text runs proportionally when editing an imported PPTX slide
           const nextOoxml = activeSlide.ooxmlScene
             ? {
                 ...activeSlide.ooxmlScene,
@@ -862,6 +980,8 @@ export function LuminaSlidesWorkspace({
                       }
                     }}
                     onOpen3DScene={onOpen3DScene}
+                    activeSelection={activeSelection}
+                    onSelectionChange={setActiveSelection}
                     isGeneratingImage={isGeneratingImage}
                     onChangeSlide={(patch, pushUndo) => handleUpdateActiveSlide(patch, pushUndo ?? false)}
                     onRequestAiImage={() => void handleGenerateAiSlideImage()}

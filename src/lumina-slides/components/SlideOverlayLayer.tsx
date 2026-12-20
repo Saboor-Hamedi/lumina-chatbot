@@ -62,6 +62,8 @@ interface SlideOverlayLayerProps {
   tpl: SlideTemplateSpec;
   editable: boolean;
   hostRef: RefObject<HTMLDivElement | null>;
+  canvasScale?: number;
+  resizeHud?: { id: string; w: number; h: number } | null;
   selectedOverlayId: string | null;
   onSelectOverlay: (id: string | null) => void;
   onStartDrag: (
@@ -69,7 +71,7 @@ interface SlideOverlayLayerProps {
     ov: SlideOverlayElement,
     mode: OverlayResizeDir
   ) => void;
-  onUpdateOverlay: (id: string, patch: Partial<SlideOverlayElement>) => void;
+  onUpdateOverlay: (id: string, patch: Partial<SlideOverlayElement>, pushUndo?: boolean) => void;
   onDeleteOverlay: (id: string) => void;
   onDuplicateOverlay: (ov: SlideOverlayElement) => void;
   onReorderOverlay: (id: string, direction: 'forward' | 'back') => void;
@@ -111,6 +113,8 @@ export function SlideOverlayLayer({
   tpl,
   editable,
   hostRef,
+  canvasScale = 1,
+  resizeHud = null,
   selectedOverlayId,
   onSelectOverlay,
   onStartDrag,
@@ -131,6 +135,7 @@ export function SlideOverlayLayer({
 }: SlideOverlayLayerProps) {
   const [liveStroke, setLiveStroke] = useState<Array<{ x: number; y: number }>>([]);
   const [multiIds, setMultiIds] = useState<string[]>([]);
+  const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
   const [openSubpanel, setOpenSubpanel] = useState<'style' | '3d' | 'order' | null>(null);
   const [playingVideos, setPlayingVideos] = useState<Record<string, boolean>>({});
   const [mutedVideos, setMutedVideos] = useState<Record<string, boolean>>({});
@@ -152,7 +157,10 @@ export function SlideOverlayLayer({
 
   useEffect(() => {
     setOpenSubpanel(null);
-  }, [selectedOverlayId]);
+    if (editingOverlayId && editingOverlayId !== selectedOverlayId) {
+      setEditingOverlayId(null);
+    }
+  }, [selectedOverlayId, editingOverlayId]);
 
   useEffect(() => {
     const idSet = new Set(overlays.map((o) => o.id));
@@ -196,6 +204,21 @@ export function SlideOverlayLayer({
         return;
       }
       if (!selectedOverlayId && multiIds.length === 0) return;
+      if (e.key === 'Enter' && selectedOverlayId && multiIds.length < 2) {
+        const current = pool.find((o) => o.id === selectedOverlayId);
+        if (
+          current &&
+          (current.kind === 'label' ||
+            current.kind === 'badge' ||
+            current.kind === 'text' ||
+            current.kind === 'textbox' ||
+            current.kind === 'shape')
+        ) {
+          e.preventDefault();
+          setEditingOverlayId(current.id);
+        }
+        return;
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         if (multiIds.length >= 2) {
@@ -206,6 +229,7 @@ export function SlideOverlayLayer({
           onDeleteOverlay(selectedOverlayId);
         }
       } else if (e.key === 'Escape') {
+        setEditingOverlayId(null);
         setMultiIds([]);
         onSelectOverlay(null);
       }
@@ -421,11 +445,21 @@ export function SlideOverlayLayer({
                     : 'rounded-xl';
 
             const isThumbnail = !editable && !presentMode;
+            const isEditingThis = editable && !drawMode && editingOverlayId === ov.id;
+            const isTextEditableKind =
+              ov.kind === 'label' ||
+              ov.kind === 'badge' ||
+              ov.kind === 'text' ||
+              ov.kind === 'textbox' ||
+              ov.kind === 'shape';
+            const scaledFontPx = (logicalPx: number) =>
+              `${Math.max(6, Math.round(logicalPx * canvasScale * 10) / 10)}px`;
+
             return (
               <div
                 key={ov.id}
                 onPointerDown={(e) => {
-                  if (drawMode || isThumbnail) return;
+                  if (drawMode || isThumbnail || isEditingThis) return;
                   if (editable) onStartDrag(e, ov, 'move');
                 }}
                 onClick={(e) => {
@@ -445,9 +479,21 @@ export function SlideOverlayLayer({
                     onSelectOverlay(ov.id);
                   }
                 }}
-                className={`absolute flex items-center justify-center transition-shadow ${
+                onDoubleClick={(e) => {
+                  if (!editable || drawMode || isThumbnail || !isTextEditableKind) return;
+                  e.stopPropagation();
+                  onSelectOverlay(ov.id);
+                  setEditingOverlayId(ov.id);
+                }}
+                className={`absolute flex items-center justify-center transition-[box-shadow,opacity] duration-150 ${
                   drawMode || isThumbnail ? 'pointer-events-none' : 'pointer-events-auto'
-                } ${editable && !drawMode ? 'cursor-move' : ''} ${radiusClass}`}
+                } ${
+                  editable && !drawMode
+                    ? isEditingThis
+                      ? 'cursor-text'
+                      : 'cursor-move hover:ring-1 hover:ring-[#2563EB]/45'
+                    : ''
+                } ${radiusClass}`}
                 style={{
                   left: `${ov.x}%`,
                   top: `${ov.y}%`,
@@ -820,36 +866,54 @@ export function SlideOverlayLayer({
                       )}
                     </svg>
                     {(ov.text !== undefined || isSelected) &&
-                      (editable ? (
-                        <input
-                          type="text"
+                      (isEditingThis ? (
+                        <textarea
+                          autoFocus
                           value={ov.text ?? ''}
-                          placeholder=""
+                          placeholder="Type…"
                           onPointerDown={(e) => e.stopPropagation()}
-                          onFocus={() => onSelectOverlay(ov.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          onBlur={() => setEditingOverlayId(null)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingOverlayId(null);
+                            }
+                          }}
                           onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
-                          className="relative z-10 w-4/5 bg-transparent text-center outline-none font-semibold"
+                          className="relative z-10 w-4/5 h-3/4 bg-transparent text-center outline-none resize-none font-semibold leading-snug"
                           style={{
-                            fontSize: `${ov.fontSize ?? 13}px`,
+                            fontSize: scaledFontPx(ov.fontSize ?? 13),
                             color: ov.color || '#FFFFFF',
                           }}
                         />
                       ) : ov.text ? (
                         <span
-                          className="relative z-10 px-2 text-center font-semibold truncate"
-                          style={{ fontSize: `${ov.fontSize ?? 13}px`, color: ov.color || '#FFFFFF' }}
+                          className="relative z-10 px-2 text-center font-semibold leading-snug whitespace-pre-wrap break-words select-none pointer-events-none max-w-full overflow-hidden"
+                          style={{
+                            fontSize: scaledFontPx(ov.fontSize ?? 13),
+                            color: ov.color || '#FFFFFF',
+                          }}
                         >
                           {ov.text}
                         </span>
                       ) : null)}
                   </div>
                 ) : ov.kind === 'textbox' ? (
-                  editable ? (
+                  isEditingThis ? (
                     <textarea
+                      autoFocus
                       value={ov.text ?? ''}
                       placeholder="Type note…"
                       onPointerDown={(e) => e.stopPropagation()}
-                      onFocus={() => onSelectOverlay(ov.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      onBlur={() => setEditingOverlayId(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setEditingOverlayId(null);
+                        }
+                      }}
                       onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
                       className={`w-full h-full bg-transparent px-2.5 py-1.5 text-left outline-none resize-none leading-snug ${
                         ov.fontWeight === 'normal'
@@ -859,30 +923,46 @@ export function SlideOverlayLayer({
                             : 'font-medium'
                       }`}
                       style={{
-                        fontSize: `${ov.fontSize ?? 14}px`,
+                        fontSize: scaledFontPx(ov.fontSize ?? 14),
                         color: inkHex,
                       }}
                     />
                   ) : (
                     <div
-                      className="w-full h-full px-2.5 py-1.5 text-left leading-snug whitespace-pre-wrap overflow-hidden font-medium"
+                      className={`w-full h-full px-2.5 py-1.5 text-left leading-snug whitespace-pre-wrap break-words overflow-hidden select-none pointer-events-none ${
+                        ov.fontWeight === 'normal'
+                          ? 'font-normal'
+                          : ov.fontWeight === 'bold'
+                            ? 'font-bold'
+                            : 'font-medium'
+                      }`}
                       style={{
-                        fontSize: `${ov.fontSize ?? 14}px`,
+                        fontSize: scaledFontPx(ov.fontSize ?? 14),
                         color: inkHex,
                       }}
                     >
-                      {ov.text}
+                      {ov.text || (editable ? 'Double-click to edit' : '')}
                     </div>
                   )
-                ) : editable ? (
-                  <input
-                    type="text"
+                ) : isEditingThis ? (
+                  <textarea
+                    autoFocus
                     value={ov.text ?? ''}
                     placeholder={ov.kind === 'shape' ? '' : 'Label'}
                     onPointerDown={(e) => e.stopPropagation()}
-                    onFocus={() => onSelectOverlay(ov.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    onBlur={() => setEditingOverlayId(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setEditingOverlayId(null);
+                      } else if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        setEditingOverlayId(null);
+                      }
+                    }}
                     onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
-                    className={`w-full h-full bg-transparent px-2.5 text-center outline-none ${
+                    className={`w-full h-full bg-transparent px-2 py-1 text-center outline-none resize-none leading-snug ${
                       ov.fontWeight === 'normal'
                         ? 'font-normal'
                         : ov.fontWeight === 'bold'
@@ -890,44 +970,56 @@ export function SlideOverlayLayer({
                           : 'font-semibold'
                     }`}
                     style={{
-                      fontSize: `${ov.fontSize ?? (ov.kind === 'badge' || ov.kind === 'label' ? 12 : 14)}px`,
+                      fontSize: scaledFontPx(ov.fontSize ?? (ov.kind === 'badge' || ov.kind === 'label' ? 12 : 14)),
                       color: ov.kind === 'shape' ? ov.color || '#FFFFFF' : inkHex,
                     }}
                   />
                 ) : (
-                  <span
-                    className="px-2.5 text-center font-semibold truncate"
+                  <div
+                    className={`w-full h-full px-2 py-0.5 flex items-center justify-center text-center leading-snug whitespace-pre-wrap break-words overflow-hidden select-none pointer-events-none ${
+                      ov.fontWeight === 'normal'
+                        ? 'font-normal'
+                        : ov.fontWeight === 'bold'
+                          ? 'font-bold'
+                          : 'font-semibold'
+                    }`}
                     style={{
-                      fontSize: `${ov.fontSize ?? (ov.kind === 'badge' || ov.kind === 'label' ? 12 : 14)}px`,
+                      fontSize: scaledFontPx(ov.fontSize ?? (ov.kind === 'badge' || ov.kind === 'label' ? 12 : 14)),
                       color: ov.kind === 'shape' ? ov.color || '#FFFFFF' : inkHex,
                     }}
                   >
-                    {ov.text}
-                  </span>
+                    {ov.text || (editable && ov.kind !== 'shape' ? 'Label' : '')}
+                  </div>
                 )}
 
-                {/* 8-Handle Resize Chrome */}
-                {isSelected && (
+                {/* 8-Way Ergonomic Resize Chrome (4 corner circles + 4 side pills with generous hit areas) */}
+                {isSelected && !isEditingThis && (
                   <>
                     {(
                       [
-                        { dir: 'nw', cls: '-top-1.5 -left-1.5 cursor-nwse-resize' },
-                        { dir: 'n', cls: '-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize' },
-                        { dir: 'ne', cls: '-top-1.5 -right-1.5 cursor-nesw-resize' },
-                        { dir: 'e', cls: 'top-1/2 -right-1 -translate-y-1/2 cursor-ew-resize' },
-                        { dir: 'se', cls: '-bottom-1.5 -right-1.5 cursor-nwse-resize' },
-                        { dir: 's', cls: '-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize' },
-                        { dir: 'sw', cls: '-bottom-1.5 -left-1.5 cursor-nesw-resize' },
-                        { dir: 'w', cls: 'top-1/2 -left-1 -translate-y-1/2 cursor-ew-resize' },
+                        { dir: 'nw', cls: '-top-1.5 -left-1.5 w-3 h-3 cursor-nwse-resize' },
+                        { dir: 'n', cls: '-top-1.5 left-1/2 -translate-x-1/2 w-5 h-2 cursor-ns-resize' },
+                        { dir: 'ne', cls: '-top-1.5 -right-1.5 w-3 h-3 cursor-nesw-resize' },
+                        { dir: 'e', cls: 'top-1/2 -right-1.5 -translate-y-1/2 w-2 h-5 cursor-ew-resize' },
+                        { dir: 'se', cls: '-bottom-1.5 -right-1.5 w-3 h-3 cursor-nwse-resize' },
+                        { dir: 's', cls: '-bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-2 cursor-ns-resize' },
+                        { dir: 'sw', cls: '-bottom-1.5 -left-1.5 w-3 h-3 cursor-nesw-resize' },
+                        { dir: 'w', cls: 'top-1/2 -left-1.5 -translate-y-1/2 w-2 h-5 cursor-ew-resize' },
                       ] as const
                     ).map(({ dir, cls }) => (
                       <div
                         key={dir}
                         onPointerDown={(e) => onStartDrag(e, ov, dir)}
                         title="Drag to resize (hold Shift to snap)"
-                        className={`absolute z-30 w-2.5 h-2.5 rounded-full bg-white border-2 border-[#2563EB] shadow-sm hover:scale-125 transition-transform ${cls}`}
+                        className={`absolute z-30 rounded-full bg-white border-2 border-[#2563EB] shadow-sm hover:scale-120 transition-transform after:content-[''] after:absolute after:-inset-2 ${cls}`}
                       />
                     ))}
+
+                    {resizeHud && resizeHud.id === ov.id && (
+                      <div className="absolute -bottom-7 right-0 z-50 px-1.5 py-0.5 rounded bg-[#0F172A]/90 text-white text-[9.5px] font-mono tabular-nums pointer-events-none shadow-sm">
+                        {resizeHud.w} × {resizeHud.h}
+                      </div>
+                    )}
                   </>
                 )}
               </div>

@@ -13,7 +13,9 @@ import { computeSlideSnap, type SnapGuideLine } from '../utils/slideSnapGuides';
 import { isVideoMediaUrl } from '../utils/slideWorkspaceMedia';
 import {
   makeSlideId,
+  type ActiveSlideSelection,
   type SlideBrandKit,
+  type SlideElementStyleOverride,
   type SlideImagePosition,
   type SlideImageRadius,
   type SlideItem,
@@ -26,6 +28,7 @@ import { buildEditorialSlideVisualUrl } from '../utils/slideVisualArt';
 import { SlideChartView } from './SlideChartView';
 import { KatexMathBlock } from './KatexMathBlock';
 import { SlideOverlayLayer } from './SlideOverlayLayer';
+import { ResizableSlideBlock } from './ResizableSlideBlock';
 import { uploadSlideMediaFile } from '../utils/slideMediaUpload';
 
 function imageRadiusClass(radius?: SlideImageRadius): string {
@@ -66,6 +69,8 @@ interface SlideCanvasProps {
   onExitDrawMode?: () => void;
   onUndoLastStroke?: () => void;
   onOpen3DScene?: (vaultPath: string) => void;
+  activeSelection?: ActiveSlideSelection;
+  onSelectionChange?: (selection: ActiveSlideSelection) => void;
   className?: string;
 }
 
@@ -413,6 +418,8 @@ export function SlideCanvas({
   onExitDrawMode,
   onUndoLastStroke,
   onOpen3DScene,
+  activeSelection,
+  onSelectionChange,
   className = '',
 }: SlideCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -423,20 +430,157 @@ export function SlideCanvas({
   const [selectedQuizIdx, setSelectedQuizIdx] = useState<number | null>(null);
   const [quizRevealed, setQuizRevealed] = useState(false);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [selectedNativeKey, setSelectedNativeKey] = useState<string | null>(null);
+  const [selectedOoxmlIdx, setSelectedOoxmlIdx] = useState<number | null>(null);
+  const [overlayResizeHud, setOverlayResizeHud] = useState<{ id: string; w: number; h: number } | null>(null);
   const [isDraggingOverlay, setIsDraggingOverlay] = useState(false);
   const [activeSnapGuides, setActiveSnapGuides] = useState<SnapGuideLine[]>([]);
   const tpl = resolveSlideTemplate(templateId, brand, master);
 
   const snap5 = (v: number) => Math.round(v / 5) * 5;
 
-  const updateOverlay = (ovId: string, patch: Partial<SlideOverlayElement>) => {
+  const overlayKindLabel = (ov?: SlideOverlayElement): string => {
+    if (!ov) return 'Label';
+    switch (ov.kind) {
+      case 'label':
+      case 'badge':
+        return 'Label';
+      case 'text':
+      case 'textbox':
+        return 'Text Box';
+      case '3d-text':
+        return '3D Text';
+      case 'shape':
+        return 'Shape';
+      case 'image':
+        return 'Image';
+      case 'video':
+        return 'Video';
+      case '3d-shape':
+      case '3d-model':
+        return '3D Model';
+      default:
+        return 'Element';
+    }
+  };
+
+  const defaultOverlayFontSize = (ov?: SlideOverlayElement): number => {
+    if (!ov) return 14;
+    if (ov.kind === '3d-text') return 36;
+    if (ov.kind === 'label' || ov.kind === 'badge') return 12;
+    return 14;
+  };
+
+  const selectOverlay = (id: string | null) => {
+    setSelectedOverlayId(id);
+    setSelectedNativeKey(null);
+    setSelectedOoxmlIdx(null);
+    if (!id) {
+      onSelectionChange?.(null);
+      return;
+    }
+    const ov = (slide.overlays ?? []).find((o) => o.id === id);
+    onSelectionChange?.({
+      kind: 'overlay',
+      id,
+      label: overlayKindLabel(ov),
+      fontSize: ov?.fontSize ?? defaultOverlayFontSize(ov),
+    });
+  };
+
+  const selectOoxml = (index: number | null) => {
+    setSelectedOoxmlIdx(index);
+    setSelectedOverlayId(null);
+    setSelectedNativeKey(null);
+    if (index === null) {
+      onSelectionChange?.(null);
+      return;
+    }
+    const el = slide.ooxmlScene?.elements[index];
+    const firstPt =
+      el?.kind === 'shape'
+        ? el.paragraphs?.flatMap((p) => p.runs).find((r) => typeof r.fontSizePt === 'number')?.fontSizePt ?? 16
+        : undefined;
+    onSelectionChange?.({
+      kind: 'ooxml',
+      index,
+      label: el?.kind === 'shape' ? 'Label' : el?.kind === 'table' ? 'Table' : 'Element',
+      fontSize: firstPt,
+    });
+  };
+
+  const selectNative = (blockKey: string, label: string, defaultFontSize: number) => {
+    setSelectedNativeKey(blockKey);
+    setSelectedOverlayId(null);
+    setSelectedOoxmlIdx(null);
+    onSelectionChange?.({
+      kind: 'native',
+      blockKey,
+      label,
+      defaultFontSize,
+      fontSize: slide.elementStyles?.[blockKey]?.fontSize ?? defaultFontSize,
+    });
+  };
+
+  const clearAllSelection = () => {
+    if (selectedOverlayId || selectedNativeKey || selectedOoxmlIdx !== null) {
+      setSelectedOverlayId(null);
+      setSelectedNativeKey(null);
+      setSelectedOoxmlIdx(null);
+      onSelectionChange?.(null);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSelection === null) {
+      setSelectedOverlayId(null);
+      setSelectedNativeKey(null);
+      setSelectedOoxmlIdx(null);
+    } else if (activeSelection && activeSelection.kind === 'overlay') {
+      setSelectedOverlayId(activeSelection.id);
+      setSelectedNativeKey(null);
+      setSelectedOoxmlIdx(null);
+    }
+  }, [activeSelection]);
+
+  const updateNativeElementStyle = (
+    blockKey: string,
+    patch: Partial<SlideElementStyleOverride>,
+    pushUndo = false
+  ) => {
+    const prevAll = slide.elementStyles ?? {};
+    const prevEntry = prevAll[blockKey] ?? {};
+    const nextEntry: SlideElementStyleOverride = { ...prevEntry, ...patch };
+    onChangeSlide?.(
+      {
+        elementStyles: {
+          ...prevAll,
+          [blockKey]: nextEntry,
+        },
+      },
+      pushUndo
+    );
+  };
+
+  const resetNativeElementStyle = (blockKey: string) => {
+    const prevAll = { ...(slide.elementStyles ?? {}) };
+    delete prevAll[blockKey];
+    onChangeSlide?.(
+      {
+        elementStyles: Object.keys(prevAll).length > 0 ? prevAll : undefined,
+      },
+      true
+    );
+  };
+
+  const updateOverlay = (ovId: string, patch: Partial<SlideOverlayElement>, pushUndo = false) => {
     const next = (slide.overlays ?? []).map((o) => (o.id === ovId ? { ...o, ...patch } : o));
-    onChangeSlide?.({ overlays: next });
+    onChangeSlide?.({ overlays: next }, pushUndo);
   };
 
   const deleteOverlay = (ovId: string) => {
     onChangeSlide?.({ overlays: (slide.overlays ?? []).filter((o) => o.id !== ovId) }, true);
-    if (selectedOverlayId === ovId) setSelectedOverlayId(null);
+    if (selectedOverlayId === ovId) selectOverlay(null);
   };
 
   const duplicateOverlay = (ov: SlideOverlayElement) => {
@@ -447,7 +591,7 @@ export function SlideCanvas({
       y: Math.min(84, ov.y + 3),
     };
     onChangeSlide?.({ overlays: [...(slide.overlays ?? []), copy] }, true);
-    setSelectedOverlayId(copy.id);
+    selectOverlay(copy.id);
   };
 
   const reorderOverlay = (ovId: string, direction: 'forward' | 'back') => {
@@ -473,8 +617,9 @@ export function SlideCanvas({
     mode: ResizeDir
   ) => {
     if (!editable) return;
+    e.preventDefault();
     e.stopPropagation();
-    setSelectedOverlayId(ov.id);
+    selectOverlay(ov.id);
     const hostRect = hostRef.current?.getBoundingClientRect();
     if (!hostRect || hostRect.width === 0 || hostRect.height === 0) return;
 
@@ -484,70 +629,108 @@ export function SlideCanvas({
     const origY = ov.y;
     const origW = ov.w;
     const origH = ov.h;
-    const minW = 4;
-    const minH = 3.5;
+    const minW = 3;
+    const minH = 2.5;
     const siblingOverlays = (slide.overlays ?? [])
       .filter((o) => o.id !== ov.id)
       .map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }));
     setIsDraggingOverlay(true);
 
+    let rafId = 0;
+    let pendingPatch: Partial<SlideOverlayElement> | null = null;
+    let latestPatch: Partial<SlideOverlayElement> | null = null;
+    let pendingGuides: SnapGuideLine[] | null = null;
+    let moved = false;
+
+    const flush = () => {
+      rafId = 0;
+      if (pendingGuides !== null) {
+        setActiveSnapGuides(pendingGuides);
+        pendingGuides = null;
+      }
+      if (pendingPatch) {
+        updateOverlay(ov.id, pendingPatch, false);
+        pendingPatch = null;
+      }
+    };
+
     const onMove = (ev: PointerEvent) => {
       const snap = ev.shiftKey ? snap5 : (v: number) => Math.round(v * 10) / 10;
       const dx = ((ev.clientX - startX) / hostRect.width) * 100;
       const dy = ((ev.clientY - startY) / hostRect.height) * 100;
+      if (Math.abs(dx) > 0.15 || Math.abs(dy) > 0.15) moved = true;
 
       if (mode === 'move') {
         const rawX = Math.max(0, Math.min(100 - origW, origX + dx));
         const rawY = Math.max(0, Math.min(100 - origH, origY + dy));
         if (ev.shiftKey) {
-          setActiveSnapGuides([]);
-          updateOverlay(ov.id, { x: snap5(rawX), y: snap5(rawY) });
+          pendingGuides = [];
+          latestPatch = { x: snap5(rawX), y: snap5(rawY) };
+          pendingPatch = latestPatch;
         } else {
           const snapped = computeSlideSnap(
             { x: rawX, y: rawY, w: origW, h: origH },
             siblingOverlays,
             { threshold: 1.25, disabled: ev.altKey }
           );
-          setActiveSnapGuides(snapped.guides);
-          updateOverlay(ov.id, {
+          pendingGuides = snapped.guides;
+          latestPatch = {
             x: Math.max(0, Math.min(100 - origW, snapped.x)),
             y: Math.max(0, Math.min(100 - origH, snapped.y)),
-          });
+          };
+          pendingPatch = latestPatch;
         }
-        return;
+      } else {
+        pendingGuides = [];
+        let x = origX;
+        let y = origY;
+        let w = origW;
+        let h = origH;
+
+        if (mode.includes('e')) {
+          w = Math.max(minW, Math.min(100 - origX, snap(origW + dx)));
+        }
+        if (mode.includes('s')) {
+          h = Math.max(minH, Math.min(100 - origY, snap(origH + dy)));
+        }
+        if (mode.includes('w')) {
+          const nextX = Math.max(0, Math.min(origX + origW - minW, snap(origX + dx)));
+          w = origW + (origX - nextX);
+          x = nextX;
+        }
+        if (mode.includes('n')) {
+          const nextY = Math.max(0, Math.min(origY + origH - minH, snap(origY + dy)));
+          h = origH + (origY - nextY);
+          y = nextY;
+        }
+
+        latestPatch = { x, y, w, h };
+        pendingPatch = latestPatch;
+        setOverlayResizeHud({
+          id: ov.id,
+          w: Math.round((w / 100) * LOGICAL_W),
+          h: Math.round((h / 100) * LOGICAL_H),
+        });
       }
 
-      setActiveSnapGuides([]);
-      let x = origX;
-      let y = origY;
-      let w = origW;
-      let h = origH;
-
-      if (mode.includes('e')) {
-        w = Math.max(minW, Math.min(100 - origX, snap(origW + dx)));
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flush);
       }
-      if (mode.includes('s')) {
-        h = Math.max(minH, Math.min(100 - origY, snap(origH + dy)));
-      }
-      if (mode.includes('w')) {
-        const nextX = Math.max(0, Math.min(origX + origW - minW, snap(origX + dx)));
-        w = origW + (origX - nextX);
-        x = nextX;
-      }
-      if (mode.includes('n')) {
-        const nextY = Math.max(0, Math.min(origY + origH - minH, snap(origY + dy)));
-        h = origH + (origY - nextY);
-        y = nextY;
-      }
-
-      updateOverlay(ov.id, { x, y, w, h });
     };
 
     const onUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       setIsDraggingOverlay(false);
       setActiveSnapGuides([]);
+      setOverlayResizeHud(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      if (moved && latestPatch) {
+        updateOverlay(ov.id, latestPatch, true);
+      }
     };
 
     window.addEventListener('pointermove', onMove);
@@ -561,6 +744,10 @@ export function SlideCanvas({
   useEffect(() => {
     setSelectedQuizIdx(null);
     setQuizRevealed(false);
+    setSelectedOverlayId(null);
+    setSelectedNativeKey(null);
+    setSelectedOoxmlIdx(null);
+    setOverlayResizeHud(null);
   }, [slide.id]);
 
   useEffect(() => {
@@ -683,7 +870,7 @@ export function SlideCanvas({
           y: dropY,
         };
         onChangeSlide?.({ overlays: [...(slide.overlays ?? []), inserted] }, true);
-        setSelectedOverlayId(inserted.id);
+        selectOverlay(inserted.id);
         return;
       } catch {
         // Fall through to file drop
@@ -726,7 +913,7 @@ export function SlideCanvas({
         };
         const withBlob = [...(slide.overlays ?? []), videoOv];
         onChangeSlide?.({ overlays: withBlob }, true);
-        setSelectedOverlayId(videoId);
+        selectOverlay(videoId);
         // Upload to local HTTP 206 media server so video seeks smoothly & persists across reloads
         void uploadSlideMediaFile(file).then((persistedUrl) => {
           if (!persistedUrl) return;
@@ -765,7 +952,7 @@ export function SlideCanvas({
           };
           const withImgBlob = [...(slide.overlays ?? []), imgOv];
           onChangeSlide?.({ overlays: withImgBlob }, true);
-          setSelectedOverlayId(imgId);
+          selectOverlay(imgId);
           void uploadSlideMediaFile(file).then((persistedUrl) => {
             if (!persistedUrl) return;
             onChangeSlide?.({
@@ -821,81 +1008,133 @@ export function SlideCanvas({
         : compact
           ? 'space-y-2.5'
           : 'space-y-3';
-    const textCls = isUltraDense
-      ? 'text-[11px] leading-[1.25]'
+    const bulletDefaultFs = isUltraDense ? 11 : isDense ? 12.5 : compact ? 14 : 15.5;
+    const lineHeightCls = isUltraDense
+      ? 'leading-[1.25]'
       : isDense
-        ? 'text-[12.5px] leading-[1.3]'
-        : compact
-          ? 'text-[14px] leading-snug'
-          : 'text-[15.5px] leading-snug';
+        ? 'leading-[1.3]'
+        : 'leading-snug';
     return (
       <div className="flex flex-col justify-between h-full py-0.5 min-h-0">
-        <ul className={`${listSpace} flex-1 min-h-0 ${editable ? 'overflow-y-auto pr-1' : 'overflow-hidden'}`}>
-          {bullets.map((item, idx) => (
-            <li key={idx} className="flex items-start gap-3">
-              <span
-                className="text-[11.5px] font-bold tabular-nums pt-[2px] shrink-0 w-5"
-                style={{ color: tpl.accent }}
-              >
-                {String(idx + 1).padStart(2, '0')}
-              </span>
-              {editable ? (
-                <textarea
-                  rows={1}
-                  value={item}
-                  onChange={(e) => {
-                    const next = bullets.map((b, bi) =>
-                      bi === idx ? e.target.value : b
-                    );
-                    onChangeSlide?.({ bullets: next });
-                  }}
-                  className={`${inputBase} ${textCls} resize-none overflow-hidden`}
-                  style={{ color: tpl.textColor, fieldSizing: 'content' } as React.CSSProperties}
-                />
-              ) : (
-                <span className={textCls}>
-                  {item}
+        <ul
+          className={`${listSpace} flex-1 min-h-0 ${
+            editable
+              ? isUltraDense
+                ? 'overflow-y-auto pr-1'
+                : 'overflow-visible pr-1'
+              : 'overflow-hidden'
+          }`}
+        >
+          {bullets.map((item, idx) => {
+            const blockKey = `bullet:${idx}`;
+            return (
+              <li key={idx} className="flex items-start gap-3">
+                <span
+                  className="text-[11.5px] font-bold tabular-nums pt-[3px] shrink-0 w-5"
+                  style={{ color: tpl.accent }}
+                >
+                  {String(idx + 1).padStart(2, '0')}
                 </span>
-              )}
-            </li>
-          ))}
+                <ResizableSlideBlock
+                  blockKey={blockKey}
+                  label={`Bullet ${idx + 1}`}
+                  defaultFontSize={bulletDefaultFs}
+                  styleOverride={slide.elementStyles?.[blockKey]}
+                  editable={editable}
+                  isSelected={selectedNativeKey === blockKey}
+                  canvasScale={scale}
+                  toolbarBelow={idx === 0}
+                  className="flex-1 min-w-0"
+                  onSelect={() => selectNative(blockKey, `Bullet ${idx + 1}`, bulletDefaultFs)}
+                  onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(blockKey, patch, pushUndo)}
+                  onResetStyle={() => resetNativeElementStyle(blockKey)}
+                  onDelete={
+                    bullets.length > 1
+                      ? () => {
+                          const next = bullets.filter((_, bi) => bi !== idx);
+                          onChangeSlide?.({ bullets: next }, true);
+                          clearAllSelection();
+                        }
+                      : undefined
+                  }
+                  deleteTitle="Remove bullet"
+                >
+                  {(fs) =>
+                    editable ? (
+                      <textarea
+                        rows={1}
+                        value={item}
+                        onChange={(e) => {
+                          const next = bullets.map((b, bi) => (bi === idx ? e.target.value : b));
+                          onChangeSlide?.({ bullets: next });
+                        }}
+                        className={`${inputBase} ${lineHeightCls} resize-none overflow-hidden`}
+                        style={
+                          {
+                            color: tpl.textColor,
+                            fontSize: `${fs}px`,
+                            fieldSizing: 'content',
+                          } as React.CSSProperties
+                        }
+                      />
+                    ) : (
+                      <span className={lineHeightCls} style={{ fontSize: `${fs}px` }}>
+                        {item}
+                      </span>
+                    )
+                  }
+                </ResizableSlideBlock>
+              </li>
+            );
+          })}
         </ul>
 
-      {slide.callout?.trim() && (
-        <div
-          className="mt-4 rounded-xl px-4 py-3 relative group/co"
-          style={{
-            backgroundColor: hexToRgba(tpl.accent, tpl.isDark ? 0.14 : 0.08),
-            border: `1px solid ${hexToRgba(tpl.accent, 0.3)}`,
-          }}
-        >
-          {editable ? (
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={slide.callout ?? ''}
-                placeholder="Optional takeaway"
-                onChange={(e) => onChangeSlide?.({ callout: e.target.value })}
-                className={`${inputBase} text-[12.5px] font-semibold flex-1`}
-                style={{ color: tpl.titleColor }}
-              />
-              <button
-                type="button"
-                title="Remove callout"
-                onClick={() => onChangeSlide?.({ callout: undefined }, true)}
-                className="p-1 rounded opacity-0 group-hover/co:opacity-100 focus:opacity-100 hover:bg-rose-500 hover:text-white text-[#64748B] transition-opacity cursor-pointer shrink-0"
+        {slide.callout?.trim() && (
+          <ResizableSlideBlock
+            blockKey="callout"
+            label="Callout"
+            defaultFontSize={12.5}
+            styleOverride={slide.elementStyles?.callout}
+            editable={editable}
+            isSelected={selectedNativeKey === 'callout'}
+            canvasScale={scale}
+            className="mt-4"
+            onSelect={() => selectNative('callout', 'Callout', 12.5)}
+            onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('callout', patch, pushUndo)}
+            onResetStyle={() => resetNativeElementStyle('callout')}
+            onDelete={() => {
+              onChangeSlide?.({ callout: undefined }, true);
+              clearAllSelection();
+            }}
+            deleteTitle="Remove callout"
+          >
+            {(fs) => (
+              <div
+                className="rounded-xl px-4 py-3 relative group/co w-full h-full"
+                style={{
+                  backgroundColor: hexToRgba(tpl.accent, tpl.isDark ? 0.14 : 0.08),
+                  border: `1px solid ${hexToRgba(tpl.accent, 0.3)}`,
+                }}
               >
-                <Trash2 className="w-3 h-3" />
-              </button>
-            </div>
-          ) : (
-            <div className="text-[12.5px] font-semibold" style={{ color: tpl.titleColor }}>
-              {slide.callout}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+                {editable ? (
+                  <input
+                    type="text"
+                    value={slide.callout ?? ''}
+                    placeholder="Optional takeaway"
+                    onChange={(e) => onChangeSlide?.({ callout: e.target.value })}
+                    className={`${inputBase} font-semibold flex-1`}
+                    style={{ color: tpl.titleColor, fontSize: `${fs}px` }}
+                  />
+                ) : (
+                  <div className="font-semibold" style={{ color: tpl.titleColor, fontSize: `${fs}px` }}>
+                    {slide.callout}
+                  </div>
+                )}
+              </div>
+            )}
+          </ResizableSlideBlock>
+        )}
+      </div>
     );
   };
 
@@ -906,7 +1145,7 @@ export function SlideCanvas({
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
       onPointerDown={() => {
-        if (selectedOverlayId) setSelectedOverlayId(null);
+        clearAllSelection();
       }}
       className={`relative w-full aspect-video overflow-hidden select-none ${className}`}
       style={{
@@ -932,6 +1171,8 @@ export function SlideCanvas({
           <OoxmlSlideRenderer
             scene={slide.ooxmlScene}
             editable={editable && !drawMode}
+            selectedIndex={selectedOoxmlIdx}
+            onSelectIndex={selectOoxml}
             onChangeScene={(nextScene, pushUndo) => onChangeSlide?.({ ooxmlScene: nextScene }, pushUndo)}
           />
         </div>
@@ -947,8 +1188,10 @@ export function SlideCanvas({
             tpl={tpl}
             editable={editable}
             hostRef={hostRef}
+            canvasScale={scale}
+            resizeHud={overlayResizeHud}
             selectedOverlayId={selectedOverlayId}
-            onSelectOverlay={setSelectedOverlayId}
+            onSelectOverlay={selectOverlay}
             onStartDrag={startOverlayDrag}
             onUpdateOverlay={updateOverlay}
             onDeleteOverlay={deleteOverlay}
@@ -957,7 +1200,7 @@ export function SlideCanvas({
             onPasteOverlay={(pasted) => {
               const copy: SlideOverlayElement = { ...pasted, id: makeSlideId('ov') };
               onChangeSlide?.({ overlays: [...(slide.overlays ?? []), copy] }, true);
-              setSelectedOverlayId(copy.id);
+              selectOverlay(copy.id);
             }}
             drawMode={drawMode}
             drawColor={drawColor}
@@ -1026,8 +1269,10 @@ export function SlideCanvas({
               tpl={tpl}
               editable={editable}
               hostRef={hostRef}
+              canvasScale={scale}
+              resizeHud={overlayResizeHud}
               selectedOverlayId={selectedOverlayId}
-              onSelectOverlay={setSelectedOverlayId}
+              onSelectOverlay={selectOverlay}
               onStartDrag={startOverlayDrag}
               onUpdateOverlay={updateOverlay}
               onDeleteOverlay={deleteOverlay}
@@ -1224,183 +1469,263 @@ export function SlideCanvas({
               }`}
             >
               <div className={`flex flex-col justify-center ${hasSplitImage ? 'w-[54%]' : 'max-w-[820px]'}`}>
-                {slide.kicker &&
-                  (editable ? (
-                    <div className="mb-3 flex items-center gap-1.5 group/kick">
-                      <input
-                        type="text"
-                        value={slide.kicker}
-                        onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
-                        className={`${inputBase} text-[13px] font-semibold tracking-wide`}
-                        style={{ color: tpl.accent }}
-                      />
-                      <button
-                        type="button"
-                        title="Remove tag"
-                        onClick={() => onChangeSlide?.({ kicker: undefined }, true)}
-                        className="p-0.5 rounded opacity-0 group-hover/kick:opacity-100 hover:bg-rose-500 hover:text-white text-[#64748B] transition-opacity cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="mb-3 text-[13px] font-semibold tracking-wide" style={{ color: tpl.accent }}>
-                      {slide.kicker}
-                    </div>
-                  ))}
-
-                {!slide.hideTitle && !slide.overlays?.some((o) => o.kind === '3d-text' && o.y < 42) && (editable ? (
-                  <div className="relative group/ttl flex items-start gap-1.5">
-                    <textarea
-                      rows={1}
-                      value={slide.title}
-                      placeholder="Click to add title"
-                      onChange={(e) => onChangeSlide?.({ title: e.target.value })}
-                      className={`${inputBase} ${
-                        hasSplitImage ? 'text-[38px]' : 'text-[44px]'
-                      } leading-[1.15] font-bold tracking-tight resize-none overflow-hidden`}
-                      style={{
-                        color: tpl.titleColor,
-                        fontFamily: tpl.displayFont,
-                        fieldSizing: 'content',
-                        ...(slide.is3D || slide.title3D
-                          ? {
-                              transform: 'perspective(680px) rotateX(8deg) rotateY(-5deg)',
-                              textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.72)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.62)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.52)}, 4px 4px 0 ${hexToRgba(tpl.accent, 0.42)}, 5px 5px 0 ${hexToRgba(tpl.accent, 0.32)}, 8px 10px 18px rgba(15,23,42,0.34)`,
-                            }
-                          : {}),
-                      } as React.CSSProperties}
-                    />
-                    <button
-                      type="button"
-                      title="Delete title"
-                      onClick={() => onChangeSlide?.({ title: '', hideTitle: true }, true)}
-                      className="mt-2 p-1 rounded-md opacity-0 group-hover/ttl:opacity-100 focus:opacity-100 bg-black/10 hover:bg-rose-500 hover:text-white text-[#64748B] transition-opacity cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <h1
-                    className={`${
-                      hasSplitImage ? 'text-[38px]' : 'text-[44px]'
-                    } leading-[1.15] font-bold tracking-tight`}
-                    style={{
-                      color: tpl.titleColor,
-                      fontFamily: tpl.displayFont,
-                      textWrap: 'balance',
-                      ...(slide.is3D || slide.title3D
-                        ? {
-                            transform: 'perspective(680px) rotateX(8deg) rotateY(-5deg)',
-                            textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.72)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.62)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.52)}, 4px 4px 0 ${hexToRgba(tpl.accent, 0.42)}, 5px 5px 0 ${hexToRgba(tpl.accent, 0.32)}, 8px 10px 18px rgba(15,23,42,0.34)`,
-                          }
-                        : {}),
+                {slide.kicker && (
+                  <ResizableSlideBlock
+                    blockKey="kicker"
+                    label="Tag"
+                    defaultFontSize={13}
+                    styleOverride={slide.elementStyles?.kicker}
+                    editable={editable}
+                    isSelected={selectedNativeKey === 'kicker'}
+                    canvasScale={scale}
+                    toolbarBelow
+                    className="mb-3"
+                    onSelect={() => selectNative('kicker', 'Tag', 13)}
+                    onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('kicker', patch, pushUndo)}
+                    onResetStyle={() => resetNativeElementStyle('kicker')}
+                    onDelete={() => {
+                      onChangeSlide?.({ kicker: undefined }, true);
+                      clearAllSelection();
                     }}
+                    deleteTitle="Remove tag"
                   >
-                    {slide.title}
-                  </h1>
-                ))}
+                    {(fs) =>
+                      editable ? (
+                        <input
+                          type="text"
+                          value={slide.kicker}
+                          onChange={(e) => onChangeSlide?.({ kicker: e.target.value })}
+                          className={`${inputBase} font-semibold tracking-wide`}
+                          style={{ color: tpl.accent, fontSize: `${fs}px` }}
+                        />
+                      ) : (
+                        <div className="font-semibold tracking-wide" style={{ color: tpl.accent, fontSize: `${fs}px` }}>
+                          {slide.kicker}
+                        </div>
+                      )
+                    }
+                  </ResizableSlideBlock>
+                )}
+
+                {!slide.hideTitle && !slide.overlays?.some((o) => o.kind === '3d-text' && o.y < 42) && (
+                  <ResizableSlideBlock
+                    blockKey="title"
+                    label="Title"
+                    defaultFontSize={hasSplitImage ? 38 : 44}
+                    styleOverride={slide.elementStyles?.title}
+                    editable={editable}
+                    isSelected={selectedNativeKey === 'title'}
+                    canvasScale={scale}
+                    toolbarBelow={!slide.kicker}
+                    onSelect={() => selectNative('title', 'Title', hasSplitImage ? 38 : 44)}
+                    onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('title', patch, pushUndo)}
+                    onResetStyle={() => resetNativeElementStyle('title')}
+                    onDelete={() => {
+                      onChangeSlide?.({ title: '', hideTitle: true }, true);
+                      clearAllSelection();
+                    }}
+                    deleteTitle="Delete title"
+                  >
+                    {(fs) =>
+                      editable ? (
+                        <textarea
+                          rows={1}
+                          value={slide.title}
+                          placeholder="Click to add title"
+                          onChange={(e) => onChangeSlide?.({ title: e.target.value })}
+                          className={`${inputBase} leading-[1.15] font-bold tracking-tight resize-none overflow-hidden`}
+                          style={
+                            {
+                              color: tpl.titleColor,
+                              fontFamily: tpl.displayFont,
+                              fontSize: `${fs}px`,
+                              fieldSizing: 'content',
+                              ...(slide.is3D || slide.title3D
+                                ? {
+                                    transform: 'perspective(680px) rotateX(8deg) rotateY(-5deg)',
+                                    textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.72)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.62)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.52)}, 4px 4px 0 ${hexToRgba(tpl.accent, 0.42)}, 5px 5px 0 ${hexToRgba(tpl.accent, 0.32)}, 8px 10px 18px rgba(15,23,42,0.34)`,
+                                  }
+                                : {}),
+                            } as React.CSSProperties
+                          }
+                        />
+                      ) : (
+                        <h1
+                          className="leading-[1.15] font-bold tracking-tight"
+                          style={{
+                            color: tpl.titleColor,
+                            fontFamily: tpl.displayFont,
+                            fontSize: `${fs}px`,
+                            textWrap: 'balance',
+                            ...(slide.is3D || slide.title3D
+                              ? {
+                                  transform: 'perspective(680px) rotateX(8deg) rotateY(-5deg)',
+                                  textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.72)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.62)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.52)}, 4px 4px 0 ${hexToRgba(tpl.accent, 0.42)}, 5px 5px 0 ${hexToRgba(tpl.accent, 0.32)}, 8px 10px 18px rgba(15,23,42,0.34)`,
+                                }
+                              : {}),
+                          }}
+                        >
+                          {slide.title}
+                        </h1>
+                      )
+                    }
+                  </ResizableSlideBlock>
+                )}
 
                 {!slide.hideTitle && !slide.hideSubtitle && (
                   <div className="w-14 h-[3px] my-5" style={{ backgroundColor: tpl.accent }} />
                 )}
 
-                {!slide.hideSubtitle && (slide.subtitle || editable) &&
-                  (editable ? (
-                    <div className="relative group/sub flex items-start gap-1.5 max-w-[680px]">
-                      <textarea
-                        rows={2}
-                        value={slide.subtitle ?? ''}
-                        placeholder="Click to add subtitle"
-                        onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
-                        className={`${inputBase} text-[17px] leading-relaxed resize-none overflow-hidden`}
-                        style={{ color: tpl.textColor, fieldSizing: 'content' } as React.CSSProperties}
-                      />
-                      <button
-                        type="button"
-                        title="Delete subtitle"
-                        onClick={() => onChangeSlide?.({ subtitle: '', hideSubtitle: true }, true)}
-                        className="mt-1 p-1 rounded-md opacity-0 group-hover/sub:opacity-100 focus:opacity-100 bg-black/10 hover:bg-rose-500 hover:text-white text-[#64748B] transition-opacity cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <p className="text-[17px] leading-relaxed max-w-[680px]" style={{ color: tpl.textColor }}>
-                      {slide.subtitle}
-                    </p>
-                  ))}
+                {!slide.hideSubtitle && (slide.subtitle || editable) && (
+                  <ResizableSlideBlock
+                    blockKey="subtitle"
+                    label="Subtitle"
+                    defaultFontSize={17}
+                    styleOverride={slide.elementStyles?.subtitle}
+                    editable={editable}
+                    isSelected={selectedNativeKey === 'subtitle'}
+                    canvasScale={scale}
+                    className="max-w-[680px]"
+                    onSelect={() => selectNative('subtitle', 'Subtitle', 17)}
+                    onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('subtitle', patch, pushUndo)}
+                    onResetStyle={() => resetNativeElementStyle('subtitle')}
+                    onDelete={() => {
+                      onChangeSlide?.({ subtitle: '', hideSubtitle: true }, true);
+                      clearAllSelection();
+                    }}
+                    deleteTitle="Delete subtitle"
+                  >
+                    {(fs) =>
+                      editable ? (
+                        <textarea
+                          rows={2}
+                          value={slide.subtitle ?? ''}
+                          placeholder="Click to add subtitle"
+                          onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
+                          className={`${inputBase} leading-relaxed resize-none overflow-hidden`}
+                          style={
+                            {
+                              color: tpl.textColor,
+                              fontSize: `${fs}px`,
+                              fieldSizing: 'content',
+                            } as React.CSSProperties
+                          }
+                        />
+                      ) : (
+                        <p className="leading-relaxed" style={{ color: tpl.textColor, fontSize: `${fs}px` }}>
+                          {slide.subtitle}
+                        </p>
+                      )
+                    }
+                  </ResizableSlideBlock>
+                )}
               </div>
 
               {hasSplitImage && <div className="w-[46%] h-[340px] shrink-0">{renderImageFrame()}</div>}
             </div>
           ) : (
             <div className="flex-1 flex flex-col min-h-0">
-              {/* Slide Header — deletable via hover Trash button, auto-suppresses if hidden or 3D title sits in title zone */}
+              {/* Slide Header — resizable & individually font-scalable Title and Subtitle */}
               {!slide.hideTitle && !slide.overlays?.some((o) => o.kind === '3d-text' && o.y < 36) && (
                 <div className={`${slide.subtitle ? 'mb-3.5' : 'mb-3'} group/hdr`}>
-                  {editable ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={slide.title}
-                        onChange={(e) => onChangeSlide?.({ title: e.target.value })}
-                        className={`${inputBase} text-[27px] leading-tight font-bold tracking-tight flex-1`}
-                        style={{
-                          color: tpl.titleColor,
-                          fontFamily: tpl.displayFont,
-                          ...(slide.is3D || slide.title3D
-                            ? {
-                                transform: 'perspective(680px) rotateX(6deg) rotateY(-4deg)',
-                                transformOrigin: 'left center',
-                                textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.5)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.35)}, 5px 7px 14px rgba(15,23,42,0.28)`,
-                              }
-                            : {}),
-                        }}
-                      />
-                      <button
-                        type="button"
-                        title="Delete slide title"
-                        onClick={() => onChangeSlide?.({ title: '', hideTitle: true }, true)}
-                        className="p-1 rounded-md opacity-0 group-hover/hdr:opacity-100 focus:opacity-100 bg-black/10 hover:bg-rose-500 hover:text-white text-[#64748B] transition-opacity cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <h2
-                      className="text-[27px] leading-tight font-bold tracking-tight"
-                      style={{
-                        color: tpl.titleColor,
-                        fontFamily: tpl.displayFont,
-                        textWrap: 'balance',
-                        ...(slide.is3D || slide.title3D
-                          ? {
-                              transform: 'perspective(680px) rotateX(6deg) rotateY(-4deg)',
-                              transformOrigin: 'left center',
-                              textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.5)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.35)}, 5px 7px 14px rgba(15,23,42,0.28)`,
-                            }
-                          : {}),
-                      }}
-                    >
-                      {slide.title}
-                    </h2>
-                  )}
+                  <ResizableSlideBlock
+                    blockKey="title"
+                    label="Title"
+                    defaultFontSize={27}
+                    styleOverride={slide.elementStyles?.title}
+                    editable={editable}
+                    isSelected={selectedNativeKey === 'title'}
+                    canvasScale={scale}
+                    toolbarBelow
+                    onSelect={() => selectNative('title', 'Title', 27)}
+                    onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('title', patch, pushUndo)}
+                    onResetStyle={() => resetNativeElementStyle('title')}
+                    onDelete={() => {
+                      onChangeSlide?.({ title: '', hideTitle: true }, true);
+                      clearAllSelection();
+                    }}
+                    deleteTitle="Delete slide title"
+                  >
+                    {(fs) =>
+                      editable ? (
+                        <input
+                          type="text"
+                          value={slide.title}
+                          onChange={(e) => onChangeSlide?.({ title: e.target.value })}
+                          className={`${inputBase} leading-tight font-bold tracking-tight flex-1`}
+                          style={{
+                            color: tpl.titleColor,
+                            fontFamily: tpl.displayFont,
+                            fontSize: `${fs}px`,
+                            ...(slide.is3D || slide.title3D
+                              ? {
+                                  transform: 'perspective(680px) rotateX(6deg) rotateY(-4deg)',
+                                  transformOrigin: 'left center',
+                                  textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.5)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.35)}, 5px 7px 14px rgba(15,23,42,0.28)`,
+                                }
+                              : {}),
+                          }}
+                        />
+                      ) : (
+                        <h2
+                          className="leading-tight font-bold tracking-tight"
+                          style={{
+                            color: tpl.titleColor,
+                            fontFamily: tpl.displayFont,
+                            fontSize: `${fs}px`,
+                            textWrap: 'balance',
+                            ...(slide.is3D || slide.title3D
+                              ? {
+                                  transform: 'perspective(680px) rotateX(6deg) rotateY(-4deg)',
+                                  transformOrigin: 'left center',
+                                  textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.5)}, 3px 3px 0 ${hexToRgba(tpl.accent, 0.35)}, 5px 7px 14px rgba(15,23,42,0.28)`,
+                                }
+                              : {}),
+                          }}
+                        >
+                          {slide.title}
+                        </h2>
+                      )
+                    }
+                  </ResizableSlideBlock>
 
-                  {slide.subtitle &&
-                    (editable ? (
-                      <input
-                        type="text"
-                        value={slide.subtitle}
-                        onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
-                        className={`${inputBase} text-[13px] mt-0.5`}
-                        style={{ color: tpl.mutedColor }}
-                      />
-                    ) : (
-                      <p className="text-[13px] mt-0.5 line-clamp-2" style={{ color: tpl.mutedColor }}>
-                        {slide.subtitle}
-                      </p>
-                    ))}
+                  {slide.subtitle && (
+                    <ResizableSlideBlock
+                      blockKey="subtitle"
+                      label="Subtitle"
+                      defaultFontSize={13}
+                      styleOverride={slide.elementStyles?.subtitle}
+                      editable={editable}
+                      isSelected={selectedNativeKey === 'subtitle'}
+                      canvasScale={scale}
+                      toolbarBelow
+                      className="mt-0.5"
+                      onSelect={() => selectNative('subtitle', 'Subtitle', 13)}
+                      onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('subtitle', patch, pushUndo)}
+                      onResetStyle={() => resetNativeElementStyle('subtitle')}
+                      onDelete={() => {
+                        onChangeSlide?.({ subtitle: undefined }, true);
+                        clearAllSelection();
+                      }}
+                      deleteTitle="Delete subtitle"
+                    >
+                      {(fs) =>
+                        editable ? (
+                          <input
+                            type="text"
+                            value={slide.subtitle}
+                            onChange={(e) => onChangeSlide?.({ subtitle: e.target.value })}
+                            className={inputBase}
+                            style={{ color: tpl.mutedColor, fontSize: `${fs}px` }}
+                          />
+                        ) : (
+                          <p className="line-clamp-2" style={{ color: tpl.mutedColor, fontSize: `${fs}px` }}>
+                            {slide.subtitle}
+                          </p>
+                        )
+                      }
+                    </ResizableSlideBlock>
+                  )}
                 </div>
               )}
 
@@ -1428,81 +1753,134 @@ export function SlideCanvas({
                         gridTemplateColumns: `repeat(${Math.min(4, slide.metrics.length)}, minmax(0, 1fr))`,
                       }}
                     >
-                      {slide.metrics.map((m, i) => (
-                        <div
-                          key={i}
-                          className="rounded-xl p-5 flex flex-col justify-between min-h-[172px]"
-                          style={{
-                            backgroundColor: tpl.surface,
-                            border: `1px solid ${tpl.surfaceBorder}`,
-                          }}
-                        >
-                          <div>
-                            <div className="w-7 h-[3px] mb-3.5" style={{ backgroundColor: tpl.accent }} />
-                            {editable ? (
-                              <input
-                                type="text"
-                                value={m.value}
-                                onChange={(e) => {
-                                  const next = slide.metrics!.map((item, idx) =>
-                                    idx === i ? { ...item, value: e.target.value } : item
-                                  );
-                                  onChangeSlide?.({ metrics: next });
-                                }}
-                                className={`${inputBase} text-[36px] font-bold leading-none tabular-nums`}
-                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
-                              />
-                            ) : (
-                              <div
-                                className="text-[36px] font-bold leading-none tabular-nums"
-                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                      {slide.metrics.map((m, i) => {
+                        const valKey = `metric:${i}:value`;
+                        const lblKey = `metric:${i}:label`;
+                        const detKey = `metric:${i}:detail`;
+                        return (
+                          <div
+                            key={i}
+                            className="rounded-xl p-5 flex flex-col justify-between min-h-[172px]"
+                            style={{
+                              backgroundColor: tpl.surface,
+                              border: `1px solid ${tpl.surfaceBorder}`,
+                            }}
+                          >
+                            <div>
+                              <div className="w-7 h-[3px] mb-3.5" style={{ backgroundColor: tpl.accent }} />
+                              <ResizableSlideBlock
+                                blockKey={valKey}
+                                label={`Metric ${i + 1}`}
+                                defaultFontSize={36}
+                                styleOverride={slide.elementStyles?.[valKey]}
+                                editable={editable}
+                                isSelected={selectedNativeKey === valKey}
+                                canvasScale={scale}
+                                toolbarBelow
+                                onSelect={() => selectNative(valKey, `Metric ${i + 1}`, 36)}
+                                onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(valKey, patch, pushUndo)}
+                                onResetStyle={() => resetNativeElementStyle(valKey)}
                               >
-                                {m.value}
-                              </div>
-                            )}
+                                {(fs) =>
+                                  editable ? (
+                                    <input
+                                      type="text"
+                                      value={m.value}
+                                      onChange={(e) => {
+                                        const next = slide.metrics!.map((item, idx) =>
+                                          idx === i ? { ...item, value: e.target.value } : item
+                                        );
+                                        onChangeSlide?.({ metrics: next });
+                                      }}
+                                      className={`${inputBase} font-bold leading-none tabular-nums`}
+                                      style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fontSize: `${fs}px` }}
+                                    />
+                                  ) : (
+                                    <div
+                                      className="font-bold leading-none tabular-nums"
+                                      style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fontSize: `${fs}px` }}
+                                    >
+                                      {m.value}
+                                    </div>
+                                  )
+                                }
+                              </ResizableSlideBlock>
+                            </div>
+                            <div className="mt-4">
+                              <ResizableSlideBlock
+                                blockKey={lblKey}
+                                label={`Label ${i + 1}`}
+                                defaultFontSize={13.5}
+                                styleOverride={slide.elementStyles?.[lblKey]}
+                                editable={editable}
+                                isSelected={selectedNativeKey === lblKey}
+                                canvasScale={scale}
+                                onSelect={() => selectNative(lblKey, `Label ${i + 1}`, 13.5)}
+                                onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(lblKey, patch, pushUndo)}
+                                onResetStyle={() => resetNativeElementStyle(lblKey)}
+                              >
+                                {(fs) =>
+                                  editable ? (
+                                    <input
+                                      type="text"
+                                      value={m.label}
+                                      onChange={(e) => {
+                                        const next = slide.metrics!.map((item, idx) =>
+                                          idx === i ? { ...item, label: e.target.value } : item
+                                        );
+                                        onChangeSlide?.({ metrics: next });
+                                      }}
+                                      className={`${inputBase} font-semibold`}
+                                      style={{ color: tpl.textColor, fontSize: `${fs}px` }}
+                                    />
+                                  ) : (
+                                    <div className="font-semibold" style={{ color: tpl.textColor, fontSize: `${fs}px` }}>
+                                      {m.label}
+                                    </div>
+                                  )
+                                }
+                              </ResizableSlideBlock>
+                              {(m.detail || editable) && (
+                                <ResizableSlideBlock
+                                  blockKey={detKey}
+                                  label={`Detail ${i + 1}`}
+                                  defaultFontSize={11.5}
+                                  styleOverride={slide.elementStyles?.[detKey]}
+                                  editable={editable}
+                                  isSelected={selectedNativeKey === detKey}
+                                  canvasScale={scale}
+                                  className="mt-1"
+                                  onSelect={() => selectNative(detKey, `Detail ${i + 1}`, 11.5)}
+                                  onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(detKey, patch, pushUndo)}
+                                  onResetStyle={() => resetNativeElementStyle(detKey)}
+                                >
+                                  {(fs) =>
+                                    editable ? (
+                                      <input
+                                        type="text"
+                                        value={m.detail ?? ''}
+                                        placeholder="Context"
+                                        onChange={(e) => {
+                                          const next = slide.metrics!.map((item, idx) =>
+                                            idx === i ? { ...item, detail: e.target.value } : item
+                                          );
+                                          onChangeSlide?.({ metrics: next });
+                                        }}
+                                        className={inputBase}
+                                        style={{ color: tpl.mutedColor, fontSize: `${fs}px` }}
+                                      />
+                                    ) : (
+                                      <div style={{ color: tpl.mutedColor, fontSize: `${fs}px` }}>
+                                        {m.detail}
+                                      </div>
+                                    )
+                                  }
+                                </ResizableSlideBlock>
+                              )}
+                            </div>
                           </div>
-                          <div className="mt-4">
-                            {editable ? (
-                              <input
-                                type="text"
-                                value={m.label}
-                                onChange={(e) => {
-                                  const next = slide.metrics!.map((item, idx) =>
-                                    idx === i ? { ...item, label: e.target.value } : item
-                                  );
-                                  onChangeSlide?.({ metrics: next });
-                                }}
-                                className={`${inputBase} text-[13.5px] font-semibold`}
-                                style={{ color: tpl.textColor }}
-                              />
-                            ) : (
-                              <div className="text-[13.5px] font-semibold" style={{ color: tpl.textColor }}>
-                                {m.label}
-                              </div>
-                            )}
-                            {(m.detail || editable) &&
-                              (editable ? (
-                                <input
-                                  type="text"
-                                  value={m.detail ?? ''}
-                                  placeholder="Context"
-                                  onChange={(e) => {
-                                    const next = slide.metrics!.map((item, idx) =>
-                                      idx === i ? { ...item, detail: e.target.value } : item
-                                    );
-                                    onChangeSlide?.({ metrics: next });
-                                  }}
-                                  className={`${inputBase} text-[11.5px] mt-1`}
-                                  style={{ color: tpl.mutedColor }}
-                                />
-                              ) : (
-                                <div className="text-[11.5px] mt-1" style={{ color: tpl.mutedColor }}>
-                                  {m.detail}
-                                </div>
-                              ))}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                     {slide.callout && (
                       <div className="text-[12.5px] font-medium" style={{ color: tpl.mutedColor }}>
@@ -1512,75 +1890,115 @@ export function SlideCanvas({
                   </div>
                 ) : slide.layout === 'two-column' && slide.columns ? (
                   <div className="grid grid-cols-2 gap-5 h-full max-h-[296px]">
-                    {slide.columns.map((col, ci) => (
-                      <div
-                        key={ci}
-                        className="rounded-xl p-5 flex flex-col"
-                        style={{
-                          backgroundColor: tpl.surface,
-                          border: `1px solid ${tpl.surfaceBorder}`,
-                        }}
-                      >
-                        {editable ? (
-                          <input
-                            type="text"
-                            value={col.heading}
-                            onChange={(e) => {
-                              const next: [typeof col, typeof col] = [
-                                ci === 0 ? { ...col, heading: e.target.value } : slide.columns![0],
-                                ci === 1 ? { ...col, heading: e.target.value } : slide.columns![1],
-                              ];
-                              onChangeSlide?.({ columns: next });
-                            }}
-                            className={`${inputBase} text-[15px] font-bold pb-2.5 mb-3`}
-                            style={{
-                              color: ci === 0 ? tpl.mutedColor : tpl.accent,
-                              fontFamily: tpl.displayFont,
-                              borderBottom: `1px solid ${tpl.surfaceBorder}`,
-                            }}
-                          />
-                        ) : (
-                          <div
-                            className="text-[15px] font-bold pb-2.5 mb-3"
-                            style={{
-                              color: ci === 0 ? tpl.mutedColor : tpl.accent,
-                              fontFamily: tpl.displayFont,
-                              borderBottom: `1px solid ${tpl.surfaceBorder}`,
-                            }}
+                    {slide.columns.map((col, ci) => {
+                      const headingKey = `col:${ci}:heading`;
+                      return (
+                        <div
+                          key={ci}
+                          className="rounded-xl p-5 flex flex-col"
+                          style={{
+                            backgroundColor: tpl.surface,
+                            border: `1px solid ${tpl.surfaceBorder}`,
+                          }}
+                        >
+                          <ResizableSlideBlock
+                            blockKey={headingKey}
+                            label={`Column ${ci + 1}`}
+                            defaultFontSize={15}
+                            styleOverride={slide.elementStyles?.[headingKey]}
+                            editable={editable}
+                            isSelected={selectedNativeKey === headingKey}
+                            canvasScale={scale}
+                            toolbarBelow
+                            className="pb-2.5 mb-3"
+                            style={{ borderBottom: `1px solid ${tpl.surfaceBorder}` }}
+                            onSelect={() => selectNative(headingKey, `Column ${ci + 1}`, 15)}
+                            onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(headingKey, patch, pushUndo)}
+                            onResetStyle={() => resetNativeElementStyle(headingKey)}
                           >
-                            {col.heading}
-                          </div>
-                        )}
-                        <ul className="space-y-2.5 flex-1">
-                          {col.points.map((pt, pi) => (
-                            <li key={pi} className="flex items-start gap-2.5 text-[13px] leading-snug">
-                              <span
-                                className="w-1.5 h-1.5 rounded-full mt-[6px] shrink-0"
-                                style={{ backgroundColor: ci === 0 ? tpl.mutedColor : tpl.accent }}
-                              />
-                              {editable ? (
+                            {(fs) =>
+                              editable ? (
                                 <input
                                   type="text"
-                                  value={pt}
+                                  value={col.heading}
                                   onChange={(e) => {
-                                    const pts = col.points.map((x, idx) => (idx === pi ? e.target.value : x));
                                     const next: [typeof col, typeof col] = [
-                                      ci === 0 ? { ...col, points: pts } : slide.columns![0],
-                                      ci === 1 ? { ...col, points: pts } : slide.columns![1],
+                                      ci === 0 ? { ...col, heading: e.target.value } : slide.columns![0],
+                                      ci === 1 ? { ...col, heading: e.target.value } : slide.columns![1],
                                     ];
                                     onChangeSlide?.({ columns: next });
                                   }}
-                                  className={`${inputBase} text-[13px]`}
-                                  style={{ color: tpl.textColor }}
+                                  className={`${inputBase} font-bold`}
+                                  style={{
+                                    color: ci === 0 ? tpl.mutedColor : tpl.accent,
+                                    fontFamily: tpl.displayFont,
+                                    fontSize: `${fs}px`,
+                                  }}
                                 />
                               ) : (
-                                <span>{pt}</span>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
+                                <div
+                                  className="font-bold"
+                                  style={{
+                                    color: ci === 0 ? tpl.mutedColor : tpl.accent,
+                                    fontFamily: tpl.displayFont,
+                                    fontSize: `${fs}px`,
+                                  }}
+                                >
+                                  {col.heading}
+                                </div>
+                              )
+                            }
+                          </ResizableSlideBlock>
+                          <ul className="space-y-2.5 flex-1">
+                            {col.points.map((pt, pi) => {
+                              const ptKey = `col:${ci}:point:${pi}`;
+                              return (
+                                <li key={pi} className="flex items-start gap-2.5 leading-snug">
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full mt-[6px] shrink-0"
+                                    style={{ backgroundColor: ci === 0 ? tpl.mutedColor : tpl.accent }}
+                                  />
+                                  <ResizableSlideBlock
+                                    blockKey={ptKey}
+                                    label={`Point ${pi + 1}`}
+                                    defaultFontSize={13}
+                                    styleOverride={slide.elementStyles?.[ptKey]}
+                                    editable={editable}
+                                    isSelected={selectedNativeKey === ptKey}
+                                    canvasScale={scale}
+                                    className="flex-1 min-w-0"
+                                    onSelect={() => selectNative(ptKey, `Point ${pi + 1}`, 13)}
+                                    onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(ptKey, patch, pushUndo)}
+                                    onResetStyle={() => resetNativeElementStyle(ptKey)}
+                                  >
+                                    {(fs) =>
+                                      editable ? (
+                                        <input
+                                          type="text"
+                                          value={pt}
+                                          onChange={(e) => {
+                                            const pts = col.points.map((x, idx) => (idx === pi ? e.target.value : x));
+                                            const next: [typeof col, typeof col] = [
+                                              ci === 0 ? { ...col, points: pts } : slide.columns![0],
+                                              ci === 1 ? { ...col, points: pts } : slide.columns![1],
+                                            ];
+                                            onChangeSlide?.({ columns: next });
+                                          }}
+                                          className={inputBase}
+                                          style={{ color: tpl.textColor, fontSize: `${fs}px` }}
+                                        />
+                                      ) : (
+                                        <span style={{ fontSize: `${fs}px` }}>{pt}</span>
+                                      )
+                                    }
+                                  </ResizableSlideBlock>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : slide.layout === 'timeline' && slide.timeline && slide.timeline.length > 0 ? (
                   <div className="relative pt-1">
@@ -1594,64 +2012,100 @@ export function SlideCanvas({
                         gridTemplateColumns: `repeat(${Math.min(5, slide.timeline.length)}, minmax(0, 1fr))`,
                       }}
                     >
-                      {slide.timeline.map((step, i) => (
-                        <div key={i} className="flex flex-col">
-                          <div className="text-[11.5px] font-bold mb-2 tabular-nums" style={{ color: tpl.accent }}>
-                            {step.phase}
-                          </div>
-                          <div
-                            className="w-3.5 h-3.5 rounded-full mb-4"
-                            style={{ backgroundColor: tpl.accent }}
-                          />
-                          <div
-                            className="rounded-xl p-4 flex-1 min-h-[168px]"
-                            style={{
-                              backgroundColor: tpl.surface,
-                              border: `1px solid ${tpl.surfaceBorder}`,
-                            }}
-                          >
-                            {editable ? (
-                              <input
-                                type="text"
-                                value={step.title}
-                                onChange={(e) => {
-                                  const next = slide.timeline!.map((s, idx) =>
-                                    idx === i ? { ...s, title: e.target.value } : s
-                                  );
-                                  onChangeSlide?.({ timeline: next });
-                                }}
-                                className={`${inputBase} text-[13.5px] font-bold mb-1.5`}
-                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
-                              />
-                            ) : (
-                              <div
-                                className="text-[13.5px] font-bold mb-1.5"
-                                style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
+                      {slide.timeline.map((step, i) => {
+                        const tKey = `timeline:${i}:title`;
+                        const dKey = `timeline:${i}:detail`;
+                        return (
+                          <div key={i} className="flex flex-col">
+                            <div className="text-[11.5px] font-bold mb-2 tabular-nums" style={{ color: tpl.accent }}>
+                              {step.phase}
+                            </div>
+                            <div
+                              className="w-3.5 h-3.5 rounded-full mb-4"
+                              style={{ backgroundColor: tpl.accent }}
+                            />
+                            <div
+                              className="rounded-xl p-4 flex-1 min-h-[168px]"
+                              style={{
+                                backgroundColor: tpl.surface,
+                                border: `1px solid ${tpl.surfaceBorder}`,
+                              }}
+                            >
+                              <ResizableSlideBlock
+                                blockKey={tKey}
+                                label={`Step ${i + 1}`}
+                                defaultFontSize={13.5}
+                                styleOverride={slide.elementStyles?.[tKey]}
+                                editable={editable}
+                                isSelected={selectedNativeKey === tKey}
+                                canvasScale={scale}
+                                toolbarBelow
+                                className="mb-1.5"
+                                onSelect={() => selectNative(tKey, `Step ${i + 1}`, 13.5)}
+                                onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(tKey, patch, pushUndo)}
+                                onResetStyle={() => resetNativeElementStyle(tKey)}
                               >
-                                {step.title}
-                              </div>
-                            )}
-                            {editable ? (
-                              <textarea
-                                rows={4}
-                                value={step.detail}
-                                onChange={(e) => {
-                                  const next = slide.timeline!.map((s, idx) =>
-                                    idx === i ? { ...s, detail: e.target.value } : s
-                                  );
-                                  onChangeSlide?.({ timeline: next });
-                                }}
-                                className={`${inputBase} text-[12px] leading-snug`}
-                                style={{ color: tpl.textColor }}
-                              />
-                            ) : (
-                              <p className="text-[12px] leading-snug" style={{ color: tpl.textColor }}>
-                                {step.detail}
-                              </p>
-                            )}
+                                {(fs) =>
+                                  editable ? (
+                                    <input
+                                      type="text"
+                                      value={step.title}
+                                      onChange={(e) => {
+                                        const next = slide.timeline!.map((s, idx) =>
+                                          idx === i ? { ...s, title: e.target.value } : s
+                                        );
+                                        onChangeSlide?.({ timeline: next });
+                                      }}
+                                      className={`${inputBase} font-bold`}
+                                      style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fontSize: `${fs}px` }}
+                                    />
+                                  ) : (
+                                    <div
+                                      className="font-bold"
+                                      style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fontSize: `${fs}px` }}
+                                    >
+                                      {step.title}
+                                    </div>
+                                  )
+                                }
+                              </ResizableSlideBlock>
+                              <ResizableSlideBlock
+                                blockKey={dKey}
+                                label={`Detail ${i + 1}`}
+                                defaultFontSize={12}
+                                styleOverride={slide.elementStyles?.[dKey]}
+                                editable={editable}
+                                isSelected={selectedNativeKey === dKey}
+                                canvasScale={scale}
+                                onSelect={() => selectNative(dKey, `Detail ${i + 1}`, 12)}
+                                onChangeStyle={(patch, pushUndo) => updateNativeElementStyle(dKey, patch, pushUndo)}
+                                onResetStyle={() => resetNativeElementStyle(dKey)}
+                              >
+                                {(fs) =>
+                                  editable ? (
+                                    <textarea
+                                      rows={4}
+                                      value={step.detail}
+                                      onChange={(e) => {
+                                        const next = slide.timeline!.map((s, idx) =>
+                                          idx === i ? { ...s, detail: e.target.value } : s
+                                        );
+                                        onChangeSlide?.({ timeline: next });
+                                      }}
+                                      className={`${inputBase} leading-snug`}
+                                      style={{ color: tpl.textColor, fontSize: `${fs}px` }}
+                                    />
+                                  ) : (
+                                    <p className="leading-snug" style={{ color: tpl.textColor, fontSize: `${fs}px` }}>
+                                      {step.detail}
+                                    </p>
+                                  )
+                                }
+                              </ResizableSlideBlock>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ) : slide.layout === 'comparison' && slide.comparison ? (
@@ -1706,24 +2160,39 @@ export function SlideCanvas({
                     >
                       “
                     </div>
-                    {editable ? (
-                      <textarea
-                        rows={3}
-                        value={slide.quote.text}
-                        onChange={(e) =>
-                          onChangeSlide?.({ quote: { ...slide.quote!, text: e.target.value } })
-                        }
-                        className={`${inputBase} text-[21px] leading-snug font-medium`}
-                        style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
-                      />
-                    ) : (
-                      <blockquote
-                        className="text-[21px] leading-snug font-medium"
-                        style={{ color: tpl.titleColor, fontFamily: tpl.displayFont }}
-                      >
-                        {slide.quote.text}
-                      </blockquote>
-                    )}
+                    <ResizableSlideBlock
+                      blockKey="quote"
+                      label="Quote"
+                      defaultFontSize={21}
+                      styleOverride={slide.elementStyles?.quote}
+                      editable={editable}
+                      isSelected={selectedNativeKey === 'quote'}
+                      canvasScale={scale}
+                      onSelect={() => selectNative('quote', 'Quote', 21)}
+                      onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('quote', patch, pushUndo)}
+                      onResetStyle={() => resetNativeElementStyle('quote')}
+                    >
+                      {(fs) =>
+                        editable ? (
+                          <textarea
+                            rows={3}
+                            value={slide.quote!.text}
+                            onChange={(e) =>
+                              onChangeSlide?.({ quote: { ...slide.quote!, text: e.target.value } })
+                            }
+                            className={`${inputBase} leading-snug font-medium`}
+                            style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fontSize: `${fs}px` }}
+                          />
+                        ) : (
+                          <blockquote
+                            className="leading-snug font-medium"
+                            style={{ color: tpl.titleColor, fontFamily: tpl.displayFont, fontSize: `${fs}px` }}
+                          >
+                            {slide.quote!.text}
+                          </blockquote>
+                        )
+                      }
+                    </ResizableSlideBlock>
                     <div className="mt-5">
                       <div className="text-[13px] font-bold" style={{ color: tpl.accent }}>
                         {slide.quote.author}
@@ -2449,83 +2918,89 @@ export function SlideCanvas({
               className="pt-2.5 mt-auto flex items-center justify-between text-[10.5px] font-medium group/ftr"
               style={{ color: tpl.mutedColor }}
             >
-              <div
-                tabIndex={editable ? 0 : undefined}
-                onKeyDown={(e) => {
-                  if (!editable) return;
-                  if (e.key === 'Delete' || e.key === 'Backspace') {
-                    e.preventDefault();
-                    onChangeSlide?.({ hideFooter: true }, true);
-                  }
+              <ResizableSlideBlock
+                blockKey="footer"
+                label="Footer"
+                defaultFontSize={10.5}
+                styleOverride={slide.elementStyles?.footer}
+                editable={editable}
+                isSelected={selectedNativeKey === 'footer'}
+                canvasScale={scale}
+                className="max-w-[700px]"
+                onSelect={() => selectNative('footer', 'Footer', 10.5)}
+                onChangeStyle={(patch, pushUndo) => updateNativeElementStyle('footer', patch, pushUndo)}
+                onResetStyle={() => resetNativeElementStyle('footer')}
+                onDelete={() => {
+                  onChangeSlide?.({ hideFooter: true }, true);
+                  clearAllSelection();
                 }}
-                className={`inline-flex items-center gap-1.5 max-w-[700px] rounded transition-colors ${
-                  editable
-                    ? 'px-1 -ml-1 py-0.5 hover:ring-1 hover:ring-[#2563EB]/40 focus:outline-none focus:ring-2 focus:ring-[#2563EB]'
-                    : ''
-                }`}
+                deleteTitle="Delete footer"
               >
-                <span
-                  className={`truncate max-w-[640px] ${slide.footer3D ? 'font-bold tracking-wide' : ''}`}
-                  style={
-                    slide.footer3D
-                      ? {
-                          color: tpl.titleColor,
-                          transform: 'perspective(500px) rotateX(6deg) rotateY(-3deg)',
-                          textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.4)}, 3px 4px 8px rgba(15,23,42,0.28)`,
-                        }
-                      : undefined
-                  }
-                >
-                  {slide.citation || brand?.footerText || brand?.companyName || deckTitle}
-                </span>
-                {editable && (
-                  <span className="inline-flex items-center gap-0.5 opacity-0 group-hover/ftr:opacity-100 group-focus/ftr:opacity-100 transition-opacity shrink-0">
-                    <button
-                      type="button"
-                      title="Convert footer to draggable/resizable layer"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const text = slide.citation || brand?.footerText || brand?.companyName || deckTitle;
-                        const newOv: SlideOverlayElement = {
-                          id: makeSlideId('lbl'),
-                          kind: 'text',
-                          x: 5,
-                          y: 90,
-                          w: 50,
-                          h: 7,
-                          text,
-                          color: tpl.mutedColor,
-                          fontSize: 11,
-                          fontWeight: 'normal',
-                          opacity: 1,
-                        };
-                        onChangeSlide?.(
-                          {
-                            hideFooter: true,
-                            overlays: [...(slide.overlays ?? []), newOv],
-                          },
-                          true
-                        );
-                        setSelectedOverlayId(newOv.id);
-                      }}
-                      className="p-0.5 rounded bg-black/10 hover:bg-[#2563EB] hover:text-white cursor-pointer"
-                    >
-                      <MoveHorizontal className="w-2.5 h-2.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Delete footer (Del)"
-                      onClick={(e) => {
-                        e.stopPropagation();
+                {(fs) => (
+                  <div
+                    tabIndex={editable ? 0 : undefined}
+                    onKeyDown={(e) => {
+                      if (!editable) return;
+                      if (e.key === 'Delete' || e.key === 'Backspace') {
+                        e.preventDefault();
                         onChangeSlide?.({ hideFooter: true }, true);
+                        clearAllSelection();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 max-w-full rounded px-1 -ml-1 py-0.5 focus:outline-none"
+                  >
+                    <span
+                      className={`truncate max-w-[640px] ${slide.footer3D ? 'font-bold tracking-wide' : ''}`}
+                      style={{
+                        fontSize: `${fs}px`,
+                        ...(slide.footer3D
+                          ? {
+                              color: tpl.titleColor,
+                              transform: 'perspective(500px) rotateX(6deg) rotateY(-3deg)',
+                              textShadow: `1px 1px 0 ${hexToRgba(tpl.accent, 0.65)}, 2px 2px 0 ${hexToRgba(tpl.accent, 0.4)}, 3px 4px 8px rgba(15,23,42,0.28)`,
+                            }
+                          : {}),
                       }}
-                      className="p-0.5 rounded bg-black/10 hover:bg-rose-500 hover:text-white cursor-pointer"
                     >
-                      <Trash2 className="w-2.5 h-2.5" />
-                    </button>
-                  </span>
+                      {slide.citation || brand?.footerText || brand?.companyName || deckTitle}
+                    </span>
+                    {editable && (
+                      <button
+                        type="button"
+                        title="Detach footer to freeform layer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const text = slide.citation || brand?.footerText || brand?.companyName || deckTitle;
+                          const newOv: SlideOverlayElement = {
+                            id: makeSlideId('lbl'),
+                            kind: 'text',
+                            x: 5,
+                            y: 90,
+                            w: 50,
+                            h: 7,
+                            text,
+                            color: tpl.mutedColor,
+                            fontSize: Math.round(fs),
+                            fontWeight: 'normal',
+                            opacity: 1,
+                          };
+                          onChangeSlide?.(
+                            {
+                              hideFooter: true,
+                              overlays: [...(slide.overlays ?? []), newOv],
+                            },
+                            true
+                          );
+                          selectOverlay(newOv.id);
+                        }}
+                        className="p-0.5 rounded opacity-0 group-hover/ftr:opacity-100 bg-black/10 hover:bg-[#2563EB] hover:text-white cursor-pointer shrink-0 transition-opacity"
+                      >
+                        <MoveHorizontal className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
                 )}
-              </div>
+              </ResizableSlideBlock>
               {(master?.slideNumberStyle ?? 'fraction') !== 'hidden' && (
                 <span className="tabular-nums shrink-0">
                   {master?.slideNumberStyle === 'number'

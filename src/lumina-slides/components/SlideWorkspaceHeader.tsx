@@ -152,6 +152,8 @@ export interface SlideWorkspaceHeaderProps {
   onAddSlide: (layout: SlideLayoutId) => void;
   onSwitchLayout: (layout: SlideLayoutId) => void;
   onChangeFontScale?: (delta: number | 'reset') => void;
+  /** When a single label/text block is selected on the slide, ribbon A-/A+ targets ONLY that element. */
+  selectedFontTarget?: { label: string; displayValue: string } | null;
   onSelectTemplate: (templateId: SlideTemplateId, applyTo: 'slide' | 'deck') => void;
   onApplyDefaultTemplate?: (applyTo: 'slide' | 'deck') => void;
   onResetSlideTemplate?: () => void;
@@ -384,6 +386,7 @@ export function SlideWorkspaceHeader({
   onAddSlide,
   onSwitchLayout,
   onChangeFontScale,
+  selectedFontTarget,
   onSelectTemplate,
   onApplyDefaultTemplate,
   onResetSlideTemplate,
@@ -637,11 +640,25 @@ export function SlideWorkspaceHeader({
                   </select>
                 </RibbonFieldGroup>
                 {onChangeFontScale && (
-                  <RibbonFieldGroup label="Font" className="px-1">
-                    <div className="inline-flex items-center h-7 rounded-[7px] bg-white dark:bg-[#1A2030] border border-black/[0.08] dark:border-white/[0.1] overflow-hidden">
+                  <RibbonFieldGroup
+                    label={selectedFontTarget ? `Font · ${selectedFontTarget.label}` : 'Slide Font'}
+                    className="px-1"
+                  >
+                    <div
+                      className={`inline-flex items-center h-7 rounded-[7px] bg-white dark:bg-[#1A2030] border overflow-hidden transition-colors ${
+                        selectedFontTarget
+                          ? 'border-[#2563EB]/50 dark:border-[#60A5FA]/50'
+                          : 'border-black/[0.08] dark:border-white/[0.1]'
+                      }`}
+                    >
                       <button
                         type="button"
-                        title="Decrease slide font size"
+                        onMouseDown={(e) => e.preventDefault()}
+                        title={
+                          selectedFontTarget
+                            ? `Decrease ${selectedFontTarget.label} font size`
+                            : 'Decrease whole slide font size'
+                        }
                         onClick={() => onChangeFontScale(-0.1)}
                         className="h-full px-2 text-[11px] font-semibold text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -649,15 +666,31 @@ export function SlideWorkspaceHeader({
                       </button>
                       <button
                         type="button"
-                        title="Reset slide font size to 100%"
+                        onMouseDown={(e) => e.preventDefault()}
+                        title={
+                          selectedFontTarget
+                            ? `Reset ${selectedFontTarget.label} font size`
+                            : 'Reset slide font size to 100%'
+                        }
                         onClick={() => onChangeFontScale('reset')}
-                        className="h-full px-1.5 text-[10.5px] font-mono tabular-nums text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] border-x border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+                        className={`h-full px-1.5 text-[10.5px] font-mono tabular-nums hover:bg-black/[0.05] dark:hover:bg-white/[0.08] border-x border-black/[0.06] dark:border-white/[0.08] cursor-pointer ${
+                          selectedFontTarget
+                            ? 'text-[#2563EB] dark:text-[#60A5FA] font-semibold'
+                            : 'text-[#64748B] dark:text-[#94A3B8]'
+                        }`}
                       >
-                        {Math.round((activeSlide?.fontScale ?? 1) * 100)}%
+                        {selectedFontTarget
+                          ? selectedFontTarget.displayValue
+                          : `${Math.round((activeSlide?.fontScale ?? 1) * 100)}%`}
                       </button>
                       <button
                         type="button"
-                        title="Increase slide font size"
+                        onMouseDown={(e) => e.preventDefault()}
+                        title={
+                          selectedFontTarget
+                            ? `Increase ${selectedFontTarget.label} font size`
+                            : 'Increase whole slide font size'
+                        }
                         onClick={() => onChangeFontScale(0.1)}
                         className="h-full px-2 text-[11px] font-semibold text-[#334155] dark:text-[#CBD5E1] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] cursor-pointer"
                       >
