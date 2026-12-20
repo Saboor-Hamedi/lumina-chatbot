@@ -17,7 +17,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, X } from 'lucide-react';
 import type {
   SlideTemplateCategory,
   SlideTemplateId,
@@ -127,7 +127,7 @@ export function TemplateGalleryDropdown({
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
-    const menuWidth = 348;
+    const menuWidth = Math.min(468, window.innerWidth - 24);
     const viewportPad = 12;
     // Right-align to the icon trigger when near right edge, otherwise keep comfortably on screen
     const idealLeft = rect.right - menuWidth;
@@ -137,16 +137,16 @@ export function TemplateGalleryDropdown({
     );
     const spaceBelow = window.innerHeight - rect.bottom - 12;
     const spaceAbove = rect.top - 12;
-    const desiredHeight = 356;
+    const desiredHeight = 460;
 
-    if (spaceBelow >= 220 || spaceBelow >= spaceAbove) {
+    if (spaceBelow >= 260 || spaceBelow >= spaceAbove) {
       setMenuPos({
         top: Math.round(rect.bottom + 6),
         left: Math.round(left),
-        maxHeight: Math.min(desiredHeight, Math.max(190, spaceBelow)),
+        maxHeight: Math.min(desiredHeight, Math.max(220, spaceBelow)),
       });
     } else {
-      const h = Math.min(desiredHeight, Math.max(190, spaceAbove));
+      const h = Math.min(desiredHeight, Math.max(220, spaceAbove));
       setMenuPos({
         top: Math.round(Math.max(viewportPad, rect.top - h - 6)),
         left: Math.round(left),
@@ -223,6 +223,7 @@ export function TemplateGalleryDropdown({
     });
   }, []);
 
+  // Keep gallery open on template selection so users can live-preview multiple templates side by side.
   const commitOption = useCallback(
     (opt: FlatMenuOption) => {
       if (opt.isDefault) {
@@ -230,9 +231,8 @@ export function TemplateGalleryDropdown({
       } else if (opt.templateId) {
         onSelectTemplate(opt.templateId);
       }
-      closeAndReturnFocus();
     },
-    [closeAndReturnFocus, onSelectDefault, onSelectTemplate]
+    [onSelectDefault, onSelectTemplate]
   );
 
   const handleTriggerKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -326,16 +326,21 @@ export function TemplateGalleryDropdown({
         createPortal(
           <div
             ref={menuRef}
-            style={{ top: menuPos.top, left: menuPos.left, width: 348, zIndex: 9999 }}
+            style={{
+              top: menuPos.top,
+              left: menuPos.left,
+              width: Math.min(468, window.innerWidth - 24),
+              zIndex: 9999,
+            }}
             onMouseDown={(e) => e.stopPropagation()}
-            className="fixed lumina-select-menu lumina-popover rounded-[12px] overflow-hidden flex flex-col"
+            className="fixed lumina-select-menu lumina-popover rounded-[14px] overflow-hidden flex flex-col shadow-2xl"
           >
-            {/* Clean compact category bar */}
-            <div className="px-2.5 py-2 border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2">
+            {/* Clean header with category filter pills + scope indicator + explicit close */}
+            <div className="px-3 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
               <div
                 role="tablist"
                 aria-label="Filter templates"
-                className="flex items-center gap-0.5 overflow-x-auto"
+                className="flex items-center gap-1 overflow-x-auto"
               >
                 {CATEGORIES.map((cat) => {
                   const selected = category === cat;
@@ -350,10 +355,10 @@ export function TemplateGalleryDropdown({
                         setHighlightedIndex(0);
                         listboxRef.current?.focus({ preventScroll: true });
                       }}
-                      className={`px-2 py-1 rounded-[6px] text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-[7px] text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         selected
-                          ? 'bg-[#2563EB]/[0.1] dark:bg-[#3B82F6]/[0.2] text-[#1D4ED8] dark:text-[#93C5FD]'
-                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                          ? 'bg-[#2563EB]/[0.12] dark:bg-[#3B82F6]/[0.22] text-[#1D4ED8] dark:text-[#93C5FD] font-semibold'
+                          : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-[#ECEFF4] hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
                       }`}
                     >
                       {cat}
@@ -361,12 +366,23 @@ export function TemplateGalleryDropdown({
                   );
                 })}
               </div>
-              <span className="text-[10px] text-[#7A8291] dark:text-[#7D8596] whitespace-nowrap shrink-0 tabular-nums">
-                {applyScope === 'slide' ? `Slide ${slideNumber}` : 'All'}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="px-2 py-0.5 rounded-full bg-black/[0.045] dark:bg-white/[0.07] text-[10.5px] font-medium text-[#475569] dark:text-[#CBD5E1] whitespace-nowrap tabular-nums">
+                  {applyScope === 'slide' ? `Slide ${slideNumber}` : 'All slides'}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close templates gallery"
+                  title="Close (Esc)"
+                  onClick={closeAndReturnFocus}
+                  className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#64748B] dark:text-[#94A3B8] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] hover:text-[#0F172A] dark:hover:text-white cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
-            {/* Clean 3-column visual thumbnail grid */}
+            {/* Spacious 3-column visual thumbnail grid */}
             <div
               ref={listboxRef}
               id={listboxId}
@@ -375,8 +391,8 @@ export function TemplateGalleryDropdown({
               aria-label="Presentation templates"
               aria-activedescendant={activeOptionId}
               onKeyDown={handleMenuKeyDown}
-              style={{ maxHeight: Math.max(160, menuPos.maxHeight - 44) }}
-              className="overflow-y-auto p-2 grid grid-cols-3 gap-1.5 focus:outline-none"
+              style={{ maxHeight: Math.max(200, menuPos.maxHeight - 52) }}
+              className="overflow-y-auto p-3 grid grid-cols-3 gap-2.5 focus:outline-none"
             >
               {options.map((opt, idx) => {
                 const isHighlighted = idx === highlightedIndex;
@@ -393,26 +409,26 @@ export function TemplateGalleryDropdown({
                     title={opt.isDefault ? `${defaultTemplate.label} — ${defaultTemplate.subtitle}` : opt.name}
                     onMouseEnter={() => setHighlightedIndex(idx)}
                     onClick={() => commitOption(opt)}
-                    className={`relative flex flex-col items-center gap-1 p-1.5 rounded-[9px] border transition-colors cursor-pointer text-center ${
+                    className={`relative flex flex-col items-center gap-1.5 p-2 rounded-[11px] border transition-all cursor-pointer text-center ${
                       opt.active
-                        ? 'border-[#2563EB] dark:border-[#60A5FA] bg-[#2563EB]/[0.06] dark:bg-[#60A5FA]/[0.12]'
+                        ? 'border-[#2563EB] dark:border-[#60A5FA] bg-[#2563EB]/[0.07] dark:bg-[#60A5FA]/[0.14] shadow-xs'
                         : isHighlighted
-                          ? 'border-black/[0.12] dark:border-white/[0.14] bg-black/[0.035] dark:bg-white/[0.05]'
+                          ? 'border-black/[0.14] dark:border-white/[0.16] bg-black/[0.035] dark:bg-white/[0.06]'
                           : opt.isDefault
-                            ? 'border-dashed border-black/[0.16] dark:border-white/[0.18] hover:border-[#2563EB]/50'
-                            : 'border-black/[0.06] dark:border-white/[0.07] hover:border-black/[0.14] dark:hover:border-white/[0.15]'
+                            ? 'border-dashed border-black/[0.18] dark:border-white/[0.2] hover:border-[#2563EB]/55'
+                            : 'border-black/[0.07] dark:border-white/[0.08] hover:border-black/[0.16] dark:hover:border-white/[0.18]'
                     }`}
                   >
                     <div className="relative w-full flex justify-center">
                       <TemplateThumbnailPreview tpl={opt.spec} size="menu" active={opt.active} />
                       {opt.active && (
-                        <span className="absolute -top-1 -right-0.5 w-4 h-4 rounded-full bg-[#2563EB] dark:bg-[#60A5FA] text-white dark:text-[#0F172A] flex items-center justify-center shadow-xs">
+                        <span className="absolute -top-1 -right-0.5 w-4.5 h-4.5 rounded-full bg-[#2563EB] dark:bg-[#60A5FA] text-white dark:text-[#0F172A] flex items-center justify-center shadow-xs">
                           <Check className="w-2.5 h-2.5" strokeWidth={3} />
                         </span>
                       )}
                     </div>
                     <span
-                      className={`text-[10.5px] leading-tight w-full truncate ${
+                      className={`text-[11.5px] leading-tight w-full truncate ${
                         opt.active
                           ? 'font-semibold text-[#1D4ED8] dark:text-[#93C5FD]'
                           : 'font-medium text-[#374151] dark:text-[#CBD5E1]'

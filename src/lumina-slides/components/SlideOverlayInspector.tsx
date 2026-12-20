@@ -149,17 +149,17 @@ export function SlideOverlayInspector({
           onClick={(e) => e.stopPropagation()}
           className="absolute top-2 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5 pointer-events-auto"
         >
-          {/* Compact Primary Pill Bar */}
-          <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-[#0F172A]/95 text-white shadow-xl border border-white/15 whitespace-nowrap backdrop-blur-md">
+          {/* Spacious, Robust Primary Pill Bar */}
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 whitespace-nowrap backdrop-blur-md">
             {/* Direct 1-click jump back to Lumina 3D Studio for saved 3D models */}
             {selectedOverlay.kind === '3d-model' && selectedOverlay.vaultPath && onOpen3DScene && (
               <button
                 type="button"
                 title="Open and edit this 3D scene in Lumina 3D Studio"
                 onClick={() => onOpen3DScene(selectedOverlay.vaultPath!)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/25 text-indigo-200 hover:bg-indigo-500/40 text-[10.5px] font-semibold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/25 text-indigo-200 hover:bg-indigo-500/40 text-[11.5px] font-semibold cursor-pointer transition-colors"
               >
-                <Box className="w-3 h-3" />
+                <Box className="w-3.5 h-3.5" />
                 <span>Edit in 3D</span>
               </button>
             )}
@@ -172,9 +172,9 @@ export function SlideOverlayInspector({
                   type="button"
                   title="Open and edit this diagram in Lumina Canvas"
                   onClick={() => onOpenCanvasScene(selectedOverlay.vaultPath!)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/25 text-sky-200 hover:bg-sky-500/40 text-[10.5px] font-semibold cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/25 text-sky-200 hover:bg-sky-500/40 text-[11.5px] font-semibold cursor-pointer transition-colors"
                 >
-                  <PenTool className="w-3 h-3" />
+                  <PenTool className="w-3.5 h-3.5" />
                   <span>Edit in Canvas</span>
                 </button>
               )}
@@ -197,13 +197,13 @@ export function SlideOverlayInspector({
                       : { x: 0, y: 0, w: 100, h: 100 }
                   );
                 }}
-                className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 text-[10.5px] font-semibold cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 text-[11.5px] font-semibold cursor-pointer"
               >
                 {selectedOverlay.w >= 98 && selectedOverlay.h >= 98 ? 'Windowed' : 'Full Slide'}
               </button>
             )}
 
-            {/* Direct 1-click Font Size A- / A+ */}
+            {/* Robust Font Size A- / px / A+ + Bold toggle */}
             {(selectedOverlay.kind === 'text' ||
               selectedOverlay.kind === 'textbox' ||
               selectedOverlay.kind === 'label' ||
@@ -211,7 +211,7 @@ export function SlideOverlayInspector({
               selectedOverlay.kind === 'shape' ||
               selectedOverlay.kind === '3d-text' ||
               selectedOverlay.kind === 'icon') && (
-              <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-white/8">
+              <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-white/10 border border-white/10">
                 <button
                   type="button"
                   title="Decrease font size for this element only"
@@ -228,17 +228,18 @@ export function SlideOverlayInspector({
                       ),
                     })
                   }
-                  className="px-1.5 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 cursor-pointer"
+                  className="px-2 py-1 rounded-full text-[11.5px] font-bold hover:bg-white/15 cursor-pointer transition-colors"
                 >
                   A-
                 </button>
-                <span className="text-[10px] tabular-nums text-white/75 min-w-[20px] text-center">
+                <span className="text-[11.5px] font-semibold tabular-nums text-white/95 min-w-[36px] text-center px-1 border-x border-white/12">
                   {selectedOverlay.fontSize ??
                     (selectedOverlay.kind === '3d-text'
                       ? 36
                       : selectedOverlay.kind === 'label' || selectedOverlay.kind === 'badge'
                         ? 12
                         : 14)}
+                  <span className="text-[9.5px] text-white/55 font-normal ml-0.5">px</span>
                 </span>
                 <button
                   type="button"
@@ -256,10 +257,28 @@ export function SlideOverlayInspector({
                       ),
                     })
                   }
-                  className="px-1.5 py-0.5 rounded-full text-[10px] font-bold hover:bg-white/15 cursor-pointer"
+                  className="px-2 py-1 rounded-full text-[11.5px] font-bold hover:bg-white/15 cursor-pointer transition-colors"
                 >
                   A+
                 </button>
+                {selectedOverlay.kind !== 'icon' && (
+                  <button
+                    type="button"
+                    title="Toggle bold text"
+                    onClick={() =>
+                      onUpdateOverlay(selectedOverlay.id, {
+                        fontWeight: selectedOverlay.fontWeight === 'bold' ? 'normal' : 'bold',
+                      })
+                    }
+                    className={`ml-0.5 w-6 h-6 rounded-full text-[11.5px] font-extrabold cursor-pointer transition-colors flex items-center justify-center ${
+                      selectedOverlay.fontWeight === 'bold'
+                        ? 'bg-sky-500 text-white'
+                        : 'text-white/80 hover:bg-white/15'
+                    }`}
+                  >
+                    B
+                  </button>
+                )}
               </div>
             )}
 
@@ -271,12 +290,12 @@ export function SlideOverlayInspector({
                   type="button"
                   title="Color, size & opacity"
                   onClick={() => onToggleSubpanel('style')}
-                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium cursor-pointer transition-colors ${
                     openSubpanel === 'style' ? 'bg-white/20 text-white' : 'hover:bg-white/12 text-white/90'
                   }`}
                 >
                   <span
-                    className="w-3 h-3 rounded-full border border-white/40 shrink-0"
+                    className="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0"
                     style={{
                       backgroundColor:
                         selectedOverlay.kind === 'line' ||
@@ -299,7 +318,7 @@ export function SlideOverlayInspector({
                 type="button"
                 title="3D Finish, Tilt & Depth"
                 onClick={() => onToggleSubpanel('3d')}
-                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                className={`px-2.5 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
                   openSubpanel === '3d'
                     ? 'bg-sky-500 text-white'
                     : 'bg-sky-500/20 text-sky-300 hover:bg-sky-500/30'
@@ -314,7 +333,7 @@ export function SlideOverlayInspector({
               type="button"
               title="Layer order & Behind Text"
               onClick={() => onToggleSubpanel('order')}
-              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-full text-[11.5px] font-medium cursor-pointer transition-colors ${
                 openSubpanel === 'order'
                   ? 'bg-white/20 text-white'
                   : selectedOverlay.behindText
@@ -325,13 +344,13 @@ export function SlideOverlayInspector({
               {selectedOverlay.behindText ? 'Behind' : 'Layer'}
             </button>
 
-            <span className="w-px h-3.5 bg-white/15 mx-0.5" />
+            <span className="w-px h-4 bg-white/15 mx-0.5" />
 
             <button
               type="button"
               title="Copy (Ctrl+C / Ctrl+V to paste at same position on another slide)"
               onClick={() => onCopyOverlay(selectedOverlay)}
-              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-medium hover:bg-white/15 text-white/85 cursor-pointer"
+              className="px-2 py-1 rounded-full text-[11.5px] font-medium hover:bg-white/15 text-white/85 cursor-pointer"
             >
               Copy
             </button>
@@ -340,36 +359,36 @@ export function SlideOverlayInspector({
               type="button"
               title="Duplicate"
               onClick={() => onDuplicateOverlay(selectedOverlay)}
-              className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
+              className="p-1.5 rounded-full hover:bg-white/15 cursor-pointer"
             >
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3.5 h-3.5" />
             </button>
 
             <button
               type="button"
               title="Delete (Del)"
               onClick={() => onDeleteOverlay(selectedOverlay.id)}
-              className="p-1 rounded-full text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+              className="p-1.5 rounded-full text-rose-400 hover:bg-rose-500/20 cursor-pointer"
             >
-              <Trash2 className="w-3 h-3" />
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
 
             <button
               type="button"
               title="Close (Esc)"
               onClick={() => onSelectOverlay(null)}
-              className="p-1 rounded-full text-white/70 hover:text-white hover:bg-white/15 cursor-pointer"
+              className="p-1.5 rounded-full text-white/70 hover:text-white hover:bg-white/15 cursor-pointer"
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Subpanel: Style (Transparent + Quick Colors + Full DrawColorPicker, Border, Size, Opacity) */}
+          {/* Subpanel: Style (Spacious fill swatches, Radius, Shadow, Rotation, Size, Border, Opacity) */}
           {openSubpanel === 'style' &&
             selectedOverlay.kind !== '3d-model' &&
             selectedOverlay.kind !== 'video' && (
-              <div className="px-3 py-2 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2 min-w-[252px]">
-                <div className="flex items-center justify-between gap-1.5">
+              <div className="px-3.5 py-3 rounded-2xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2.5 min-w-[292px]">
+                <div className="flex items-center justify-between gap-2">
                   {(selectedOverlay.kind === 'label' ||
                     selectedOverlay.kind === 'badge' ||
                     selectedOverlay.kind === 'textbox' ||
@@ -384,7 +403,7 @@ export function SlideOverlayInspector({
                             selectedOverlay.color === '#FFFFFF' ? tpl.titleColor : selectedOverlay.color,
                         })
                       }
-                      className={`w-4 h-4 rounded-full border cursor-pointer transition-transform hover:scale-110 relative overflow-hidden shrink-0 ${
+                      className={`w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110 relative overflow-hidden shrink-0 ${
                         selectedOverlay.bgColor === 'transparent'
                           ? 'ring-2 ring-sky-400 border-white'
                           : 'border-white/40'
@@ -410,7 +429,7 @@ export function SlideOverlayInspector({
                         type="button"
                         title={`Set color ${hex}`}
                         onClick={() => applyColorChoice(selectedOverlay, hex)}
-                        className={`w-4 h-4 rounded-full border cursor-pointer transition-transform hover:scale-110 shrink-0 ${
+                        className={`w-5 h-5 rounded-full border cursor-pointer transition-transform hover:scale-110 shrink-0 ${
                           currentVal === hex ? 'ring-2 ring-sky-400 border-white' : 'border-white/30'
                         }`}
                         style={{ backgroundColor: hex }}
@@ -451,7 +470,7 @@ export function SlideOverlayInspector({
                     }}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/10 text-[10px]">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
                   <button
                     type="button"
                     title="Cycle corner radius (Sharp / Soft / Round / Pill)"
@@ -461,9 +480,9 @@ export function SlideOverlayInspector({
                       const idx = steps.indexOf(cur);
                       onUpdateOverlay(selectedOverlay.id, { borderRadius: steps[(idx + 1) % steps.length] });
                     }}
-                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer font-medium"
                   >
-                    Radius:
+                    Radius:{' '}
                     {selectedOverlay.borderRadius === 0
                       ? '0'
                       : selectedOverlay.borderRadius === 999
@@ -480,7 +499,7 @@ export function SlideOverlayInspector({
                         shadow: order[(order.indexOf(cur) + 1) % order.length],
                       });
                     }}
-                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 capitalize cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 capitalize cursor-pointer font-medium"
                   >
                     {selectedOverlay.shadow ?? 'soft'}
                   </button>
@@ -492,14 +511,14 @@ export function SlideOverlayInspector({
                       const next = cur === 0 ? 15 : cur > 0 ? -15 : 0;
                       onUpdateOverlay(selectedOverlay.id, { rotation: next });
                     }}
-                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer font-medium"
                   >
                     {selectedOverlay.rotation ? `${selectedOverlay.rotation}°` : '0°'}
                   </button>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[10.5px]">
-                  <div className="flex items-center gap-1">
-                    <span className="text-white/60">Size</span>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-white/60 font-medium">Size</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -513,20 +532,20 @@ export function SlideOverlayInspector({
                           });
                         } else {
                           onUpdateOverlay(selectedOverlay.id, {
-                            fontSize: Math.max(10, (selectedOverlay.fontSize ?? 14) - 2),
+                            fontSize: Math.max(8, (selectedOverlay.fontSize ?? 14) - 2),
                           });
                         }
                       }}
-                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                      className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
                     >
-                      <Minus className="w-3 h-3" />
+                      <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="tabular-nums w-6 text-center">
+                    <span className="tabular-nums min-w-[28px] text-center font-semibold">
                       {selectedOverlay.kind === 'line' ||
                       selectedOverlay.kind === 'arrow' ||
                       selectedOverlay.kind === 'freehand'
-                        ? `${selectedOverlay.borderWidth ?? 3}p`
-                        : selectedOverlay.fontSize ?? 14}
+                        ? `${selectedOverlay.borderWidth ?? 3}px`
+                        : `${selectedOverlay.fontSize ?? 14}`}
                     </span>
                     <button
                       type="button"
@@ -541,13 +560,13 @@ export function SlideOverlayInspector({
                           });
                         } else {
                           onUpdateOverlay(selectedOverlay.id, {
-                            fontSize: Math.min(64, (selectedOverlay.fontSize ?? 14) + 2),
+                            fontSize: Math.min(96, (selectedOverlay.fontSize ?? 14) + 2),
                           });
                         }
                       }}
-                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                      className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
                   <button
@@ -558,7 +577,7 @@ export function SlideOverlayInspector({
                         borderWidth: (selectedOverlay.borderWidth ?? 1) === 0 ? 1 : 0,
                       })
                     }
-                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer font-medium ${
                       (selectedOverlay.borderWidth ?? 1) === 0
                         ? 'bg-sky-500/25 text-sky-300'
                         : 'bg-white/10 hover:bg-white/20'
@@ -573,7 +592,7 @@ export function SlideOverlayInspector({
                       const next = cur > 0.85 ? 0.7 : cur > 0.45 ? 0.35 : 1;
                       onUpdateOverlay(selectedOverlay.id, { opacity: next });
                     }}
-                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 tabular-nums cursor-pointer font-medium"
                   >
                     {Math.round((selectedOverlay.opacity ?? 1) * 100)}%
                   </button>
@@ -584,8 +603,8 @@ export function SlideOverlayInspector({
           {/* Subpanel: 3D Finish, Tilt & Depth */}
           {openSubpanel === '3d' &&
             (selectedOverlay.kind === '3d-text' || selectedOverlay.kind === '3d-shape') && (
-              <div className="px-3 py-2 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2 min-w-[230px] text-[10.5px]">
-                <div className="flex items-center gap-1 flex-wrap">
+              <div className="px-3.5 py-2.5 rounded-2xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex flex-col gap-2.5 min-w-[268px] text-[11px]">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {(['metallic', 'glossy', 'neon', 'glass', 'matte'] as const).map((fin) => (
                     <button
                       key={fin}
@@ -595,7 +614,7 @@ export function SlideOverlayInspector({
                           style3d: { ...(selectedOverlay.style3d ?? {}), finish: fin },
                         })
                       }
-                      className={`px-2 py-0.5 rounded-md capitalize cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1 rounded-lg capitalize cursor-pointer transition-colors ${
                         (selectedOverlay.style3d?.finish ?? 'metallic') === fin
                           ? 'bg-sky-500 text-white font-semibold'
                           : 'bg-white/10 text-white/80 hover:bg-white/20'
@@ -605,9 +624,9 @@ export function SlideOverlayInspector({
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-                  <div className="flex items-center gap-1">
-                    <span className="text-white/60">Tilt</span>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-white/60 font-medium">Tilt</span>
                     {(
                       [
                         { label: 'L', rx: 12, ry: -14 },
@@ -623,14 +642,14 @@ export function SlideOverlayInspector({
                             style3d: { ...(selectedOverlay.style3d ?? {}), rotateX: t.rx, rotateY: t.ry },
                           })
                         }
-                        className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                        className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer font-medium"
                       >
                         {t.label}
                       </button>
                     ))}
                   </div>
-                  <div className="flex items-center gap-1">
-                    <span className="text-white/60">Depth</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-white/60 font-medium">Depth</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -641,11 +660,11 @@ export function SlideOverlayInspector({
                           },
                         })
                       }
-                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                      className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
                     >
-                      <Minus className="w-3 h-3" />
+                      <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="tabular-nums w-4 text-center">
+                    <span className="tabular-nums w-5 text-center font-semibold">
                       {selectedOverlay.style3d?.depth ?? 8}
                     </span>
                     <button
@@ -658,9 +677,9 @@ export function SlideOverlayInspector({
                           },
                         })
                       }
-                      className="p-0.5 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+                      className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -669,16 +688,16 @@ export function SlideOverlayInspector({
 
           {/* Subpanel: Layer Z-Order & Behind Text */}
           {openSubpanel === 'order' && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex items-center gap-1.5 text-[10.5px]">
+            <div className="px-3 py-2 rounded-2xl bg-[#0F172A]/96 text-white shadow-2xl border border-white/15 backdrop-blur-md flex items-center gap-2 text-[11.5px]">
               <button
                 type="button"
                 onClick={() =>
                   onUpdateOverlay(selectedOverlay.id, { behindText: !selectedOverlay.behindText })
                 }
-                className={`px-2 py-0.5 rounded-md font-medium cursor-pointer ${
+                className={`px-3 py-1 rounded-lg font-medium cursor-pointer ${
                   selectedOverlay.behindText
                     ? 'bg-sky-500 text-white'
-                    : 'bg-white/10 hover:bg-white/20 text-white/85'
+                    : 'bg-white/10 hover:bg-white/20 text-white/90'
                 }`}
               >
                 {selectedOverlay.behindText ? 'Bring In Front of Text' : 'Send Behind Text'}
@@ -687,17 +706,17 @@ export function SlideOverlayInspector({
                 type="button"
                 title="Bring forward"
                 onClick={() => onReorderOverlay(selectedOverlay.id, 'forward')}
-                className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
               >
-                <ArrowUp className="w-3 h-3" />
+                <ArrowUp className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 title="Send backward"
                 onClick={() => onReorderOverlay(selectedOverlay.id, 'back')}
-                className="p-1 rounded-md bg-white/10 hover:bg-white/20 cursor-pointer"
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
               >
-                <ArrowDown className="w-3 h-3" />
+                <ArrowDown className="w-3.5 h-3.5" />
               </button>
             </div>
           )}

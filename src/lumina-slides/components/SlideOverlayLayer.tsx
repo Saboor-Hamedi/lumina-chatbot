@@ -883,29 +883,32 @@ export function SlideOverlayLayer({
                     </svg>
                     {(ov.text !== undefined || isSelected) &&
                       (isEditingThis ? (
-                        <textarea
-                          autoFocus
-                          value={ov.text ?? ''}
-                          placeholder="Type…"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => e.stopPropagation()}
-                          onBlur={() => setEditingOverlayId(null)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                              e.stopPropagation();
-                              setEditingOverlayId(null);
-                            }
-                          }}
-                          onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
-                          className="relative z-10 w-4/5 h-3/4 bg-transparent text-center outline-none resize-none font-semibold leading-snug"
-                          style={{
-                            fontSize: scaledFontPx(ov.fontSize ?? 13),
-                            color: ov.color || '#FFFFFF',
-                          }}
-                        />
+                        <div className="relative z-10 w-full h-full flex items-center justify-center px-3 py-1">
+                          <textarea
+                            autoFocus
+                            value={ov.text ?? ''}
+                            placeholder="Type…"
+                            rows={1}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            onBlur={() => setEditingOverlayId(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditingOverlayId(null);
+                              }
+                            }}
+                            onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
+                            className="w-full bg-transparent text-center outline-none resize-none font-semibold leading-snug ring-1 ring-white/40 rounded px-1"
+                            style={{
+                              fontSize: scaledFontPx(ov.fontSize ?? 13),
+                              color: ov.color || '#FFFFFF',
+                            }}
+                          />
+                        </div>
                       ) : ov.text ? (
                         <span
-                          className="relative z-10 px-2 text-center font-semibold leading-snug whitespace-pre-wrap break-words select-none pointer-events-none max-w-full overflow-hidden"
+                          className="relative z-10 w-full px-3 py-1 text-center font-semibold leading-snug whitespace-pre-wrap break-words select-none pointer-events-none max-w-full overflow-hidden"
                           style={{
                             fontSize: scaledFontPx(ov.fontSize ?? 13),
                             color: ov.color || '#FFFFFF',
@@ -931,7 +934,7 @@ export function SlideOverlayLayer({
                         }
                       }}
                       onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
-                      className={`w-full h-full bg-transparent px-2.5 py-1.5 text-left outline-none resize-none leading-snug ${
+                      className={`w-full h-full bg-transparent px-3 py-2 text-left outline-none resize-none leading-snug whitespace-pre-wrap break-words ring-2 ring-inset ring-[#2563EB]/35 ${radiusClass} ${
                         ov.fontWeight === 'normal'
                           ? 'font-normal'
                           : ov.fontWeight === 'bold'
@@ -941,11 +944,13 @@ export function SlideOverlayLayer({
                       style={{
                         fontSize: scaledFontPx(ov.fontSize ?? 14),
                         color: inkHex,
+                        fontFamily: 'inherit',
+                        letterSpacing: 'normal',
                       }}
                     />
                   ) : (
                     <div
-                      className={`w-full h-full px-2.5 py-1.5 text-left leading-snug whitespace-pre-wrap break-words overflow-hidden select-none pointer-events-none ${
+                      className={`w-full h-full px-3 py-2 text-left leading-snug whitespace-pre-wrap break-words overflow-hidden select-none pointer-events-none ${
                         ov.fontWeight === 'normal'
                           ? 'font-normal'
                           : ov.fontWeight === 'bold'
@@ -955,44 +960,51 @@ export function SlideOverlayLayer({
                       style={{
                         fontSize: scaledFontPx(ov.fontSize ?? 14),
                         color: inkHex,
+                        fontFamily: 'inherit',
+                        letterSpacing: 'normal',
                       }}
                     >
                       {ov.text || (editable ? 'Double-click to edit' : '')}
                     </div>
                   )
                 ) : isEditingThis ? (
-                  <textarea
-                    autoFocus
-                    value={ov.text ?? ''}
-                    placeholder={ov.kind === 'shape' ? '' : 'Label'}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => e.stopPropagation()}
-                    onBlur={() => setEditingOverlayId(null)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.stopPropagation();
-                        setEditingOverlayId(null);
-                      } else if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        setEditingOverlayId(null);
-                      }
-                    }}
-                    onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
-                    className={`w-full h-full bg-transparent px-2 py-1 text-center outline-none resize-none leading-snug ${
-                      ov.fontWeight === 'normal'
-                        ? 'font-normal'
-                        : ov.fontWeight === 'bold'
-                          ? 'font-bold'
-                          : 'font-semibold'
-                    }`}
-                    style={{
-                      fontSize: scaledFontPx(ov.fontSize ?? (ov.kind === 'badge' || ov.kind === 'label' ? 12 : 14)),
-                      color: ov.kind === 'shape' ? ov.color || '#FFFFFF' : inkHex,
-                    }}
-                  />
+                  <div className="w-full h-full px-2.5 py-1 flex items-center justify-center">
+                    <textarea
+                      autoFocus
+                      rows={1}
+                      value={ov.text ?? ''}
+                      placeholder={ov.kind === 'shape' ? '' : 'Label'}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      onBlur={() => setEditingOverlayId(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setEditingOverlayId(null);
+                        } else if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          setEditingOverlayId(null);
+                        }
+                      }}
+                      onChange={(e) => onUpdateOverlay(ov.id, { text: e.target.value })}
+                      className={`w-full bg-transparent text-center outline-none resize-none leading-snug whitespace-pre-wrap break-words ring-1 ring-current/35 rounded ${
+                        ov.fontWeight === 'normal'
+                          ? 'font-normal'
+                          : ov.fontWeight === 'bold'
+                            ? 'font-bold'
+                            : 'font-semibold'
+                      }`}
+                      style={{
+                        fontSize: scaledFontPx(ov.fontSize ?? (ov.kind === 'badge' || ov.kind === 'label' ? 12 : 14)),
+                        color: ov.kind === 'shape' ? ov.color || '#FFFFFF' : inkHex,
+                        fontFamily: 'inherit',
+                        letterSpacing: '0.01em',
+                      }}
+                    />
+                  </div>
                 ) : (
                   <div
-                    className={`w-full h-full px-2 py-0.5 flex items-center justify-center text-center leading-snug whitespace-pre-wrap break-words overflow-hidden select-none pointer-events-none ${
+                    className={`w-full h-full px-2.5 py-1 flex items-center justify-center text-center leading-snug whitespace-pre-wrap break-words overflow-hidden select-none pointer-events-none ${
                       ov.fontWeight === 'normal'
                         ? 'font-normal'
                         : ov.fontWeight === 'bold'
@@ -1002,6 +1014,8 @@ export function SlideOverlayLayer({
                     style={{
                       fontSize: scaledFontPx(ov.fontSize ?? (ov.kind === 'badge' || ov.kind === 'label' ? 12 : 14)),
                       color: ov.kind === 'shape' ? ov.color || '#FFFFFF' : inkHex,
+                      fontFamily: 'inherit',
+                      letterSpacing: '0.01em',
                     }}
                   >
                     {ov.text || (editable && ov.kind !== 'shape' ? 'Label' : '')}

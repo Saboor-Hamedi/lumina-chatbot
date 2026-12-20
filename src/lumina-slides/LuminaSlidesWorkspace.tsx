@@ -525,16 +525,28 @@ export function LuminaSlidesWorkspace({
     commitDeck({ ...deck, transition, updatedAt: new Date().toISOString() }, false);
   };
 
-  const handleSaveBrandKit = (brand: SlideBrandKit | undefined) => {
-    commitDeck({ ...deck, brand, updatedAt: new Date().toISOString() });
-    setLastAgentSummary(brand ? 'Applied Brand Kit across all slides.' : 'Reset Brand Kit to template defaults.');
+  const handleSaveBrandKit = (brand: SlideBrandKit | undefined, pushUndo = true) => {
+    const next: SlideDeckDocument = { ...deck, brand, updatedAt: new Date().toISOString() };
+    if (pushUndo) {
+      commitDeck(next, true);
+      setLastAgentSummary(brand ? 'Updated footer settings.' : 'Reset footer to deck default.');
+    } else {
+      setDeck(next);
+      onDeckChange?.(next);
+    }
   };
 
-  const handleSaveMaster = (master: SlideMasterTheme | undefined) => {
-    commitDeck({ ...deck, master, updatedAt: new Date().toISOString() });
-    setLastAgentSummary(
-      master ? 'Updated Slide Master typography, texture & numbering.' : 'Reset Slide Master to template defaults.'
-    );
+  const handleSaveMaster = (master: SlideMasterTheme | undefined, pushUndo = true) => {
+    const next: SlideDeckDocument = { ...deck, master, updatedAt: new Date().toISOString() };
+    if (pushUndo) {
+      commitDeck(next, true);
+      setLastAgentSummary(
+        master ? 'Updated Slide Master typography, texture & numbering.' : 'Reset Slide Master to template defaults.'
+      );
+    } else {
+      setDeck(next);
+      onDeckChange?.(next);
+    }
   };
 
   const handleAddSlide = (layout: SlideLayoutId) => {
