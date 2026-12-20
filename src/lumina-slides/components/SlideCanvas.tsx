@@ -1,22 +1,67 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  ArrowRight,
+  Award,
+  BookOpen,
+  CheckCircle2,
+  Cpu,
+  Flame,
+  Globe,
   ImagePlus,
+  Lightbulb,
   Maximize2,
   Minimize2,
   MoveHorizontal,
+  Shield,
   Sparkles,
+  Star,
+  Target,
   Trash2,
+  TrendingUp,
+  Zap,
 } from 'lucide-react';
 import { resolveSlideTemplate } from '../data/slideTemplates';
 import type {
   SlideBrandKit,
   SlideImagePosition,
+  SlideImageRadius,
   SlideItem,
+  SlideMasterTheme,
+  SlideOverlayElement,
   SlideTemplateId,
   SlideTemplateSpec,
 } from '../slideTypes';
 import { buildEditorialSlideVisualUrl } from '../utils/slideVisualArt';
 import { SlideChartView } from './SlideChartView';
+import { KatexMathBlock } from './KatexMathBlock';
+
+const OVERLAY_ICON_MAP = {
+  star: Star,
+  check: CheckCircle2,
+  lightbulb: Lightbulb,
+  target: Target,
+  trending: TrendingUp,
+  award: Award,
+  book: BookOpen,
+  zap: Zap,
+  shield: Shield,
+  globe: Globe,
+  cpu: Cpu,
+  flame: Flame,
+} as const;
+
+function imageRadiusClass(radius?: SlideImageRadius): string {
+  switch (radius) {
+    case 'none':
+      return 'rounded-none';
+    case 'md':
+      return 'rounded-md';
+    case 'full':
+      return 'rounded-full';
+    default:
+      return 'rounded-xl';
+  }
+}
 
 interface SlideCanvasProps {
   slide: SlideItem;
@@ -25,6 +70,7 @@ interface SlideCanvasProps {
   deckUpdatedAt?: string;
   templateId: SlideTemplateId;
   brand?: SlideBrandKit;
+  master?: SlideMasterTheme;
   direction?: 'ltr' | 'rtl';
   presentMode?: boolean;
   slideIndex: number;
@@ -185,6 +231,9 @@ interface SlideImageFrameProps {
   caption?: string;
   fit: 'cover' | 'contain';
   position: SlideImagePosition;
+  focalX?: number;
+  focalY?: number;
+  radius?: SlideImageRadius;
   tpl: SlideTemplateSpec;
   editable: boolean;
   isGeneratingImage: boolean;
@@ -203,6 +252,9 @@ function SlideImageFrame({
   caption,
   fit,
   position,
+  focalX,
+  focalY,
+  radius,
   tpl,
   editable,
   isGeneratingImage,
@@ -224,7 +276,7 @@ function SlideImageFrame({
   return (
     <div className="group/img relative w-full h-full flex flex-col min-h-0">
       <div
-        className="relative flex-1 min-h-0 rounded-xl overflow-hidden"
+        className={`relative flex-1 min-h-0 ${imageRadiusClass(radius)} overflow-hidden`}
         style={{
           backgroundColor: tpl.surface,
           border: `1px solid ${tpl.surfaceBorder}`,
@@ -236,6 +288,9 @@ function SlideImageFrame({
           referrerPolicy="no-referrer"
           onError={() => setSrcFailed(true)}
           className={`w-full h-full ${fit === 'contain' ? 'object-contain p-2' : 'object-cover'}`}
+          style={{
+            objectPosition: `${focalX ?? 50}% ${focalY ?? 50}%`,
+          }}
         />
 
         {isGeneratingImage && (
@@ -334,6 +389,7 @@ export function SlideCanvas({
   deckUpdatedAt,
   templateId,
   brand,
+  master,
   direction = 'ltr',
   presentMode = false,
   slideIndex,
@@ -352,7 +408,64 @@ export function SlideCanvas({
   const [bgFailed, setBgFailed] = useState(false);
   const [selectedQuizIdx, setSelectedQuizIdx] = useState<number | null>(null);
   const [quizRevealed, setQuizRevealed] = useState(false);
-  const tpl = resolveSlideTemplate(templateId, brand);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [isDraggingOverlay, setIsDraggingOverlay] = useState(false);
+  const tpl = resolveSlideTemplate(templateId, brand, master);
+
+  const snap5 = (v: number) => Math.round(v / 5) * 5;
+
+  const updateOverlay = (ovId: string, patch: Partial<SlideOverlayElement>) => {
+    const next = (slide.overlays ?? []).map((o) => (o.id === ovId ? { ...o, ...patch } : o));
+    onChangeSlide?.({ overlays: next });
+  };
+
+  const deleteOverlay = (ovId: string) => {
+    onChangeSlide?.({ overlays: (slide.overlays ?? []).filter((o) => o.id !== ovId) });
+    if (selectedOverlayId === ovId) setSelectedOverlayId(null);
+  };
+
+  const startOverlayDrag = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    ov: SlideOverlayElement,
+    mode: 'move' | 'resize'
+  ) => {
+    if (!editable) return;
+    e.stopPropagation();
+    setSelectedOverlayId(ov.id);
+    const hostRect = hostRef.current?.getBoundingClientRect();
+    if (!hostRect || hostRect.width === 0 || hostRect.height === 0) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = ov.x;
+    const origY = ov.y;
+    const origW = ov.w;
+    const origH = ov.h;
+    setIsDraggingOverlay(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const dxPct = ((ev.clientX - startX) / hostRect.width) * 100;
+      const dyPct = ((ev.clientY - startY) / hostRect.height) * 100;
+      if (mode === 'move') {
+        const nx = Math.max(0, Math.min(100 - origW, snap5(origX + dxPct)));
+        const ny = Math.max(0, Math.min(100 - origH, snap5(origY + dyPct)));
+        updateOverlay(ov.id, { x: nx, y: ny });
+      } else {
+        const nw = Math.max(6, Math.min(100 - origX, snap5(origW + dxPct)));
+        const nh = Math.max(5, Math.min(100 - origY, snap5(origH + dyPct)));
+        updateOverlay(ov.id, { w: nw, h: nh });
+      }
+    };
+
+    const onUp = () => {
+      setIsDraggingOverlay(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   useEffect(() => {
     setBgFailed(false);
@@ -470,6 +583,9 @@ export function SlideCanvas({
         caption={effectiveImage.caption}
         fit={effectiveImage.fit ?? 'cover'}
         position={effectiveImage.position}
+        focalX={effectiveImage.focalX}
+        focalY={effectiveImage.focalY}
+        radius={effectiveImage.radius}
         tpl={tpl}
         editable={editable}
         isGeneratingImage={isGeneratingImage}
@@ -614,6 +730,76 @@ export function SlideCanvas({
         )}
 
         <SlideMotifOverlay tpl={tpl} />
+
+        {/* Optional Slide Master Texture Overlay */}
+        {master?.texture === 'dots' && (
+          <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+            <defs>
+              <pattern id={`master-dots-${slide.id}`} width="24" height="24" patternUnits="userSpaceOnUse">
+                <circle cx="12" cy="12" r="1" fill={hexToRgba(tpl.accent, 0.2)} />
+              </pattern>
+            </defs>
+            <rect width="960" height="540" fill={`url(#master-dots-${slide.id})`} />
+          </svg>
+        )}
+        {master?.texture === 'grid' && (
+          <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 960 540" aria-hidden="true">
+            <defs>
+              <pattern id={`master-grid-${slide.id}`} width="32" height="32" patternUnits="userSpaceOnUse">
+                <path d="M 32 0 L 0 0 0 32" fill="none" stroke={hexToRgba(tpl.accent, 0.12)} strokeWidth="0.7" />
+              </pattern>
+            </defs>
+            <rect width="960" height="540" fill={`url(#master-grid-${slide.id})`} />
+          </svg>
+        )}
+        {master?.texture === 'mesh' && (
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: `radial-gradient(circle at 18% 22%, ${hexToRgba(tpl.accent, 0.16)} 0%, transparent 45%), radial-gradient(circle at 84% 78%, ${hexToRgba(tpl.accentSecondary, 0.14)} 0%, transparent 45%)`,
+            }}
+          />
+        )}
+
+        {/* Snap Grid Guide visible while dragging an overlay layer */}
+        {isDraggingOverlay && (
+          <svg className="absolute inset-0 w-full h-full pointer-events-none z-20" viewBox="0 0 960 540" aria-hidden="true">
+            {Array.from({ length: 19 }, (_, i) => (
+              <line
+                key={`sgx-${i}`}
+                x1={(i + 1) * 48}
+                y1="0"
+                x2={(i + 1) * 48}
+                y2="540"
+                stroke={hexToRgba(tpl.accent, 0.22)}
+                strokeDasharray="3 3"
+                strokeWidth="0.8"
+              />
+            ))}
+            {Array.from({ length: 19 }, (_, i) => (
+              <line
+                key={`sgy-${i}`}
+                x1="0"
+                y1={(i + 1) * 27}
+                x2="960"
+                y2={(i + 1) * 27}
+                stroke={hexToRgba(tpl.accent, 0.22)}
+                strokeDasharray="3 3"
+                strokeWidth="0.8"
+              />
+            ))}
+          </svg>
+        )}
+
+        {/* Optional Slide Master Running Header */}
+        {master?.headerText?.trim() && slide.layout !== 'title' && (
+          <div
+            className="absolute top-3 left-14 z-10 text-[9.5px] font-semibold uppercase tracking-wider opacity-75 pointer-events-none"
+            style={{ color: tpl.mutedColor }}
+          >
+            {master.headerText.trim()}
+          </div>
+        )}
 
         {/* Optional Brand Kit Logo Watermark (top-right, restrained size) */}
         {brand?.logoUrl && (
@@ -1586,6 +1772,175 @@ export function SlideCanvas({
                       </div>
                     )}
                   </div>
+                ) : slide.layout === 'table' && slide.table && slide.table.headers.length > 0 ? (
+                  <div className="flex flex-col gap-2.5 h-full max-h-[322px]">
+                    <div
+                      className="rounded-xl overflow-hidden flex-1 min-h-0 flex flex-col"
+                      style={{
+                        backgroundColor: tpl.surface,
+                        border: `1px solid ${tpl.surfaceBorder}`,
+                      }}
+                    >
+                      <div
+                        className="grid px-4 py-2.5 text-[12px] font-bold shrink-0"
+                        style={{
+                          gridTemplateColumns: `repeat(${slide.table.headers.length}, minmax(0, 1fr))`,
+                          backgroundColor: tpl.accent,
+                          color: tpl.accentText || '#FFFFFF',
+                        }}
+                      >
+                        {slide.table.headers.map((h, hi) =>
+                          editable ? (
+                            <input
+                              key={hi}
+                              type="text"
+                              value={h}
+                              onChange={(e) => {
+                                const nextH = slide.table!.headers.map((x, idx) =>
+                                  idx === hi ? e.target.value : x
+                                );
+                                onChangeSlide?.({ table: { ...slide.table!, headers: nextH } });
+                              }}
+                              className="bg-transparent font-bold outline-none px-1 -mx-1 rounded focus:bg-black/15"
+                              style={{ color: tpl.accentText || '#FFFFFF' }}
+                            />
+                          ) : (
+                            <span key={hi} className="truncate pr-2">
+                              {h}
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="flex-1 overflow-hidden">
+                        {slide.table.rows.slice(0, 8).map((row, ri) => (
+                          <div
+                            key={ri}
+                            className="grid px-4 py-2 text-[12px] items-center"
+                            style={{
+                              gridTemplateColumns: `repeat(${slide.table!.headers.length}, minmax(0, 1fr))`,
+                              borderTop: `1px solid ${tpl.surfaceBorder}`,
+                              backgroundColor:
+                                ri % 2 === 1 ? hexToRgba(tpl.titleColor, 0.03) : 'transparent',
+                            }}
+                          >
+                            {slide.table!.headers.map((_, ci) =>
+                              editable ? (
+                                <input
+                                  key={ci}
+                                  type="text"
+                                  value={row[ci] ?? ''}
+                                  onChange={(e) => {
+                                    const nextRows = slide.table!.rows.map((r, rIdx) =>
+                                      rIdx === ri
+                                        ? r.map((c, cIdx) => (cIdx === ci ? e.target.value : c))
+                                        : r
+                                    );
+                                    onChangeSlide?.({ table: { ...slide.table!, rows: nextRows } });
+                                  }}
+                                  className={`${inputBase} text-[12px]`}
+                                  style={{ color: ci === 0 ? tpl.titleColor : tpl.textColor }}
+                                />
+                              ) : (
+                                <span
+                                  key={ci}
+                                  className={`truncate pr-2 ${ci === 0 ? 'font-semibold' : ''}`}
+                                  style={{ color: ci === 0 ? tpl.titleColor : tpl.textColor }}
+                                >
+                                  {row[ci] ?? ''}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    {(slide.table.caption || slide.callout) && (
+                      <div className="text-[11.5px] font-medium" style={{ color: tpl.mutedColor }}>
+                        {slide.table.caption || slide.callout}
+                      </div>
+                    )}
+                  </div>
+                ) : slide.layout === 'math' && slide.math ? (
+                  <div className="flex flex-col gap-3.5 h-full max-h-[322px] justify-center">
+                    <div
+                      className="rounded-xl px-6 py-5 flex flex-col items-center justify-center gap-2"
+                      style={{
+                        backgroundColor: tpl.surface,
+                        border: `1.5px solid ${hexToRgba(tpl.accent, 0.45)}`,
+                      }}
+                    >
+                      <KatexMathBlock
+                        expression={slide.math.expression}
+                        color={tpl.titleColor}
+                        className="text-[22px]"
+                      />
+                      {editable && (
+                        <input
+                          type="text"
+                          value={slide.math.expression}
+                          onChange={(e) =>
+                            onChangeSlide?.({ math: { ...slide.math!, expression: e.target.value } })
+                          }
+                          dir="ltr"
+                          placeholder="Enter LaTeX equation, e.g. E = mc^2"
+                          className="w-full max-w-[640px] text-center font-mono text-[11px] px-2.5 py-1 rounded bg-black/5 dark:bg-white/5 outline-none border border-transparent focus:border-current/40"
+                          style={{ color: tpl.mutedColor }}
+                        />
+                      )}
+                    </div>
+
+                    {(slide.math.explanation || editable) &&
+                      (editable ? (
+                        <input
+                          type="text"
+                          value={slide.math.explanation ?? ''}
+                          placeholder="Add formula explanation…"
+                          onChange={(e) =>
+                            onChangeSlide?.({ math: { ...slide.math!, explanation: e.target.value } })
+                          }
+                          className={`${inputBase} text-[13.5px] font-medium`}
+                          style={{ color: tpl.textColor }}
+                        />
+                      ) : (
+                        <p className="text-[13.5px] font-medium" style={{ color: tpl.textColor }}>
+                          {slide.math.explanation}
+                        </p>
+                      ))}
+
+                    {slide.math.steps && slide.math.steps.length > 0 && (
+                      <div
+                        className="rounded-xl px-5 py-3.5 space-y-1.5"
+                        style={{
+                          backgroundColor: tpl.surface,
+                          border: `1px solid ${tpl.surfaceBorder}`,
+                        }}
+                      >
+                        {slide.math.steps.slice(0, 4).map((st, si) => (
+                          <div key={si} className="flex items-start gap-2.5 text-[12.5px]">
+                            <span className="font-bold tabular-nums shrink-0" style={{ color: tpl.accent }}>
+                              {si + 1}.
+                            </span>
+                            {editable ? (
+                              <input
+                                type="text"
+                                value={st}
+                                onChange={(e) => {
+                                  const nextSteps = slide.math!.steps!.map((x, idx) =>
+                                    idx === si ? e.target.value : x
+                                  );
+                                  onChangeSlide?.({ math: { ...slide.math!, steps: nextSteps } });
+                                }}
+                                className={`${inputBase} text-[12.5px]`}
+                                style={{ color: tpl.textColor }}
+                              />
+                            ) : (
+                              <span style={{ color: tpl.textColor }}>{st}</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ) : hasSplitImage ? (
                   <div
                     className={`flex items-stretch gap-7 h-full max-h-[316px] ${
@@ -1617,11 +1972,115 @@ export function SlideCanvas({
             <span className="truncate max-w-[680px]">
               {slide.citation || brand?.footerText || brand?.companyName || deckTitle}
             </span>
-            <span className="tabular-nums shrink-0">
-              {String(slideIndex + 1).padStart(2, '0')} / {String(totalSlides).padStart(2, '0')}
-            </span>
+            {(master?.slideNumberStyle ?? 'fraction') !== 'hidden' && (
+              <span className="tabular-nums shrink-0">
+                {master?.slideNumberStyle === 'number'
+                  ? String(slideIndex + 1)
+                  : `${String(slideIndex + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`}
+              </span>
+            )}
           </div>
         </div>
+
+        {/* Freeform Drag, Resize & Snap-Grid Overlay Layers (#5) */}
+        {slide.overlays && slide.overlays.length > 0 && (
+          <div
+            className="absolute inset-0 z-20 pointer-events-none"
+            onClick={() => setSelectedOverlayId(null)}
+          >
+            {slide.overlays.map((ov) => {
+              const isSelected = editable && selectedOverlayId === ov.id;
+              const IconComp =
+                ov.kind === 'icon' && ov.iconName && ov.iconName in OVERLAY_ICON_MAP
+                  ? OVERLAY_ICON_MAP[ov.iconName as keyof typeof OVERLAY_ICON_MAP]
+                  : Star;
+              return (
+                <div
+                  key={ov.id}
+                  onPointerDown={(e) => startOverlayDrag(e, ov, 'move')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (editable) setSelectedOverlayId(ov.id);
+                  }}
+                  className={`absolute pointer-events-auto flex items-center justify-center transition-shadow ${
+                    editable ? 'cursor-move' : ''
+                  } ${ov.kind === 'badge' ? 'rounded-full' : 'rounded-xl'}`}
+                  style={{
+                    left: `${ov.x}%`,
+                    top: `${ov.y}%`,
+                    width: `${ov.w}%`,
+                    height: `${ov.h}%`,
+                    backgroundColor:
+                      ov.kind === 'arrow' || ov.kind === 'icon'
+                        ? ov.bgColor || 'transparent'
+                        : ov.bgColor || (ov.kind === 'badge' ? tpl.accent : tpl.surface),
+                    border: isSelected
+                      ? `2px solid #2563EB`
+                      : ov.kind === 'textbox'
+                        ? `1.5px solid ${tpl.accent}`
+                        : 'none',
+                    color: ov.color || (ov.kind === 'badge' ? tpl.accentText : tpl.titleColor),
+                  }}
+                >
+                  {ov.kind === 'icon' ? (
+                    <IconComp
+                      className="w-3/4 h-3/4"
+                      style={{ color: ov.color || tpl.accent }}
+                    />
+                  ) : ov.kind === 'arrow' ? (
+                    <ArrowRight
+                      className="w-full h-full p-1"
+                      style={{ color: ov.color || tpl.accent }}
+                    />
+                  ) : ov.kind === 'shape' ? null : editable ? (
+                    <input
+                      type="text"
+                      value={ov.text ?? ''}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onChange={(e) => updateOverlay(ov.id, { text: e.target.value })}
+                      className="w-full h-full bg-transparent px-2.5 text-center outline-none font-semibold"
+                      style={{
+                        fontSize: `${ov.fontSize ?? (ov.kind === 'badge' ? 12 : 14)}px`,
+                        color: ov.color || (ov.kind === 'badge' ? tpl.accentText : tpl.titleColor),
+                      }}
+                    />
+                  ) : (
+                    <span
+                      className="px-2.5 text-center font-semibold truncate"
+                      style={{
+                        fontSize: `${ov.fontSize ?? (ov.kind === 'badge' ? 12 : 14)}px`,
+                      }}
+                    >
+                      {ov.text}
+                    </span>
+                  )}
+
+                  {isSelected && (
+                    <>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteOverlay(ov.id);
+                        }}
+                        title="Delete layer"
+                        className="absolute -top-3 -right-3 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow hover:bg-rose-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                      <div
+                        onPointerDown={(e) => startOverlayDrag(e, ov, 'resize')}
+                        title="Drag to resize (snaps to 5% grid)"
+                        className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-blue-600 border-2 border-white cursor-nwse-resize shadow"
+                      />
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

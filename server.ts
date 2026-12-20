@@ -1782,10 +1782,10 @@ async function startServer() {
   app.post('/api/slides/import', async (req, res) => {
     try {
       const fileName = String(req.body?.fileName ?? '').trim().slice(0, 180);
-      if (!fileName || !/\.(pptx|md|markdown|txt)$/i.test(fileName)) {
+      if (!fileName || !/\.(pptx|md|markdown|txt|csv|tsv|xlsx)$/i.test(fileName)) {
         return res
           .status(400)
-          .json({ error: 'Please select a .pptx, .md, or .txt presentation file.' });
+          .json({ error: 'Please select a .pptx, .csv, .xlsx, .md, or .txt file.' });
       }
       const contentBase64 =
         typeof req.body?.contentBase64 === 'string' ? req.body.contentBase64 : undefined;
@@ -1903,6 +1903,83 @@ async function startServer() {
     } catch (error) {
       logError('Source-to-slides generation failed:', error);
       res.status(500).json({ error: 'Unable to convert source into presentation.' });
+    }
+  });
+
+  app.get('/api/slides/stock-photos', async (req, res) => {
+    try {
+      const q = String(req.query?.q ?? '').trim().slice(0, 140);
+      if (!q) return res.json({ items: [] });
+
+      const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+      apiUrl.searchParams.set('action', 'query');
+      apiUrl.searchParams.set('format', 'json');
+      apiUrl.searchParams.set('origin', '*');
+      apiUrl.searchParams.set('generator', 'search');
+      apiUrl.searchParams.set('gsrnamespace', '6');
+      apiUrl.searchParams.set('gsrlimit', '12');
+      apiUrl.searchParams.set('gsrsearch', `${q} filetype:bitmap`);
+      apiUrl.searchParams.set('prop', 'imageinfo');
+      apiUrl.searchParams.set('iiprop', 'url|extmetadata');
+      apiUrl.searchParams.set('iiurlwidth', '960');
+
+      const upstream = await fetch(apiUrl.toString(), {
+        headers: { 'User-Agent': 'LuminaSlideStudio/1.0 (local desktop app)' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        return res.status(502).json({ error: 'Unable to reach Wikimedia Commons image search.' });
+      }
+      const data = (await upstream.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              title?: string;
+              imageinfo?: Array<{
+                thumburl?: string;
+                url?: string;
+                extmetadata?: {
+                  Artist?: { value?: string };
+                  LicenseShortName?: { value?: string };
+                };
+              }>;
+            }
+          >;
+        };
+      };
+
+      const pages = Object.values(data?.query?.pages ?? {});
+      const items = pages
+        .map((pg) => {
+          const info = pg.imageinfo?.[0];
+          const thumbUrl = info?.thumburl || info?.url || '';
+          const fullUrl = info?.url || thumbUrl;
+          if (!/^https:\/\/upload\.wikimedia\.org\//i.test(thumbUrl)) return null;
+          if (/\.(svg|tif|tiff|pdf|ogv|webm|djvu)$/i.test(fullUrl)) return null;
+          const cleanTitle = (pg.title || 'Photo')
+            .replace(/^File:/i, '')
+            .replace(/\.[^.]+$/, '')
+            .replace(/[_-]+/g, ' ')
+            .trim()
+            .slice(0, 80);
+          const license = info?.extmetadata?.LicenseShortName?.value
+            ? info.extmetadata.LicenseShortName.value.replace(/<[^>]+>/g, '').trim()
+            : 'Wikimedia Commons';
+          return {
+            title: cleanTitle || q,
+            thumbUrl,
+            fullUrl,
+            credit: `Photo via Wikimedia Commons (${license})`,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, 9);
+
+      res.json({ items });
+    } catch (error) {
+      logError('Stock photo search failed:', error);
+      res.status(500).json({ error: 'Unable to search stock photos right now.' });
     }
   });
 

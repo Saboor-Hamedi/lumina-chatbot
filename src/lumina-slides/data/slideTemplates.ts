@@ -432,16 +432,24 @@ export function getSlideTemplate(id: SlideTemplateId | string): SlideTemplateSpe
 
 export function resolveSlideTemplate(
   id: SlideTemplateId | string,
-  brand?: { accentOverride?: string }
+  brand?: { accentOverride?: string },
+  master?: { displayFont?: string; bodyFont?: string; accentColor?: string }
 ): SlideTemplateSpec {
   const base = getSlideTemplate(id);
-  const override = brand?.accentOverride?.trim();
-  if (!override || !/^#[0-9a-fA-F]{6}$/.test(override)) {
-    return base;
-  }
+  const masterAccent = master?.accentColor?.trim();
+  const brandAccent = brand?.accentOverride?.trim();
+  const chosenAccent =
+    masterAccent && /^#[0-9a-fA-F]{6}$/.test(masterAccent)
+      ? masterAccent
+      : brandAccent && /^#[0-9a-fA-F]{6}$/.test(brandAccent)
+        ? brandAccent
+        : base.accent;
   return {
     ...base,
-    accent: override,
+    accent: chosenAccent,
+    displayFont: master?.displayFont?.trim() || base.displayFont,
+    bodyFont: master?.bodyFont?.trim() || base.bodyFont,
   };
 }
+
 

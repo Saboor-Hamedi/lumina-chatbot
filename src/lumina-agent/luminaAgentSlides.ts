@@ -17,6 +17,11 @@ import {
   type SlideTemplateId,
 } from '../lumina-slides/slideTypes.ts';
 import { buildEditorialSlideVisualUrl } from '../lumina-slides/utils/slideVisualArt.ts';
+import {
+  buildSpreadsheetSlidesFromGrid,
+  parseCsvText,
+  parseXlsxArrayBuffer,
+} from '../lumina-slides/utils/slideSpreadsheetUtils.ts';
 import { orchestrateMediaGeneration } from './luminaAgentMedia.ts';
 import { parseMarkdownOrTextSlides, parsePptxBuffer } from './slideFileImporter.ts';
 
@@ -49,9 +54,9 @@ export interface DetectedSlideEditIntent {
 const SLIDE_CREATION_VERB_RE =
   /\b(create|make|build|generate|design|draft|prepare|produce|write|put together|craft|give\s+me|need|want|export|turn\s+.+\s+into|convert\s+.+\s+to|teach|explain|show)\b/i;
 const SLIDE_NOUN_RE =
-  /\b(pdf|pdfs|ppt|ppts|pptx|powerpoint|powerpont|slide|slides|slids|slide\s*deck|deck|presentation|presentations|presentaion|presntation|prezentation|pitch\s*deck|keynote|docx|word\s+doc(?:ument)?|word\s+file|pdf\s+report|pdf\s+document|lesson\s+slides|study\s+guide|handout)\b/i;
+  /\b(pdf|pdfs|ppt|ppts|pptx|powerpoint|powerpont|slide|slides|slids|slide\s*deck|deck|presentation|presentations|presentaion|presntation|prezentation|pitch\s*deck|keynote|docx|word\s+doc(?:ument)?|word\s+file|pdf\s+report|pdf\s+document|xlsx|excel|spreadsheet|workbook|lesson\s+slides|study\s+guide|handout)\b/i;
 const NON_CREATION_PDF_RE =
-  /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx)|open\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx)|in\s+python|in\s+node|code\s+to\s+(parse|read|extract)|from\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx))\b/i;
+  /\b(upload|ingest|read|parse|extract|summarize\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx|xlsx|csv)|open\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx|xlsx|csv)|in\s+python|in\s+node|code\s+to\s+(parse|read|extract)|from\s+(this|the|my)\s+(pdf|doc|docx|ppt|pptx))\b/i;
 
 const KNOWN_ACRONYMS = new Set([
   'AI', 'ML', 'NLP', 'LLM', 'LLMS', 'RAG', 'SQL', 'API', 'APIS', 'HTML', 'CSS', 'JS', 'TS',
@@ -173,7 +178,7 @@ export function cleanSlideTopic(raw: string): string {
     /^(help\s+me\s+(to\s+)?)/i,
     /^(create|make|build|generate|design|draft|prepare|produce|write|craft|give|put\s+together|teach\s+me|explain)\s+(me\s+)?/i,
     /^(a|an|the|some|one|my|our|new|good|great|nice|clean|simple|short|full|complete)\s+/i,
-    /^(pdf\s+report|pdf\s+document|word\s+document|word\s+doc|word\s+file|lesson\s+slides|study\s+guide|handout|pdf|ppt|ppts|pptx|docx|doc|slide\s*deck|slides|slids|deck|presentation|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont)\b\s*/i,
+    /^(pdf\s+report|pdf\s+document|word\s+document|word\s+doc|word\s+file|excel\s+workbook|excel\s+sheet|excel\s+file|spreadsheet|workbook|lesson\s+slides|study\s+guide|handout|pdf|ppt|ppts|pptx|docx|doc|xlsx|excel|slide\s*deck|slides|slids|deck|presentation|presentaion|presntation|prezentation|pitch\s*deck|keynote|powerpoint|powerpont)\b\s*/i,
     /^(topic|subject|theme)\s*[:\-]?\s*/i,
     /^(about|on|for|regarding|covering|explaining|teaching|titled|called|of)\s+/i,
   ];
@@ -188,7 +193,7 @@ export function cleanSlideTopic(raw: string): string {
 
   // Strip trailing filler like "please", "for me", "as a pdf", "as pptx", "in word format"
   s = s
-    .replace(/\b(as\s+a\s+|in\s+)?(pdf|ppt|ppts|pptx|docx|doc|word\s+document|word\s+doc|powerpoint|presentation|slide\s*deck|slides)\s*(format|file)?\s*$/i, '')
+    .replace(/\b(as\s+a\s+|in\s+)?(pdf|ppt|ppts|pptx|docx|doc|xlsx|excel|spreadsheet|workbook|word\s+document|word\s+doc|powerpoint|presentation|slide\s*deck|slides)\s*(format|file)?\s*$/i, '')
     .replace(/\b(for\s+me|please|pls|thanks|thank\s+you)\s*[.!?]*$/i, '')
     .replace(/[.!?,;:\s]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -345,14 +350,17 @@ export function extractPromptProfile(raw: string): PromptDeckProfile {
 export function detectRequestedOutputFormat(prompt: string, slashCmd?: string): SlideOutputFormat {
   const cmd = slashCmd?.toLowerCase();
   if (cmd === 'docx' || cmd === 'doc') return 'docx';
+  if (cmd === 'xlsx' || cmd === 'excel') return 'xlsx';
   if (cmd === 'pdf') return 'pdf';
   if (cmd === 'ppt' || cmd === 'pptx') return 'pptx';
 
   const lower = prompt.toLowerCase();
   const asksPpt = /\b(ppt|ppts|pptx|powerpoint|powerpont)\b/.test(lower);
+  const asksXlsx = /\b(xlsx|excel|spreadsheet|workbook)\b/.test(lower);
   const asksDocx = /\b(docx|word\s+doc(?:ument)?|word\s+file|handout|study\s+guide)\b/.test(lower);
   const asksPdf = /\b(pdf|pdfs|pdf\s+report|pdf\s+document)\b/.test(lower);
 
+  if (asksXlsx && !asksPpt && !/\bslides?\b/.test(lower)) return 'xlsx';
   if (asksDocx && !asksPpt && !/\bslides?\b/.test(lower)) return 'docx';
   if (asksPpt) return 'pptx';
   if (asksPdf) return 'pdf';
@@ -361,13 +369,13 @@ export function detectRequestedOutputFormat(prompt: string, slashCmd?: string): 
 
 /**
  * Detects whether a user chat message is asking Lumina to create a PowerPoint (.pptx),
- * PDF, Word (.docx), or interactive slide presentation.
+ * PDF, Word (.docx), Excel (.xlsx), or interactive slide presentation.
  */
 export function detectSlideDeckIntent(prompt: string): DetectedSlideDeckIntent | null {
   const trimmed = prompt.trim();
   if (!trimmed) return null;
 
-  const slashMatch = trimmed.match(/^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc)\b\s*([\s\S]*)$/i);
+  const slashMatch = trimmed.match(/^\/(slides|slide|deck|pdf|ppt|pptx|docx|doc|xlsx|excel)\b\s*([\s\S]*)$/i);
   const body = slashMatch ? slashMatch[2]?.trim() || 'Presentation Overview' : trimmed;
 
   if (!slashMatch) {
@@ -1776,6 +1784,7 @@ export async function generateSlideOutlineWithAgent(params: {
 export async function generateSlideDeckWithAgent(params: {
   prompt: string;
   originalPrompt?: string;
+  researchContext?: string;
   slideCount?: number;
   templateId?: SlideTemplateId;
   outputFormat?: SlideOutputFormat;
@@ -1804,10 +1813,15 @@ export async function generateSlideDeckWithAgent(params: {
         .join('\n')}`
     : '';
 
+  const researchBlock = params.researchContext?.trim()
+    ? `VERIFIED RESEARCH & SOURCE CONTEXT (ground all facts, tables, charts, and citations in these findings):\n${params.researchContext.trim().slice(0, 8000)}`
+    : '';
+
   const userPrompt = [
     `Cleaned Topic: ${cleanedTopic}`,
     `Original User Request (may contain casual phrasing or typos — interpret smartly and fix typos): ${rawInput}`,
     `Detected Presentation Style: ${genre.toUpperCase()}`,
+    `Target Output Format: ${outputFormat.toUpperCase()}`,
     profile.language
       ? `Target Language: ${profile.language} (text direction: ${profile.direction.toUpperCase()}). Write all slide copy naturally in this language.`
       : '',
@@ -1819,9 +1833,12 @@ export async function generateSlideDeckWithAgent(params: {
       ? `Recommended templateId: ${preferredTemplate}`
       : 'Choose the single best matching templateId from the allowed list.',
     outlineBlock,
-    genre === 'lesson'
-      ? 'Design this as a genuine, engaging educational LESSON using real examples, a "dialogue" or "code" slide where fitting, a "diagram" for visual structure, a "quiz" knowledge check, common mistakes vs. correct usage, and a practice closing slide.'
-      : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts (including "diagram", "visual", "chart"/"metrics", "comparison", "timeline") and concrete domain substance.',
+    researchBlock,
+    outputFormat === 'xlsx'
+      ? 'Include rich structured "table" (with headers & rows), "chart" (with numeric series), and "metrics" slides so the exported Excel (.xlsx) workbook contains clear, well-organized quantitative sheets.'
+      : genre === 'lesson'
+        ? 'Design this as a genuine, engaging educational LESSON using real examples, a "dialogue", "math" (LaTeX formula), or "code" slide where fitting, a "diagram" for visual structure, a "quiz" knowledge check, common mistakes vs. correct usage, and a practice closing slide.'
+        : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts (including "table", "math" when formulas apply, "diagram", "visual", "chart"/"metrics", "comparison", "timeline") and concrete domain substance.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -2582,13 +2599,30 @@ export async function importPresentationWithAgent(params: {
   model?: string;
 }): Promise<{ deck: SlideDeckDocument; engine: string; importedSlidesCount: number }> {
   const cleanName = params.fileName.replace(/\.[^.]+$/, '').trim().slice(0, 100) || 'Imported Presentation';
+  const chosenTemplate: SlideTemplateId = params.templateId ?? 'nordic-frost';
+
+  // Direct CSV / TSV / Excel (.xlsx) spreadsheet-to-slides pipeline (#4)
+  if (/\.(csv|tsv|xlsx)$/i.test(params.fileName)) {
+    const isXlsx = /\.xlsx$/i.test(params.fileName);
+    const grid = isXlsx
+      ? await parseXlsxArrayBuffer(
+          Uint8Array.from(Buffer.from(params.contentBase64 ?? '', 'base64')).buffer,
+          cleanName
+        )
+      : parseCsvText(params.rawText ?? '', cleanName);
+    const deck = buildSpreadsheetSlidesFromGrid(grid, chosenTemplate);
+    return {
+      deck,
+      engine: 'spreadsheet-import',
+      importedSlidesCount: deck.slides.length,
+    };
+  }
+
   const isPptx = /\.pptx$/i.test(params.fileName);
 
   const parsed = isPptx
     ? parsePptxBuffer(Buffer.from(params.contentBase64 ?? '', 'base64'), cleanName)
     : parseMarkdownOrTextSlides(params.rawText ?? '', cleanName);
-
-  const chosenTemplate: SlideTemplateId = params.templateId ?? 'nordic-frost';
 
   if (params.restyleWithAi !== false) {
     const slideCount = Math.max(3, Math.min(25, parsed.slides.length));

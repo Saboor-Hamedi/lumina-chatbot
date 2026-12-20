@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   Download,
+  FileSpreadsheet,
   FileText,
   Loader2,
   Presentation,
@@ -12,6 +13,7 @@ import type { SlideDeckDocument } from '../slideTypes';
 import { exportSlideDeckToDocx } from '../utils/slideDocxExporter';
 import { exportSlideDeckToPdf } from '../utils/slidePdfExporter';
 import { exportSlideDeckToPptx } from '../utils/slidePptxExporter';
+import { exportSlideDeckToXlsx } from '../utils/slideSpreadsheetUtils';
 import { SlideCanvas } from './SlideCanvas';
 
 interface SlideDeckChatCardProps {
@@ -19,7 +21,7 @@ interface SlideDeckChatCardProps {
   onOpenStudio: (deck: SlideDeckDocument) => void;
 }
 
-type ExportKind = 'pptx' | 'pdf' | 'docx';
+type ExportKind = 'pptx' | 'pdf' | 'docx' | 'xlsx';
 
 /**
  * Clean, format-aware document/presentation card rendered inside Chat responses.
@@ -36,7 +38,13 @@ export function SlideDeckChatCard({ deck, onOpenStudio }: SlideDeckChatCardProps
   const previewSlides = deck.slides.slice(0, 3);
 
   const primaryFormat: ExportKind =
-    deck.outputFormat === 'docx' ? 'docx' : deck.outputFormat === 'pdf' ? 'pdf' : 'pptx';
+    deck.outputFormat === 'docx'
+      ? 'docx'
+      : deck.outputFormat === 'xlsx'
+        ? 'xlsx'
+        : deck.outputFormat === 'pdf'
+          ? 'pdf'
+          : 'pptx';
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -59,6 +67,8 @@ export function SlideDeckChatCard({ deck, onOpenStudio }: SlideDeckChatCardProps
         await exportSlideDeckToPptx(deck, (cur, total) => setProgress(`${cur}/${total}`));
       } else if (kind === 'docx') {
         await exportSlideDeckToDocx(deck, (cur, total) => setProgress(`${cur}/${total}`));
+      } else if (kind === 'xlsx') {
+        await exportSlideDeckToXlsx(deck);
       } else {
         await exportSlideDeckToPdf(deck, (cur, total) => setProgress(`${cur}/${total}`));
       }
@@ -76,19 +86,26 @@ export function SlideDeckChatCard({ deck, onOpenStudio }: SlideDeckChatCardProps
           downloadLabel: 'Download .docx',
           icon: <FileText className="w-4 h-4" />,
         }
-      : primaryFormat === 'pdf'
+      : primaryFormat === 'xlsx'
         ? {
-            badgeBg: 'bg-rose-500/10 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400',
-            subtitle: `PDF · ${deck.slides.length} pages · ${tpl.name}`,
-            downloadLabel: 'Download PDF',
-            icon: <FileText className="w-4 h-4" />,
+            badgeBg: 'bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+            subtitle: `Excel (.xlsx) · ${deck.slides.length} sheets · ${tpl.name}`,
+            downloadLabel: 'Download .xlsx',
+            icon: <FileSpreadsheet className="w-4 h-4" />,
           }
-        : {
-            badgeBg: 'bg-amber-500/10 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400',
-            subtitle: `PowerPoint (.pptx) · ${deck.slides.length} slides · ${tpl.name}`,
-            downloadLabel: 'Download .pptx',
-            icon: <Presentation className="w-4 h-4" />,
-          };
+        : primaryFormat === 'pdf'
+          ? {
+              badgeBg: 'bg-rose-500/10 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400',
+              subtitle: `PDF · ${deck.slides.length} pages · ${tpl.name}`,
+              downloadLabel: 'Download PDF',
+              icon: <FileText className="w-4 h-4" />,
+            }
+          : {
+              badgeBg: 'bg-amber-500/10 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400',
+              subtitle: `PowerPoint (.pptx) · ${deck.slides.length} slides · ${tpl.name}`,
+              downloadLabel: 'Download .pptx',
+              icon: <Presentation className="w-4 h-4" />,
+            };
 
   return (
     <div
@@ -184,6 +201,14 @@ export function SlideDeckChatCard({ deck, onOpenStudio }: SlideDeckChatCardProps
                   <FileText className="w-3.5 h-3.5 text-blue-500" />
                   <span>Word Document (.docx)</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={(e) => void handleExport('xlsx', e)}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] text-[#181B20] dark:text-[#ECEFF4] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Excel Workbook (.xlsx)</span>
+                </button>
               </div>
             )}
           </div>
@@ -216,6 +241,7 @@ export function SlideDeckChatCard({ deck, onOpenStudio }: SlideDeckChatCardProps
                 deckUpdatedAt={deck.updatedAt}
                 templateId={deck.templateId}
                 brand={deck.brand}
+                master={deck.master}
                 direction={deck.direction}
                 slideIndex={idx}
                 totalSlides={deck.slides.length}

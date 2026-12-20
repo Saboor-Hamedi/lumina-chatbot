@@ -1015,20 +1015,23 @@ export class LuminaAgent {
         ? detectMediaGenerationIntent(lastUserMessage)
         : null;
 
+    // Explicit intent check: did the user actually ask to consult their local PDFs, papers, or database?
     const wantsLocalDbForTask =
-      /\b(my\s+(?:database|db|papers?|library|pdfs?|notes?|docs?|documents?|corpus|journals?)|from\s+(?:the\s+)?(?:database|db|papers?|library|corpus|journal)|ingested|uploaded|saved\s+papers?|knowledge\s+base)\b/i.test(
+      /\b(my\s+(?:database|db|papers?|library|pdfs?|notes?|docs?|documents?|corpus|journals?|files?)|from\s+(?:the\s+|my\s+)?(?:database|db|papers?|library|corpus|journal|pdf|pdfs|uploaded|saved)|in\s+(?:the\s+|my\s+)?(?:database|db|library|pdf|pdfs|papers?|corpus)|according\s+to\s+(?:the\s+|my\s+)?(?:paper|papers|pdf|pdfs|journal|study|document|database)|check\s+(?:my\s+|the\s+)?(?:database|db|library|papers?|pdfs?)|search\s+(?:my\s+|the\s+)?(?:database|db|library|papers?|pdfs?)|cite\s+(?:my\s+|the\s+)?(?:papers?|pdfs?|library|sources?)|(?:this|the|my|uploaded|saved|ingested)\s+(?:pdf|pdfs|paper|papers|journal|arxiv)|knowledge\s+base|rag\s+(?:db|database|library|corpus))\b/i.test(
         lastUserMessage
       );
 
-    // Skip DB retrieval for casual greetings OR creative slide/doc/media tasks unless user explicitly asks to use their DB.
+    // Smart Retrieval Gating:
+    // - RAG OFF (!req.useRag): pure local PostgreSQL database search (always query DB).
+    // - Develop Mode ON: research evaluation lab (query DB unless casual greeting).
+    // - Clean Mode (Develop Mode OFF + RAG ON): NEVER read PDFs or attach PDF references unless the user explicitly asks!
     const isDevelopSetting = Boolean(getAppSettings().developMode);
-    const skipDbForGreeting = !isDevelopSetting && req.useRag && isCasualGreeting(lastUserMessage);
-    const skipDbForCreativeTask =
-      req.useRag &&
-      !wantsLocalDbForTask &&
-      Boolean(detectedSlideIntent || detectedSlideEdit || detectedMedia || req.mediaRequest || isExplicitMediaSlash);
+    const shouldQueryLocalDb =
+      !req.useRag ||
+      (isDevelopSetting && !isCasualGreeting(lastUserMessage)) ||
+      wantsLocalDbForTask;
 
-    if (req.userId != null && lastUserMessage.trim() && !skipDbForGreeting && !skipDbForCreativeTask) {
+    if (req.userId != null && lastUserMessage.trim() && shouldQueryLocalDb) {
       try {
         const retrieved = await this.retrieveCitationsForQuery({
           query: lastUserMessage,
@@ -1037,19 +1040,9 @@ export class LuminaAgent {
           topK: clampedTopK,
           userId: req.userId,
         });
-        // In Clean Mode (Develop OFF), drop irrelevant DB hits completely so unrelated journals never show up or pollute tone
-        const filteredCitations =
-          !isDevelopSetting && req.useRag && !wantsLocalDbForTask
-            ? retrieved.citations.filter(
-                (c) =>
-                  c.lexicalWeight >= 0.30 ||
-                  c.matchedTerms.length >= 2 ||
-                  (c.vectorSimilarity >= 0.58 && c.score >= 0.32)
-              )
-            : retrieved.citations;
-        citations = filteredCitations;
-        accuracySummary = filteredCitations.length > 0 ? retrieved.accuracySummary : null;
-        if (filteredCitations.length > 0 || isDevelopSetting || !req.useRag) {
+        citations = retrieved.citations;
+        accuracySummary = citations.length > 0 ? retrieved.accuracySummary : null;
+        if (citations.length > 0 || isDevelopSetting || !req.useRag) {
           emit({
             type: 'citations',
             citations,
@@ -1262,20 +1255,75 @@ export class LuminaAgent {
       }
     } else if (detectedSlideIntent) {
       const fmt = detectedSlideIntent.requestedFormat;
+      const fmtHuman =
+        fmt === 'docx'
+          ? 'Word document (.docx)'
+          : fmt === 'xlsx'
+            ? 'Excel workbook (.xlsx)'
+            : fmt === 'pdf'
+              ? 'PDF presentation'
+              : 'PowerPoint (.pptx) presentation';
+
+      // Autonomous Multi-Step Agent Chaining (#9):
+      // If user asks to research live/latest stats OR explicitly asks to pull from their local database/papers,
+      // execute Step 1 (Research) -> Step 2 (Synthesize grounded deliverable) -> Step 3 (Save to Vault).
+      const wantsOnlineResearchForSlides =
+        !isDevelopMode &&
+        !(req.provider === 'local' && req.model === 'lumina-offline-rag') &&
+        /\b(research|search\s+(?:the\s+)?web|latest|2025|2026|current\s+stats|live\s+data|statistics|real.?world\s+data|online|from\s+the\s+web|https?:\/\/)\b/i.test(
+          lastUserMessage
+        );
+
+      let researchContext = '';
+      let chainedStepsNote = '';
+
+      if (wantsLocalDbForTask && citations.length > 0) {
+        emit({
+          type: 'status',
+          label: `Step 1/3: Synthesizing ${citations.length} passages from your local database…`,
+        });
+        researchContext = citations
+          .slice(0, 8)
+          .map(
+            (c, i) =>
+              `[DB Source ${i + 1}] ${c.paperTitle || 'Saved Document'}${c.pageNumber ? ` (p. ${c.pageNumber})` : ''}: ${c.snippet}`
+          )
+          .join('\n\n');
+        chainedStepsNote = `Grounded using ${citations.length} passages from your local database.`;
+      } else if (wantsOnlineResearchForSlides) {
+        emit({
+          type: 'status',
+          label: `Step 1/3: Researching live web sources for "${detectedSlideIntent.topic}"…`,
+        });
+        const chainedOnline = await gatherSmartOnlineContext(
+          `search ${detectedSlideIntent.topic} ${lastUserMessage}`,
+          (label) => emit({ type: 'status', label: `Step 1/3: ${label}` })
+        ).catch(() => null);
+        if (chainedOnline?.promptBlock) {
+          researchContext = chainedOnline.promptBlock;
+          chainedStepsNote = 'Grounded with live web research findings.';
+        }
+      }
+
+      const stepPrefix = researchContext ? 'Step 2/3: ' : '';
       const statusLabel =
         fmt === 'docx'
-          ? `Drafting ${detectedSlideIntent.slideCount}-section Word document (.docx)…`
-          : fmt === 'pdf'
-            ? `Designing ${detectedSlideIntent.slideCount}-page PDF presentation…`
-            : `Designing ${detectedSlideIntent.slideCount}-slide PowerPoint presentation…`;
+          ? `${stepPrefix}Drafting ${detectedSlideIntent.slideCount}-section Word document (.docx)…`
+          : fmt === 'xlsx'
+            ? `${stepPrefix}Building ${detectedSlideIntent.slideCount}-section Excel workbook (.xlsx)…`
+            : fmt === 'pdf'
+              ? `${stepPrefix}Designing ${detectedSlideIntent.slideCount}-page PDF presentation…`
+              : `${stepPrefix}Designing ${detectedSlideIntent.slideCount}-slide PowerPoint presentation…`;
       emit({
         type: 'status',
         label: statusLabel,
       });
+
       try {
         const created = await generateSlideDeckWithAgent({
           prompt: detectedSlideIntent.topic,
           originalPrompt: detectedSlideIntent.originalPrompt,
+          researchContext: researchContext || undefined,
           slideCount: detectedSlideIntent.slideCount,
           templateId: detectedSlideIntent.templateId,
           outputFormat: fmt,
@@ -1283,6 +1331,9 @@ export class LuminaAgent {
           model: req.model,
         });
         slideDeck = created.deck;
+        if (researchContext) {
+          emit({ type: 'status', label: 'Step 3/3: Saving grounded deck to Studio Vault…' });
+        }
         try {
           saveSlideVaultDeck(slideDeck);
         } catch {
@@ -1290,18 +1341,13 @@ export class LuminaAgent {
         }
         emit({ type: 'slideDeck', deck: slideDeck });
         const outline = slideDeck.slides.map((s, i) => `${i + 1}. ${s.title}`).join('; ');
-        const fmtLabel =
-          fmt === 'docx'
-            ? 'Word document (.docx)'
-            : fmt === 'pdf'
-              ? 'PDF presentation'
-              : 'PowerPoint (.pptx) presentation';
         slideDeckPromptBlock =
           `PRESENTATION / DOCUMENT CREATED:\n` +
-          `You just generated a complete ${slideDeck.slides.length}-slide ${fmtLabel} titled "${slideDeck.title}" (template: ${slideDeck.templateId}).\n` +
+          `You just generated a complete ${slideDeck.slides.length}-slide ${fmtHuman} titled "${slideDeck.title}" (template: ${slideDeck.templateId}).\n` +
+          (chainedStepsNote ? `Autonomous Research Chain: ${chainedStepsNote}\n` : '') +
           `Outline: ${outline}.\n` +
-          `An interactive card is ALREADY rendered above your reply (and saved in the Presentations sidebar) with direct 1-click download for ${fmtLabel} plus "Open Studio".\n` +
-          `Write a crisp, friendly 2-4 sentence summary strictly about "${slideDeck.title}" (matching its exact subject & tone — NEVER mention RAG, databases, or unrelated papers) and invite the user to download it, open Slide Studio, or request edits right in chat. Do NOT repeat all slide bullets verbatim in Markdown.`;
+          `An interactive card is ALREADY rendered above your reply (and saved in the Presentations sidebar) with direct 1-click download for ${fmtHuman} plus "Open Studio".\n` +
+          `Write a crisp, friendly 2-4 sentence summary strictly about "${slideDeck.title}" (matching its exact subject & tone — NEVER mention RAG, databases, or unrelated papers unless the user explicitly asked for them) and invite the user to download it, open Studio, or request edits right in chat. Do NOT repeat all slide bullets verbatim in Markdown.`;
       } catch (err) {
         console.warn('Slide deck generation warning:', err instanceof Error ? err.message : err);
       }

@@ -314,7 +314,7 @@ function drawBulletsList(
   }
 }
 
-async function renderSlideToCanvas(
+export async function renderSlideToCanvas(
   deck: SlideDeckDocument,
   slide: SlideItem,
   index: number,
@@ -326,8 +326,59 @@ async function renderSlideToCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  const tpl = resolveSlideTemplate(deck.templateId, deck.brand);
+  const tpl = resolveSlideTemplate(deck.templateId, deck.brand, deck.master);
   drawTemplateBackdrop(ctx, tpl);
+
+  // Optional Slide Master subtle texture overlay
+  if (deck.master?.texture === 'dots') {
+    ctx.save();
+    ctx.fillStyle = hexToRgba(tpl.accent, 0.14);
+    for (let x = 48; x < CANVAS_W; x += 48) {
+      for (let y = 48; y < CANVAS_H; y += 48) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  } else if (deck.master?.texture === 'grid') {
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(tpl.accent, 0.08);
+    ctx.lineWidth = 1;
+    for (let x = 64; x < CANVAS_W; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, CANVAS_H);
+      ctx.stroke();
+    }
+    for (let y = 64; y < CANVAS_H; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(CANVAS_W, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (deck.master?.texture === 'mesh') {
+    ctx.save();
+    const g1 = ctx.createRadialGradient(CANVAS_W * 0.18, CANVAS_H * 0.22, 10, CANVAS_W * 0.18, CANVAS_H * 0.22, 540);
+    g1.addColorStop(0, hexToRgba(tpl.accent, 0.16));
+    g1.addColorStop(1, hexToRgba(tpl.accent, 0));
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    const g2 = ctx.createRadialGradient(CANVAS_W * 0.85, CANVAS_H * 0.8, 10, CANVAS_W * 0.85, CANVAS_H * 0.8, 520);
+    g2.addColorStop(0, hexToRgba(tpl.accentSecondary, 0.14));
+    g2.addColorStop(1, hexToRgba(tpl.accentSecondary, 0));
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+  }
+
+  // Optional Slide Master running header
+  if (deck.master?.headerText?.trim() && slide.layout !== 'title') {
+    ctx.fillStyle = tpl.mutedColor;
+    ctx.font = `600 18px ${tpl.bodyFont}`;
+    ctx.fillText(deck.master.headerText.trim(), 112, 34);
+  }
 
   // Resolve slide image (explicit image or default editorial visual for 'visual' layout)
   const fallbackArtUrl = buildEditorialSlideVisualUrl(
@@ -655,6 +706,74 @@ async function renderSlideToCanvas(
         ctx.font = `400 21px ${tpl.bodyFont}`;
         ctx.fillText(slide.quote.role, padX + 76, Math.min(cursorY + 402, afterQuote + 62));
       }
+    } else if (slide.layout === 'table' && slide.table && slide.table.headers.length > 0) {
+      const headers = slide.table.headers.slice(0, 6);
+      const rows = slide.table.rows.slice(0, 8);
+      const tableH = Math.min(540, CANVAS_H - cursorY - 120);
+      drawRoundedRect(ctx, padX, cursorY, contentW, tableH, 18);
+      ctx.fillStyle = tpl.surface;
+      ctx.fill();
+      ctx.strokeStyle = tpl.surfaceBorder;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const headerH = 68;
+      const colW = contentW / headers.length;
+      ctx.fillStyle = tpl.accent;
+      drawRoundedRect(ctx, padX, cursorY, contentW, headerH, 18);
+      ctx.fill();
+
+      ctx.font = `700 22px ${tpl.displayFont}`;
+      ctx.fillStyle = tpl.accentText || '#FFFFFF';
+      headers.forEach((h, hi) => {
+        ctx.fillText(h, padX + hi * colW + 22, cursorY + 20, colW - 36);
+      });
+
+      const rowH = Math.floor((tableH - headerH) / Math.max(1, rows.length));
+      rows.forEach((r, ri) => {
+        const ry = cursorY + headerH + ri * rowH;
+        if (ri > 0) {
+          ctx.strokeStyle = tpl.surfaceBorder;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(padX, ry);
+          ctx.lineTo(padX + contentW, ry);
+          ctx.stroke();
+        }
+        ctx.font = `400 21px ${tpl.bodyFont}`;
+        ctx.fillStyle = tpl.textColor;
+        headers.forEach((_, ci) => {
+          ctx.fillText(r[ci] ?? '', padX + ci * colW + 22, ry + Math.max(14, (rowH - 24) / 2), colW - 36);
+        });
+      });
+    } else if (slide.layout === 'math' && slide.math) {
+      drawRoundedRect(ctx, padX, cursorY, contentW, 210, 22);
+      ctx.fillStyle = tpl.surface;
+      ctx.fill();
+      ctx.strokeStyle = tpl.accent;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = tpl.titleColor;
+      ctx.font = `700 40px "Cambria Math", Georgia, serif`;
+      drawWrappedText(ctx, slide.math.expression, padX + 48, cursorY + 64, contentW - 96, 52, 2);
+
+      let my = cursorY + 238;
+      if (slide.math.explanation) {
+        ctx.fillStyle = tpl.textColor;
+        ctx.font = `500 25px ${tpl.bodyFont}`;
+        my = drawWrappedText(ctx, slide.math.explanation, padX, my, contentW, 34, 2) + 20;
+      }
+      if (slide.math.steps && slide.math.steps.length > 0) {
+        slide.math.steps.slice(0, 4).forEach((st, si) => {
+          ctx.fillStyle = tpl.accent;
+          ctx.font = `700 22px ${tpl.bodyFont}`;
+          ctx.fillText(`${si + 1}.`, padX, my);
+          ctx.fillStyle = tpl.textColor;
+          ctx.font = `400 23px ${tpl.bodyFont}`;
+          my = drawWrappedText(ctx, st, padX + 42, my, contentW - 42, 32, 2) + 12;
+        });
+      }
     } else if (slide.layout === 'chart' && slide.chart && slide.chart.data.length > 0) {
       drawChartCard(ctx, tpl, slide.chart, padX, cursorY, contentW, Math.min(540, CANVAS_H - cursorY - 140));
       if (slide.callout) {
@@ -726,6 +845,32 @@ async function renderSlideToCanvas(
     }
   }
 
+  // Freeform Canvas Overlay Elements
+  if (slide.overlays && slide.overlays.length > 0) {
+    for (const ov of slide.overlays) {
+      const ox = (ov.x / 100) * CANVAS_W;
+      const oy = (ov.y / 100) * CANVAS_H;
+      const ow = Math.max(48, (ov.w / 100) * CANVAS_W);
+      const oh = Math.max(36, (ov.h / 100) * CANVAS_H);
+      ctx.save();
+      drawRoundedRect(ctx, ox, oy, ow, oh, ov.kind === 'badge' ? oh / 2 : 16);
+      ctx.fillStyle = ov.bgColor || (ov.kind === 'badge' ? tpl.accent : tpl.surface);
+      ctx.fill();
+      if (ov.kind === 'textbox') {
+        ctx.strokeStyle = tpl.accent;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      if (ov.text || ov.iconName) {
+        ctx.fillStyle = ov.color || (ov.kind === 'badge' ? tpl.accentText : tpl.titleColor);
+        const fs = Math.round((ov.fontSize ?? 14) * 1.8);
+        ctx.font = `600 ${fs}px ${tpl.bodyFont}`;
+        drawWrappedText(ctx, ov.text || ov.iconName || '', ox + 16, oy + Math.max(10, (oh - fs) / 2), ow - 32, fs + 6, 3);
+      }
+      ctx.restore();
+    }
+  }
+
   // Slide footer (citation or brand footer or deck title + tabular page counter)
   const footerText =
     slide.citation || deck.brand?.footerText || deck.brand?.companyName || deck.title;
@@ -733,9 +878,15 @@ async function renderSlideToCanvas(
   ctx.font = `500 19px ${tpl.bodyFont}`;
   ctx.fillText(footerText, padX, CANVAS_H - 64, contentW - 220);
 
-  const pageLabel = `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
-  const labelW = ctx.measureText(pageLabel).width;
-  ctx.fillText(pageLabel, CANVAS_W - padX - labelW, CANVAS_H - 64);
+  const numStyle = deck.master?.slideNumberStyle ?? 'fraction';
+  if (numStyle !== 'hidden') {
+    const pageLabel =
+      numStyle === 'number'
+        ? String(index + 1)
+        : `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+    const labelW = ctx.measureText(pageLabel).width;
+    ctx.fillText(pageLabel, CANVAS_W - padX - labelW, CANVAS_H - 64);
+  }
 
   return canvas;
 }
@@ -965,7 +1116,10 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
  * Pure zero-dependency PDF 1.4 encoder that packs high-DPI 16:9 JPEG slide renders
  * into a multi-page widescreen PDF document with exact byte-offset xref table.
  */
-function buildMultiPagePdfFromJpegs(pages: Array<{ bytes: Uint8Array; width: number; height: number }>): Uint8Array {
+export function buildMultiPagePdfFromJpegs(
+  pages: Array<{ bytes: Uint8Array; width: number; height: number }>,
+  pageSizePt: { width: number; height: number } = { width: PDF_PAGE_W, height: PDF_PAGE_H }
+): Uint8Array {
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
   let offset = 0;
@@ -1000,12 +1154,12 @@ function buildMultiPagePdfFromJpegs(pages: Array<{ bytes: Uint8Array; width: num
     offsets[pageId] = offset;
     pushStr(
       `${pageId} 0 obj\n` +
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_PAGE_W} ${PDF_PAGE_H}] ` +
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageSizePt.width} ${pageSizePt.height}] ` +
         `/Resources << /XObject << /Im${i} ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\n` +
         `endobj\n`
     );
 
-    const streamCmd = `q\n${PDF_PAGE_W} 0 0 ${PDF_PAGE_H} 0 0 cm\n/Im${i} Do\nQ\n`;
+    const streamCmd = `q\n${pageSizePt.width} 0 0 ${pageSizePt.height} 0 0 cm\n/Im${i} Do\nQ\n`;
     const streamBytes = encoder.encode(streamCmd);
     offsets[contentId] = offset;
     pushStr(`${contentId} 0 obj\n<< /Length ${streamBytes.length} >>\nstream\n`);

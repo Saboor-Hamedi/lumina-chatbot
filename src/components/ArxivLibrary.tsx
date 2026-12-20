@@ -392,16 +392,31 @@ export function ArxivLibrary({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activePdfPaper, arxivResults, openPaperPreview, query, selectedIndex, subTab]);
 
-  const handleIngestPaper = async (paper: {
-    arxivId: string;
-    title: string;
-    authors: string[] | string;
-    abstract: string;
-    categories: string[];
-    faculty: string;
-    publishedAt: string;
-    pdfUrl?: string;
-  }) => {
+  const handleIngestPaper = async (
+    paper: {
+      arxivId: string;
+      title: string;
+      authors: string[] | string;
+      abstract: string;
+      categories: string[];
+      faculty: string;
+      publishedAt: string;
+      pdfUrl?: string;
+    },
+    opts?: { fromDownload?: boolean }
+  ) => {
+    if (dbStatus !== 'ready') {
+      onNotify(
+        'Connect to your database',
+        opts?.fromDownload
+          ? 'PDF downloaded, but PostgreSQL is not connected. Connect to your database in Settings to tokenize and embed this paper.'
+          : 'PostgreSQL is not connected yet. Connect to your database in Settings to tokenize, embed, and save PDFs.',
+        'warning',
+        onOpenSettings ? { label: 'Connect Database', onClick: onOpenSettings } : undefined
+      );
+      return;
+    }
+
     setIngestingId(paper.arxivId);
     try {
       const data = await apiJson<{ summary: IngestionSummary }>('/api/papers/ingest', {
@@ -410,8 +425,8 @@ export function ArxivLibrary({
       });
       const s = data.summary;
       onNotify(
-        `Saved ${s.arxivId}`,
-        `${s.successfulInserts} chunks indexed in ${(s.elapsedMs / 1000).toFixed(1)}s.`,
+        opts?.fromDownload ? `Downloaded & embedded ${s.arxivId}` : `Saved & embedded ${s.arxivId}`,
+        `Tokenized & embedded ${s.successfulInserts} chunks in PostgreSQL (${(s.elapsedMs / 1000).toFixed(1)}s).`,
         'success'
       );
       setArxivResults((prev) =>
@@ -425,10 +440,14 @@ export function ArxivLibrary({
       await loadLibrary();
       onCorpusChanged();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const isDbError = /connect|database|postgres|econnrefused|migrate|relation|schema/i.test(msg);
       onNotify(
-        'Save failed',
-        err instanceof Error ? err.message : 'Check PostgreSQL connection in Settings.',
-        'error',
+        isDbError ? 'Connect to your database' : 'Save failed',
+        isDbError
+          ? 'Connect to your PostgreSQL database in Settings to tokenize and embed this PDF.'
+          : msg || 'Check PostgreSQL connection in Settings.',
+        isDbError ? 'warning' : 'error',
         onOpenSettings ? { label: 'Open Settings', onClick: onOpenSettings } : undefined
       );
     } finally {
@@ -1200,7 +1219,24 @@ export function ArxivLibrary({
                       activePdfPaper.paperId
                     )}
                     download={`${activePdfPaper.arxivId}.pdf`}
-                    title="Download PDF"
+                    onClick={() => {
+                      if (!activePdfPaper.arxivId.startsWith('localpdf-') && !activePdfPaper.ingested) {
+                        void handleIngestPaper(
+                          {
+                            arxivId: activePdfPaper.arxivId,
+                            title: activePdfPaper.title,
+                            authors: activePdfPaper.authors,
+                            abstract: activePdfPaper.abstract,
+                            categories: activePdfPaper.categories,
+                            faculty: activePdfPaper.faculty,
+                            publishedAt: activePdfPaper.publishedAt,
+                            pdfUrl: activePdfPaper.pdfUrl,
+                          },
+                          { fromDownload: true }
+                        );
+                      }
+                    }}
+                    title="Download PDF (auto-tokenizes & embeds into PostgreSQL when connected)"
                     className="w-[30px] h-[30px] rounded-[8px] inline-flex items-center justify-center text-[#6B7280] dark:text-[#8E95A5] hover:text-[#111318] dark:hover:text-[#F1F3F8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" />

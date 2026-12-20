@@ -175,12 +175,12 @@ export function SlideGenerateModal({
     e.target.value = '';
     setImportError(null);
     if (!file) return;
-    if (!/\.(pptx|md|markdown|txt)$/i.test(file.name)) {
-      setImportError('Supported formats: .pptx, .md, or .txt');
+    if (!/\.(pptx|xlsx|csv|tsv|md|markdown|txt)$/i.test(file.name)) {
+      setImportError('Supported formats: .pptx, .xlsx, .csv, .tsv, .md, or .txt');
       return;
     }
-    if (/\.pptx$/i.test(file.name) && file.size > 12 * 1024 * 1024) {
-      setImportError('PowerPoint (.pptx) files must be 12 MB or smaller.');
+    if (/\.(pptx|xlsx)$/i.test(file.name) && file.size > 12 * 1024 * 1024) {
+      setImportError('PowerPoint (.pptx) and Excel (.xlsx) files must be 12 MB or smaller.');
       return;
     }
     setImportFile(file);
@@ -194,7 +194,7 @@ export function SlideGenerateModal({
       if (!importFile) return;
       setImportError(null);
       try {
-        if (/\.pptx$/i.test(importFile.name)) {
+        if (/\.(pptx|xlsx)$/i.test(importFile.name)) {
           const buf = await importFile.arrayBuffer();
           const bytes = new Uint8Array(buf);
           let binary = '';
@@ -274,7 +274,7 @@ export function SlideGenerateModal({
             <p className="text-[12px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
               {outlineItems
                 ? 'Reorder slides, rename titles, or switch layouts before generating the full deck.'
-                : 'Build 3 to 25 slides from a topic, research notes, or import a .pptx / .md file.'}
+                : 'Build 3 to 25 slides from a topic, research notes, or import a .pptx / .csv / .xlsx / .md file.'}
             </p>
           </div>
           <button
@@ -548,7 +548,7 @@ export function SlideGenerateModal({
               <input
                 ref={importInputRef}
                 type="file"
-                accept=".pptx,.md,.markdown,.txt"
+                accept=".pptx,.xlsx,.csv,.tsv,.md,.markdown,.txt"
                 onChange={handleFileChange}
                 className="hidden"
               />
@@ -560,12 +560,12 @@ export function SlideGenerateModal({
               >
                 <FileUp className="w-5 h-5 text-[#2563EB] dark:text-[#60A5FA]" />
                 <div className="text-[13px] font-medium text-[#181B20] dark:text-[#F8FAFC]">
-                  {importFile ? importFile.name : 'Choose a .pptx, .md, or .txt file'}
+                  {importFile ? importFile.name : 'Choose a .pptx, .xlsx, .csv, .md, or .txt file'}
                 </div>
                 <div className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
                   {importFile
                     ? `${(importFile.size / 1024).toFixed(1)} KB · Click to replace`
-                    : 'Imports existing PowerPoint slides or Markdown outlines into any Lumina template'}
+                    : 'Turns PowerPoint decks, CSV/Excel spreadsheets (into KPIs, charts & tables), or Markdown into slides'}
                 </div>
               </button>
 

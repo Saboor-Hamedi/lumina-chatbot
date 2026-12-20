@@ -7,10 +7,12 @@ import {
   Clock,
   Download,
   FileJson,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
+  GraduationCap,
   Image as ImageIcon,
-  ImagePlus,
+  Layers,
   Loader2,
   MoreHorizontal,
   Palette,
@@ -18,11 +20,12 @@ import {
   Play,
   Plus,
   Presentation,
+  Printer,
   Redo2,
   Save,
+  SlidersHorizontal,
   Sparkles,
   StickyNote,
-  Trash2,
   Undo2,
   Upload,
 } from 'lucide-react';
@@ -37,19 +40,24 @@ import {
   type SlideAgentScope,
   type SlideBrandKit,
   type SlideDeckDocument,
-  type SlideImagePosition,
   type SlideItem,
   type SlideLayoutId,
+  type SlideMasterTheme,
   type SlideOutlineItem,
   type SlideTemplateId,
   type SlideTransitionId,
 } from './slideTypes';
+import { resolveSlideTemplate } from './data/slideTemplates';
+import { DocumentStudioView } from './components/DocumentStudioView';
 import { SlideAgentBar } from './components/SlideAgentBar';
 import { SlideBrandModal } from './components/SlideBrandModal';
 import { SlideCanvas } from './components/SlideCanvas';
 import { SlideGenerateModal } from './components/SlideGenerateModal';
+import { SlideMasterModal } from './components/SlideMasterModal';
+import { SlideMediaPickerModal } from './components/SlideMediaPickerModal';
 import { SlidePresentModal } from './components/SlidePresentModal';
 import { SlideReviewModal } from './components/SlideReviewModal';
+import { SlideStudyModal } from './components/SlideStudyModal';
 import { SlideThumbnailsRail } from './components/SlideThumbnailsRail';
 import { SlideVaultModal } from './components/SlideVaultModal';
 import { TemplateGalleryPanel } from './components/TemplateGalleryPanel';
@@ -61,6 +69,8 @@ import {
 } from './utils/slidePdfExporter';
 import { exportSlideDeckToPptx } from './utils/slidePptxExporter';
 import { exportSlideDeckToDocx } from './utils/slideDocxExporter';
+import { exportSlideDeckToXlsx } from './utils/slideSpreadsheetUtils';
+import { exportSlideHandoutPdf } from './utils/slideHandoutExporter';
 
 interface LuminaSlidesWorkspaceProps {
   /** Initial or externally injected deck (e.g. opened from a Chat Agent PDF card). */
@@ -75,13 +85,6 @@ interface LuminaSlidesWorkspaceProps {
   activeModel?: string;
   onNotify?: (title: string, message: string, kind?: 'info' | 'success' | 'warning' | 'error') => void;
 }
-
-const IMAGE_POSITIONS: Array<{ id: SlideImagePosition; label: string }> = [
-  { id: 'right', label: 'Right' },
-  { id: 'left', label: 'Left' },
-  { id: 'top', label: 'Top' },
-  { id: 'background', label: 'Backdrop' },
-];
 
 function compressImageFileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -132,6 +135,9 @@ export function LuminaSlidesWorkspace({
   onNotify,
 }: LuminaSlidesWorkspaceProps) {
   const [deck, setDeck] = useState<SlideDeckDocument>(() => externalDeck ?? createStarterSlideDeck());
+  const [studioView, setStudioView] = useState<'slides' | 'document'>(() =>
+    externalDeck?.outputFormat === 'docx' ? 'document' : 'slides'
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const [historyPast, setHistoryPast] = useState<SlideDeckDocument[]>([]);
   const [historyFuture, setHistoryFuture] = useState<SlideDeckDocument[]>([]);
@@ -144,11 +150,12 @@ export function LuminaSlidesWorkspace({
   }>({ open: false, mode: 'prompt' });
   const [showVaultModal, setShowVaultModal] = useState(false);
   const [showBrandModal, setShowBrandModal] = useState(false);
+  const [showMasterModal, setShowMasterModal] = useState(false);
+  const [showMediaModal, setShowMediaModal] = useState(false);
+  const [showStudyModal, setShowStudyModal] = useState(false);
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [showImageMenu, setShowImageMenu] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
-  const [imagePromptInput, setImagePromptInput] = useState('');
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isAgentBusy, setIsAgentBusy] = useState(false);
   const [lastAgentSummary, setLastAgentSummary] = useState<string | null>(null);
@@ -158,9 +165,7 @@ export function LuminaSlidesWorkspace({
   const [vaultSaveState, setVaultSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
-  const imageMenuRef = useRef<HTMLDivElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const lastSavedKeyRef = useRef<string>('');
   const preAgentDeckRef = useRef<SlideDeckDocument | null>(null);
@@ -172,6 +177,7 @@ export function LuminaSlidesWorkspace({
       if (prev.id === externalDeck.id && prev.updatedAt === externalDeck.updatedAt) return prev;
       return externalDeck;
     });
+    setStudioView(externalDeck.outputFormat === 'docx' ? 'document' : 'slides');
     setActiveIndex(0);
     setHistoryPast([]);
     setHistoryFuture([]);
@@ -228,14 +234,11 @@ export function LuminaSlidesWorkspace({
 
   // Close popovers on outside click
   useEffect(() => {
-    if (!showMoreMenu && !showImageMenu && !showExportMenu) return;
+    if (!showMoreMenu && !showExportMenu) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (showMoreMenu && moreMenuRef.current && !moreMenuRef.current.contains(t)) {
         setShowMoreMenu(false);
-      }
-      if (showImageMenu && imageMenuRef.current && !imageMenuRef.current.contains(t)) {
-        setShowImageMenu(false);
       }
       if (showExportMenu && exportMenuRef.current && !exportMenuRef.current.contains(t)) {
         setShowExportMenu(false);
@@ -243,7 +246,7 @@ export function LuminaSlidesWorkspace({
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [showMoreMenu, showImageMenu, showExportMenu]);
+  }, [showMoreMenu, showExportMenu]);
 
   const commitDeck = useCallback(
     (next: SlideDeckDocument, pushUndo = true) => {
@@ -295,7 +298,14 @@ export function LuminaSlidesWorkspace({
   // Keyboard navigation & Undo/Redo
   useEffect(() => {
     const anyModalOpen =
-      isPresenting || generateModalState.open || showVaultModal || showBrandModal || showReviewModal;
+      isPresenting ||
+      generateModalState.open ||
+      showVaultModal ||
+      showBrandModal ||
+      showMasterModal ||
+      showMediaModal ||
+      showStudyModal ||
+      showReviewModal;
     const onKeyDown = (e: KeyboardEvent) => {
       if (anyModalOpen) return;
       const target = e.target as HTMLElement | null;
@@ -308,7 +318,7 @@ export function LuminaSlidesWorkspace({
         else handleUndo();
         return;
       }
-      if (!isEditing) {
+      if (!isEditing && studioView === 'slides') {
         if (e.key === 'ArrowDown' || e.key === 'PageDown') {
           e.preventDefault();
           setActiveIndex((i) => Math.min(deck.slides.length - 1, i + 1));
@@ -331,8 +341,12 @@ export function LuminaSlidesWorkspace({
     isPresenting,
     onClose,
     showBrandModal,
+    showMasterModal,
+    showMediaModal,
     showReviewModal,
+    showStudyModal,
     showVaultModal,
+    studioView,
   ]);
 
   const handleUpdateActiveSlide = useCallback(
@@ -374,6 +388,9 @@ export function LuminaSlidesWorkspace({
       dialogue: activeSlide.dialogue ?? templateSlide.dialogue,
       code: activeSlide.code ?? templateSlide.code,
       diagram: activeSlide.diagram ?? templateSlide.diagram,
+      table: activeSlide.table ?? templateSlide.table,
+      math: activeSlide.math ?? templateSlide.math,
+      overlays: activeSlide.overlays,
       image: activeSlide.image,
       citation: activeSlide.citation,
       notes: activeSlide.notes ?? templateSlide.notes,
@@ -394,6 +411,13 @@ export function LuminaSlidesWorkspace({
   const handleSaveBrandKit = (brand: SlideBrandKit | undefined) => {
     commitDeck({ ...deck, brand, updatedAt: new Date().toISOString() });
     setLastAgentSummary(brand ? 'Applied Brand Kit across all slides.' : 'Reset Brand Kit to template defaults.');
+  };
+
+  const handleSaveMaster = (master: SlideMasterTheme | undefined) => {
+    commitDeck({ ...deck, master, updatedAt: new Date().toISOString() });
+    setLastAgentSummary(
+      master ? 'Updated Slide Master typography, texture & numbering.' : 'Reset Slide Master to template defaults.'
+    );
   };
 
   const handleAddSlide = (layout: SlideLayoutId) => {
@@ -481,11 +505,13 @@ export function LuminaSlidesWorkspace({
               alt: file.name.replace(/\.[^.]+$/, ''),
               position: activeSlide.image?.position ?? 'right',
               fit: activeSlide.image?.fit ?? 'cover',
+              focalX: activeSlide.image?.focalX ?? 50,
+              focalY: activeSlide.image?.focalY ?? 50,
+              radius: activeSlide.image?.radius ?? 'md',
             },
           },
           true
         );
-        setShowImageMenu(false);
         setLastAgentSummary(`Added image to Slide ${safeIndex + 1}.`);
       } catch (err) {
         onNotify?.(
@@ -502,10 +528,9 @@ export function LuminaSlidesWorkspace({
     async (customPrompt?: string) => {
       if (isGeneratingImage) return;
       const promptText =
-        (customPrompt ?? imagePromptInput).trim() ||
+        (customPrompt ?? '').trim() ||
         `${activeSlide.title}${activeSlide.subtitle ? ` — ${activeSlide.subtitle}` : ''}`;
       setIsGeneratingImage(true);
-      setShowImageMenu(false);
       setLastAgentSummary(`Creating visual for Slide ${safeIndex + 1}…`);
       try {
         const resp = await apiJson<{ url: string; alt?: string; engine: string }>(
@@ -535,11 +560,13 @@ export function LuminaSlidesWorkspace({
                 prompt: promptText,
                 position: activeSlide.image?.position ?? 'right',
                 fit: activeSlide.image?.fit ?? 'cover',
+                focalX: activeSlide.image?.focalX ?? 50,
+                focalY: activeSlide.image?.focalY ?? 50,
+                radius: activeSlide.image?.radius ?? 'md',
               },
             },
             true
           );
-          setImagePromptInput('');
           setLastAgentSummary(`Updated visual on Slide ${safeIndex + 1}.`);
         }
       } catch (err) {
@@ -556,7 +583,6 @@ export function LuminaSlidesWorkspace({
       activeSlide,
       deck.templateId,
       handleUpdateActiveSlide,
-      imagePromptInput,
       isGeneratingImage,
       onNotify,
       safeIndex,
@@ -623,6 +649,55 @@ export function LuminaSlidesWorkspace({
       onNotify?.(
         'Word export failed',
         err instanceof Error ? err.message : 'Unable to export .docx file.',
+        'error'
+      );
+    } finally {
+      setIsExporting(false);
+      setExportProgress('');
+    }
+  };
+
+  const handleExportXlsx = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    setShowExportMenu(false);
+    setShowMoreMenu(false);
+    setExportProgress('XLSX');
+    try {
+      await exportSlideDeckToXlsx(deck);
+      onNotify?.(
+        'Excel workbook exported',
+        `${deck.title} saved as .xlsx with structured data sheets.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify?.(
+        'Excel export failed',
+        err instanceof Error ? err.message : 'Unable to export .xlsx workbook.',
+        'error'
+      );
+    } finally {
+      setIsExporting(false);
+      setExportProgress('');
+    }
+  };
+
+  const handleExportHandout = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    setShowExportMenu(false);
+    setShowMoreMenu(false);
+    try {
+      await exportSlideHandoutPdf(deck, (cur, total) => setExportProgress(`Handout ${cur}/${total}`));
+      onNotify?.(
+        'Study handout exported',
+        `${deck.title} saved as printable 2-slides-per-page A4 handout PDF.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify?.(
+        'Handout export failed',
+        err instanceof Error ? err.message : 'Unable to export study handout PDF.',
         'error'
       );
     } finally {
@@ -902,8 +977,34 @@ export function LuminaSlidesWorkspace({
           </button>
         </div>
 
-        {/* Center: Essential Slide Editing Controls */}
+        {/* Center: Essential Studio View & Slide Editing Controls */}
         <div className="flex items-center gap-1 shrink-0">
+          {/* Compact Slides | Doc mode switcher */}
+          <div className="inline-flex items-center p-0.5 rounded-[7px] bg-black/[0.045] dark:bg-white/[0.06] mr-1">
+            <button
+              type="button"
+              onClick={() => setStudioView('slides')}
+              className={`h-6 px-2 rounded-[5px] text-[11px] font-medium transition-colors cursor-pointer ${
+                studioView === 'slides'
+                  ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-white shadow-xs'
+                  : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
+              }`}
+            >
+              Slides
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioView('document')}
+              className={`h-6 px-2 rounded-[5px] text-[11px] font-medium transition-colors cursor-pointer ${
+                studioView === 'document'
+                  ? 'bg-white dark:bg-[#242B3D] text-[#181B20] dark:text-white shadow-xs'
+                  : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#181B20] dark:hover:text-white'
+              }`}
+            >
+              Doc
+            </button>
+          </div>
+
           <button
             type="button"
             disabled={historyPast.length === 0}
@@ -923,151 +1024,56 @@ export function LuminaSlidesWorkspace({
             <Redo2 className="w-3.5 h-3.5" />
           </button>
 
-          <span aria-hidden="true" className="w-px h-3.5 bg-black/[0.09] dark:bg-white/[0.1] mx-1" />
+          {studioView === 'slides' && (
+            <>
+              <span aria-hidden="true" className="w-px h-3.5 bg-black/[0.09] dark:bg-white/[0.1] mx-1" />
 
-          <select
-            aria-label="Slide layout"
-            value={activeSlide.layout}
-            onChange={(e) => handleSwitchLayout(e.target.value as SlideLayoutId)}
-            className="h-7 px-2 rounded-[7px] text-[11.5px] font-medium bg-black/[0.035] dark:bg-white/[0.06] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-1 focus:ring-[#2563EB] cursor-pointer"
-          >
-            {SLIDE_LAYOUT_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+              <select
+                aria-label="Slide layout"
+                value={activeSlide.layout}
+                onChange={(e) => handleSwitchLayout(e.target.value as SlideLayoutId)}
+                className="h-7 px-2 rounded-[7px] text-[11.5px] font-medium bg-black/[0.035] dark:bg-white/[0.06] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:ring-1 focus:ring-[#2563EB] cursor-pointer"
+              >
+                {SLIDE_LAYOUT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
 
-          {/* Slide Image Popover */}
-          <div className="relative" ref={imageMenuRef}>
+              <button
+                type="button"
+                onClick={() => setShowMediaModal(true)}
+                title="Stock Photos, AI Visuals, Vector Icons, Draggable Layers & Crop"
+                className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeSlide.image || (activeSlide.overlays && activeSlide.overlays.length > 0)
+                    ? 'bg-[#2563EB]/10 dark:bg-[#3B82F6]/18 text-[#2563EB] dark:text-[#60A5FA]'
+                    : 'text-[#525A69] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Media &amp; Layers</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Right: Templates Toggle, Present, More Menu, Clean Export Split */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {studioView === 'slides' && (
             <button
               type="button"
-              onClick={() => setShowImageMenu((v) => !v)}
-              className={`h-7 px-2.5 rounded-[7px] text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                showImageMenu || activeSlide.image
-                  ? 'bg-[#2563EB]/10 dark:bg-[#3B82F6]/18 text-[#2563EB] dark:text-[#60A5FA]'
+              onClick={() => setShowTemplates((v) => !v)}
+              title={showTemplates ? 'Hide templates panel' : 'Show 20 templates'}
+              className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
+                showTemplates
+                  ? 'bg-black/[0.06] dark:bg-white/[0.1] text-[#181B20] dark:text-white'
                   : 'text-[#525A69] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
               }`}
             >
-              <ImagePlus className="w-3.5 h-3.5" />
-              <span>{activeSlide.image ? 'Image' : 'Add Image'}</span>
+              <PanelRight className="w-3.5 h-3.5" />
             </button>
-
-            {showImageMenu && (
-              <div className="absolute left-1/2 -translate-x-1/2 top-9 z-40 w-72 p-3 rounded-[11px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl space-y-3">
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-medium text-[#525A69] dark:text-[#94A3B8]">
-                    Generate AI Visual
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={imagePromptInput}
-                      onChange={(e) => setImagePromptInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleGenerateAiSlideImage();
-                        }
-                      }}
-                      placeholder={`Visual for "${activeSlide.title.slice(0, 24)}…"`}
-                      className="flex-1 min-w-0 h-8 px-2.5 rounded-[7px] text-[12px] bg-[#F8FAFC] dark:bg-[#12161F] border border-black/[0.09] dark:border-white/[0.1] focus:outline-none focus:border-[#2563EB]"
-                    />
-                    <button
-                      type="button"
-                      disabled={isGeneratingImage}
-                      onClick={() => void handleGenerateAiSlideImage()}
-                      className="h-8 px-2.5 rounded-[7px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-                    >
-                      {isGeneratingImage ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" />
-                      )}
-                      <span>Go</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => imageInputRef.current?.click()}
-                    className="flex-1 h-8 px-2.5 rounded-[7px] border border-black/[0.09] dark:border-white/[0.11] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload from computer</span>
-                  </button>
-                </div>
-
-                {activeSlide.image && (
-                  <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-medium text-[#525A69] dark:text-[#94A3B8]">
-                        Placement
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleUpdateActiveSlide(
-                            {
-                              image: undefined,
-                              layout: activeSlide.layout === 'visual' ? 'bullets' : activeSlide.layout,
-                            },
-                            true
-                          );
-                          setShowImageMenu(false);
-                        }}
-                        className="text-[11px] text-rose-500 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Remove</span>
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-4 gap-1">
-                      {IMAGE_POSITIONS.map((pos) => (
-                        <button
-                          key={pos.id}
-                          type="button"
-                          onClick={() =>
-                            handleUpdateActiveSlide(
-                              {
-                                image: { ...activeSlide.image!, position: pos.id },
-                              },
-                              true
-                            )
-                          }
-                          className={`h-7 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer ${
-                            activeSlide.image?.position === pos.id
-                              ? 'bg-[#2563EB] text-white'
-                              : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#525A69] dark:text-[#94A3B8]'
-                          }`}
-                        >
-                          {pos.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Templates Toggle, Present, More Menu, Clean Export Split (PDF + PPTX) */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowTemplates((v) => !v)}
-            title={showTemplates ? 'Hide templates panel' : 'Show 20 templates'}
-            className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
-              showTemplates
-                ? 'bg-black/[0.06] dark:bg-white/[0.1] text-[#181B20] dark:text-white'
-                : 'text-[#525A69] dark:text-[#94A3B8] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
-            }`}
-          >
-            <PanelRight className="w-3.5 h-3.5" />
-          </button>
+          )}
 
           <button
             type="button"
@@ -1122,7 +1128,18 @@ export function LuminaSlidesWorkspace({
                   className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
-                  <span>Import .pptx / .md File…</span>
+                  <span>Import .pptx / .csv / .xlsx…</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreMenu(false);
+                    setShowStudyModal(true);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Study Mode (Flashcards)…</span>
                 </button>
                 <button
                   type="button"
@@ -1139,12 +1156,23 @@ export function LuminaSlidesWorkspace({
                   type="button"
                   onClick={() => {
                     setShowMoreMenu(false);
+                    setShowMasterModal(true);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 opacity-75" />
+                  <span>Slide Master &amp; Fonts…</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreMenu(false);
                     setShowBrandModal(true);
                   }}
                   className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
                 >
                   <Palette className="w-3.5 h-3.5 opacity-75" />
-                  <span>Brand Kit & Logo…</span>
+                  <span>Brand Kit &amp; Logo…</span>
                 </button>
 
                 <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
@@ -1240,25 +1268,15 @@ export function LuminaSlidesWorkspace({
             onChange={handleImportJson}
             className="hidden"
           />
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/svg+xml"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) void handleUploadImageFile(f);
-            }}
-            className="hidden"
-          />
 
-          {/* Clean Split Export Button: 1-click Primary Format + Dropdown for .pptx, PDF, and Word .docx */}
+          {/* Clean Split Export Button: 1-click Primary Format + Dropdown for .pptx, PDF, Word, Excel, Handout */}
           <div className="relative inline-flex items-center" ref={exportMenuRef}>
             <button
               type="button"
               disabled={isExporting}
               onClick={() => {
                 if (deck.outputFormat === 'docx') void handleExportDocx();
+                else if (deck.outputFormat === 'xlsx') void handleExportXlsx();
                 else if (deck.outputFormat === 'pdf') void handleExportPdf();
                 else void handleExportPptx();
               }}
@@ -1275,9 +1293,11 @@ export function LuminaSlidesWorkspace({
                   <span>
                     {deck.outputFormat === 'docx'
                       ? 'Export .docx'
-                      : deck.outputFormat === 'pdf'
-                        ? 'Export PDF'
-                        : 'Export .pptx'}
+                      : deck.outputFormat === 'xlsx'
+                        ? 'Export .xlsx'
+                        : deck.outputFormat === 'pdf'
+                          ? 'Export PDF'
+                          : 'Export .pptx'}
                   </span>
                 </>
               )}
@@ -1286,14 +1306,14 @@ export function LuminaSlidesWorkspace({
               type="button"
               disabled={isExporting}
               onClick={() => setShowExportMenu((v) => !v)}
-              title="Export formats (.pptx, PDF, Word .docx)"
+              title="Export formats (.pptx, PDF, Word .docx, Excel .xlsx, Study Handout)"
               className="h-7 w-6 rounded-r-[7px] bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white border-l border-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <ChevronDown className="w-3.5 h-3.5" />
             </button>
 
             {showExportMenu && (
-              <div className="absolute right-0 top-9 z-40 w-56 p-1 rounded-[10px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl">
+              <div className="absolute right-0 top-9 z-40 w-60 p-1 rounded-[10px] bg-white dark:bg-[#1B202C] border border-black/[0.09] dark:border-white/[0.11] shadow-xl">
                 <button
                   type="button"
                   onClick={() => void handleExportPptx()}
@@ -1302,7 +1322,7 @@ export function LuminaSlidesWorkspace({
                   <Presentation className="w-3.5 h-3.5 text-amber-500" />
                   <div>
                     <div className="font-medium leading-tight">PowerPoint (.pptx)</div>
-                    <div className="text-[10.5px] text-[#64748B]">Editable native slides</div>
+                    <div className="text-[10.5px] text-[#64748B]">Native charts, tables &amp; slides</div>
                   </div>
                 </button>
                 <button
@@ -1313,7 +1333,7 @@ export function LuminaSlidesWorkspace({
                   <Download className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                   <div>
                     <div className="font-medium leading-tight">Export PDF (16:9)</div>
-                    <div className="text-[10.5px] text-[#64748B]">Print & share ready</div>
+                    <div className="text-[10.5px] text-[#64748B]">Print &amp; share ready</div>
                   </div>
                 </button>
                 <button
@@ -1324,7 +1344,29 @@ export function LuminaSlidesWorkspace({
                   <FileText className="w-3.5 h-3.5 text-sky-500" />
                   <div>
                     <div className="font-medium leading-tight">Word Document (.docx)</div>
-                    <div className="text-[10.5px] text-[#64748B]">Editable handout & notes</div>
+                    <div className="text-[10.5px] text-[#64748B]">Editable A4 document &amp; tables</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportXlsx()}
+                  className="w-full px-2.5 py-2 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                  <div>
+                    <div className="font-medium leading-tight">Excel Workbook (.xlsx)</div>
+                    <div className="text-[10.5px] text-[#64748B]">Structured multi-sheet data</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportHandout()}
+                  className="w-full px-2.5 py-2 rounded-[7px] text-left text-[12px] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-violet-500" />
+                  <div>
+                    <div className="font-medium leading-tight">Study Handout PDF</div>
+                    <div className="text-[10.5px] text-[#64748B]">A4 2-slides/page + ruled lines</div>
                   </div>
                 </button>
               </div>
@@ -1333,98 +1375,117 @@ export function LuminaSlidesWorkspace({
         </div>
       </header>
 
-      {/* Main Clean 3-Pane Workspace */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left: Slim Numbered Slides Rail with Drag-Reorder & Chapters */}
-        <SlideThumbnailsRail
-          deck={deck}
-          activeIndex={safeIndex}
-          onSelectSlide={setActiveIndex}
-          onAddSlide={handleAddSlide}
-          onDuplicateSlide={handleDuplicateSlide}
-          onDeleteSlide={handleDeleteSlide}
-          onMoveSlide={handleMoveSlide}
-          onUpdateSlideSection={handleUpdateSlideSection}
-        />
+      {/* Main Workspace: Either Dedicated A4 Document Studio OR 3-Pane Slide Studio */}
+      {studioView === 'document' ? (
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <DocumentStudioView
+            deck={deck}
+            onChangeDeck={(updater) => commitDeck(updater(deck), false)}
+            onExportDocx={() => void handleExportDocx()}
+            onExportPdf={() => void handleExportPdf()}
+            onAiRewriteSection={async (idx, instruction) => {
+              await handleAgentUpdate(instruction, 'single', idx);
+            }}
+            onAddSection={(layout) => handleAddSlide(layout)}
+            onDeleteSection={(idx) => handleDeleteSlide(idx)}
+            isExporting={isExporting}
+            isAiBusy={isAgentBusy}
+          />
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* Left: Slim Numbered Slides Rail with Drag-Reorder & Chapters */}
+          <SlideThumbnailsRail
+            deck={deck}
+            activeIndex={safeIndex}
+            onSelectSlide={setActiveIndex}
+            onAddSlide={handleAddSlide}
+            onDuplicateSlide={handleDuplicateSlide}
+            onDeleteSlide={handleDeleteSlide}
+            onMoveSlide={handleMoveSlide}
+            onUpdateSlideSection={handleUpdateSlideSection}
+          />
 
-        {/* Center: Spacious Floating Slide Stage + Aligned AI Dock Directly Underneath */}
-        <section className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-          <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-6 py-5 lg:px-10">
-            <div className="w-full max-w-[860px] flex flex-col items-center gap-3.5">
-              {/* Main 16:9 Slide Canvas */}
-              <div className="w-full rounded-[12px] overflow-hidden shadow-[0_14px_40px_rgba(15,23,42,0.12)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/[0.07] dark:ring-white/[0.09]">
-                <SlideCanvas
-                  slide={activeSlide}
-                  deckTitle={deck.title}
-                  deckAuthor={deck.author}
-                  deckUpdatedAt={deck.updatedAt}
-                  templateId={deck.templateId}
-                  brand={deck.brand}
-                  direction={deck.direction}
-                  slideIndex={safeIndex}
-                  totalSlides={deck.slides.length}
-                  editable
-                  isGeneratingImage={isGeneratingImage}
-                  onChangeSlide={(patch) => handleUpdateActiveSlide(patch, false)}
-                  onRequestAiImage={() => void handleGenerateAiSlideImage()}
-                  onUploadImageFile={(file) => void handleUploadImageFile(file)}
-                />
-              </div>
-
-              {/* Optional collapsible Speaker Notes */}
-              {showNotes && (
-                <div className="w-full">
-                  <textarea
-                    rows={2}
-                    value={activeSlide.notes ?? ''}
-                    onChange={(e) => handleUpdateActiveSlide({ notes: e.target.value })}
-                    placeholder={`Speaker notes for Slide ${safeIndex + 1}…`}
-                    className="w-full rounded-[10px] px-3 py-2 text-[12px] bg-white/85 dark:bg-[#161A24]/90 border border-black/[0.07] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:border-[#2563EB] resize-none"
+          {/* Center: Spacious Floating Slide Stage + Aligned AI Dock Directly Underneath */}
+          <section className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-6 py-5 lg:px-10">
+              <div className="w-full max-w-[860px] flex flex-col items-center gap-3.5">
+                {/* Main 16:9 Slide Canvas */}
+                <div className="w-full rounded-[12px] overflow-hidden shadow-[0_14px_40px_rgba(15,23,42,0.12)] dark:shadow-[0_18px_48px_rgba(0,0,0,0.45)] ring-1 ring-black/[0.07] dark:ring-white/[0.09]">
+                  <SlideCanvas
+                    slide={activeSlide}
+                    deckTitle={deck.title}
+                    deckAuthor={deck.author}
+                    deckUpdatedAt={deck.updatedAt}
+                    templateId={deck.templateId}
+                    brand={deck.brand}
+                    master={deck.master}
+                    direction={deck.direction}
+                    slideIndex={safeIndex}
+                    totalSlides={deck.slides.length}
+                    editable
+                    isGeneratingImage={isGeneratingImage}
+                    onChangeSlide={(patch) => handleUpdateActiveSlide(patch, false)}
+                    onRequestAiImage={() => void handleGenerateAiSlideImage()}
+                    onUploadImageFile={(file) => void handleUploadImageFile(file)}
                   />
                 </div>
-              )}
 
-              {/* Sleek Floating AI Dock + Quiet Density Guard Aligned Directly Under the Slide */}
-              <SlideAgentBar
-                activeSlideNumber={safeIndex + 1}
-                totalSlides={deck.slides.length}
-                isBusy={isAgentBusy}
-                lastSummary={lastAgentSummary}
-                canRevert={canRevertAgentEdit}
-                onRevert={handleRevertLastAiEdit}
-                onQuickSnapshot={() =>
-                  void handleSaveSnapshot(
-                    `Before tweak ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                  )
-                }
-                densityNotice={
-                  density.isDense && density.reason
-                    ? { reason: density.reason, canSplit: density.canSplit }
-                    : null
-                }
-                onAutoSplit={handleAutoSplitActiveSlide}
-                onTightenWithAi={() =>
-                  void handleAgentUpdate(
-                    'Tighten this slide into 3 concise, high-impact executive bullets under 14 words each.',
-                    'single'
-                  )
-                }
-                onSubmit={(instruction, scope, range) =>
-                  handleAgentUpdate(instruction, scope, undefined, range)
-                }
-              />
+                {/* Optional collapsible Speaker Notes */}
+                {showNotes && (
+                  <div className="w-full">
+                    <textarea
+                      rows={2}
+                      value={activeSlide.notes ?? ''}
+                      onChange={(e) => handleUpdateActiveSlide({ notes: e.target.value })}
+                      placeholder={`Speaker notes for Slide ${safeIndex + 1}…`}
+                      className="w-full rounded-[10px] px-3 py-2 text-[12px] bg-white/85 dark:bg-[#161A24]/90 border border-black/[0.07] dark:border-white/[0.08] text-[#181B20] dark:text-[#ECEFF4] focus:outline-none focus:border-[#2563EB] resize-none"
+                    />
+                  </div>
+                )}
+
+                {/* Sleek Floating AI Dock + Quiet Density Guard Aligned Directly Under the Slide */}
+                <SlideAgentBar
+                  activeSlideNumber={safeIndex + 1}
+                  totalSlides={deck.slides.length}
+                  isBusy={isAgentBusy}
+                  lastSummary={lastAgentSummary}
+                  canRevert={canRevertAgentEdit}
+                  onRevert={handleRevertLastAiEdit}
+                  onQuickSnapshot={() =>
+                    void handleSaveSnapshot(
+                      `Before tweak ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    )
+                  }
+                  densityNotice={
+                    density.isDense && density.reason
+                      ? { reason: density.reason, canSplit: density.canSplit }
+                      : null
+                  }
+                  onAutoSplit={handleAutoSplitActiveSlide}
+                  onTightenWithAi={() =>
+                    void handleAgentUpdate(
+                      'Tighten this slide into 3 concise, high-impact executive bullets under 14 words each.',
+                      'single'
+                    )
+                  }
+                  onSubmit={(instruction, scope, range) =>
+                    handleAgentUpdate(instruction, scope, undefined, range)
+                  }
+                />
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        {/* Right: Collapsible 20 Templates Gallery */}
-        {showTemplates && (
-          <TemplateGalleryPanel
-            activeTemplateId={deck.templateId}
-            onSelectTemplate={handleSelectTemplate}
-          />
-        )}
-      </div>
+          {/* Right: Collapsible 20 Templates Gallery */}
+          {showTemplates && (
+            <TemplateGalleryPanel
+              activeTemplateId={deck.templateId}
+              onSelectTemplate={handleSelectTemplate}
+            />
+          )}
+        </div>
+      )}
 
       {isPresenting && (
         <SlidePresentModal
@@ -1456,12 +1517,14 @@ export function LuminaSlidesWorkspace({
           currentDeck={deck}
           onSelectDeck={(loaded) => {
             commitDeck(sanitizeSlideDeck(loaded, loaded.title));
+            setStudioView(loaded.outputFormat === 'docx' ? 'document' : 'slides');
             setActiveIndex(0);
             setLastAgentSummary(`Opened "${loaded.title}".`);
           }}
           onCreateBlankDeck={() => {
             const fresh = createStarterSlideDeck('Untitled Presentation', deck.templateId);
             commitDeck(fresh);
+            setStudioView('slides');
             setActiveIndex(0);
             setLastAgentSummary('Started a fresh deck.');
           }}
@@ -1475,6 +1538,34 @@ export function LuminaSlidesWorkspace({
           brand={deck.brand}
           onSave={handleSaveBrandKit}
           onClose={() => setShowBrandModal(false)}
+        />
+      )}
+
+      {showMasterModal && (
+        <SlideMasterModal
+          master={deck.master}
+          defaultAccent={resolveSlideTemplate(deck.templateId, deck.brand).accent}
+          onSave={handleSaveMaster}
+          onClose={() => setShowMasterModal(false)}
+        />
+      )}
+
+      {showMediaModal && (
+        <SlideMediaPickerModal
+          slide={activeSlide}
+          accentColor={resolveSlideTemplate(deck.templateId, deck.brand, deck.master).accent}
+          onUpdateSlide={(patch) => handleUpdateActiveSlide(patch, true)}
+          onGenerateAiVisual={handleGenerateAiSlideImage}
+          onUploadLocalFile={(file) => void handleUploadImageFile(file)}
+          isGeneratingImage={isGeneratingImage}
+          onClose={() => setShowMediaModal(false)}
+        />
+      )}
+
+      {showStudyModal && (
+        <SlideStudyModal
+          deck={deck}
+          onClose={() => setShowStudyModal(false)}
         />
       )}
 

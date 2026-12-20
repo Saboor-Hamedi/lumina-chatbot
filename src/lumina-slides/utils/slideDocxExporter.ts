@@ -73,9 +73,32 @@ function p(
   )}</w:t></w:r></w:p>`;
 }
 
+function buildWordTable(headers: string[], rows: string[][], accentHex: string, rtl: boolean): string {
+  const safeHeaders = headers.length > 0 ? headers : ['Column 1', 'Column 2'];
+  const colW = Math.floor(9360 / safeHeaders.length);
+  const cellXml = (text: string, isHeader: boolean) =>
+    `<w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/>${
+      isHeader ? `<w:shd w:val="clear" w:color="auto" w:fill="${accentHex}"/>` : ''
+    }</w:tcPr>${p(text || ' ', {
+      sizeHalfPt: isHeader ? 21 : 20,
+      bold: isHeader,
+      color: isHeader ? 'FFFFFF' : '1E293B',
+      spaceAfter: 40,
+      rtl,
+    })}</w:tc>`;
+
+  const headerTr = `<w:tr>${safeHeaders.map((h) => cellXml(h, true)).join('')}</w:tr>`;
+  const bodyTrs = rows
+    .slice(0, 20)
+    .map((r) => `<w:tr>${safeHeaders.map((_, ci) => cellXml(r[ci] ?? '', false)).join('')}</w:tr>`)
+    .join('');
+
+  return `<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/></w:tblBorders></w:tblPr>${headerTr}${bodyTrs}</w:tbl>`;
+}
+
 export function buildDocxArchiveBytes(deck: SlideDeckDocument): Uint8Array {
   const enc = new TextEncoder();
-  const tpl = resolveSlideTemplate(deck.templateId, deck.brand);
+  const tpl = resolveSlideTemplate(deck.templateId, deck.brand, deck.master);
   const accent = hex6(tpl.accent, '2563EB');
   const rtl = deck.direction === 'rtl';
   const bodyBlocks: string[] = [];
@@ -183,27 +206,46 @@ export function buildDocxArchiveBytes(deck: SlideDeckDocument): Uint8Array {
       }
     }
 
-    if (slide.comparison) {
+    if (slide.table && slide.table.headers.length > 0) {
+      bodyBlocks.push(buildWordTable(slide.table.headers, slide.table.rows, accent, rtl));
+      if (slide.table.caption) {
+        bodyBlocks.push(p(slide.table.caption, { sizeHalfPt: 19, italic: true, color: '64748B', spaceBefore: 60, spaceAfter: 100, rtl }));
+      }
+    }
+
+    if (slide.math) {
       bodyBlocks.push(
-        p(`${slide.comparison.leftHeader}  vs.  ${slide.comparison.rightHeader}`, {
-          sizeHalfPt: 22,
+        p(slide.math.expression, {
+          sizeHalfPt: 26,
           bold: true,
-          color: '334155',
-          spaceAfter: 60,
-          rtl,
+          color: '0F172A',
+          font: 'Cambria Math',
+          shading: 'F1F5F9',
+          spaceBefore: 80,
+          spaceAfter: 80,
         })
       );
-      for (const r of slide.comparison.rows) {
-        bodyBlocks.push(
-          p(`${r.label}: ${r.left}  →  ${r.right}`, {
-            sizeHalfPt: 21,
-            color: '1E293B',
-            indentLeft: 360,
-            spaceAfter: 60,
-            rtl,
-          })
-        );
+      if (slide.math.explanation) {
+        bodyBlocks.push(p(slide.math.explanation, { sizeHalfPt: 21, color: '334155', spaceAfter: 80, rtl }));
       }
+      if (slide.math.steps && slide.math.steps.length > 0) {
+        slide.math.steps.forEach((step, si) => {
+          bodyBlocks.push(
+            p(`${si + 1}.  ${step}`, { sizeHalfPt: 20, color: '1E293B', indentLeft: 360, spaceAfter: 50, rtl })
+          );
+        });
+      }
+    }
+
+    if (slide.comparison) {
+      bodyBlocks.push(
+        buildWordTable(
+          ['Dimension', slide.comparison.leftHeader, slide.comparison.rightHeader],
+          slide.comparison.rows.map((r) => [r.label, r.left, r.right]),
+          accent,
+          rtl
+        )
+      );
     }
 
     if (slide.dialogue) {

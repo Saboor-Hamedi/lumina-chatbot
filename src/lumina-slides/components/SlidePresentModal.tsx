@@ -11,6 +11,7 @@ import {
   RotateCcw,
   StickyNote,
   Timer,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -18,6 +19,7 @@ import {
 import { apiJson } from '../../lib/apiClient';
 import type { AIProviderId } from '../../types/lumina';
 import type { SlideDeckDocument, SlideTransitionId } from '../slideTypes';
+import { exportSlideDeckToVideo } from '../utils/slideVideoExporter';
 import { SlideCanvas } from './SlideCanvas';
 
 interface SlidePresentModalProps {
@@ -139,12 +141,35 @@ export function SlidePresentModal({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [narratedAutoPlay, setNarratedAutoPlay] = useState(false);
+  const [isExportingVideo, setIsExportingVideo] = useState(false);
+  const [videoExportStatus, setVideoExportStatus] = useState<string | null>(null);
   const narratedRef = useRef(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
   const [animPhase, setAnimPhase] = useState<'enter' | 'idle'>('idle');
   const stageRef = useRef<HTMLDivElement>(null);
+
+  const handleExportVideo = async () => {
+    if (isExportingVideo) return;
+    stopSpeech(true);
+    setVoiceError(null);
+    setIsExportingVideo(true);
+    setVideoExportStatus('Preparing HD video…');
+    try {
+      await exportSlideDeckToVideo(deck, {
+        narrate: true,
+        voiceProvider: (activeProvider as 'gemini' | 'openai' | 'deepseek' | 'anthropic') || 'auto',
+        voiceName: selectedVoice,
+        onProgress: (label) => setVideoExportStatus(label),
+      });
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : 'Unable to export narrated video.');
+    } finally {
+      setIsExportingVideo(false);
+      setVideoExportStatus(null);
+    }
+  };
 
   useEffect(() => {
     narratedRef.current = narratedAutoPlay;
@@ -528,6 +553,7 @@ export function SlidePresentModal({
               deckUpdatedAt={deck.updatedAt}
               templateId={deck.templateId}
               brand={deck.brand}
+              master={deck.master}
               direction={deck.direction}
               presentMode
               slideIndex={safeIdx}
@@ -691,6 +717,7 @@ export function SlidePresentModal({
                     deckUpdatedAt={deck.updatedAt}
                     templateId={deck.templateId}
                     brand={deck.brand}
+                    master={deck.master}
                     direction={deck.direction}
                     slideIndex={safeIdx + 1}
                     totalSlides={total}
@@ -898,6 +925,22 @@ export function SlidePresentModal({
         >
           <StickyNote className="w-3.5 h-3.5" />
           <span>Presenter</span>
+        </button>
+
+        {/* Export Narrated HD Video (.webm) (#3) */}
+        <button
+          type="button"
+          disabled={isExportingVideo}
+          onClick={() => void handleExportVideo()}
+          title="Record and download a narrated HD .webm video of this presentation"
+          className="h-8 px-2.5 rounded-[8px] bg-white/10 hover:bg-white/20 disabled:opacity-60 inline-flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer"
+        >
+          {isExportingVideo ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+          ) : (
+            <Video className="w-3.5 h-3.5 text-sky-400" />
+          )}
+          <span>{videoExportStatus || 'Export Video'}</span>
         </button>
 
         <button

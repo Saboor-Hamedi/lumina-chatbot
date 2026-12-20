@@ -1,5 +1,11 @@
 import { resolveSlideTemplate } from '../data/slideTemplates';
-import type { SlideDeckDocument, SlideItem, SlideTemplateSpec } from '../slideTypes';
+import type {
+  SlideChartSpec,
+  SlideDeckDocument,
+  SlideItem,
+  SlideOverlayElement,
+  SlideTemplateSpec,
+} from '../slideTypes';
 
 /**
  * Pure zero-dependency ECMA-376 OOXML PowerPoint (.pptx) generator.
@@ -274,6 +280,223 @@ function makePictureShape(
   )}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
 }
 
+function makeArrowShape(
+  sb: ShapeBuilder,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fillHex: string
+): string {
+  const id = sb.nextId();
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Arrow ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${emu(
+    x
+  )}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(
+    h
+  )}"/></a:xfrm><a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="${hex6(
+    fillHex
+  )}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
+}
+
+function makeNativeTableGraphicFrame(
+  sb: ShapeBuilder,
+  headers: string[],
+  rows: string[][],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tpl: SlideTemplateSpec,
+  borderHex: string,
+  bodyFont: string
+): string {
+  const id = sb.nextId();
+  const safeHeaders = headers.length > 0 ? headers : ['Column 1', 'Column 2'];
+  const colCount = safeHeaders.length;
+  const colW = Math.round(emu(w) / colCount);
+  const totalRows = 1 + rows.length;
+  const rowH = Math.max(emu(0.38), Math.round(emu(h) / Math.max(2, totalRows)));
+
+  const gridColsXml = safeHeaders.map(() => `<a:gridCol w="${colW}"/>`).join('');
+
+  const borderXml = `<a:lnL w="9525"><a:solidFill><a:srgbClr val="${hex6(borderHex)}"/></a:solidFill></a:lnL><a:lnR w="9525"><a:solidFill><a:srgbClr val="${hex6(borderHex)}"/></a:solidFill></a:lnR><a:lnT w="9525"><a:solidFill><a:srgbClr val="${hex6(borderHex)}"/></a:solidFill></a:lnT><a:lnB w="9525"><a:solidFill><a:srgbClr val="${hex6(borderHex)}"/></a:solidFill></a:lnB>`;
+
+  const buildCell = (text: string, isHeader: boolean, isAltRow: boolean) => {
+    const fill = isHeader
+      ? hex6(tpl.accent)
+      : isAltRow
+        ? hex6(tpl.surface)
+        : hex6(tpl.bgSecondary || tpl.bg);
+    const textColor = isHeader ? hex6(tpl.accentText || 'FFFFFF') : hex6(tpl.textColor);
+    const sz = isHeader ? 1200 : 1100;
+    const face = xmlEsc(bodyFont);
+    const rtlAttr = sb.rtl ? ' rtl="1" algn="r"' : '';
+    return `<a:tc><a:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:pPr${rtlAttr}/><a:r><a:rPr lang="en-US" sz="${sz}"${
+      isHeader ? ' b="1"' : ''
+    } dirty="0"><a:solidFill><a:srgbClr val="${textColor}"/></a:solidFill><a:latin typeface="${face}"/><a:ea typeface="${face}"/><a:cs typeface="${face}"/></a:rPr><a:t>${xmlEsc(
+      text || ' '
+    )}</a:t></a:r><a:endParaRPr lang="en-US" sz="${sz}" dirty="0"/></a:p></a:txBody><a:tcPr marL="91440" marR="91440" marT="54864" marB="54864" anchor="ctr">${borderXml}<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill></a:tcPr></a:tc>`;
+  };
+
+  const headerRowXml = `<a:tr h="${Math.round(rowH * 1.08)}">${safeHeaders
+    .map((hd) => buildCell(hd, true, false))
+    .join('')}</a:tr>`;
+  const bodyRowsXml = rows
+    .slice(0, 10)
+    .map(
+      (r, rIdx) =>
+        `<a:tr h="${rowH}">${safeHeaders
+          .map((_, ci) => buildCell(r[ci] ?? '', false, rIdx % 2 === 1))
+          .join('')}</a:tr>`
+    )
+    .join('');
+
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${emu(
+    x
+  )}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(
+    h
+  )}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>${gridColsXml}</a:tblGrid>${headerRowXml}${bodyRowsXml}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+function makeChartGraphicFrame(
+  sb: ShapeBuilder,
+  chartRelId: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): string {
+  const id = sb.nextId();
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Chart ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${emu(
+    x
+  )}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(
+    h
+  )}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${chartRelId}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+function buildChartXml(chart: SlideChartSpec, tpl: SlideTemplateSpec): string {
+  const data = chart.data.slice(0, 10);
+  const accentHex = hex6(tpl.accent, '2563EB');
+  const accent2Hex = hex6(tpl.accentSecondary, '0EA5E9');
+  const titleHex = hex6(tpl.titleColor, '0F172A');
+  const mutedHex = hex6(tpl.mutedColor, '64748B');
+  const surfaceHex = hex6(tpl.surface, 'FFFFFF');
+  const chartTitle = `${chart.title || 'Data Overview'}${chart.unit ? ` (${chart.unit})` : ''}`;
+  const bodyFont = xmlEsc(firstFontName(tpl.bodyFont));
+
+  const catPts = data
+    .map((d, i) => `<c:pt idx="${i}"><c:v>${xmlEsc(d.label)}</c:v></c:pt>`)
+    .join('');
+  const valPts = data
+    .map((d, i) => `<c:pt idx="${i}"><c:v>${Number.isFinite(d.value) ? d.value : 0}</c:v></c:pt>`)
+    .join('');
+
+  const palette = [accentHex, accent2Hex, '10B981', 'F59E0B', '6366F1', 'EC4899', '14B8A6', '8B5CF6'];
+  const dPtXml = data
+    .map(
+      (d, i) =>
+        `<c:dPt><c:idx val="${i}"/><c:spPr><a:solidFill><a:srgbClr val="${hex6(
+          d.color || palette[i % palette.length],
+          accentHex
+        )}"/></a:solidFill></c:spPr></c:dPt>`
+    )
+    .join('');
+
+  const seriesXml = `<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>${xmlEsc(
+    chart.title || 'Series 1'
+  )}</c:v></c:tx><c:spPr><a:solidFill><a:srgbClr val="${accentHex}"/></a:solidFill><a:ln w="28575"><a:solidFill><a:srgbClr val="${accentHex}"/></a:solidFill></a:ln></c:spPr>${
+    chart.type === 'donut' || chart.type === 'bar' || chart.type === 'horizontal-bar' ? dPtXml : ''
+  }<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${
+    chart.type === 'donut' ? '1' : '0'
+  }"/><c:showBubbleSize val="0"/></c:dLbls><c:cat><c:strLit><c:ptCount val="${
+    data.length
+  }"/>${catPts}</c:strLit></c:cat><c:val><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${
+    data.length
+  }"/>${valPts}</c:numLit></c:val></c:ser>`;
+
+  const axesXml = `<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${
+    chart.type === 'horizontal-bar' ? 'l' : 'b'
+  }"/><c:tickLblPos val="nextTo"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:solidFill><a:srgbClr val="${mutedHex}"/></a:solidFill><a:latin typeface="${bodyFont}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr><c:crossAx val="1002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="1002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${
+    chart.type === 'horizontal-bar' ? 'b' : 'l'
+  }"/><c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="${mutedHex}"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="General" sourceLinked="1"/><c:tickLblPos val="nextTo"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:solidFill><a:srgbClr val="${mutedHex}"/></a:solidFill><a:latin typeface="${bodyFont}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr><c:crossAx val="1001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
+
+  let plotInnerXml = '';
+  if (chart.type === 'donut') {
+    plotInnerXml = `<c:doughnutChart><c:varyColors val="1"/>${seriesXml}<c:firstSliceAng val="0"/><c:holeSize val="55"/></c:doughnutChart>`;
+  } else if (chart.type === 'line') {
+    plotInnerXml = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${seriesXml}<c:marker val="1"/><c:smooth val="1"/><c:axId val="1001"/><c:axId val="1002"/></c:lineChart>${axesXml}`;
+  } else {
+    const barDir = chart.type === 'horizontal-bar' ? 'bar' : 'col';
+    plotInnerXml = `<c:barChart><c:barDir val="${barDir}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${seriesXml}<c:gapWidth val="120"/><c:axId val="1001"/><c:axId val="1002"/></c:barChart>${axesXml}`;
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:date1904 val="0"/>
+  <c:lang val="en-US"/>
+  <c:roundedCorners val="1"/>
+  <c:spPr><a:solidFill><a:srgbClr val="${surfaceHex}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>
+  <c:chart>
+    <c:title>
+      <c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1400" b="1"><a:solidFill><a:srgbClr val="${titleHex}"/></a:solidFill><a:latin typeface="${bodyFont}"/></a:defRPr></a:pPr><a:r><a:rPr lang="en-US" sz="1400" b="1"><a:solidFill><a:srgbClr val="${titleHex}"/></a:solidFill><a:latin typeface="${bodyFont}"/></a:rPr><a:t>${xmlEsc(
+        chartTitle
+      )}</a:t></a:r></a:p></c:rich></c:tx>
+      <c:overlay val="0"/>
+    </c:title>
+    <c:autoTitleDeleted val="0"/>
+    <c:plotArea>
+      <c:layout/>
+      ${plotInnerXml}
+    </c:plotArea>
+    ${
+      chart.type === 'donut'
+        ? `<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1050"><a:solidFill><a:srgbClr val="${titleHex}"/></a:solidFill><a:latin typeface="${bodyFont}"/></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr></c:legend>`
+        : ''
+    }
+    <c:plotVisOnly val="1"/>
+    <c:dispBlanksAs val="gap"/>
+  </c:chart>
+</c:chartSpace>`;
+}
+
+function renderOverlayShape(
+  sb: ShapeBuilder,
+  ov: SlideOverlayElement,
+  tpl: SlideTemplateSpec,
+  bodyFont: string
+): string {
+  const x = (ov.x / 100) * 13.333;
+  const y = (ov.y / 100) * 7.5;
+  const w = Math.max(0.4, (ov.w / 100) * 13.333);
+  const h = Math.max(0.3, (ov.h / 100) * 7.5);
+  if (ov.kind === 'arrow') {
+    return makeArrowShape(sb, x, y, w, h, ov.color || tpl.accent);
+  }
+  if (ov.kind === 'shape') {
+    return makeRectShape(sb, x, y, w, h, ov.bgColor || ov.color || tpl.accent, true);
+  }
+  return makeTextBox(sb, {
+    x,
+    y,
+    w,
+    h,
+    fillHex: ov.bgColor || (ov.kind === 'badge' ? tpl.accent : tpl.surface),
+    borderHex: ov.kind === 'textbox' ? tpl.accent : undefined,
+    rounded: true,
+    valign: 'ctr',
+    paragraphs: [
+      {
+        text: ov.text || ov.iconName || 'Note',
+        fontSizePt: ov.fontSize ?? (ov.kind === 'badge' ? 12 : 14),
+        bold: ov.kind === 'badge' || ov.kind === 'icon',
+        colorHex: ov.color || (ov.kind === 'badge' ? tpl.accentText : tpl.titleColor),
+        fontFace: bodyFont,
+        align: ov.kind === 'badge' || ov.kind === 'icon' ? 'ctr' : undefined,
+      },
+    ],
+  });
+}
+
 // ── Image Fetching / Rasterization to PNG Bytes ─────────────────────────────
 
 async function resolveImageAsPng(url: string): Promise<Uint8Array | null> {
@@ -320,7 +543,8 @@ function buildSlideXml(
   total: number,
   tpl: SlideTemplateSpec,
   imageRelId?: string,
-  logoRelId?: string
+  logoRelId?: string,
+  chartRelId?: string
 ): string {
   let shapeId = 2;
   const sb: ShapeBuilder = { nextId: () => shapeId++, rtl: deck.direction === 'rtl' };
@@ -331,6 +555,27 @@ function buildSlideXml(
 
   // Top subtle accent bar
   shapes.push(makeRectShape(sb, 0, 0, 13.333, 0.06, tpl.accent));
+
+  // Optional Slide Master running header text
+  if (deck.master?.headerText?.trim() && slide.layout !== 'title') {
+    shapes.push(
+      makeTextBox(sb, {
+        x: 0.78,
+        y: 0.14,
+        w: 8.5,
+        h: 0.28,
+        paragraphs: [
+          {
+            text: deck.master.headerText.trim(),
+            fontSizePt: 9.5,
+            bold: true,
+            colorHex: tpl.mutedColor,
+            fontFace: bodyFont,
+          },
+        ],
+      })
+    );
+  }
 
   // Optional brand logo top-right
   if (logoRelId) {
@@ -527,76 +772,55 @@ function buildSlideXml(
           })
         );
       });
-    } else if (slide.layout === 'comparison' && slide.comparison) {
-      const comp = slide.comparison;
-      const rows = comp.rows.slice(0, 6);
-      const rowH = Math.min(0.62, 3.6 / Math.max(1, rows.length));
+    } else if (slide.layout === 'table' && slide.table && slide.table.headers.length > 0) {
       shapes.push(
-        makeTextBox(sb, {
-          x: 0.78,
-          y: bodyY,
-          w: 3.2,
-          h: 0.55,
-          fillHex: tpl.surface,
+        makeNativeTableGraphicFrame(
+          sb,
+          slide.table.headers,
+          slide.table.rows,
+          0.78,
+          bodyY,
+          11.77,
+          4.15,
+          tpl,
           borderHex,
-          paragraphs: [{ text: 'Dimension', fontSizePt: 12.5, bold: true, colorHex: tpl.mutedColor, fontFace: bodyFont }],
-        })
+          bodyFont
+        )
       );
-      shapes.push(
-        makeTextBox(sb, {
-          x: 3.98,
-          y: bodyY,
-          w: 4.28,
-          h: 0.55,
-          fillHex: tpl.surface,
-          borderHex,
-          paragraphs: [{ text: comp.leftHeader, fontSizePt: 12.5, bold: true, colorHex: tpl.titleColor, fontFace: bodyFont }],
-        })
-      );
-      shapes.push(
-        makeTextBox(sb, {
-          x: 8.26,
-          y: bodyY,
-          w: 4.29,
-          h: 0.55,
-          fillHex: tpl.surface,
-          borderHex,
-          paragraphs: [{ text: comp.rightHeader, fontSizePt: 12.5, bold: true, colorHex: tpl.accent, fontFace: bodyFont }],
-        })
-      );
-      rows.forEach((r, idx) => {
-        const ry = bodyY + 0.58 + idx * rowH;
+      if (slide.table.caption || slide.callout) {
         shapes.push(
           makeTextBox(sb, {
             x: 0.78,
-            y: ry,
-            w: 3.2,
-            h: rowH,
-            borderHex,
-            paragraphs: [{ text: r.label, fontSizePt: 12, bold: true, colorHex: tpl.titleColor, fontFace: bodyFont }],
+            y: bodyY + 4.25,
+            w: 11.77,
+            h: 0.45,
+            paragraphs: [
+              {
+                text: slide.table.caption || slide.callout || '',
+                fontSizePt: 12,
+                colorHex: tpl.mutedColor,
+                fontFace: bodyFont,
+              },
+            ],
           })
         );
-        shapes.push(
-          makeTextBox(sb, {
-            x: 3.98,
-            y: ry,
-            w: 4.28,
-            h: rowH,
-            borderHex,
-            paragraphs: [{ text: r.left, fontSizePt: 12, colorHex: tpl.mutedColor, fontFace: bodyFont }],
-          })
-        );
-        shapes.push(
-          makeTextBox(sb, {
-            x: 8.26,
-            y: ry,
-            w: 4.29,
-            h: rowH,
-            borderHex,
-            paragraphs: [{ text: r.right, fontSizePt: 12, colorHex: tpl.textColor, fontFace: bodyFont }],
-          })
-        );
-      });
+      }
+    } else if (slide.layout === 'comparison' && slide.comparison) {
+      const comp = slide.comparison;
+      shapes.push(
+        makeNativeTableGraphicFrame(
+          sb,
+          ['Dimension', comp.leftHeader, comp.rightHeader],
+          comp.rows.slice(0, 8).map((r) => [r.label, r.left, r.right]),
+          0.78,
+          bodyY,
+          11.77,
+          4.25,
+          tpl,
+          borderHex,
+          bodyFont
+        )
+      );
     } else if (slide.layout === 'quote' && slide.quote) {
       shapes.push(
         makeTextBox(sb, {
@@ -620,70 +844,83 @@ function buildSlideXml(
           ],
         })
       );
-    } else if (slide.layout === 'chart' && slide.chart && slide.chart.data.length > 0) {
-      const data = slide.chart.data.slice(0, 8);
-      const maxVal = Math.max(...data.map((d) => Math.max(0, d.value)), 1);
+    } else if (slide.layout === 'chart' && slide.chart && slide.chart.data.length > 0 && chartRelId) {
+      shapes.push(makeChartGraphicFrame(sb, chartRelId, 0.78, bodyY, 11.77, 4.35));
+      if (slide.callout) {
+        shapes.push(
+          makeTextBox(sb, {
+            x: 0.78,
+            y: bodyY + 4.42,
+            w: 11.77,
+            h: 0.42,
+            paragraphs: [
+              { text: slide.callout, fontSizePt: 12.5, colorHex: tpl.accent, fontFace: bodyFont },
+            ],
+          })
+        );
+      }
+    } else if (slide.layout === 'math' && slide.math) {
       shapes.push(
         makeTextBox(sb, {
           x: 0.78,
           y: bodyY,
           w: 11.77,
-          h: 0.42,
+          h: 1.65,
+          fillHex: tpl.surface,
+          borderHex: tpl.accent,
+          rounded: true,
+          valign: 'ctr',
           paragraphs: [
             {
-              text: `${slide.chart.title || 'Data Summary'}${slide.chart.unit ? ` (${slide.chart.unit})` : ''}`,
-              fontSizePt: 13.5,
+              text: slide.math.expression,
+              fontSizePt: 22,
               bold: true,
               colorHex: tpl.titleColor,
-              fontFace: displayFont,
+              fontFace: 'Cambria Math',
+              align: 'ctr',
             },
           ],
         })
       );
-      const rowH = Math.min(0.56, 3.65 / Math.max(1, data.length));
-      data.forEach((d, i) => {
-        const ry = bodyY + 0.55 + i * rowH;
-        const barW = Math.max(0.25, (Math.max(0, d.value) / maxVal) * 7.6);
+      if (slide.math.explanation) {
         shapes.push(
           makeTextBox(sb, {
             x: 0.78,
-            y: ry,
-            w: 2.35,
-            h: rowH - 0.08,
-            valign: 'ctr',
-            paragraphs: [{ text: d.label, fontSizePt: 12.5, bold: true, colorHex: tpl.textColor, fontFace: bodyFont }],
-          })
-        );
-        shapes.push(
-          makeRectShape(
-            sb,
-            3.2,
-            ry + 0.08,
-            barW,
-            Math.max(0.24, rowH - 0.22),
-            d.color || (i % 2 === 0 ? tpl.accent : tpl.accentSecondary),
-            true
-          )
-        );
-        shapes.push(
-          makeTextBox(sb, {
-            x: 3.3 + barW,
-            y: ry,
-            w: 1.5,
-            h: rowH - 0.08,
-            valign: 'ctr',
+            y: bodyY + 1.82,
+            w: 11.77,
+            h: 0.65,
             paragraphs: [
               {
-                text: `${d.value}${slide.chart?.unit || ''}`,
-                fontSizePt: 12.5,
-                bold: true,
-                colorHex: tpl.titleColor,
+                text: slide.math.explanation,
+                fontSizePt: 14,
+                colorHex: tpl.textColor,
                 fontFace: bodyFont,
               },
             ],
           })
         );
-      });
+      }
+      if (slide.math.steps && slide.math.steps.length > 0) {
+        shapes.push(
+          makeTextBox(sb, {
+            x: 0.78,
+            y: bodyY + 2.55,
+            w: 11.77,
+            h: 1.95,
+            fillHex: tpl.surface,
+            borderHex,
+            rounded: true,
+            paragraphs: slide.math.steps.slice(0, 5).map((st, idx) => ({
+              text: st,
+              fontSizePt: 13,
+              colorHex: tpl.textColor,
+              fontFace: bodyFont,
+              bulletChar: `${idx + 1}.`,
+              spaceAfterPt: 8,
+            })),
+          })
+        );
+      }
     } else if (slide.layout === 'quiz' && slide.quiz) {
       shapes.push(
         makeTextBox(sb, {
@@ -799,7 +1036,7 @@ function buildSlideXml(
     } else if (slide.layout === 'diagram' && slide.diagram && slide.diagram.nodes.length > 0) {
       const nodes = slide.diagram.nodes.slice(0, 5);
       const count = nodes.length;
-      const gap = 0.28;
+      const gap = count > 1 ? 0.52 : 0;
       const cardW = (11.77 - gap * (count - 1)) / count;
       nodes.forEach((node, ni) => {
         const cx = 0.78 + ni * (cardW + gap);
@@ -821,6 +1058,11 @@ function buildSlideXml(
             ],
           })
         );
+        if (ni < count - 1) {
+          shapes.push(
+            makeArrowShape(sb, cx + cardW + 0.08, bodyY + 1.82, gap - 0.16, 0.36, tpl.accent)
+          );
+        }
       });
     } else {
       const hasImg = Boolean(imageRelId);
@@ -863,7 +1105,14 @@ function buildSlideXml(
     }
   }
 
-  // Subtle footer + slide counter
+  // Freeform Canvas Overlay Elements (dragged textboxes, badges, arrows, shapes, icons)
+  if (slide.overlays && slide.overlays.length > 0) {
+    for (const ov of slide.overlays) {
+      shapes.push(renderOverlayShape(sb, ov, tpl, bodyFont));
+    }
+  }
+
+  // Subtle footer + slide counter (respecting Slide Master slideNumberStyle)
   const footerLeft = slide.citation || deck.brand?.footerText || deck.brand?.companyName || deck.title;
   shapes.push(
     makeTextBox(sb, {
@@ -874,23 +1123,30 @@ function buildSlideXml(
       paragraphs: [{ text: footerLeft, fontSizePt: 10, colorHex: tpl.mutedColor, fontFace: bodyFont }],
     })
   );
-  shapes.push(
-    makeTextBox(sb, {
-      x: 10.6,
-      y: 6.9,
-      w: 1.95,
-      h: 0.4,
-      paragraphs: [
-        {
-          text: `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`,
-          fontSizePt: 10,
-          colorHex: tpl.mutedColor,
-          fontFace: bodyFont,
-          align: 'r',
-        },
-      ],
-    })
-  );
+  const numStyle = deck.master?.slideNumberStyle ?? 'fraction';
+  if (numStyle !== 'hidden') {
+    const numText =
+      numStyle === 'number'
+        ? String(index + 1)
+        : `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+    shapes.push(
+      makeTextBox(sb, {
+        x: 10.6,
+        y: 6.9,
+        w: 1.95,
+        h: 0.4,
+        paragraphs: [
+          {
+            text: numText,
+            fontSizePt: 10,
+            colorHex: tpl.mutedColor,
+            fontFace: bodyFont,
+            align: 'r',
+          },
+        ],
+      })
+    );
+  }
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
@@ -983,11 +1239,12 @@ export async function buildPptxArchiveBytes(
   onProgress?: (current: number, total: number) => void
 ): Promise<Uint8Array> {
   const enc = new TextEncoder();
-  const tpl = resolveSlideTemplate(deck.templateId, deck.brand);
+  const tpl = resolveSlideTemplate(deck.templateId, deck.brand, deck.master);
   const entries: ZipEntry[] = [];
   const addText = (path: string, xml: string) => entries.push({ path, data: enc.encode(xml) });
 
   let mediaCounter = 1;
+  let chartCounter = 1;
   let brandLogoPath: string | null = null;
   if (deck.brand?.logoUrl) {
     const logoBytes = await resolveImageAsPng(deck.brand.logoUrl);
@@ -1043,6 +1300,19 @@ export async function buildPptxArchiveBytes(
       );
     }
 
+    let chartRelId: string | undefined;
+    if (slide.layout === 'chart' && slide.chart && slide.chart.data.length > 0) {
+      const chartIdx = chartCounter++;
+      chartRelId = `rId${nextRel++}`;
+      addText(`ppt/charts/chart${chartIdx}.xml`, buildChartXml(slide.chart, tpl));
+      slideRels.push(
+        `<Relationship Id="${chartRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${chartIdx}.xml"/>`
+      );
+      contentTypeOverrides.push(
+        `<Override PartName="/ppt/charts/chart${chartIdx}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`
+      );
+    }
+
     if (slide.notes?.trim()) {
       hasAnyNotes = true;
       const notesRelId = `rId${nextRel++}`;
@@ -1065,7 +1335,7 @@ export async function buildPptxArchiveBytes(
 
     addText(
       `ppt/slides/slide${slideNum}.xml`,
-      buildSlideXml(deck, slide, i, total, tpl, imageRelId, logoRelId)
+      buildSlideXml(deck, slide, i, total, tpl, imageRelId, logoRelId, chartRelId)
     );
     addText(
       `ppt/slides/_rels/slide${slideNum}.xml.rels`,

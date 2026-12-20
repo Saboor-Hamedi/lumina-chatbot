@@ -3,6 +3,8 @@ export type SlideLayoutId =
   | 'bullets'
   | 'visual'
   | 'chart'
+  | 'table'
+  | 'math'
   | 'two-column'
   | 'metrics'
   | 'timeline'
@@ -15,6 +17,7 @@ export type SlideLayoutId =
   | 'closing';
 
 export type SlideImagePosition = 'right' | 'left' | 'background' | 'top';
+export type SlideImageRadius = 'none' | 'md' | 'xl' | 'full';
 
 export interface SlideImageSpec {
   url: string;
@@ -23,6 +26,9 @@ export interface SlideImageSpec {
   prompt?: string;
   position: SlideImagePosition;
   fit?: 'cover' | 'contain';
+  focalX?: number;
+  focalY?: number;
+  radius?: SlideImageRadius;
 }
 
 export type SlideChartType = 'bar' | 'horizontal-bar' | 'line' | 'donut';
@@ -47,6 +53,18 @@ export interface SlideBrandKit {
   logoUrl?: string;
   accentOverride?: string;
   footerText?: string;
+}
+
+export type SlideNumberStyle = 'fraction' | 'number' | 'hidden';
+export type SlideBackgroundTexture = 'none' | 'mesh' | 'dots' | 'grid';
+
+export interface SlideMasterTheme {
+  displayFont?: string;
+  bodyFont?: string;
+  accentColor?: string;
+  texture?: SlideBackgroundTexture;
+  slideNumberStyle?: SlideNumberStyle;
+  headerText?: string;
 }
 
 export type SlideTemplateCategory = 'Executive' | 'Minimal' | 'Editorial' | 'Tech' | 'Creative';
@@ -169,6 +187,38 @@ export interface SlideDiagramSpec {
   nodes: SlideDiagramNode[];
 }
 
+export interface SlideTableSpec {
+  title?: string;
+  headers: string[];
+  rows: string[][];
+  caption?: string;
+}
+
+export interface SlideMathSpec {
+  expression: string;
+  caption?: string;
+  explanation?: string;
+  steps?: string[];
+}
+
+export type SlideOverlayKind = 'text' | 'textbox' | 'badge' | 'shape' | 'arrow' | 'icon';
+
+export interface SlideOverlayElement {
+  id: string;
+  kind: SlideOverlayKind;
+  /** Percentage coordinates (0..100) relative to 16:9 canvas */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text?: string;
+  color?: string;
+  bgColor?: string;
+  fontSize?: number;
+  iconName?: string;
+  shape?: 'rect' | 'pill' | 'circle';
+}
+
 export interface SlideOutlineItem {
   id: string;
   title: string;
@@ -201,17 +251,20 @@ export interface SlideItem {
     role?: string;
   };
   chart?: SlideChartSpec;
+  table?: SlideTableSpec;
+  math?: SlideMathSpec;
   quiz?: SlideQuizSpec;
   dialogue?: SlideDialogueSpec;
   code?: SlideCodeSpec;
   diagram?: SlideDiagramSpec;
   image?: SlideImageSpec;
+  overlays?: SlideOverlayElement[];
   /** Optional source citation shown subtly in the slide footer */
   citation?: string;
   notes?: string;
 }
 
-export type SlideOutputFormat = 'pptx' | 'pdf' | 'docx' | 'slides';
+export type SlideOutputFormat = 'pptx' | 'pdf' | 'docx' | 'xlsx' | 'slides';
 
 export interface SlideDeckDocument {
   id: string;
@@ -226,6 +279,7 @@ export interface SlideDeckDocument {
   language?: string;
   audience?: string;
   brand?: SlideBrandKit;
+  master?: SlideMasterTheme;
   slides: SlideItem[];
   createdAt: string;
   updatedAt: string;
@@ -274,6 +328,8 @@ export const SLIDE_LAYOUT_OPTIONS: Array<{
   { id: 'bullets', label: 'Key Points', description: 'Structured talking points with takeaway' },
   { id: 'visual', label: 'Image & Copy', description: 'Split narrative paired with a hero image' },
   { id: 'chart', label: 'Data Chart', description: 'Live bar, line, or donut data visualization' },
+  { id: 'table', label: 'Data Table', description: 'Structured multi-column table from CSV/Excel or data' },
+  { id: 'math', label: 'Math / LaTeX', description: 'Crisp KaTeX formula display with derivation steps' },
   { id: 'two-column', label: 'Two Columns', description: 'Side-by-side themes or architecture split' },
   { id: 'metrics', label: 'KPI Metrics', description: 'Big quantitative figures with context' },
   { id: 'timeline', label: 'Roadmap', description: 'Phased execution timeline & milestones' },
@@ -291,6 +347,8 @@ const VALID_LAYOUTS = new Set<SlideLayoutId>([
   'bullets',
   'visual',
   'chart',
+  'table',
+  'math',
   'two-column',
   'metrics',
   'timeline',
@@ -568,6 +626,87 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     }
   }
 
+  let table: SlideTableSpec | undefined;
+  if (src.table && typeof src.table === 'object') {
+    const tb = src.table as Record<string, unknown>;
+    const headers = Array.isArray(tb.headers)
+      ? tb.headers
+          .map((h) => cleanOptStr(h, 60))
+          .filter((h): h is string => Boolean(h))
+          .slice(0, 8)
+      : [];
+    const rows = Array.isArray(tb.rows)
+      ? tb.rows
+          .filter((r): r is unknown[] => Array.isArray(r))
+          .slice(0, 12)
+          .map((r) => r.slice(0, Math.max(headers.length, 8)).map((cell) => cleanStr(cell, '—', 90)))
+      : [];
+    if (headers.length >= 2 && rows.length >= 1) {
+      table = {
+        title: cleanOptStr(tb.title, 80),
+        headers,
+        rows,
+        caption: cleanOptStr(tb.caption, 180),
+      };
+    }
+  }
+
+  let math: SlideMathSpec | undefined;
+  if (src.math && typeof src.math === 'object') {
+    const m = src.math as Record<string, unknown>;
+    const expression = typeof m.expression === 'string' ? m.expression.trim().slice(0, 600) : '';
+    if (expression) {
+      const steps = Array.isArray(m.steps)
+        ? m.steps
+            .map((st) => cleanOptStr(st, 220))
+            .filter((st): st is string => Boolean(st))
+            .slice(0, 6)
+        : undefined;
+      math = {
+        expression,
+        caption: cleanOptStr(m.caption, 200),
+        explanation: cleanOptStr(m.explanation, 400),
+        steps: steps && steps.length > 0 ? steps : undefined,
+      };
+    }
+  }
+
+  let overlays: SlideOverlayElement[] | undefined;
+  if (Array.isArray(src.overlays)) {
+    const validKinds = new Set<SlideOverlayKind>(['text', 'textbox', 'badge', 'shape', 'arrow', 'icon']);
+    const parsed = src.overlays
+      .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+      .slice(0, 20)
+      .map((o, idx2) => {
+        const kind: SlideOverlayKind = validKinds.has(o.kind as SlideOverlayKind)
+          ? (o.kind as SlideOverlayKind)
+          : 'text';
+        const clampPct = (v: unknown, def: number, min: number, max: number) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+        };
+        const rawFontSize = Number(o.fontSize);
+        return {
+          id: typeof o.id === 'string' && o.id.trim() ? o.id.trim().slice(0, 48) : makeSlideId(`ov${idx2}`),
+          kind,
+          x: clampPct(o.x, 12, 0, 92),
+          y: clampPct(o.y, 16, 0, 90),
+          w: clampPct(o.w, 22, 4, 85),
+          h: clampPct(o.h, 12, 5, 70),
+          text: cleanOptStr(o.text, 240),
+          color: cleanHexColor(o.color),
+          bgColor: cleanHexColor(o.bgColor),
+          fontSize:
+            Number.isFinite(rawFontSize) && rawFontSize >= 10 && rawFontSize <= 72
+              ? Math.round(rawFontSize)
+              : undefined,
+          iconName: cleanOptStr(o.iconName, 36),
+          shape: (o.shape === 'pill' || o.shape === 'circle' ? o.shape : 'rect') as 'rect' | 'pill' | 'circle',
+        };
+      });
+    if (parsed.length > 0) overlays = parsed;
+  }
+
   let image: SlideImageSpec | undefined;
   if (src.image && typeof src.image === 'object') {
     const img = src.image as Record<string, unknown>;
@@ -577,6 +716,16 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
         ? (img.position as SlideImagePosition)
         : 'right';
       const fit: 'cover' | 'contain' = img.fit === 'contain' ? 'contain' : 'cover';
+      const focalX = Number.isFinite(Number(img.focalX))
+        ? Math.max(0, Math.min(100, Number(img.focalX)))
+        : undefined;
+      const focalY = Number.isFinite(Number(img.focalY))
+        ? Math.max(0, Math.min(100, Number(img.focalY)))
+        : undefined;
+      const radius: SlideImageRadius | undefined =
+        img.radius === 'none' || img.radius === 'md' || img.radius === 'xl' || img.radius === 'full'
+          ? img.radius
+          : undefined;
       image = {
         url: rawUrl,
         alt: cleanOptStr(img.alt, 140),
@@ -584,6 +733,9 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
         prompt: cleanOptStr(img.prompt, 260),
         position,
         fit,
+        focalX,
+        focalY,
+        radius,
       };
     }
   }
@@ -603,11 +755,14 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     comparison,
     quote,
     chart,
+    table,
+    math,
     quiz,
     dialogue,
     code,
     diagram,
     image,
+    overlays,
     citation: cleanOptStr(src.citation, 140),
     notes: cleanOptStr(src.notes, 700),
   };
@@ -646,6 +801,26 @@ export function sanitizeSlideDeck(
     }
   }
 
+  let master: SlideMasterTheme | undefined;
+  if (src.master && typeof src.master === 'object') {
+    const m = src.master as Record<string, unknown>;
+    const displayFont = cleanOptStr(m.displayFont, 90);
+    const bodyFont = cleanOptStr(m.bodyFont, 90);
+    const accentColor = cleanHexColor(m.accentColor);
+    const texture: SlideBackgroundTexture | undefined =
+      m.texture === 'none' || m.texture === 'mesh' || m.texture === 'dots' || m.texture === 'grid'
+        ? m.texture
+        : undefined;
+    const slideNumberStyle: SlideNumberStyle | undefined =
+      m.slideNumberStyle === 'fraction' || m.slideNumberStyle === 'number' || m.slideNumberStyle === 'hidden'
+        ? m.slideNumberStyle
+        : undefined;
+    const headerText = cleanOptStr(m.headerText, 80);
+    if (displayFont || bodyFont || accentColor || texture || slideNumberStyle || headerText) {
+      master = { displayFont, bodyFont, accentColor, texture, slideNumberStyle, headerText };
+    }
+  }
+
   const direction: 'ltr' | 'rtl' | undefined =
     src.direction === 'rtl' ? 'rtl' : src.direction === 'ltr' ? 'ltr' : undefined;
 
@@ -653,6 +828,7 @@ export function sanitizeSlideDeck(
     src.outputFormat === 'pptx' ||
     src.outputFormat === 'pdf' ||
     src.outputFormat === 'docx' ||
+    src.outputFormat === 'xlsx' ||
     src.outputFormat === 'slides'
       ? src.outputFormat
       : undefined;
@@ -673,6 +849,7 @@ export function sanitizeSlideDeck(
     language: cleanOptStr(src.language, 48),
     audience: cleanOptStr(src.audience, 64),
     brand,
+    master,
     slides,
     createdAt: typeof src.createdAt === 'string' ? src.createdAt : now,
     updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : now,
@@ -727,6 +904,44 @@ export function createSlideForLayout(layout: SlideLayoutId, index: number): Slid
         },
         callout: 'Click the chart to switch between Bar, Line, or Donut and edit values inline.',
         notes: 'Point to the acceleration between Q2 and Q4 driven by workflow automation.',
+      };
+    case 'table':
+      return {
+        id,
+        layout,
+        kicker: 'Data Breakdown',
+        title: 'Structured Metrics Table',
+        subtitle: 'Compare key dimensions cleanly — click any cell to edit or import CSV/Excel.',
+        table: {
+          title: 'Regional Performance Summary',
+          headers: ['Segment', 'Q1', 'Q2', 'Q3', 'YoY'],
+          rows: [
+            ['North America', '$420K', '$510K', '$640K', '+34%'],
+            ['Europe', '$310K', '$365K', '$430K', '+28%'],
+            ['Asia-Pacific', '$195K', '$260K', '$355K', '+52%'],
+            ['Latin America', '$92K', '$118K', '$154K', '+41%'],
+          ],
+        },
+        callout: 'Import any .csv or .xlsx file to populate tables and charts automatically.',
+        notes: 'Highlight the fastest-growing segment and how Q3 outperformed earlier baselines.',
+      };
+    case 'math':
+      return {
+        id,
+        layout,
+        kicker: 'Formula & Derivation',
+        title: 'Scaled Dot-Product Attention',
+        subtitle: 'Clean KaTeX equation rendering for STEM, engineering, and quantitative decks.',
+        math: {
+          expression: '\\text{Attention}(Q, K, V) = \\text{softmax}\\!\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V',
+          caption: 'Scaling by √d_k prevents large dot products from saturating the softmax gradients.',
+          steps: [
+            '1. Compute pairwise similarity scores via matrix product Q · Kᵀ.',
+            '2. Divide by √d_k to stabilize variance across embedding dimensions.',
+            '3. Apply softmax to obtain attention weights and compute weighted sum of V.',
+          ],
+        },
+        notes: 'Walk through the numerator first, then explain why the √d_k denominator matters.',
       };
     case 'two-column':
       return {

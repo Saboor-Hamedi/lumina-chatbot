@@ -22,12 +22,17 @@ export type {
   SlideChartType,
   SlideDeckDocument,
   SlideDeckSnapshot,
+  SlideImageRadius,
   SlideItem,
   SlideLayoutId,
+  SlideMasterTheme,
+  SlideMathSpec,
   SlideOutlineItem,
   SlideOutputFormat,
+  SlideOverlayElement,
   SlideReviewReport,
   SlideReviewSuggestion,
+  SlideTableSpec,
   SlideTemplateCategory,
   SlideTemplateId,
   SlideTemplateSpec,
@@ -41,3 +46,6 @@ export {
 } from './utils/slidePdfExporter';
 export { exportSlideDeckToPptx } from './utils/slidePptxExporter';
 export { exportSlideDeckToDocx } from './utils/slideDocxExporter';
+export { exportSlideDeckToXlsx } from './utils/slideSpreadsheetUtils';
+export { exportSlideHandoutPdf } from './utils/slideHandoutExporter';
+export { exportSlideDeckToVideo } from './utils/slideVideoExporter';
