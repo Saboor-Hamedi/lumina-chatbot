@@ -11,6 +11,7 @@ import {
   MessageSquare,
   PenTool,
   Plus,
+  Presentation,
   Save,
   SlidersHorizontal,
   Sparkles,
@@ -37,6 +38,7 @@ export interface StudioHeaderProps {
   hasObjects: boolean;
   hasSendToDraw: boolean;
   hasSendToChat?: boolean;
+  hasSendToSlide?: boolean;
   menuBtnRef: React.RefObject<HTMLButtonElement | null>;
   exportBtnRef: React.RefObject<HTMLButtonElement | null>;
   onToggleMenu: (menu: 'canvas' | 'export') => void;
@@ -46,6 +48,7 @@ export interface StudioHeaderProps {
   onToggleInspector: () => void;
   onSendToWhiteboard: () => void;
   onSendToChat?: () => void;
+  onSendToSlide?: () => void;
 }
 
 export const StudioHeader: React.FC<StudioHeaderProps> = ({
@@ -67,6 +70,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   hasObjects,
   hasSendToDraw,
   hasSendToChat = false,
+  hasSendToSlide = false,
   menuBtnRef,
   exportBtnRef,
   onToggleMenu,
@@ -76,6 +80,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   onToggleInspector,
   onSendToWhiteboard,
   onSendToChat,
+  onSendToSlide,
 }) => (
   <header className="relative z-30 shrink-0 h-11 px-2.5 sm:px-3 flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.07] bg-[#F9FAFC]/88 dark:bg-[#151821]/88 backdrop-blur-md">
     <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -265,6 +270,19 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
         >
           <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
           <span className="hidden 2xl:inline">To Chat</span>
+        </button>
+      )}
+
+      {hasSendToSlide && onSendToSlide && (
+        <button
+          type="button"
+          onClick={onSendToSlide}
+          disabled={exportBusy !== null || !hasObjects}
+          data-lumina-tooltip="Render transparent 2K 3D PNG and place onto active Slide"
+          className={`${HEADER_BTN_CLS} disabled:opacity-50`}
+        >
+          <Presentation className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+          <span className="hidden 2xl:inline">To Slide</span>
         </button>
       )}
 

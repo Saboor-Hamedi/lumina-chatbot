@@ -12,7 +12,6 @@ import type {
   SceneObject3D,
 } from '../sceneTypes';
 import { sanitizeSceneDocument } from '../sceneValidation';
-import { summarizeScene3DForChat } from '../utils/sceneAIDirector';
 import {
   downloadBlob,
   type InlineTextEditState,
@@ -20,6 +19,7 @@ import {
   slugify,
 } from '../utils/workspaceHelpers';
 import type { LoadedVaultScene, VaultFileEntry } from '../../types/vault';
+import { useStudio3DBridgeSend } from './useStudio3DBridgeSend';
 import { useStudio3DVaultSync } from './useStudio3DVaultSync';
 
 export interface UseStudio3DMediaIOArgs {
@@ -45,6 +45,7 @@ export interface UseStudio3DMediaIOArgs {
   flushVaultSaveRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onSendToDraw?: (blob: Blob, label: string) => void;
   onSendToChat?: (payload: SendToChat3DPayload) => void;
+  onSendToSlide?: (imageDataUrl: string, label: string) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
   setDoc: React.Dispatch<React.SetStateAction<Scene3DDocument>>;
   setHistory: React.Dispatch<React.SetStateAction<Scene3DDocument[]>>;
@@ -83,6 +84,7 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     flushVaultSaveRef,
     onSendToDraw,
     onSendToChat,
+    onSendToSlide,
     onNotify,
     setDoc,
     setHistory,
@@ -624,55 +626,18 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     }
   }, [doc.name, engineRef, exportBusy, onNotify, setOpenMenu]);
 
-  const handleSendToWhiteboard = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || !onSendToDraw || exportBusy) return;
-    setExportBusy('draw');
-    try {
-      const res = await engine.exportStudioImage({
-        resolution: '2k',
-        format: 'png',
-        transparent: true,
-      });
-      onSendToDraw(res.blob, doc.name || '3D Scene');
-    } catch (err) {
-      onNotify?.('Send failed', err instanceof Error ? err.message : 'Unable to capture 3D PNG', 'error');
-    } finally {
-      setExportBusy(null);
-    }
-  }, [doc.name, engineRef, exportBusy, onNotify, onSendToDraw]);
-
-  const handleSendToChat = useCallback(async () => {
-    const engine = engineRef.current;
-    if (!engine || !onSendToChat || exportBusy) return;
-    setOpenMenu(null);
-    setExportBusy('chat');
-    try {
-      const res = await engine.exportStudioImage({
-        resolution: 'hd',
-        format: 'png',
-        transparent: false,
-      });
-      const imageDataUrl = await new Promise<string>((resolve) => {
-        const r = new FileReader();
-        r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
-        r.onerror = () => resolve('');
-        r.readAsDataURL(res.blob);
-      });
-      const currentDoc = docRef.current;
-      onSendToChat({
-        label: currentDoc.name || '3D Scene',
-        content: summarizeScene3DForChat(currentDoc),
-        promptHint: 'Review this 3D Studio render and scene setup:',
-        imageDataUrl: imageDataUrl || undefined,
-        imageName: `${slugify(currentDoc.name || '3d-scene')}.png`,
-      });
-    } catch (err) {
-      onNotify?.('Send to Chat failed', err instanceof Error ? err.message : 'Unable to capture 3D render', 'error');
-    } finally {
-      setExportBusy(null);
-    }
-  }, [docRef, engineRef, exportBusy, onNotify, onSendToChat, setOpenMenu]);
+  const { handleSendToWhiteboard, handleSendToChat, handleSendToSlide } = useStudio3DBridgeSend({
+    docName: doc.name,
+    docRef,
+    engineRef,
+    exportBusy,
+    setExportBusy,
+    setOpenMenu,
+    onSendToDraw,
+    onSendToChat,
+    onSendToSlide,
+    onNotify,
+  });
 
   return {
     exportBusy,
@@ -707,5 +672,6 @@ export function useStudio3DMediaIO(args: UseStudio3DMediaIOArgs) {
     handleExportGlb,
     handleSendToWhiteboard,
     handleSendToChat,
+    handleSendToSlide,
   };
 }

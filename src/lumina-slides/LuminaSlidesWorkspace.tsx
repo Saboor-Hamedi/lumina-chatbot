@@ -496,6 +496,12 @@ export function LuminaSlidesWorkspace({
   };
 
   const {
+    streamStatus,
+    streamThinking,
+    streamReply,
+    streamSlideCount,
+    handleStopAgentStream,
+    handleClearAgentStream,
     handleUploadImageFile,
     handleGenerateAiSlideImage,
     handleRevertLastAiEdit,
@@ -645,7 +651,7 @@ export function LuminaSlidesWorkspace({
                     totalSlides={deck.slides.length}
                     editable
                     isGeneratingImage={isGeneratingImage}
-                    onChangeSlide={(patch) => handleUpdateActiveSlide(patch, false)}
+                    onChangeSlide={(patch, pushUndo) => handleUpdateActiveSlide(patch, pushUndo ?? false)}
                     onRequestAiImage={() => void handleGenerateAiSlideImage()}
                     onUploadImageFile={(file) => void handleUploadImageFile(file)}
                   />
@@ -704,6 +710,12 @@ export function LuminaSlidesWorkspace({
                   totalSlides={deck.slides.length}
                   isBusy={isAgentBusy}
                   lastSummary={lastAgentSummary}
+                  streamStatus={streamStatus}
+                  streamThinking={streamThinking}
+                  streamReply={streamReply}
+                  streamSlideCount={streamSlideCount}
+                  onStopStream={handleStopAgentStream}
+                  onClearStream={handleClearAgentStream}
                   canRevert={canRevertAgentEdit}
                   onRevert={handleRevertLastAiEdit}
                   densityNotice={

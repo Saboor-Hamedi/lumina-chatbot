@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Search,
@@ -23,8 +23,21 @@ import {
   Type,
   Tag,
   Square,
+  Box,
+  PenTool,
+  RefreshCw,
 } from 'lucide-react';
+import { apiJson } from '../../lib/apiClient';
 import type { SlideImageRadius, SlideItem, SlideOverlayElement } from '../slideTypes';
+
+interface VaultAssetItem {
+  id: string;
+  kind: '3d' | 'draw';
+  name: string;
+  relativePath: string;
+  updatedAt: string;
+  thumbnail: string;
+}
 
 interface StockPhotoItem {
   title: string;
@@ -72,12 +85,35 @@ export const SlideMediaPickerModal: React.FC<SlideMediaPickerModalProps> = ({
   isGeneratingImage = false,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'photos' | 'layers' | 'crop' | 'ai'>('photos');
+  const [tab, setTab] = useState<'photos' | 'vault' | 'layers' | 'crop' | 'ai'>('photos');
   const [query, setQuery] = useState(slide.title || '');
   const [photos, setPhotos] = useState<StockPhotoItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [aiPrompt, setAiPrompt] = useState(slide.image?.prompt || slide.title || '');
+  const [vaultAssets, setVaultAssets] = useState<VaultAssetItem[]>([]);
+  const [vaultFilter, setVaultFilter] = useState<'all' | '3d' | 'draw'>('all');
+  const [loadingVault, setLoadingVault] = useState(false);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+
+  const loadVaultAssets = async () => {
+    setLoadingVault(true);
+    setVaultError(null);
+    try {
+      const data = await apiJson<{ assets: VaultAssetItem[] }>('/api/vault/assets?limit=40');
+      setVaultAssets(Array.isArray(data.assets) ? data.assets : []);
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Unable to scan local vault assets.');
+    } finally {
+      setLoadingVault(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'vault' && vaultAssets.length === 0 && !loadingVault) {
+      void loadVaultAssets();
+    }
+  }, [tab]);
 
   const runStockSearch = async (q: string) => {
     const clean = q.trim();
@@ -85,9 +121,9 @@ export const SlideMediaPickerModal: React.FC<SlideMediaPickerModalProps> = ({
     setSearching(true);
     setSearchError(null);
     try {
-      const res = await fetch(`/api/slides/stock-photos?q=${encodeURIComponent(clean)}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Photo search failed');
+      const data = await apiJson<{ items?: StockPhotoItem[] }>(
+        `/api/slides/stock-photos?q=${encodeURIComponent(clean)}`
+      );
       setPhotos(Array.isArray(data.items) ? data.items : []);
       if (!data.items || data.items.length === 0) {
         setSearchError('No matching royalty-free photos found. Try a broader keyword.');
@@ -116,6 +152,31 @@ export const SlideMediaPickerModal: React.FC<SlideMediaPickerModalProps> = ({
     onClose();
   };
 
+  const applyVaultAsset = (item: VaultAssetItem) => {
+    const supportsSplit =
+      slide.layout === 'title' ||
+      slide.layout === 'visual' ||
+      slide.layout === 'bullets' ||
+      slide.layout === 'closing';
+    onUpdateSlide({
+      layout: supportsSplit ? slide.layout : 'visual',
+      image: {
+        url: item.thumbnail,
+        alt: item.name,
+        position: slide.image?.position || 'right',
+        fit: item.kind === '3d' ? 'contain' : 'cover',
+        focalX: 50,
+        focalY: 50,
+        radius: slide.image?.radius || 'md',
+      },
+    });
+    onClose();
+  };
+
+  const filteredVaultAssets = vaultAssets.filter(
+    (a) => vaultFilter === 'all' || a.kind === vaultFilter
+  );
+
   const appendOverlay = (ov: Omit<SlideOverlayElement, 'id'>) => {
     const existing = slide.overlays ?? [];
     const next: SlideOverlayElement = {
@@ -136,9 +197,10 @@ export const SlideMediaPickerModal: React.FC<SlideMediaPickerModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 flex-wrap">
             {[
               { id: 'photos' as const, label: 'Stock Photos', Icon: ImageIcon },
+              { id: 'vault' as const, label: 'Vault (3D & Draw)', Icon: Box },
               { id: 'layers' as const, label: 'Icons & Layers', Icon: Shapes },
               { id: 'crop' as const, label: 'Crop & Frame', Icon: Crop },
               { id: 'ai' as const, label: 'AI Visual', Icon: Sparkles },
@@ -147,7 +209,7 @@ export const SlideMediaPickerModal: React.FC<SlideMediaPickerModalProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   tab === id
                     ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
@@ -243,6 +305,96 @@ export const SlideMediaPickerModal: React.FC<SlideMediaPickerModalProps> = ({
                 </div>
               )}
             </>
+          )}
+
+          {tab === 'vault' && (
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-white/[0.06]">
+                  {[
+                    { id: 'all' as const, label: 'All Saved' },
+                    { id: '3d' as const, label: '3D Studio' },
+                    { id: 'draw' as const, label: 'Drawings' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setVaultFilter(chip.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        vaultFilter === chip.id
+                          ? 'bg-white dark:bg-[#242B3D] text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingVault}
+                  onClick={() => void loadVaultAssets()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingVault ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
+
+              {vaultError && (
+                <div className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 px-3 py-2 rounded-lg">
+                  {vaultError}
+                </div>
+              )}
+
+              {loadingVault && vaultAssets.length === 0 ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Scanning local vault for 3D renders and drawings…</span>
+                </div>
+              ) : filteredVaultAssets.length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {filteredVaultAssets.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applyVaultAsset(item)}
+                      className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#1B2030] text-left cursor-pointer hover:border-blue-500 transition-colors"
+                    >
+                      <img
+                        src={item.thumbnail}
+                        alt={item.name}
+                        className={`w-full h-full ${item.kind === '3d' ? 'object-contain p-2' : 'object-cover'} group-hover:scale-105 transition-transform`}
+                      />
+                      <span
+                        className={`absolute top-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold backdrop-blur-sm ${
+                          item.kind === '3d'
+                            ? 'bg-violet-600/85 text-white'
+                            : 'bg-sky-600/85 text-white'
+                        }`}
+                      >
+                        {item.kind === '3d' ? (
+                          <Box className="w-2.5 h-2.5" />
+                        ) : (
+                          <PenTool className="w-2.5 h-2.5" />
+                        )}
+                        {item.kind === '3d' ? '3D' : 'Draw'}
+                      </span>
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-2">
+                        <div className="text-[11px] font-medium text-white truncate">{item.name}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+                  <p>No saved {vaultFilter === '3d' ? '3D Studio' : vaultFilter === 'draw' ? 'Whiteboard' : '3D or Whiteboard'} previews found in your local vault yet.</p>
+                  <p className="text-[11px] opacity-80">
+                    Save a project in 3D Studio or use the “To Slide” button in 3D Studio to place renders here instantly.
+                  </p>
+                </div>
+              )}
+            </div>
           )}
 
           {tab === 'layers' && (

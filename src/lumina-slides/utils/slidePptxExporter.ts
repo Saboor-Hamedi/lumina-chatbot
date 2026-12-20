@@ -1,4 +1,5 @@
 import { resolveSlideTemplate } from '../data/slideTemplates';
+import { buildOoxmlSceneSlideXml } from './ooxmlPptxSerializer';
 import type {
   SlideChartSpec,
   SlideDeckDocument,
@@ -1357,10 +1358,44 @@ export async function buildPptxArchiveBytes(
       );
     }
 
-    addText(
-      `ppt/slides/slide${slideNum}.xml`,
-      buildSlideXml(deck, slide, i, total, tpl, imageRelId, logoRelId, chartRelId)
-    );
+    if (slide.ooxmlScene && slide.ooxmlScene.elements.length > 0) {
+      let ooxmlBgRelId: string | undefined;
+      if (slide.ooxmlScene.backgroundImage) {
+        const bgBytes = await resolveImageAsPng(slide.ooxmlScene.backgroundImage);
+        if (bgBytes) {
+          const mediaName = `image${mediaCounter++}.png`;
+          entries.push({ path: `ppt/media/${mediaName}`, data: bgBytes });
+          ooxmlBgRelId = `rId${nextRel++}`;
+          slideRels.push(
+            `<Relationship Id="${ooxmlBgRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaName}"/>`
+          );
+        }
+      }
+      const ooxmlImageRels = new Map<number, string>();
+      for (let elIdx = 0; elIdx < slide.ooxmlScene.elements.length; elIdx++) {
+        const el = slide.ooxmlScene.elements[elIdx];
+        if (el.kind !== 'image' || !el.src || /^data:video\//i.test(el.src)) continue;
+        const elBytes = await resolveImageAsPng(el.src);
+        if (elBytes) {
+          const mediaName = `image${mediaCounter++}.png`;
+          entries.push({ path: `ppt/media/${mediaName}`, data: elBytes });
+          const relId = `rId${nextRel++}`;
+          ooxmlImageRels.set(elIdx, relId);
+          slideRels.push(
+            `<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaName}"/>`
+          );
+        }
+      }
+      addText(
+        `ppt/slides/slide${slideNum}.xml`,
+        buildOoxmlSceneSlideXml(slide.ooxmlScene, ooxmlImageRels, ooxmlBgRelId)
+      );
+    } else {
+      addText(
+        `ppt/slides/slide${slideNum}.xml`,
+        buildSlideXml(deck, slide, i, total, tpl, imageRelId, logoRelId, chartRelId)
+      );
+    }
     addText(
       `ppt/slides/_rels/slide${slideNum}.xml.rels`,
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

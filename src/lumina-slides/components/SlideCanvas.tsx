@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { resolveSlideTemplate } from '../data/slideTemplates';
 import { OoxmlSlideRenderer } from './OoxmlSlideRenderer';
+import { computeSlideSnap, type SnapGuideLine } from '../utils/slideSnapGuides';
 import { isVideoMediaUrl } from '../utils/slideWorkspaceMedia';
 import type {
   SlideBrandKit,
@@ -78,7 +79,7 @@ interface SlideCanvasProps {
   slideIndex: number;
   totalSlides: number;
   editable?: boolean;
-  onChangeSlide?: (patch: Partial<SlideItem>) => void;
+  onChangeSlide?: (patch: Partial<SlideItem>, pushUndo?: boolean) => void;
   onRequestAiImage?: () => void;
   onUploadImageFile?: (file: File) => void;
   isGeneratingImage?: boolean;
@@ -422,6 +423,7 @@ export function SlideCanvas({
   const [quizRevealed, setQuizRevealed] = useState(false);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [isDraggingOverlay, setIsDraggingOverlay] = useState(false);
+  const [activeSnapGuides, setActiveSnapGuides] = useState<SnapGuideLine[]>([]);
   const tpl = resolveSlideTemplate(templateId, brand, master);
 
   const snap5 = (v: number) => Math.round(v / 5) * 5;
@@ -457,6 +459,9 @@ export function SlideCanvas({
     const origH = ov.h;
     const minW = 4;
     const minH = 3.5;
+    const siblingOverlays = (slide.overlays ?? [])
+      .filter((o) => o.id !== ov.id)
+      .map((o) => ({ x: o.x, y: o.y, w: o.w, h: o.h }));
     setIsDraggingOverlay(true);
 
     const onMove = (ev: PointerEvent) => {
@@ -465,12 +470,27 @@ export function SlideCanvas({
       const dy = ((ev.clientY - startY) / hostRect.height) * 100;
 
       if (mode === 'move') {
-        const nx = Math.max(0, Math.min(100 - origW, snap(origX + dx)));
-        const ny = Math.max(0, Math.min(100 - origH, snap(origY + dy)));
-        updateOverlay(ov.id, { x: nx, y: ny });
+        const rawX = Math.max(0, Math.min(100 - origW, origX + dx));
+        const rawY = Math.max(0, Math.min(100 - origH, origY + dy));
+        if (ev.shiftKey) {
+          setActiveSnapGuides([]);
+          updateOverlay(ov.id, { x: snap5(rawX), y: snap5(rawY) });
+        } else {
+          const snapped = computeSlideSnap(
+            { x: rawX, y: rawY, w: origW, h: origH },
+            siblingOverlays,
+            { threshold: 1.25, disabled: ev.altKey }
+          );
+          setActiveSnapGuides(snapped.guides);
+          updateOverlay(ov.id, {
+            x: Math.max(0, Math.min(100 - origW, snapped.x)),
+            y: Math.max(0, Math.min(100 - origH, snapped.y)),
+          });
+        }
         return;
       }
 
+      setActiveSnapGuides([]);
       let x = origX;
       let y = origY;
       let w = origW;
@@ -498,6 +518,7 @@ export function SlideCanvas({
 
     const onUp = () => {
       setIsDraggingOverlay(false);
+      setActiveSnapGuides([]);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
@@ -732,7 +753,7 @@ export function SlideCanvas({
           <OoxmlSlideRenderer
             scene={slide.ooxmlScene}
             editable={editable}
-            onChangeScene={(nextScene) => onChangeSlide?.({ ooxmlScene: nextScene })}
+            onChangeScene={(nextScene, pushUndo) => onChangeSlide?.({ ooxmlScene: nextScene }, pushUndo)}
           />
         </div>
       )}
@@ -810,7 +831,7 @@ export function SlideCanvas({
           />
         )}
 
-        {/* Snap Grid Guide visible while dragging an overlay layer */}
+        {/* Snap Grid Guide + Magnetic Alignment Hairlines while dragging an overlay layer */}
         {isDraggingOverlay && (
           <svg className="absolute inset-0 w-full h-full pointer-events-none z-20" viewBox="0 0 960 540" aria-hidden="true">
             {Array.from({ length: 19 }, (_, i) => (
@@ -820,9 +841,9 @@ export function SlideCanvas({
                 y1="0"
                 x2={(i + 1) * 48}
                 y2="540"
-                stroke={hexToRgba(tpl.accent, 0.22)}
+                stroke={hexToRgba(tpl.accent, 0.16)}
                 strokeDasharray="3 3"
-                strokeWidth="0.8"
+                strokeWidth="0.7"
               />
             ))}
             {Array.from({ length: 19 }, (_, i) => (
@@ -832,11 +853,34 @@ export function SlideCanvas({
                 y1={(i + 1) * 27}
                 x2="960"
                 y2={(i + 1) * 27}
-                stroke={hexToRgba(tpl.accent, 0.22)}
+                stroke={hexToRgba(tpl.accent, 0.16)}
                 strokeDasharray="3 3"
-                strokeWidth="0.8"
+                strokeWidth="0.7"
               />
             ))}
+            {activeSnapGuides.map((g, idx) =>
+              g.axis === 'x' ? (
+                <line
+                  key={`msx-${idx}`}
+                  x1={(g.pos / 100) * 960}
+                  y1="0"
+                  x2={(g.pos / 100) * 960}
+                  y2="540"
+                  stroke={g.kind === 'sibling' ? '#06B6D4' : '#EC4899'}
+                  strokeWidth="1.4"
+                />
+              ) : (
+                <line
+                  key={`msy-${idx}`}
+                  x1="0"
+                  y1={(g.pos / 100) * 540}
+                  x2="960"
+                  y2={(g.pos / 100) * 540}
+                  stroke={g.kind === 'sibling' ? '#06B6D4' : '#EC4899'}
+                  strokeWidth="1.4"
+                />
+              )
+            )}
           </svg>
         )}
 

@@ -34,6 +34,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
     onCreateVault3DScene,
     onSendToDraw,
     onSendToChat,
+    onSendToSlide,
   } = props;
 
   const s = useStudio3DWorkspaceState(props);
@@ -107,6 +108,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           hasObjects={doc.objects.length > 0}
           hasSendToDraw={Boolean(onSendToDraw)}
           hasSendToChat={Boolean(onSendToChat)}
+          hasSendToSlide={Boolean(onSendToSlide)}
           menuBtnRef={s.menuBtnRef}
           exportBtnRef={s.exportBtnRef}
           onToggleMenu={vp.toggleMenu}
@@ -122,6 +124,7 @@ const Lumina3DWorkspaceInner: React.FC<Lumina3DWorkspaceProps> = (props) => {
           }}
           onSendToWhiteboard={() => void media.handleSendToWhiteboard()}
           onSendToChat={() => void media.handleSendToChat()}
+          onSendToSlide={() => void media.handleSendToSlide()}
         />
       )}
 

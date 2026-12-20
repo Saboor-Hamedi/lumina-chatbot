@@ -66,6 +66,7 @@ export function useStudio3DWorkspaceState({
   onRenameActiveVaultFile,
   onSendToDraw,
   onSendToChat,
+  onSendToSlide,
   onNotify,
 }: Lumina3DWorkspaceProps) {
   const [doc, setDoc] = useState<Scene3DDocument>(() => createDefaultScene());
@@ -377,6 +378,7 @@ export function useStudio3DWorkspaceState({
     flushVaultSaveRef,
     onSendToDraw,
     onSendToChat,
+    onSendToSlide,
     onNotify,
     setDoc,
     setHistory,

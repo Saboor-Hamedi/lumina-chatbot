@@ -1558,6 +1558,44 @@ function LuminaWorkspace() {
     [selectTab]
   );
 
+  const handleSend3DImageToSlide = useCallback(
+    (imageDataUrl: string, label: string) => {
+      const cleanLabel = label.trim() || '3D Studio Visual';
+      const now = new Date().toISOString();
+      const baseDeck = activeSlideDeck ?? createStarterSlideDeck(cleanLabel, 'nordic-frost');
+      const targetIdx = Math.max(0, Math.min(baseDeck.slides.length - 1, activeSlideIndex));
+      const nextSlides = baseDeck.slides.map((slide, idx) => {
+        if (idx !== targetIdx) return slide;
+        const supportsSplit =
+          slide.layout === 'title' ||
+          slide.layout === 'visual' ||
+          slide.layout === 'bullets' ||
+          slide.layout === 'closing';
+        return {
+          ...slide,
+          layout: supportsSplit ? slide.layout : ('visual' as const),
+          image: {
+            url: imageDataUrl,
+            alt: cleanLabel,
+            position: slide.image?.position ?? ('right' as const),
+            fit: 'contain' as const,
+            focalX: 50,
+            focalY: 50,
+            radius: slide.image?.radius ?? ('md' as const),
+          },
+        };
+      });
+      setActiveSlideDeck({
+        ...baseDeck,
+        slides: nextSlides,
+        updatedAt: now,
+      });
+      selectTab('slides');
+      notify('Placed on Slide', `Added "${cleanLabel}" 3D render to Slide ${targetIdx + 1}.`, 'success');
+    },
+    [activeSlideDeck, activeSlideIndex, notify, selectTab]
+  );
+
   const paletteVaultFiles = useMemo<PaletteVaultFileItem[]>(() => {
     return (vault.vaultTree?.files ?? []).map((f) => ({
       path: f.relativePath,
@@ -2036,6 +2074,7 @@ function LuminaWorkspace() {
                   }}
                   onSendToDraw={handleSend3DImageToDraw}
                   onSendToChat={handleSend3DToChat}
+                  onSendToSlide={handleSend3DImageToSlide}
                   onNotify={notify}
                 />
               </Suspense>

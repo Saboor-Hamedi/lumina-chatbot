@@ -1,18 +1,18 @@
 /**
  * useSlideAgentActions
- * Handles AI deck generation, inline single/range/all edits, revert,
- * presentation import, AI image generation, and local image upload compression.
+ * Handles AI deck generation, real-time streaming inline edits (thinking + prose + live slide previews),
+ * multi-turn conversation memory, cancellation, revert, presentation import, and image generation/upload.
  *
- * Module guideline: Keep this file focused and strictly under 700 lines of code
- * (comments excluded). Split into a sibling hook if it grows.
+ * Module guideline: Keep this file focused and strictly under 700 lines of code.
  */
 
-import { useCallback, type MutableRefObject } from 'react';
-import { apiJson } from '../../lib/apiClient';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { API_BASE, apiJson } from '../../lib/apiClient';
 import { syncDeckToWorkspace } from '../../services/slideWorkspaceClient';
 import type { AIProviderId } from '../../types/lumina';
 import {
   sanitizeSlideDeck,
+  sanitizeSlideItem,
   type SlideAgentScope,
   type SlideDeckDocument,
   type SlideItem,
@@ -21,6 +21,22 @@ import {
   type SlideTemplateId,
 } from '../slideTypes';
 import { compressImageFileToDataUrl } from '../utils/slideWorkspaceMedia';
+
+interface SlideStreamSseEvent {
+  type: 'thinking' | 'status' | 'message_delta' | 'preview_slide' | 'done' | 'error';
+  text?: string;
+  label?: string;
+  slide?: SlideItem;
+  index?: number;
+  totalHint?: number;
+  deck?: SlideDeckDocument;
+  summary?: string;
+  reply?: string;
+  modified?: boolean;
+  focusIndex?: number;
+  engine?: string;
+  message?: string;
+}
 
 interface UseSlideAgentActionsOptions {
   deck: SlideDeckDocument;
@@ -65,6 +81,49 @@ export function useSlideAgentActions({
   onVaultSaved,
   onNotify,
 }: UseSlideAgentActionsOptions) {
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
+  const [streamThinking, setStreamThinking] = useState<string>('');
+  const [streamReply, setStreamReply] = useState<string>('');
+  const [streamSlideCount, setStreamSlideCount] = useState<number>(0);
+
+  const agentHistoryRef = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const lastDeckIdRef = useRef<string>(deck.id);
+
+  // Reset inline conversation context when switching presentations
+  useEffect(() => {
+    if (lastDeckIdRef.current !== deck.id) {
+      lastDeckIdRef.current = deck.id;
+      agentHistoryRef.current = [];
+      setStreamStatus(null);
+      setStreamThinking('');
+      setStreamReply('');
+      setStreamSlideCount(0);
+    }
+  }, [deck.id]);
+
+  // Abort any in-flight stream on unmount
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleStopAgentStream = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsAgentBusy(false);
+    setStreamStatus(null);
+  }, [setIsAgentBusy]);
+
+  const handleClearAgentStream = useCallback(() => {
+    if (isAgentBusy) return;
+    setStreamStatus(null);
+    setStreamThinking('');
+    setStreamReply('');
+    setStreamSlideCount(0);
+  }, [isAgentBusy]);
+
   const handleUploadImageFile = useCallback(
     async (file: File) => {
       try {
@@ -99,7 +158,7 @@ export function useSlideAgentActions({
         );
       }
     },
-    [activeSlide, handleUpdateActiveSlide, onNotify, safeIndex]
+    [activeSlide, handleUpdateActiveSlide, onNotify, safeIndex, setLastAgentSummary]
   );
 
   const handleGenerateAiSlideImage = useCallback(
@@ -164,6 +223,8 @@ export function useSlideAgentActions({
       isGeneratingImage,
       onNotify,
       safeIndex,
+      setIsGeneratingImage,
+      setLastAgentSummary,
     ]
   );
 
@@ -175,7 +236,8 @@ export function useSlideAgentActions({
     preAgentDeckRef.current = null;
     setCanRevertAgentEdit(false);
     setLastAgentSummary('Reverted the last AI edit.');
-  }, [commitDeck]);
+    setStreamReply('Reverted to the previous slide version.');
+  }, [commitDeck, preAgentDeckRef, setActiveIndex, setCanRevertAgentEdit, setLastAgentSummary]);
 
   const handleAgentUpdate = async (
     instruction: string,
@@ -185,64 +247,212 @@ export function useSlideAgentActions({
   ) => {
     if (isAgentBusy) return;
     const targetIdx = targetIndexOverride ?? safeIndex;
-    preAgentDeckRef.current = deck;
+    const baseDeck = deck;
+    preAgentDeckRef.current = baseDeck;
     setCanRevertAgentEdit(false);
     setIsAgentBusy(true);
-    setLastAgentSummary(
+    setStreamThinking('');
+    setStreamReply('');
+    setStreamSlideCount(0);
+    setStreamStatus(
       scope === 'range' && range
         ? `Updating Slides ${range.start}–${range.end}…`
         : scope === 'single'
-          ? `Updating Slide ${targetIdx + 1}…`
-          : `Updating all ${deck.slides.length} slides…`
+          ? `Thinking about Slide ${targetIdx + 1}…`
+          : `Thinking about all ${baseDeck.slides.length} slides…`
     );
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    let receivedAnyEvent = false;
+    let receivedDone = false;
+    let pushedUndoForPreview = false;
+    let previewSlides = [...baseDeck.slides];
+    let firstPreviewFocused = false;
+
+    const applyFinalResult = (
+      finalDeck: SlideDeckDocument,
+      summaryText: string,
+      replyText: string,
+      modified: boolean,
+      focusIndex?: number
+    ) => {
+      if (modified) {
+        const sanitized = sanitizeSlideDeck(finalDeck, baseDeck.title);
+        // Push undo once if preview didn't already push the baseDeck onto history
+        commitDeck(sanitized, !pushedUndoForPreview);
+        if (typeof focusIndex === 'number' && focusIndex >= 0 && focusIndex < sanitized.slides.length) {
+          setActiveIndex(focusIndex);
+        } else if (sanitized.slides.length > baseDeck.slides.length) {
+          const oldIds = new Set(baseDeck.slides.map((s) => s.id));
+          const insertedIdx = sanitized.slides.findIndex((s) => !oldIds.has(s.id));
+          if (insertedIdx >= 0) setActiveIndex(insertedIdx);
+        } else if (targetIdx >= sanitized.slides.length) {
+          setActiveIndex(Math.max(0, sanitized.slides.length - 1));
+        }
+        setCanRevertAgentEdit(true);
+        onVaultSaved?.();
+        void syncDeckToWorkspace(sanitized).catch(() => {
+          // Non-fatal background mirror
+        });
+      } else {
+        preAgentDeckRef.current = null;
+        setCanRevertAgentEdit(false);
+      }
+
+      const cleanSummary = summaryText || 'Presentation updated.';
+      setLastAgentSummary(cleanSummary);
+      if (replyText) {
+        setStreamReply(replyText);
+      }
+      agentHistoryRef.current = [
+        ...agentHistoryRef.current.slice(-6),
+        { role: 'user', content: instruction },
+        { role: 'assistant', content: (replyText || cleanSummary).slice(0, 700) },
+      ];
+    };
+
     try {
-      const resp = await apiJson<{
-        deck: SlideDeckDocument;
-        summary: string;
-        engine: string;
-      }>('/api/slides/update', {
+      const response = await fetch(`${API_BASE}/api/slides/stream-update`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
-          deck,
+          deck: baseDeck,
           instruction,
           scope,
           activeSlideIndex: targetIdx,
           rangeStart: range?.start,
           rangeEnd: range?.end,
+          history: agentHistoryRef.current,
           provider: activeProvider,
           model: activeModel,
         }),
       });
-      if (resp?.deck) {
-        const sanitized = sanitizeSlideDeck(resp.deck, deck.title);
-        commitDeck(sanitized);
-        if (sanitized.slides.length > deck.slides.length) {
-          // Focus the first newly inserted slide so users immediately see what was created.
-          const oldIds = new Set(deck.slides.map((s) => s.id));
-          const insertedIdx = sanitized.slides.findIndex((s) => !oldIds.has(s.id));
-          if (insertedIdx >= 0) {
-            setActiveIndex(insertedIdx);
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Streaming endpoint unavailable (${response.status})`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = '';
+
+      const processEvent = (evt: SlideStreamSseEvent) => {
+        receivedAnyEvent = true;
+        if (evt.type === 'thinking' && evt.text) {
+          setStreamThinking((prev) => (prev ? `${prev}${evt.text}` : evt.text ?? ''));
+        } else if (evt.type === 'status' && evt.label) {
+          setStreamStatus(evt.label);
+        } else if (evt.type === 'message_delta' && evt.text) {
+          setStreamReply((prev) => `${prev}${evt.text}`);
+        } else if (evt.type === 'preview_slide' && evt.slide && typeof evt.index === 'number') {
+          const cleanSlide = sanitizeSlideItem(evt.slide, evt.index);
+          const nextArr = [...previewSlides];
+          if (evt.index < nextArr.length) {
+            nextArr[evt.index] = cleanSlide;
+          } else {
+            nextArr.splice(evt.index, 0, cleanSlide);
           }
-        } else if (targetIdx >= sanitized.slides.length) {
-          setActiveIndex(Math.max(0, sanitized.slides.length - 1));
+          previewSlides = nextArr;
+          setStreamSlideCount((c) => c + 1);
+          const previewDeck: SlideDeckDocument = {
+            ...baseDeck,
+            slides: previewSlides,
+            updatedAt: new Date().toISOString(),
+          };
+          commitDeck(previewDeck, !pushedUndoForPreview);
+          pushedUndoForPreview = true;
+          if (!firstPreviewFocused) {
+            firstPreviewFocused = true;
+            setActiveIndex(Math.max(0, Math.min(previewSlides.length - 1, evt.index)));
+          }
+        } else if (evt.type === 'done' && evt.deck) {
+          receivedDone = true;
+          applyFinalResult(
+            evt.deck,
+            evt.summary || 'Presentation updated.',
+            evt.reply || evt.summary || '',
+            evt.modified !== false,
+            evt.focusIndex
+          );
+        } else if (evt.type === 'error' && evt.message) {
+          throw new Error(evt.message);
         }
-        setCanRevertAgentEdit(true);
-        const summary = resp.summary || 'Presentation updated.';
-        setLastAgentSummary(summary);
-        onNotify?.('Slide Agent', summary, 'success');
-        onVaultSaved?.();
-        void syncDeckToWorkspace(sanitized).catch(() => {
-          // Non-fatal workspace mirror fallback
-        });
-      } else {
-        onNotify?.('Slide Agent', 'No changes were returned. Please try again.', 'info');
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const evt = JSON.parse(payload) as SlideStreamSseEvent;
+            processEvent(evt);
+          } catch {
+            // Skip malformed partial frame
+          }
+        }
+      }
+
+      if (!receivedDone && !controller.signal.aborted && !receivedAnyEvent) {
+        throw new Error('Empty stream response');
       }
     } catch (err) {
+      if (controller.signal.aborted) {
+        if (pushedUndoForPreview && preAgentDeckRef.current) {
+          commitDeck(preAgentDeckRef.current, false);
+        }
+        setStreamStatus(null);
+        setStreamReply((prev) => prev || 'Stopped.');
+        return;
+      }
+
+      // Graceful fallback to non-streaming endpoint if stream failed before first event
+      if (!receivedAnyEvent) {
+        try {
+          setStreamStatus('Finishing update…');
+          const resp = await apiJson<{
+            deck: SlideDeckDocument;
+            summary: string;
+            engine: string;
+          }>('/api/slides/update', {
+            method: 'POST',
+            body: JSON.stringify({
+              deck: baseDeck,
+              instruction,
+              scope,
+              activeSlideIndex: targetIdx,
+              rangeStart: range?.start,
+              rangeEnd: range?.end,
+              provider: activeProvider,
+              model: activeModel,
+            }),
+          });
+          if (resp?.deck) {
+            applyFinalResult(resp.deck, resp.summary || 'Presentation updated.', resp.summary || '', true);
+            return;
+          }
+        } catch {
+          // Fall through to unified error reporting below
+        }
+      }
+
       preAgentDeckRef.current = null;
       const msg = err instanceof Error ? err.message : 'Unable to update slides right now.';
       setLastAgentSummary(msg);
+      setStreamReply(msg);
       onNotify?.('Slide Agent error', msg, 'error');
     } finally {
+      abortControllerRef.current = null;
+      setStreamStatus(null);
       setIsAgentBusy(false);
     }
   };
@@ -344,6 +554,12 @@ export function useSlideAgentActions({
   };
 
   return {
+    streamStatus,
+    streamThinking,
+    streamReply,
+    streamSlideCount,
+    handleStopAgentStream,
+    handleClearAgentStream,
     handleUploadImageFile,
     handleGenerateAiSlideImage,
     handleRevertLastAiEdit,

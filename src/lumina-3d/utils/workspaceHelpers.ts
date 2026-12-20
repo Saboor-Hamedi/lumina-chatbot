@@ -228,6 +228,7 @@ export interface Lumina3DWorkspaceProps {
   onRenameActiveVaultFile?: (newName: string) => void;
   onSendToDraw?: (blob: Blob, label: string) => void;
   onSendToChat?: (payload: SendToChat3DPayload) => void;
+  onSendToSlide?: (imageDataUrl: string, label: string) => void;
   onNotify?: (title: string, description: string, variant?: 'info' | 'warning' | 'error') => void;
 }
 

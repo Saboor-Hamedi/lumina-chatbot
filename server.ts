@@ -1,4 +1,4 @@
-﻿import dotenv from 'dotenv';
+import dotenv from 'dotenv';
 
 import { saveNativeFileWithDialog } from './src/services/nativeSaveDialog.ts';
 import { getMcpClientConfigs, handleMcpJsonRpc } from './src/services/luminaMcpServer.ts';
@@ -30,6 +30,8 @@ import {
   reviewSlideDeckWithAgent,
   updateSlideDeckWithAgent,
 } from './src/lumina-agent/luminaAgentSlides.ts';
+import { streamSlideAgentUpdate } from './src/lumina-agent/slides/slideStreamAgent.ts';
+import { listVaultVisualAssets } from './src/services/vaultAssetsService.ts';
 import { AI_TTS_VOICES, synthesizeSlideSpeechWithAi } from './src/lumina-agent/luminaAgentTts.ts';
 import {
   deleteSlideVaultDeck,
@@ -1875,6 +1877,108 @@ async function startServer() {
     }
   });
 
+  app.post('/api/slides/stream-update', async (req, res) => {
+    const deck = req.body?.deck as SlideDeckDocument | undefined;
+    const instruction = String(req.body?.instruction ?? '').trim().slice(0, 1600);
+    if (!deck || !Array.isArray(deck.slides)) {
+      return res.status(400).json({ error: 'Valid slide deck payload is required.' });
+    }
+    if (!instruction) {
+      return res.status(400).json({ error: 'Update instruction cannot be empty.' });
+    }
+
+    const rawScope = req.body?.scope;
+    const scope: SlideAgentScope =
+      rawScope === 'all' ? 'all' : rawScope === 'range' ? 'range' : 'single';
+    const activeSlideIndex = Math.max(0, Math.round(Number(req.body?.activeSlideIndex) || 0));
+    const rangeStart =
+      req.body?.rangeStart != null
+        ? Math.max(1, Math.min(deck.slides.length, Math.round(Number(req.body.rangeStart) || 1)))
+        : undefined;
+    const rangeEnd =
+      req.body?.rangeEnd != null
+        ? Math.max(1, Math.min(deck.slides.length, Math.round(Number(req.body.rangeEnd) || deck.slides.length)))
+        : undefined;
+    const provider = VALID_PROVIDERS.has(req.body?.provider)
+      ? (req.body.provider as AIProviderId)
+      : undefined;
+    const model = typeof req.body?.model === 'string' ? req.body.model.slice(0, 120) : undefined;
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = rawHistory
+      .slice(-8)
+      .filter(
+        (m: unknown): m is { role: 'user' | 'assistant'; content: string } =>
+          Boolean(
+            m &&
+              typeof m === 'object' &&
+              ((m as { role?: unknown }).role === 'user' || (m as { role?: unknown }).role === 'assistant') &&
+              typeof (m as { content?: unknown }).content === 'string'
+          )
+      )
+      .map((m: { role: 'user' | 'assistant'; content: string }) => ({
+        role: m.role,
+        content: m.content.slice(0, 900),
+      }));
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    let closed = false;
+    req.on('close', () => {
+      closed = true;
+      abortController.abort();
+    });
+
+    const emit = (evt: unknown) => {
+      if (closed || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(evt)}\n\n`);
+    };
+
+    try {
+      const updatedDeck = await streamSlideAgentUpdate({
+        deck,
+        instruction,
+        scope,
+        activeSlideIndex,
+        rangeStart,
+        rangeEnd,
+        history,
+        provider,
+        model,
+        emit,
+        signal: abortController.signal,
+      });
+
+      if (updatedDeck && !closed) {
+        try {
+          saveSlideVaultDeck(updatedDeck);
+        } catch (vaultErr) {
+          console.warn('Slide vault save failed after stream update:', vaultErr);
+        }
+        // Mirror .pptx to workspace asynchronously so the UI never waits on disk ZIP export
+        void syncSlideDeckToWorkspace(updatedDeck).catch((mirrorErr) => {
+          console.warn('Background slide deck workspace mirror failed:', mirrorErr);
+        });
+      }
+    } catch (error) {
+      if (!closed && !(error instanceof Error && error.name === 'AbortError')) {
+        logError('Streaming slide update failed:', error);
+        emit({
+          type: 'error',
+          message: error instanceof Error ? error.message : 'Unable to stream slide update.',
+        });
+      }
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
   app.post('/api/slides/import', async (req, res) => {
     try {
       const fileName = String(req.body?.fileName ?? '').trim().slice(0, 180);
@@ -2119,6 +2223,16 @@ async function startServer() {
       const msg = error instanceof Error ? error.message : 'Unable to generate AI narration audio.';
       const status = msg.includes('No neural AI voice provider') ? 400 : 500;
       res.status(status).json({ error: msg });
+    }
+  });
+
+  app.get('/api/vault/assets', (req, res) => {
+    try {
+      const limit = Math.max(1, Math.min(60, Math.round(Number(req.query?.limit) || 36)));
+      res.json({ assets: listVaultVisualAssets(limit) });
+    } catch (error) {
+      logError('Failed to list vault visual assets:', error);
+      res.status(500).json({ error: 'Unable to scan vault visual assets.' });
     }
   });
 
