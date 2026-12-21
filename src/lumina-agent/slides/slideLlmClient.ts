@@ -30,9 +30,38 @@ export function extractJsonObject(raw: string): Record<string, unknown> | null {
       ? (parsed as Record<string, unknown>)
       : null;
   } catch {
-    // Attempt light cleanup of trailing commas before } or ]
+    // Attempt light cleanup: trailing commas & literal control characters (newlines/tabs) inside JSON strings
     try {
-      const repaired = slice.replace(/,\s*([}\]])/g, '$1');
+      let inStr = false;
+      let esc = false;
+      let escaped = '';
+      for (let i = 0; i < slice.length; i++) {
+        const ch = slice[i];
+        if (inStr) {
+          if (esc) {
+            escaped += ch;
+            esc = false;
+          } else if (ch === '\\') {
+            escaped += ch;
+            esc = true;
+          } else if (ch === '"') {
+            escaped += ch;
+            inStr = false;
+          } else if (ch === '\n') {
+            escaped += '\\n';
+          } else if (ch === '\r') {
+            escaped += '\\r';
+          } else if (ch === '\t') {
+            escaped += '\\t';
+          } else {
+            escaped += ch;
+          }
+        } else {
+          if (ch === '"') inStr = true;
+          escaped += ch;
+        }
+      }
+      const repaired = escaped.replace(/,\s*([}\]])/g, '$1');
       const parsed = JSON.parse(repaired);
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)

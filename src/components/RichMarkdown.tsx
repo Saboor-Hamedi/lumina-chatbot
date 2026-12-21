@@ -24,6 +24,7 @@ import { apiJson } from '../lib/apiClient';
 import { useTheme } from '../contexts/ThemeContext';
 import { CodeBlockWrapper } from './CodeBlockWrapper';
 import { DuckDbCodeBlock } from './DuckDbCodeBlock';
+import { LuminaChartBlock } from './LuminaChartBlock';
 import { MotionMediaRenderer } from './MotionMediaRenderer';
 import type { GeneratedMediaItem } from '../types/lumina';
 
@@ -167,6 +168,29 @@ function extractRichAssets(markdown: string): {
     media: media.slice(0, 9),
     links: links.slice(0, 9),
   };
+}
+
+/**
+ * Best-effort sanitizer for common LLM Mermaid syntax mistakes (unquoted labels
+ * containing parentheses/brackets/colons, curly quotes, CRLF, or markdown fences).
+ */
+function sanitizeMermaidSyntax(raw: string): string {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/^\s*```(?:mermaid)?\s*\n?/i, '')
+    .replace(/\n?\s*```\s*$/i, '')
+    .split('\n')
+    .map((line) => {
+      // Quote unquoted flowchart node labels that contain () or [] or :
+      return line.replace(
+        /(\b[A-Za-z0-9_-]+)\[(?!["'])([^\]\n]*[():][^\]\n]*)\]/g,
+        (_m, id: string, label: string) => `${id}["${label.replace(/"/g, "'")}"]`
+      );
+    })
+    .join('\n')
+    .trim();
 }
 
 let mermaidRenderSeq = 0;
@@ -382,7 +406,14 @@ const MermaidDiagram = memo(function MermaidDiagram({
         });
 
         const renderId = `lumina-mmd-${uniqueId}-${++mermaidRenderSeq}`;
-        const { svg } = await mermaid.render(renderId, trimmed);
+        let svg: string;
+        try {
+          ({ svg } = await mermaid.render(renderId, trimmed));
+        } catch {
+          const sanitized = sanitizeMermaidSyntax(trimmed);
+          const retryId = `lumina-mmd-${uniqueId}-${++mermaidRenderSeq}`;
+          ({ svg } = await mermaid.render(retryId, sanitized));
+        }
         if (!cancelled) {
           setSvgMarkup(svg);
           setRenderError(null);
@@ -843,6 +874,10 @@ export const RichMarkdown = memo(function RichMarkdown({
           return <MermaidDiagram code={text} isStreaming={isStreaming} />;
         }
 
+        if ((lang === 'chart' || lang === 'lumina-chart') && !isStreaming) {
+          return <LuminaChartBlock code={text} />;
+        }
+
         if (lang === 'lumina-media' && !isStreaming) {
           try {
             const parsed = JSON.parse(text) as {
@@ -894,7 +929,15 @@ export const RichMarkdown = memo(function RichMarkdown({
         }
 
         if (isBlock) {
-          return <CodeBlockWrapper language={match?.[1] || 'text'} code={text} />;
+          const shouldAutoPreview =
+            !isStreaming && (lang === 'svg' || (lang === 'html' && /<canvas|<svg|three/i.test(text)));
+          return (
+            <CodeBlockWrapper
+              language={match?.[1] || 'text'}
+              code={text}
+              autoRun={shouldAutoPreview}
+            />
+          );
         }
 
         return (

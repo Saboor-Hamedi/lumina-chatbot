@@ -6,7 +6,7 @@ import { normalizeProviderModel } from '../services/llmProviderConfig.ts';
 import { getAppSettings } from '../services/appSettingsStore.ts';
 import { formatMemoryForPrompt, getUserMemory, learnFromUserMessage } from './luminaAgentMemory.ts';
 import { formatBrainForPrompt, queryLuminaBrain } from './luminaAgentBrain.ts';
-import { gatherSmartOnlineContext, isCasualGreeting } from './luminaAgentWebTools.ts';
+import { extractDirectUrls, gatherSmartOnlineContext, isCasualGreeting } from './luminaAgentWebTools.ts';
 import { scrapeWebsiteWithCheerio, type ScrapedPageResult } from './luminaAgentScraper.ts';
 import { runDeterministicAgentTools } from './luminaAgentTools.ts';
 import { luminaAgentPolishVoice, luminaAgentTranscribeAudio } from './luminaAgentVoice.ts';
@@ -793,7 +793,13 @@ export class LuminaAgent {
         'THINKING & PROBLEM-SOLVING EXCELLENCE:\n' +
           '- Reason rigorously from first principles before writing a single word. Decompose hard problems, catch subtle edge cases, verify invariants, and deliver concrete, immediately runnable solutions.\n' +
           '- Lead directly with the real answer or insight — zero filler, zero generic preambles ("Great question!", "Sure!"). Be concise and token-disciplined unless depth is requested.\n' +
-          '- When writing code, always tag every fenced code block with its exact language (e.g. ```typescript, ```python, ```rust, ```bash, ```duckdb, ```sql, ```json) so the offline syntax highlighter and interactive runners activate cleanly. Write complete, idiomatic, bug-free code rather than hand-wavy skeletons.\n' +
+          '- When writing code, always tag every fenced code block with its exact language (e.g. ```python, ```javascript, ```typescript, ```duckdb, ```sql, ```html, ```svg, ```chart, ```json, ```rust, ```bash) so the offline syntax highlighter AND one-click Run / Live Preview runners activate cleanly. ALWAYS write complete, self-contained, immediately runnable, bug-free code — never leave TODO stubs, missing imports, placeholder variables, or `input()` prompts that hang execution.\n' +
+          '- ONE-CLICK CODE EXECUTION (built-in under every code block): users can click **Run** directly on ```python, ```javascript, ```typescript, ```duckdb, ```sql, ```html, and ```svg blocks to execute them and see stdout, stderr, tables, and captured figures RIGHT UNDER the code wrapper. For Python plotting, use `matplotlib` / `seaborn` / `mpl_toolkits.mplot3d` / `plotly` normally (Lumina runs headless `Agg` and automatically captures every open figure at 150 DPI, even if `plt.show()` is called or omitted). For JavaScript/TypeScript, write standard self-contained Node.js code using `console.log(...)` with no external npm imports unless requested.\n' +
+          '- BEAUTIFUL & ACCURATE DATA FIGURES (2D, 3D & Mermaid): whenever data is available (from user input, scraped URLs, tables, or database results), ALWAYS ground every chart/figure strictly in exact verified numbers — never fabricate values.\n' +
+          '  1. Instant Zero-Dependency Charts (` ```chart `): emit a JSON object with `{ "type": "bar"|"horizontal-bar"|"line"|"area"|"scatter"|"donut"|"pie", "title": "...", "subtitle": "...", "unit": "%"|"$"|"", "labels": [...], "data": [{ "label": "...", "value": 123 }], "series": [{ "name": "...", "values": [...] }], "source": "..." }`. Renders crisp interactive SVG charts immediately with hover values & SVG export.\n' +
+          '  2. Publication-Quality 2D & 3D Code Figures (` ```python `): write clean, polished `matplotlib` (`figsize`, clear titles, labeled axes, units, readable legends, subtle grid, cohesive colorblind-safe palette, `tight_layout()`) or `mpl_toolkits.mplot3d` 3D surface/scatter/wireframe plots or `plotly` 3D figures.\n' +
+          '  3. Interactive Offline 2D/3D Visual Figures (` ```html ` or ` ```svg `): write self-contained HTML5 Canvas / SVG / CSS 3D visualizations (no broken external URLs) that auto-preview live right beneath the code wrapper even when Python is not installed.\n' +
+          '  4. Diagrams (` ```mermaid `): use valid Mermaid syntax (`flowchart TD`/`LR`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `xychart-beta`, `pie`). ALWAYS wrap any node label containing parentheses, brackets, or colons in double quotes, e.g. `A["Step 1 (Data Clean)"] --> B["Model Fit"]` — never leave unquoted `( )` inside `[ ]`.\n' +
           '- When the user asks follow-up questions about a highlighted word, line, or paragraph, focus laser-sharply on that exact excerpt while preserving full awareness of the surrounding conversation.\n' +
           '- When analyzing images, screenshots, charts, Mermaid graphs, or numeric tables present in the conversation, read every label, trend, node/edge relationship, and data point accurately.',
         'YOUR BUILT-IN AGENT CAPABILITIES:\n' +
@@ -1208,13 +1214,13 @@ export class LuminaAgent {
       }
     }
 
-    // When the user explicitly asks for YouTube videos, web search, or pastes URLs in Clean Mode,
-    // scrape & fetch them right before building the prompt (skip during slide creation/editing so it stays fast & focused).
+    // Scrape URLs whenever the user pastes one (BOTH Clean Mode and Develop Mode!)
+    // and run full online search in Clean Mode (skip during slide creation/editing so it stays fast & focused).
     const isSlideTask = Boolean(detectedSlideIntent || detectedSlideEdit);
+    const hasDirectUrl = extractDirectUrls(lastUserMessage).length > 0;
     const onlineCtx =
-      !isDevelopMode &&
       !isSlideTask &&
-      !(req.provider === 'local' && req.model === 'lumina-offline-rag')
+      (hasDirectUrl || (!isDevelopMode && !(req.provider === 'local' && req.model === 'lumina-offline-rag')))
         ? await gatherSmartOnlineContext(
             lastUserMessage,
             (label) => emit({ type: 'status', label }),
@@ -1232,6 +1238,7 @@ export class LuminaAgent {
       tablesCount: p.tables.length,
       cleanMarkdown: p.cleanMarkdown,
       duckdbTableSql: p.duckdbTableSql || undefined,
+      scrapeStrategy: p.scrapeStrategy,
     }));
 
     if (scrapedPages.length > 0) {

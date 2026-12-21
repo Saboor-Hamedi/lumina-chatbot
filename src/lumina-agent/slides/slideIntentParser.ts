@@ -456,13 +456,33 @@ export function extractPromptProfile(raw: string): PromptDeckProfile {
   }
 
   if (!language) {
-    const ltrMatch = lower.match(
-      /\b(?:in|to|into|bilingual\s+english[-\s]+)\s+(spanish|french|german|italian|portuguese|turkish|russian|chinese|mandarin|japanese|korean|hindi|dutch|swedish|polish)\b/i
-    );
-    if (ltrMatch) {
-      const lang = ltrMatch[1];
-      language = lang[0].toUpperCase() + lang.slice(1).toLowerCase();
-      if (/\bbilingual\b/i.test(lower)) language = `Bilingual English–${language}`;
+    if (
+      /\b(bahasa\s+inggris|in\s+english|to\s+english|into\s+english|use\s+english|write\s+in\s+english|english\s+only|switch\s+to\s+english|change\s+(?:the\s+)?language\s+to\s+english)\b/i.test(
+        lower
+      )
+    ) {
+      language = 'English';
+      direction = 'ltr';
+    } else if (/\b(in|to|into|use|switch\s+to|write\s+in)\s+(bahasa\s+indonesia|indonesian|bahasa)\b/i.test(lower)) {
+      language = 'Bahasa Indonesia';
+      direction = 'ltr';
+    } else if (/\b(in|to|into|use|switch\s+to|write\s+in)\s+(bahasa\s+melayu|malay)\b/i.test(lower)) {
+      language = 'Malay';
+      direction = 'ltr';
+    } else {
+      const ltrMatch = lower.match(
+        /\b(?:in|to|into|use|write\s+in|switch\s+to|language\s*[:=]\s*|bilingual\s+english[-\s]+)\s*(english|indonesian|malay|spanish|french|german|italian|portuguese|turkish|russian|chinese|mandarin|japanese|korean|hindi|dutch|swedish|polish|vietnamese|thai|tagalog|filipino|bengali|tamil|swahili|greek|ukrainian)\b/i
+      );
+      if (ltrMatch) {
+        const lang = ltrMatch[1].toLowerCase();
+        language =
+          lang === 'indonesian'
+            ? 'Bahasa Indonesia'
+            : lang[0].toUpperCase() + lang.slice(1);
+        if (/\bbilingual\b/i.test(lower) && lang !== 'english') {
+          language = `Bilingual English–${language}`;
+        }
+      }
     }
   } else if (/\bbilingual\b/i.test(lower)) {
     language = `Bilingual English–${language}`;

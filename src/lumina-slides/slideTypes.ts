@@ -284,6 +284,8 @@ export interface SlideOverlayElement {
   imageUrl?: string;
   /** Vault relative path back to the source .lumina3d.json scene */
   vaultPath?: string;
+  /** Raw Mermaid v12 source for crisp native template-themed diagram rendering inside Slides */
+  mermaid?: string;
   /** Normalized 0..100 points inside the overlay bounding box for freehand strokes */
   points?: Array<{ x: number; y: number }>;
   /** Procedural 3D appearance settings for '3d-text' and '3d-shape' overlays */
@@ -386,6 +388,8 @@ export interface SlideItem {
   /** Optional source citation shown subtly in the slide footer */
   citation?: string;
   notes?: string;
+  /** Optional PptxGenJS-style declarative layout code compiled into `ooxmlScene` + `overlays` */
+  slideCode?: string;
   /** Exact-position OOXML scene preserved when importing external .pptx files */
   ooxmlScene?: OoxmlSlideScene;
   /** Original untouched OOXML scene snapshot so repeated Design theme changes never drift or lose backgrounds */
@@ -408,6 +412,8 @@ export interface SlideDeckDocument {
   direction?: 'ltr' | 'rtl';
   language?: string;
   audience?: string;
+  /** Persistent user instructions remembered across turns (e.g. "Always write in English", "No default images") */
+  agentPreferences?: string[];
   brand?: SlideBrandKit;
   master?: SlideMasterTheme;
   slides: SlideItem[];
@@ -926,6 +932,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
             : 'rect',
           imageUrl,
           vaultPath: cleanOptStr(o.vaultPath, 240),
+          mermaid: cleanOptStr(o.mermaid, 6000),
           points: points && points.length >= 2 ? points : undefined,
           style3d: (() => {
             if (!o.style3d || typeof o.style3d !== 'object') return undefined;
@@ -1069,6 +1076,7 @@ export function sanitizeSlideItem(raw: unknown, index: number): SlideItem {
     overlays,
     citation: cleanOptStr(src.citation, 140),
     notes: cleanOptStr(src.notes, 700),
+    slideCode: cleanOptStr(src.slideCode, 12000),
     ooxmlScene:
       src.ooxmlScene &&
       typeof src.ooxmlScene === 'object' &&
@@ -1185,6 +1193,12 @@ export function sanitizeSlideDeck(
     direction,
     language: cleanOptStr(src.language, 48),
     audience: cleanOptStr(src.audience, 64),
+    agentPreferences: Array.isArray(src.agentPreferences)
+      ? src.agentPreferences
+          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          .map((p) => p.trim().slice(0, 120))
+          .slice(-12)
+      : undefined,
     brand,
     master,
     slides,

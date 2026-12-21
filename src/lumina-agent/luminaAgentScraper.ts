@@ -38,7 +38,15 @@ export interface ScrapedPageResult {
   wordCount: number;
   duckdbTableSql: string;
   dataScience?: ScrapedDataScienceReport;
-  scrapeStrategy?: 'direct-html' | 'direct-json' | 'direct-csv' | 'direct-text' | 'reader-fallback';
+  scrapeStrategy?:
+    | 'direct-html'
+    | 'direct-json'
+    | 'direct-csv'
+    | 'direct-text'
+    | 'reader-fallback'
+    | 'github-api'
+    | 'arxiv-api'
+    | 'wikipedia-api';
 }
 
 const SCRAPE_HEADERS = {
@@ -478,9 +486,238 @@ async function scrapeWithReaderFallback(validUrl: URL): Promise<ScrapedPageResul
   }
 }
 
+/**
+ * Specialized adapter for GitHub repositories: fetches exact metadata + README markdown via public GitHub API.
+ */
+async function scrapeGitHubRepo(validUrl: URL): Promise<ScrapedPageResult | null> {
+  if (!/^(?:www\.)?github\.com$/i.test(validUrl.hostname)) return null;
+  const parts = validUrl.pathname.replace(/^\/+|\/+$/g, '').split('/');
+  if (parts.length < 2) return null;
+  const [owner, rawRepo] = parts;
+  const repo = rawRepo.replace(/\.git$/i, '');
+  if (!owner || !repo || /^(?:search|topics|explore|orgs|users|settings|marketplace|features|pricing|about)$/i.test(owner)) {
+    return null;
+  }
+  try {
+    const [metaRes, readmeRes] = await Promise.all([
+      fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+        headers: { ...SCRAPE_HEADERS, Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(8000),
+      }),
+      fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/readme`, {
+        headers: { ...SCRAPE_HEADERS, Accept: 'application/vnd.github.raw+json' },
+        signal: AbortSignal.timeout(8000),
+      }),
+    ]);
+    if (!metaRes.ok) return null;
+    const meta = (await metaRes.json()) as {
+      full_name?: string;
+      html_url?: string;
+      description?: string;
+      stargazers_count?: number;
+      forks_count?: number;
+      open_issues_count?: number;
+      watchers_count?: number;
+      language?: string;
+      topics?: string[];
+      license?: { spdx_id?: string; name?: string } | null;
+      updated_at?: string;
+      default_branch?: string;
+      homepage?: string;
+    };
+    const readmeText = readmeRes.ok ? (await readmeRes.text()).slice(0, 18_000) : '';
+    const statsTable = buildScrapedTable(
+      1,
+      ['Metric', 'Value'],
+      [
+        ['Repository', meta.full_name || `${owner}/${repo}`],
+        ['Stars', String(meta.stargazers_count ?? 0)],
+        ['Forks', String(meta.forks_count ?? 0)],
+        ['Open Issues', String(meta.open_issues_count ?? 0)],
+        ['Primary Language', meta.language || 'Unknown'],
+        ['License', meta.license?.spdx_id || meta.license?.name || 'None'],
+        ['Default Branch', meta.default_branch || 'main'],
+        ['Updated', meta.updated_at ? meta.updated_at.slice(0, 10) : ''],
+      ]
+    );
+    const mdTables = extractMarkdownTables(readmeText, 2);
+    const tables = [statsTable, ...mdTables].filter((t): t is ScrapedTable => Boolean(t));
+    const headings: string[] = [];
+    for (const m of readmeText.matchAll(/^#{1,3}\s+(.+)$/gm)) {
+      const h = m[1].trim().slice(0, 120);
+      if (h && !headings.includes(h)) headings.push(h);
+      if (headings.length >= 16) break;
+    }
+    const title = meta.full_name || `${owner}/${repo}`;
+    const finalUrl = meta.html_url || validUrl.href;
+    const cleanMarkdown = [
+      `# ${title}`,
+      meta.description ? `> ${meta.description}` : '',
+      statsTable ? statsTable.markdown : '',
+      meta.topics?.length ? `**Topics:** ${meta.topics.join(', ')}` : '',
+      readmeText ? `---\n\n${readmeText}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, 24_000);
+    const excerpt = `${meta.description || ''}\n\n${readmeText}`.trim().slice(0, 9000);
+    return finalizeScrapedResult({
+      url: validUrl.href,
+      finalUrl,
+      contentType: 'application/vnd.github+json',
+      title,
+      description: meta.description || `GitHub repository (${meta.stargazers_count ?? 0} stars)`,
+      siteName: 'github.com',
+      headings,
+      textExcerpt: excerpt,
+      codeBlocks: [],
+      tables,
+      links: meta.homepage ? [{ text: 'Homepage', url: meta.homepage }] : [],
+      quotes: [],
+      images: [],
+      jsonLdTypes: ['SoftwareSourceCode'],
+      cleanMarkdown,
+      wordCount: excerpt.split(/\s+/).filter(Boolean).length,
+      scrapeStrategy: 'github-api',
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Specialized adapter for arXiv paper URLs (/abs/<id> or /pdf/<id>).
+ */
+async function scrapeArxivPaper(validUrl: URL): Promise<ScrapedPageResult | null> {
+  if (!/^(?:www\.|export\.)?arxiv\.org$/i.test(validUrl.hostname)) return null;
+  const m = validUrl.pathname.match(/^\/(?:abs|pdf|html)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+\/[0-9]{7}(?:v\d+)?)/i);
+  if (!m?.[1]) return null;
+  const arxivId = m[1].replace(/\.pdf$/i, '');
+  try {
+    const res = await fetch(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`, {
+      headers: SCRAPE_HEADERS,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const xml = await res.text();
+    const entry = xml.match(/<entry>([\s\S]*?)<\/entry>/i)?.[1];
+    if (!entry) return null;
+    const title = entry.match(/<title>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, ' ').trim() || `arXiv:${arxivId}`;
+    const abstract = entry.match(/<summary>([\s\S]*?)<\/summary>/i)?.[1]?.replace(/\s+/g, ' ').trim() || '';
+    const published = entry.match(/<published>([\s\S]*?)<\/published>/i)?.[1]?.slice(0, 10) || '';
+    const authors = [...entry.matchAll(/<name>([\s\S]*?)<\/name>/gi)].map((a) => a[1].trim()).filter(Boolean);
+    const categories = [...entry.matchAll(/<category[^>]+term="([^"]+)"/gi)].map((c) => c[1].trim()).filter(Boolean);
+    const pdfUrl = `https://arxiv.org/pdf/${arxivId}.pdf`;
+    const absUrl = `https://arxiv.org/abs/${arxivId}`;
+    const metaTable = buildScrapedTable(
+      1,
+      ['Field', 'Value'],
+      [
+        ['arXiv ID', arxivId],
+        ['Authors', authors.slice(0, 12).join(', ')],
+        ['Published', published],
+        ['Categories', categories.join(', ')],
+        ['PDF', pdfUrl],
+      ]
+    );
+    const cleanMarkdown = [
+      `# ${title}`,
+      metaTable ? metaTable.markdown : '',
+      `## Abstract\n\n${abstract}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    return finalizeScrapedResult({
+      url: validUrl.href,
+      finalUrl: absUrl,
+      contentType: 'application/atom+xml',
+      title,
+      description: abstract.slice(0, 220),
+      siteName: 'arxiv.org',
+      headings: ['Abstract'],
+      textExcerpt: `${title}\nAuthors: ${authors.join(', ')}\nPublished: ${published}\n\n${abstract}`,
+      codeBlocks: [],
+      tables: metaTable ? [metaTable] : [],
+      links: [{ text: 'Download PDF', url: pdfUrl }],
+      quotes: [],
+      images: [],
+      jsonLdTypes: ['ScholarlyArticle'],
+      cleanMarkdown,
+      wordCount: abstract.split(/\s+/).filter(Boolean).length,
+      scrapeStrategy: 'arxiv-api',
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Specialized fallback adapter for Wikipedia articles via REST summary API.
+ */
+async function scrapeWikipediaSummary(validUrl: URL): Promise<ScrapedPageResult | null> {
+  const m = validUrl.hostname.match(/^([a-z]{2,3})\.wikipedia\.org$/i);
+  const pathMatch = validUrl.pathname.match(/^\/wiki\/([^?#]+)/);
+  if (!m || !pathMatch) return null;
+  const lang = m[1].toLowerCase();
+  const slug = pathMatch[1];
+  try {
+    const res = await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${slug}`, {
+      headers: SCRAPE_HEADERS,
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      title?: string;
+      description?: string;
+      extract?: string;
+      thumbnail?: { source?: string };
+      content_urls?: { desktop?: { page?: string } };
+    };
+    if (!data.extract) return null;
+    const title = data.title || decodeURIComponent(slug).replace(/_/g, ' ');
+    const finalUrl = data.content_urls?.desktop?.page || validUrl.href;
+    const cleanMarkdown = [
+      `# ${title}`,
+      data.description ? `> ${data.description}` : '',
+      data.extract,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    return finalizeScrapedResult({
+      url: validUrl.href,
+      finalUrl,
+      contentType: 'application/json',
+      title,
+      description: data.description || '',
+      siteName: `${lang}.wikipedia.org`,
+      headings: [title],
+      textExcerpt: data.extract,
+      codeBlocks: [],
+      tables: [],
+      links: [{ text: 'Wikipedia Article', url: finalUrl }],
+      quotes: [],
+      images: data.thumbnail?.source ? [{ url: data.thumbnail.source, alt: title }] : [],
+      jsonLdTypes: ['Article'],
+      cleanMarkdown,
+      wordCount: data.extract.split(/\s+/).filter(Boolean).length,
+      scrapeStrategy: 'wikipedia-api',
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedPageResult | null> {
   const validUrl = isPublicHttpUrl(rawUrl);
   if (!validUrl) return null;
+
+  // Fast specialized zero-key API adapters for GitHub repos & arXiv papers
+  const [ghResult, arxivResult] = await Promise.all([
+    scrapeGitHubRepo(validUrl),
+    scrapeArxivPaper(validUrl),
+  ]);
+  if (ghResult) return ghResult;
+  if (arxivResult) return arxivResult;
 
   let directResult: ScrapedPageResult | null = null;
 
@@ -920,8 +1157,12 @@ export async function scrapeWebsiteWithCheerio(rawUrl: string): Promise<ScrapedP
   }
 
   // If direct fetch failed OR returned thin JS-rendered SPA shell (< 130 words and 0 tables),
-  // automatically retry via the rendered Markdown reader fallback!
+  // automatically retry via Wikipedia REST API (when applicable) or rendered Markdown reader fallback!
   if (!directResult || (directResult.wordCount < 130 && directResult.tables.length === 0)) {
+    const wikiFallback = await scrapeWikipediaSummary(validUrl);
+    if (wikiFallback && (!directResult || wikiFallback.wordCount > directResult.wordCount)) {
+      return wikiFallback;
+    }
     const readerResult = await scrapeWithReaderFallback(validUrl);
     if (
       readerResult &&

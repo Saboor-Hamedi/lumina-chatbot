@@ -256,25 +256,38 @@ export function parseDiagramTextToElements(
   }
 
   const sortedLayerIndices = Array.from(layers.keys()).sort((a, b) => a - b);
-  const gapPrimary = direction === 'LR' ? 250 : 148;
-  const gapSecondary = direction === 'LR' ? 128 : 230;
+  const isLongLinearLR =
+    direction === 'LR' &&
+    sortedLayerIndices.length >= 5 &&
+    sortedLayerIndices.every((idx) => (layers.get(idx)?.length ?? 0) === 1);
+
+  const gapPrimary = direction === 'LR' ? 255 : 156;
+  const gapSecondary = direction === 'LR' ? 136 : 240;
 
   const elementByKey = new Map<string, DrawElement>();
   const shapeElements: DrawElement[] = [];
 
-  for (const lIdx of sortedLayerIndices) {
-    const bucket = layers.get(lIdx) ?? [];
-    const palette = NODE_COLORS[lIdx % NODE_COLORS.length];
-    const totalSpan = (bucket.length - 1) * gapSecondary;
+  if (isLongLinearLR) {
+    // Wrap long linear horizontal chains into a clean 2-row serpentine layout
+    // so diagrams stay large, crisp, and readable on 16:9 slides.
+    const cols = Math.ceil(sortedLayerIndices.length / 2);
+    const wrapGapX = 258;
+    const wrapGapY = 166;
 
-    bucket.forEach((node, idx) => {
-      const labelLen = node.label.length;
-      const w = node.shape === 'diamond' ? 168 : Math.min(220, Math.max(156, labelLen * 8 + 42));
-      const h = node.shape === 'diamond' ? 104 : node.shape === 'card' ? 92 : 72;
-
-      const secondaryOffset = idx * gapSecondary - totalSpan / 2;
-      const cx = direction === 'LR' ? originX + lIdx * gapPrimary : originX + 260 + secondaryOffset;
-      const cy = direction === 'LR' ? originY + 180 + secondaryOffset : originY + lIdx * gapPrimary;
+    sortedLayerIndices.forEach((lIdx, linearPos) => {
+      const node = (layers.get(lIdx) ?? [])[0];
+      if (!node) return;
+      const palette = NODE_COLORS[lIdx % NODE_COLORS.length];
+      const row = Math.floor(linearPos / cols);
+      const colRaw = linearPos % cols;
+      // Serpentine second row (right-to-left) keeps connectors short and zero-crossing!
+      const col = row % 2 === 1 ? cols - 1 - colRaw : colRaw;
+      const labelLen = Math.max(...node.label.split('\n').map((s) => s.length));
+      const hasSubline = node.label.includes('\n');
+      const w = node.shape === 'diamond' ? 182 : Math.min(228, Math.max(170, labelLen * 8.4 + 44));
+      const h = node.shape === 'diamond' ? 112 : node.shape === 'card' ? 98 : hasSubline ? 88 : 78;
+      const cx = originX + col * wrapGapX + 110;
+      const cy = originY + row * wrapGapY + 70;
 
       const el: DrawElement = {
         id: uid(),
@@ -287,7 +300,7 @@ export function parseDiagramTextToElements(
         seed: randomSeed(),
         strokeColor: palette.stroke,
         backgroundColor: palette.bg,
-        fillStyle: 'tint',
+        fillStyle: 'solid',
         strokeWidth: 2,
         strokeStyle: 'solid',
         roughness: 0,
@@ -298,13 +311,59 @@ export function parseDiagramTextToElements(
         cardKind: node.shape === 'card' ? 'code' : undefined,
         cardSource: node.shape === 'card' ? 'Storage / Data' : undefined,
         fontFamily: 'sans',
-        fontSize: 16,
+        fontSize: hasSubline ? 14 : 16,
         textAlign: 'center',
         updatedAt: Date.now(),
       };
       elementByKey.set(node.key, el);
       shapeElements.push(el);
     });
+  } else {
+    for (const lIdx of sortedLayerIndices) {
+      const bucket = layers.get(lIdx) ?? [];
+      const palette = NODE_COLORS[lIdx % NODE_COLORS.length];
+      const totalSpan = (bucket.length - 1) * gapSecondary;
+
+      bucket.forEach((node, idx) => {
+        const labelLen = Math.max(...node.label.split('\n').map((s) => s.length));
+        const hasSubline = node.label.includes('\n');
+        const w = node.shape === 'diamond' ? 182 : Math.min(228, Math.max(166, labelLen * 8.4 + 44));
+        const h = node.shape === 'diamond' ? 112 : node.shape === 'card' ? 98 : hasSubline ? 88 : 78;
+
+        const secondaryOffset = idx * gapSecondary - totalSpan / 2;
+        const cx = direction === 'LR' ? originX + lIdx * gapPrimary : originX + 280 + secondaryOffset;
+        const cy = direction === 'LR' ? originY + 190 + secondaryOffset : originY + lIdx * gapPrimary;
+
+        const el: DrawElement = {
+          id: uid(),
+          type: node.shape,
+          x: Math.round(cx - w / 2),
+          y: Math.round(cy - h / 2),
+          width: w,
+          height: h,
+          angle: 0,
+          seed: randomSeed(),
+          strokeColor: palette.stroke,
+          backgroundColor: palette.bg,
+          fillStyle: 'solid',
+          strokeWidth: 2,
+          strokeStyle: 'solid',
+          roughness: 0,
+          roundness: 'round',
+          opacity: 100,
+          text: node.shape === 'card' ? '' : node.label,
+          cardTitle: node.shape === 'card' ? node.label : undefined,
+          cardKind: node.shape === 'card' ? 'code' : undefined,
+          cardSource: node.shape === 'card' ? 'Storage / Data' : undefined,
+          fontFamily: 'sans',
+          fontSize: hasSubline ? 14 : 16,
+          textAlign: 'center',
+          updatedAt: Date.now(),
+        };
+        elementByKey.set(node.key, el);
+        shapeElements.push(el);
+      });
+    }
   }
 
   // Create Section Frames around subgraphs (placed behind nodes in z-order)

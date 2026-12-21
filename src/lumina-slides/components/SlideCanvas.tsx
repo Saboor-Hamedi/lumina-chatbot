@@ -1308,9 +1308,9 @@ export function SlideCanvas({
         )}
         {master?.texture === 'mesh' && (
           <div
-            className="absolute inset-0 pointer-events-none"
+            className="absolute -inset-6 pointer-events-none lumina-slide-mesh-alive"
             style={{
-              background: `radial-gradient(circle at 18% 22%, ${hexToRgba(tpl.accent, 0.16)} 0%, transparent 45%), radial-gradient(circle at 84% 78%, ${hexToRgba(tpl.accentSecondary, 0.14)} 0%, transparent 45%)`,
+              background: `radial-gradient(circle at 18% 22%, ${hexToRgba(tpl.accent, 0.2)} 0%, transparent 46%), radial-gradient(circle at 84% 78%, ${hexToRgba(tpl.accentSecondary, 0.18)} 0%, transparent 46%), radial-gradient(circle at 52% 45%, ${hexToRgba(tpl.accent, 0.08)} 0%, transparent 55%)`,
             }}
           />
         )}
@@ -1456,7 +1456,8 @@ export function SlideCanvas({
         )}
 
         <div
-          className="relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7 pointer-events-none [&_input]:pointer-events-auto [&_textarea]:pointer-events-auto [&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_a]:pointer-events-auto [&_video]:pointer-events-auto"
+          key={presentMode ? `present-${slide.id}` : undefined}
+          className={`relative z-10 w-full h-full flex flex-col px-14 pt-11 pb-7 pointer-events-none [&_input]:pointer-events-auto [&_textarea]:pointer-events-auto [&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_a]:pointer-events-auto [&_video]:pointer-events-auto ${presentMode ? 'lumina-slide-present-enter' : ''}`}
           style={
             slide.fontScale && slide.fontScale !== 1
               ? ({ zoom: slide.fontScale } as React.CSSProperties)

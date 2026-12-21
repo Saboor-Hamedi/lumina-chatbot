@@ -846,13 +846,59 @@ export async function renderSlideToCanvas(
     }
   }
 
-  // Freeform Canvas Overlay Elements
+  // Freeform Canvas Overlay Elements (including native Mermaid v12 diagrams & images)
   if (slide.overlays && slide.overlays.length > 0) {
     for (const ov of slide.overlays) {
       const ox = (ov.x / 100) * CANVAS_W;
       const oy = (ov.y / 100) * CANVAS_H;
       const ow = Math.max(48, (ov.w / 100) * CANVAS_W);
       const oh = Math.max(36, (ov.h / 100) * CANVAS_H);
+
+      if (ov.kind === 'image' || ov.kind === '3d-model' || ov.mermaid) {
+        let imgEl: HTMLImageElement | null = null;
+        if (ov.mermaid) {
+          try {
+            const mermaidMod = await import('mermaid');
+            const mermaid = mermaidMod.default;
+            mermaid.initialize({
+              startOnLoad: false,
+              securityLevel: 'strict',
+              theme: tpl.isDark ? 'dark' : 'default',
+              fontFamily: tpl.bodyFont || 'Inter, system-ui, sans-serif',
+              flowchart: { useMaxWidth: true, htmlLabels: false, curve: 'basis' },
+            });
+            const mId = `lumina-pdf-mmd-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+            const { svg } = await mermaid.render(mId, ov.mermaid.trim());
+            imgEl = await loadImageElement(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+          } catch {
+            imgEl = null;
+          }
+        }
+        if (!imgEl && ov.imageUrl) {
+          imgEl = await loadImageElement(ov.imageUrl);
+        }
+        if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+          const isDiagram = Boolean(ov.mermaid) || Boolean(ov.vaultPath?.endsWith('.lumina.json'));
+          const iw = imgEl.naturalWidth;
+          const ih = imgEl.naturalHeight;
+          const scale = isDiagram
+            ? Math.min(ow / iw, oh / ih)
+            : Math.max(ow / iw, oh / ih);
+          const dw = iw * scale;
+          const dh = ih * scale;
+          const dx = ox + (ow - dw) / 2;
+          const dy = oy + (oh - dh) / 2;
+          ctx.save();
+          if (!isDiagram) {
+            drawRoundedRect(ctx, ox, oy, ow, oh, 16);
+            ctx.clip();
+          }
+          ctx.drawImage(imgEl, dx, dy, dw, dh);
+          ctx.restore();
+          continue;
+        }
+      }
+
       ctx.save();
       drawRoundedRect(ctx, ox, oy, ow, oh, ov.kind === 'badge' ? oh / 2 : 16);
       ctx.fillStyle = ov.bgColor || (ov.kind === 'badge' ? tpl.accent : tpl.surface);

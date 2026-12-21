@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Check,
+  Copy,
   Database,
   Download,
   Eye,
@@ -33,6 +34,28 @@ function slugifyTitle(title: string): string {
   return cleaned || 'scraped-page';
 }
 
+function formatStrategyBadge(strategy?: string): string | null {
+  if (!strategy) return null;
+  switch (strategy) {
+    case 'direct-json':
+      return 'JSON';
+    case 'direct-csv':
+      return 'CSV';
+    case 'direct-text':
+      return 'Text';
+    case 'reader-fallback':
+      return 'Reader';
+    case 'github-api':
+      return 'GitHub';
+    case 'arxiv-api':
+      return 'arXiv';
+    case 'wikipedia-api':
+      return 'Wiki';
+    default:
+      return 'HTML';
+  }
+}
+
 export function ScrapedPagesBar({
   pages,
   messageId,
@@ -42,8 +65,20 @@ export function ScrapedPagesBar({
   const [savingUrl, setSavingUrl] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, number>>({});
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
   if (!pages || pages.length === 0) return null;
+
+  const buildFullMarkdown = (page: ScrapedPageMeta) =>
+    [
+      `# ${page.title}`,
+      `> Source: ${page.finalUrl || page.url}`,
+      page.siteName ? `> Site: ${page.siteName}` : '',
+      '',
+      page.cleanMarkdown,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
   const handleSaveToDb = async (page: ScrapedPageMeta) => {
     if (savingUrl) return;
@@ -82,15 +117,7 @@ export function ScrapedPagesBar({
 
   const handleDownloadMarkdown = (page: ScrapedPageMeta) => {
     try {
-      const md = [
-        `# ${page.title}`,
-        `> Source: ${page.finalUrl || page.url}`,
-        page.siteName ? `> Site: ${page.siteName}` : '',
-        '',
-        page.cleanMarkdown,
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const md = buildFullMarkdown(page);
       const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -105,17 +132,26 @@ export function ScrapedPagesBar({
     }
   };
 
+  const handleCopyMarkdown = (page: ScrapedPageMeta) => {
+    const md = buildFullMarkdown(page);
+    navigator.clipboard?.writeText(md).catch(() => {});
+    setCopiedUrl(page.url);
+    window.setTimeout(() => setCopiedUrl((prev) => (prev === page.url ? null : prev)), 1500);
+  };
+
   return (
     <div className="mt-3 space-y-2">
       {pages.map((page) => {
         const paperId = page.savedPaperId ?? savedIds[page.url];
         const isSaving = savingUrl === page.url;
         const isPreviewOpen = previewUrl === page.url;
+        const isCopied = copiedUrl === page.url;
+        const strategyBadge = formatStrategyBadge(page.scrapeStrategy);
 
         return (
           <div
             key={page.url}
-            className="rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8F9FB] dark:bg-[#141720] px-3.5 py-2.5 space-y-2"
+            className="rounded-xl border border-black/[0.08] dark:border-white/[0.09] bg-[#F8F9FB] dark:bg-[#141720] px-3.5 py-2.5 space-y-2 shadow-[0_1px_4px_-2px_rgba(15,23,42,0.06)] dark:shadow-[0_4px_14px_-4px_rgba(0,0,0,0.35)]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 flex items-center gap-2">
@@ -123,8 +159,15 @@ export function ScrapedPagesBar({
                   <Globe className="w-3.5 h-3.5" />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
-                    {page.title}
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-medium text-[#181B20] dark:text-[#ECEFF4] truncate">
+                      {page.title}
+                    </span>
+                    {strategyBadge && (
+                      <span className="shrink-0 px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] text-[9.5px] font-mono uppercase tracking-wider text-[#525A69] dark:text-[#9CA3B4]">
+                        {strategyBadge}
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-mono text-[#6B7280] dark:text-[#8E95A5]">
                     <span className="truncate max-w-[180px]">{page.siteName}</span>
@@ -143,7 +186,7 @@ export function ScrapedPagesBar({
                 <button
                   type="button"
                   onClick={() => setPreviewUrl(isPreviewOpen ? null : page.url)}
-                  className="h-7 px-2 rounded-md border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-[11px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]/50 inline-flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2 rounded-md border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-[11px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]/50 inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   {isPreviewOpen ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                   <span>{isPreviewOpen ? 'Hide' : 'Preview'}</span>
@@ -151,9 +194,23 @@ export function ScrapedPagesBar({
 
                 <button
                   type="button"
+                  onClick={() => handleCopyMarkdown(page)}
+                  data-lumina-tooltip="Copy cleaned Markdown"
+                  className="h-7 px-2 rounded-md border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-[11px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]/50 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  {isCopied ? (
+                    <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span className="hidden sm:inline">{isCopied ? 'Copied' : 'Copy'}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => handleDownloadMarkdown(page)}
                   data-lumina-tooltip="Download cleaned Markdown offline"
-                  className="h-7 px-2 rounded-md border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-[11px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]/50 inline-flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2 rounded-md border border-black/[0.09] dark:border-white/[0.1] bg-white dark:bg-[#1D2027] text-[11px] font-medium text-[#374151] dark:text-[#C5CBD8] hover:border-[#2563EB]/50 inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Download className="w-3 h-3" />
                   <span>Save .md</span>
@@ -169,7 +226,7 @@ export function ScrapedPagesBar({
                     type="button"
                     disabled={isSaving}
                     onClick={() => void handleSaveToDb(page)}
-                    className="h-7 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="h-7 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                   >
                     {isSaving ? (
                       <Loader2 className="w-3 h-3 animate-spin" />

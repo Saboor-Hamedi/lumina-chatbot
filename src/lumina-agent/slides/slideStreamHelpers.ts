@@ -622,14 +622,31 @@ export function summarizeSlideForContext(slide: SlideItem, idx: number): string 
   const overlaySummary = (slide.overlays ?? [])
     .map((ov) => {
       const txt = (ov.text ?? '').replace(/\r?\n/g, ' / ').trim();
-      if (txt) return `[${ov.kind}] "${txt.slice(0, 70)}"`;
-      return `[${ov.kind}]`;
+      const geom = `${Math.round(ov.x)},${Math.round(ov.y)} ${Math.round(ov.w)}x${Math.round(ov.h)}`;
+      const extra = ov.mermaid
+        ? ' [mermaid]'
+        : ov.fontSize
+          ? ` ${ov.fontSize}px`
+          : '';
+      const colorTag = ov.color ? ` ${ov.color}` : '';
+      return txt
+        ? `{id="${ov.id}" ${ov.kind} @ ${geom}${extra}${colorTag} "${txt.slice(0, 56)}"}`
+        : `{id="${ov.id}" ${ov.kind} @ ${geom}${extra}${colorTag}}`;
     })
-    .slice(0, 8)
+    .slice(0, 12)
     .join(', ');
   const emptyTag = isSlideEmptyOrIncomplete(slide) ? ' [EMPTY]' : '';
   const overflow = detectSlideTextOverflow(slide);
   const overflowTag = overflow.overflowing ? ` [TEXT OVERFLOW: ${overflow.reason}]` : '';
+  const defaultImgTag = slide.image?.url
+    ? ` [DEFAULT IMAGE: "${(slide.image.alt || 'template visual').slice(0, 40)}" @ ${slide.image.position || 'right'}]`
+    : '';
+  const ooxmlPicCount = slide.ooxmlScene?.elements?.filter((el) => el.kind === 'image').length ?? 0;
+  const ooxmlPicTag = ooxmlPicCount > 0 ? ` [${ooxmlPicCount} PICTURE(S)]` : '';
+  const canvasDiagramOv = slide.overlays?.find(
+    (ov) => ov.kind === 'image' && ov.vaultPath?.endsWith('.lumina.json')
+  );
+  const diagramTag = canvasDiagramOv ? ` [CANVAS DIAGRAM: "${(canvasDiagramOv.text || 'Diagram').slice(0, 40)}"]` : '';
   const body =
     ooxmlText ||
     structuredHint ||
@@ -637,7 +654,7 @@ export function summarizeSlideForContext(slide: SlideItem, idx: number): string 
     slide.subtitle ||
     '';
   const titleOneLine = (slide.title || 'Untitled').replace(/\r?\n/g, ' / ');
-  return `${idx + 1}. [${slide.layout}${slide.ooxmlScene ? '/imported' : ''}${slide.is3D ? '/3D' : ''}${emptyTag}${overflowTag}] ${titleOneLine}${body ? ` — ${body.slice(0, 220)}` : ''}${overlaySummary ? ` | Labels/Overlays: ${overlaySummary}` : ''}`;
+  return `${idx + 1}. [${slide.layout}${slide.ooxmlScene ? '/imported' : ''}${slide.is3D ? '/3D' : ''}${emptyTag}${overflowTag}${defaultImgTag}${ooxmlPicTag}${diagramTag}] ${titleOneLine}${body ? ` — ${body.slice(0, 220)}` : ''}${overlaySummary ? ` | Labels/Overlays: ${overlaySummary}` : ''}`;
 }
 
 export function isPureQuestion(instruction: string): boolean {
@@ -789,11 +806,194 @@ export function extractCompletedArrayObjects(
   return found;
 }
 
+const WORD_NUMBERS: Record<string, number> = {
+  a: 1,
+  an: 1,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+};
+
+/**
+ * Returns true when the user is asking to CREATE/ADD one or more brand-new slides
+ * (e.g. "another slide", "one more slide", "add a diagram slide", "create 3 new slides",
+ * "put this on a new slide"), rather than modifying the current slide in place.
+ */
+export function detectAddSlidesIntent(instruction: string): boolean {
+  const s = instruction.trim().toLowerCase();
+  if (/\b(delete|remove|split|merge|reorder|move\s+(?:this|the|current)\s+slide|swap)\b/.test(s)) {
+    return false;
+  }
+  // Strong unmistakable "add another slide" phrasing — even without a leading verb or with adjectives
+  if (
+    /\b(?:another|one\s+more|two\s+more|three\s+more|four\s+more|five\s+more|extra|additional|separate|brand[\s-]new|next)\s+(?:[a-z0-9-]+\s+){0,3}slides?\b/.test(
+      s
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:put|place|move)\s+(?:it|this|that)\s+(?:on|in|into)\s+(?:a\s+|an\s+)?(?:new|another|separate|next)\s+slide\b/.test(
+      s
+    )
+  ) {
+    return true;
+  }
+  // Explicit creation verb followed by a slide count/noun (allowing descriptive words in between)
+  if (
+    /\b(?:create|make|generate|build|insert|add|append|give\s+me|write)\s+(?:\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|more|some|few|couple(?:\s+of)?)\s+(?:[a-z0-9-]+\s+){0,4}slides?\b/.test(
+      s
+    )
+  ) {
+    return true;
+  }
+  if (/^(?:please\s+)?(?:add|insert|append|create)\s+one\s+more\b/.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Parses how many new slides the user asked to add (supports digits 1-12 and English word numbers).
+ */
+export function parseRequestedSlideCount(instruction: string): number {
+  const s = instruction.toLowerCase();
+  const digitMatch = s.match(
+    /\b(?:create|make|generate|build|insert|add|append|give\s+me|write)\s+(\d{1,2})\b|\b(\d{1,2})\s+(?:more|new|extra|additional|other)?\s*(?:[a-z0-9-]+\s+){0,2}slides?\b/
+  );
+  if (digitMatch) {
+    const n = parseInt(digitMatch[1] || digitMatch[2], 10);
+    if (Number.isFinite(n) && n >= 1) return Math.min(12, n);
+  }
+  const wordMatch = s.match(
+    /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:more|new|extra|additional|other)?\s*(?:[a-z0-9-]+\s+){0,2}slides?\b/
+  );
+  if (wordMatch && WORD_NUMBERS[wordMatch[1]]) {
+    return WORD_NUMBERS[wordMatch[1]];
+  }
+  if (/\bcouple\s+of\s+slides?\b/.test(s)) return 2;
+  if (/\bfew\s+slides?\b/.test(s)) return 3;
+  return 1;
+}
+
+/**
+ * Extracts durable deck-level preferences from a user instruction so the Slide
+ * Agent remembers rules across turns (e.g. "always English", "no default images",
+ * "keep slides minimal", "always use Mermaid diagrams", "remember to ...").
+ */
+/**
+ * Computes a concise, factual summary of what actually changed between two SlideItem
+ * snapshots so users never see vague or misleading AI summaries.
+ */
+export function summarizeSlideDiff(before: SlideItem, after: SlideItem): string {
+  const changes: string[] = [];
+  if ((before.title || '').trim() !== (after.title || '').trim()) {
+    changes.push(`title → "${(after.title || 'Untitled').slice(0, 36)}"`);
+  }
+  if (before.layout !== after.layout) {
+    changes.push(`layout → ${after.layout}`);
+  }
+  const beforeBullets = (before.bullets ?? []).join('|');
+  const afterBullets = (after.bullets ?? []).join('|');
+  if (beforeBullets !== afterBullets && (after.bullets?.length ?? 0) > 0) {
+    changes.push(`updated ${after.bullets!.length} bullets`);
+  }
+  if (before.image?.url && !after.image?.url) {
+    changes.push('removed default image');
+  } else if (before.image?.url !== after.image?.url && after.image?.url) {
+    changes.push('updated image');
+  }
+  const beforeHasMermaid = Boolean(before.overlays?.some((o) => Boolean(o.mermaid)));
+  const afterHasMermaid = Boolean(after.overlays?.some((o) => Boolean(o.mermaid)));
+  if (!beforeHasMermaid && afterHasMermaid) {
+    changes.push('added Mermaid diagram');
+  } else if (beforeHasMermaid && !afterHasMermaid) {
+    changes.push('removed diagram');
+  } else if (beforeHasMermaid && afterHasMermaid) {
+    const bM = before.overlays?.find((o) => o.mermaid)?.mermaid ?? '';
+    const aM = after.overlays?.find((o) => o.mermaid)?.mermaid ?? '';
+    if (bM !== aM) changes.push('updated Mermaid diagram');
+  }
+  const ovDelta = (after.overlays?.length ?? 0) - (before.overlays?.length ?? 0);
+  if (ovDelta > 0 && !(!beforeHasMermaid && afterHasMermaid)) {
+    changes.push(`added ${ovDelta} layer${ovDelta === 1 ? '' : 's'}`);
+  } else if (ovDelta < 0) {
+    changes.push(`deleted ${Math.abs(ovDelta)} layer${Math.abs(ovDelta) === 1 ? '' : 's'}`);
+  }
+  if (Boolean(before.is3D) !== Boolean(after.is3D) || Boolean(before.title3D) !== Boolean(after.title3D)) {
+    changes.push('updated 3D styling');
+  }
+  if (changes.length === 0) return '';
+  return changes.join(' · ');
+}
+
+export function extractAgentPreferences(
+  instruction: string,
+  existing: string[] = [],
+  lockedLanguage?: string
+): string[] {
+  const out: string[] = [...existing];
+  const addUnique = (rule: string) => {
+    const clean = rule.trim().slice(0, 120);
+    if (!clean) return;
+    if (!out.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+      out.push(clean);
+    }
+  };
+
+  if (lockedLanguage) {
+    // Keep only the latest language preference so switching languages replaces the old one cleanly
+    const filtered = out.filter((x) => !/^always write strictly in /i.test(x));
+    out.length = 0;
+    out.push(...filtered);
+    addUnique(`Always write strictly in ${lockedLanguage}`);
+  }
+
+  const lower = instruction.toLowerCase();
+  if (/\b(no|remove|don'?t\s+use|without|never\s+use)\s+(?:the\s+)?(?:default|template|stock)\s+images?\b/.test(lower)) {
+    addUnique('Do not keep default template images — use clean text or themed Mermaid diagrams instead');
+  }
+  if (/\b(always\s+use\s+(?:mermaid|diagrams?)|prefer\s+diagrams?)\b/.test(lower)) {
+    addUnique('Prefer rich themed Mermaid v12 diagrams whenever explaining concepts or processes');
+  }
+  if (/\b(keep\s+(?:slides?\s+)?(?:minimal|clean|short|concise)|short\s+bullets?|concise\s+slides?)\b/.test(lower)) {
+    addUnique('Keep slides minimal and clean with concise bullets (<= 10 words each)');
+  }
+  if (/\b(remember|from\s+now\s+on|always)\s+(?:to\s+)?([^.!?\n]{6,90})/i.test(instruction)) {
+    const m = instruction.match(/\b(?:remember|from\s+now\s+on|always)\s+(?:to\s+)?([^.!?\n]{6,90})/i);
+    if (m?.[1]?.trim()) {
+      addUnique(m[1].trim());
+    }
+  }
+
+  return out.slice(-12);
+}
+
 export function buildInlineSystemPrompt(
   mode: 'qa' | 'single' | 'add' | 'range' | 'all',
   countHint?: number,
-  assets3d?: VaultVisualAsset[]
+  assets3d?: VaultVisualAsset[],
+  lockedLanguage?: string,
+  agentPreferences?: string[]
 ): string {
+  const languageLockBlock = lockedLanguage
+    ? `\nCRITICAL LANGUAGE LOCK — HIGHEST PRIORITY:
+You MUST write ALL output strictly in ${lockedLanguage} (every title, subtitle, kicker, bullet, label, overlay text, diagram node, table cell, quiz, dialogue, callout, speaker note, AND your summary/reply).
+Even if existing slides, deck title, or previous messages are written in a different language (e.g., Bahasa Indonesia, Spanish, Arabic, etc.), DO NOT write in that other language — ALWAYS write strictly in ${lockedLanguage}.\n`
+    : '';
+  const preferencesBlock =
+    agentPreferences && agentPreferences.length > 0
+      ? `\nREMEMBERED USER PREFERENCES (obey on every turn):\n${agentPreferences.map((p) => `- ${p}`).join('\n')}\n`
+      : '';
   const studio3dHint =
     assets3d && assets3d.length > 0
       ? `\nAvailable 3D Studio Models in user's local vault (you may attach one to a slide by setting "vault3dAssetId": "<id>"):\n${assets3d
@@ -803,7 +1003,7 @@ export function buildInlineSystemPrompt(
       : '';
 
   if (mode === 'qa') {
-    return `You are Lumina's Senior Presentation Director & Coach embedded directly inside Slides Studio.
+    return `You are Lumina's Senior Presentation Director & Coach embedded directly inside Slides Studio.${languageLockBlock}${preferencesBlock}
 Answer the user's question about their presentation clearly, concisely, and specifically — referencing real slide numbers and content.
 Use clean plain prose or short bullet points. Do NOT output JSON.${studio3dHint}`;
   }
@@ -819,8 +1019,12 @@ Use clean plain prose or short bullet points. Do NOT output JSON.${studio3dHint}
   "subtitle": "optional 1-line subtitle",
   "bullets": ["3-4 concise points <= 14 words each"],
   "callout": "optional key takeaway",
-  "imagePrompt": "ONLY when user asks to add/change an image",
+  "imagePrompt": "ONLY when user asks to add/change a photo/AI image",
   "imagePosition": "right|left|background|top",
+  "clearDefaultImage": false,
+  "replaceImageWithDiagram": false,
+  "deleteOverlayIds": ["exact overlay id from context to delete without touching other layers"],
+  "overlayPatches": [{ "id": "exact overlay id", "text": "optional", "x": 10, "y": 20, "w": 30, "h": 12, "fontSize": 18, "color": "#FFFFFF", "bgColor": "#2563EB", "behindText": false }],
   "vault3dAssetId": "ONLY when user explicitly asks to import a saved scene from 3D Studio vault",
   "overlays3d": [{ "kind": "3d-text|3d-shape", "text": "Text or logo label", "color": "#2563EB", "x": 16, "y": 28, "w": 68, "h": 22, "style3d": { "shape3d": "cube|sphere|cylinder|pyramid|torus|diamond|star|hex-logo|shield-logo|ring", "depth": 8, "finish": "metallic|matte|glossy|neon|glass", "monogram": "AB" } }],
   "chart": { "type": "bar|horizontal-bar|line|donut", "title": "...", "unit": "...", "data": [{ "label": "...", "value": 42 }] },
@@ -833,7 +1037,8 @@ Use clean plain prose or short bullet points. Do NOT output JSON.${studio3dHint}
   "dialogue": { "speakerA": "...", "speakerB": "...", "context": "...", "turns": [{ "speaker": "A", "text": "..." }] },
   "code": { "language": "...", "code": "...", "caption": "..." },
   "diagram": { "kind": "flow|cycle|hierarchy", "title": "...", "nodes": [{ "id": "n1", "label": "...", "detail": "..." }] },
-  "canvasDiagram": { "title": "Diagram Title", "mermaid": "flowchart LR\n  A([Start]) --> B[Process]\n  B --> C{Check}\n  C -->|Pass| D[Output]", "placement": "main|right|overlay", "theme": "academic-ieee|blueprint|dark-neon|minimal-mono|warm-sketch" },
+  "canvasDiagram": { "title": "Diagram Title", "mermaid": "flowchart TD\n  subgraph Input[\"1. Input Layer\"]\n    A([\"User Request<br/>Goal & Context\"])\n  end\n  subgraph Core[\"2. Processing\"]\n    B[\"Analyze<br/>Extract Key Facts\"]\n    C{\"Valid?\"}\n    D[(\"Knowledge Base<br/>Stored Data\")]\n  end\n  subgraph Output[\"3. Outcome\"]\n    E([\"Action Plan<br/>Clear Result\"])\n    F[\"Refine Input\"]\n  end\n  A --> B\n  B <--> D\n  B --> C\n  C -->|Yes| E\n  C -->|No| F\n  F -.-> B", "placement": "main|right", "theme": "academic-ieee|blueprint|dark-neon|minimal-mono|warm-sketch" },
+  "codeScene": "OPTIONAL PptxGenJS-style layout code (13.333x7.5 in) for bespoke custom slides/bento grids/cards using slide.background, slide.addText, slide.addShape, slide.addCard, slide.addBadge, slide.addLine, slide.addMermaid",
   "table": { "headers": ["..."], "rows": [["..."]] },
   "notes": "1-2 sentence speaker note"
 }`;
@@ -864,23 +1069,52 @@ Use clean plain prose or short bullet points. Do NOT output JSON.${studio3dHint}
 
   const schemaRef = mode === 'single' ? '' : `\n\nEXACT SLIDE OBJECT SCHEMA (use these EXACT field names — NEVER invent keys like "questions", "phases", "lines", or "items"):\n${slideObjectSchema}`;
 
-  return `You are Lumina's Smart Inline Presentation Agent — fast, sharp, visually disciplined, and domain-accurate.
+  return `You are Lumina's Smart Inline Presentation Agent — fast, sharp, visually disciplined, and domain-accurate.${languageLockBlock}${preferencesBlock}
 OUTPUT FORMAT (STRICT JSON):
 Return ONLY one valid JSON object matching this exact schema (no markdown code fences, no text before or after the JSON object):
 ${schemaDesc}${schemaRef}
 Put a crisp 5-12 word natural "summary" first so it streams immediately.
 THINKING SPEED: Keep internal reasoning ultra-brief (at most 2-3 short sentences) and start writing the JSON right away.
 RULES:
-1. Treat every NEW user request as the top priority — do NOT repeat or get stuck on earlier requests if the user switched topic or asked for something different. Stay 100% faithful to the user's current instruction and the deck's language.
+1. Treat every NEW user request as the top priority — do NOT repeat or get stuck on earlier requests if the user switched topic or asked for something different. If the user specifies a language (e.g. "in English", "Bahasa Indonesia", etc.), ALWAYS obey that language over the existing deck's language.
 2. GRANULAR 3D CONTROL: Follow the user's exact 3D instruction with common sense:
    - If user wants ONLY the title in 3D (normal body text), set "title3D": true and "is3D": false.
    - If user wants the footer in 3D, set "footer3D": true.
    - If user wants the whole slide in 3D, set "is3D": true.
    - If user wants 3D shapes/logos, add compact non-overlapping corner "overlays3d" 3d-shape items (x: 84, y: 6, w: 11, h: 18). NEVER stack a 3d-text overlay on top of existing text.
-3. LUMINA CANVAS DIAGRAMS (FULL PERMISSION):
-   - You have FULL permission to draw rich, editable Lumina Canvas diagrams directly onto any slide by emitting "canvasDiagram": { "title": "...", "mermaid": "flowchart LR\n  ...", "placement": "main|right|overlay" }.
-   - Use "canvasDiagram" whenever the user asks for a diagram, flowchart, architecture, pipeline, mind map, or canvas visual — or whenever a visual diagram makes the slide dramatically clearer. Keep Mermaid syntax crisp (4-7 concise nodes).
-   - Every emitted "canvasDiagram" is compiled automatically into a real editable ".lumina.json" Canvas scene and rendered crisply on the slide!
+3. LUMINA CANVAS DIAGRAMS & DEFAULT IMAGE REPLACEMENT (FULL PERMISSION):
+   - You have FULL permission to replace default template images ([DEFAULT IMAGE] / [PICTURE(S)]) and draw rich, editable, topic-specific Lumina Canvas diagrams directly onto any slide.
+   - To replace a slide's default/template image with a clean diagram, emit BOTH "clearDefaultImage": true and "canvasDiagram": { "title": "...", "mermaid": "flowchart LR\n  ...", "placement": "main|right", "theme": "..." }. (The system automatically removes the default image so there is zero overlap.)
+   - Choose the best diagram "theme" for the topic & slide look (or omit to auto-match the slide template):
+     * "academic-ieee" — crisp publication/research/formal business flowcharts
+     * "blueprint" — engineering, architecture, software, APIs, cloud & technical pipelines
+     * "dark-neon" — dark slides, AI, cybersecurity, futuristic & high-contrast tech
+     * "minimal-mono" — clean modern, executive, minimalist & monochrome slides
+     * "warm-sketch" — editorial, storytelling, education, humanities, warm & creative slides
+   - Native Mermaid v12 is rendered directly inside Slides and auto-themed to the active slide template! Pick the BEST diagram type for the topic (do NOT default to a flat horizontal flowchart):
+     * "mindmap" — concept maps, brainstorming, topic overviews, language categories
+     * "sequenceDiagram" — conversations, API calls, request/response, dialogues, interactions
+     * "flowchart TD" — architecture, decision trees, multi-phase workflows with subgraph frames & diamonds {...}
+     * "stateDiagram-v2" — lifecycles, status transitions, learning stages
+     * "timeline" — history, roadmaps, step-by-step evolution
+     * "erDiagram" / "classDiagram" — schemas, models, OOP relationships
+     * "pie" / "gantt" — proportions or project schedules
+   - For flowcharts, apply semantic color roles directly to nodes so every diagram is visually stunning and scannable:
+     * :::input (blue — entry points, triggers, users)
+     * :::process (slide accent — core steps, logic, actions)
+     * :::decision (amber — checks, branches, gates)
+     * :::data (teal — databases, storage, caches, knowledge)
+     * :::output (emerald — results, success, outcomes)
+     * :::warn (rose — errors, retries, warnings)
+   - Use distinct shapes (([...]) pill, [...] box, {...} diamond, [(...)] storage), bold title + muted detail ("<b>Title</b><br/>Short detail"), and dashed feedback arrows (-.->).
+   - If the user simply wants to remove a template image without adding a diagram, set "clearDefaultImage": true.
+   - 16:9 SPATIAL ZONE DISCIPLINE (never overlap content, diagrams, images, GIFs, or footer):
+     * Header / Title safe zone: y: 4–20% (never cover with diagrams, images, or GIFs)
+     * Corner 3D shape / logo / icon badge: x: 83–95%, y: 5–19%
+     * Full-stage diagram / visual (no bullets): x: 5–95%, y: 22–88% (or y: 27–83% when subtitle + callout exist)
+     * Text + Visual split: left content x: 5–48%, right diagram/image/GIF/video x: 52–95%, y: 22–86%
+     * Two visuals on one slide (e.g. diagram + GIF/image): place side-by-side (left x: 5–48%, right x: 52–95%)
+     * Footer safe zone: y: 90–99% (keep completely clear)
 4. OVERFLOW / HIDDEN TEXT AWARENESS: If any slide is marked [TEXT OVERFLOW], tighten its bullets/turns/cells (or split across slides) so zero text is hidden off-canvas.
 5. STRICT DESIGN & ALIGNMENT DISCIPLINE:
    - Headlines ("title"): crisp 1-line phrase (max 8 words) with zero filler prefixes ("Slide 3:", "Overview of...").

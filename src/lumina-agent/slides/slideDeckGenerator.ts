@@ -36,6 +36,10 @@ import { invokeMultiProviderSlideJson } from './slideLlmClient.ts';
 import { hydrateDeckSlideImages, polishDeckQuality } from './slideMediaAndQuality.ts';
 import { buildDeterministicFallbackDeck } from './slideFallbackBuilder.ts';
 import { applyCanvasDiagramToSlide } from './slideCanvasDiagramBuilder.ts';
+import { autoLayoutSlideOverlays } from './slideLayoutPlanner.ts';
+import { extractAgentPreferences } from './slideStreamHelpers.ts';
+import { getSlideTemplate } from '../../lumina-slides/data/slideTemplates.ts';
+import { compileSlideCodeToScene } from '../../lumina-slides/utils/slideCodeCompiler.ts';
 
 export interface GeneratedSlideOutline {
   title: string;
@@ -189,10 +193,17 @@ export async function generateSlideDeckWithAgent(params: {
   const profile = extractPromptProfile(rawInput);
   const preferredTemplate = params.templateId ?? pickTemplateFromPrompt(rawInput, genre);
   const outputFormat: SlideOutputFormat = params.outputFormat ?? detectRequestedOutputFormat(rawInput);
-  const maxTokens = Math.min(8192, Math.max(2800, slideCount * 440));
-  const explicitlyWantsCanvas = /\b(canvas|diagram|flowchart|architecture|pipeline|mind\s*map|workflow)\b/i.test(
+  const maxTokens = Math.min(20_000, Math.max(4096, slideCount * 900));
+  const explicitlyWantsCanvas = /\b(canvas|diagram|flowchart|architecture|pipeline|mind\s*map|workflow|sequence\s*diagram|er\s*diagram|state\s*diagram)\b/i.test(
     `${rawInput} ${params.conversationContext ?? ''}`
   );
+  const dialogueCountMatch = rawInput.match(/\b(\d{1,2})\s+(?:slides?\s+)?(?:conversation|dialogue|dialog|role[\s-]?play)s?\b/i);
+  const dialogueRequirement = dialogueCountMatch
+    ? `EXACT DIALOGUE REQUIREMENT: Include EXACTLY ${dialogueCountMatch[1]} separate slides with "layout": "dialogue" (each with 6–8 realistic alternating turns inside "dialogue.turns"). Keep exact speaker names requested by the user.`
+    : '';
+  const languageDirective = profile.language
+    ? `MANDATORY OUTPUT LANGUAGE: ${profile.language} (${profile.direction.toUpperCase()}). Write EVERY slide title, subtitle, bullet, dialogue turn, diagram node, table cell, quiz, and speaker note STRICTLY in ${profile.language}.`
+    : '';
 
   const outlineBlock = effectiveOutline
     ? `APPROVED SLIDE-BY-SLIDE BLUEPRINT (follow this exact slide order, titles, and layouts):\n${effectiveOutline
@@ -212,14 +223,13 @@ export async function generateSlideDeckWithAgent(params: {
     : '';
 
   const userPrompt = [
+    languageDirective,
     `Resolved Presentation Topic: ${cleanedTopic}`,
     `Latest User Message: ${rawInput}`,
+    dialogueRequirement,
     conversationBlock,
     `Detected Presentation Style: ${genre.toUpperCase()}`,
     `Target Output Format: ${outputFormat.toUpperCase()}`,
-    profile.language
-      ? `Target Language: ${profile.language} (text direction: ${profile.direction.toUpperCase()}). Write all slide copy naturally in this language.`
-      : '',
     profile.audience
       ? `Target Audience & Difficulty: ${profile.audience}. Adapt vocabulary, tone, and examples strictly to this level.`
       : '',
@@ -234,6 +244,7 @@ export async function generateSlideDeckWithAgent(params: {
       : genre === 'lesson'
         ? 'Design this as a genuine, natural, engaging LESSON with varied, distinct slide titles (NEVER repeat the topic name, "Lesson:", or the same leading verb like "Listen" across titles). Use real examples, a "dialogue", "math" (LaTeX formula), or "code" slide where fitting, a "canvasDiagram" or "diagram" for visual structure, a "quiz" knowledge check, common mistakes vs. natural usage, and a practice closing slide.'
         : 'Ensure Slide 1 is layout "title" and the final slide is layout "closing", with rich visual rhythm across layouts (including "table", "chart", "metrics", "canvasDiagram" for workflows/pipelines/architectures, "visual", "comparison", "timeline") and concrete domain substance.',
+    languageDirective,
   ]
     .filter(Boolean)
     .join('\n');
@@ -267,16 +278,47 @@ export async function generateSlideDeckWithAgent(params: {
     );
     const withCanvasDiagrams: SlideDeckDocument = {
       ...sanitized,
-      slides: sanitized.slides.map((slide, i) =>
-        applyCanvasDiagramToSlide(
-          slide,
-          rawSlides[i] ?? {},
-          sanitized.templateId,
-          explicitlyWantsCanvas && slide.layout === 'diagram'
-        )
+      agentPreferences: extractAgentPreferences(
+        rawInput,
+        sanitized.agentPreferences ?? [],
+        profile.language
       ),
+      slides: sanitized.slides.map((slide, i) => {
+        const rawSlide = rawSlides[i] ?? {};
+        let cur: SlideItem = slide;
+        const rawCodeScene =
+          typeof rawSlide.codeScene === 'string' && rawSlide.codeScene.trim().length > 10
+            ? rawSlide.codeScene.trim()
+            : typeof rawSlide.slideCode === 'string' && rawSlide.slideCode.trim().length > 10
+              ? rawSlide.slideCode.trim()
+              : '';
+        if (rawCodeScene) {
+          const tpl = getSlideTemplate(cur.templateId ?? sanitized.templateId);
+          const compiled = compileSlideCodeToScene(rawCodeScene, tpl);
+          if (compiled) {
+            cur = {
+              ...cur,
+              slideCode: rawCodeScene,
+              ooxmlScene: compiled.ooxmlScene,
+              image: undefined,
+              overlays: [...(cur.overlays ?? []), ...compiled.overlays],
+            };
+          }
+        }
+        return autoLayoutSlideOverlays(
+          applyCanvasDiagramToSlide(
+            cur,
+            rawSlide,
+            sanitized.templateId,
+            explicitlyWantsCanvas && cur.layout === 'diagram'
+          )
+        );
+      }),
     };
-    const hydrated = await hydrateDeckSlideImages(withCanvasDiagrams, rawSlides, params.provider, params.model);
+    const skipStockImages = /\b(no|zero|without|don'?t\s+use|never\s+use)\s+(?:default|stock|template)?\s*images?\b/i.test(rawInput);
+    const hydrated = skipStockImages
+      ? withCanvasDiagrams
+      : await hydrateDeckSlideImages(withCanvasDiagrams, rawSlides, params.provider, params.model);
     return { deck: hydrated, engine: res.engine };
   }
 

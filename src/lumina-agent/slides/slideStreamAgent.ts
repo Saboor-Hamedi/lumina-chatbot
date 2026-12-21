@@ -28,12 +28,15 @@ import { applySlideStreamResult } from './slideStreamApply.ts';
 import { trySlideStreamFastPaths } from './slideStreamFastPaths.ts';
 import {
   buildInlineSystemPrompt,
+  detectAddSlidesIntent,
   detectSlideTextOverflow,
+  extractAgentPreferences,
   extractCompletedArrayObjects,
   isExplicitVault3DImport,
   isProcedural3DRequest,
   isPureQuestion,
   isSlideEmptyOrIncomplete,
+  parseRequestedSlideCount,
   SLIDE_STREAM_JSON_MARKER as JSON_MARKER,
   summarizeSlideForContext,
 } from './slideStreamHelpers.ts';
@@ -62,6 +65,17 @@ export async function streamSlideAgentUpdate(params: {
   const wantsVault3D = isExplicitVault3DImport(params.instruction);
   const wantsProcedural3D = isProcedural3DRequest(params.instruction);
   const profile = extractPromptProfile(params.instruction);
+  // Explicit user language ALWAYS overrides the existing deck's stored language.
+  const lockedLanguage = profile.language || cleanDeck.language;
+  const lockedDirection: 'ltr' | 'rtl' = profile.language ? profile.direction : cleanDeck.direction ?? 'ltr';
+  const languageDirective = lockedLanguage
+    ? `MANDATORY OUTPUT LANGUAGE: ${lockedLanguage} (${lockedDirection.toUpperCase()}). Write ALL content and summaries strictly in ${lockedLanguage} — do NOT switch back to any other language used in existing slides.`
+    : '';
+  const mergedPreferences = extractAgentPreferences(
+    params.instruction,
+    cleanDeck.agentPreferences ?? [],
+    profile.language
+  );
   let idx = Math.max(0, Math.min(cleanDeck.slides.length - 1, params.activeSlideIndex));
 
   const emitStep = (id: string, label: string, status: SlideAgentStep['status'], detail?: string) => {
@@ -193,17 +207,19 @@ export async function streamSlideAgentUpdate(params: {
 
     const outline = cleanDeck.slides.map((s, i) => summarizeSlideForContext(s, i)).join('\n');
     const qaPrompt = [
+      languageDirective,
       `Deck Title: ${cleanDeck.title} (${cleanDeck.slides.length} slides, currently viewing Slide #${idx + 1})`,
       `Slide Outline:\n${outline}`,
       researchBlock,
       `User Question: ${params.instruction}`,
+      languageDirective,
     ]
       .filter(Boolean)
       .join('\n\n');
 
     let reply = '';
     const qaRes = await invokeStreamingSlideLlm({
-      systemPrompt: buildInlineSystemPrompt('qa', undefined, assets3d),
+      systemPrompt: buildInlineSystemPrompt('qa', undefined, assets3d, lockedLanguage, mergedPreferences),
       history: params.history,
       userPrompt: qaPrompt,
       maxTokens: 6000,
@@ -250,13 +266,18 @@ export async function streamSlideAgentUpdate(params: {
   let rangeEnd = params.rangeEnd;
 
   const textRange = params.instruction.match(/\bslides?\s+(\d{1,2})\s*(?:to|through|-|–)\s*(\d{1,2})\b/i);
-  if (textRange && effectiveScope !== 'range') {
+  const wantsAddSlides = detectAddSlidesIntent(params.instruction);
+
+  if (textRange && effectiveScope !== 'range' && !wantsAddSlides) {
     rangeStart = Math.max(1, Math.min(cleanDeck.slides.length, parseInt(textRange[1], 10)));
     rangeEnd = Math.max(rangeStart, Math.min(cleanDeck.slides.length, parseInt(textRange[2], 10)));
     effectiveScope = 'range';
+  } else if (wantsAddSlides) {
+    // Always honor "another slide / one more slide / add a new slide" even when UI scope is 'single'.
+    effectiveScope = 'all';
   } else if (
     effectiveScope === 'single' &&
-    /\b(split\s+(this|the)?\s*slide|(create|make|generate|build|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*.*slides?|delete\s+(this|the|current)?\s*slide|remove\s+(this|the|current)?\s*slide|duplicate\s+(this|the|current)?\s*slide|clone\s+(this|the|current)?\s*slide|move\s+(this|the|current)?\s*slide|reorder\s+slides?|merge\s+slides?|entire\s+deck|whole\s+deck|all\s+slides)\b/i.test(
+    /\b(split\s+(this|the)?\s*slide|delete\s+(this|the|current)?\s*slide|remove\s+(this|the|current)?\s*slide|duplicate\s+(this|the|current)?\s*slide|clone\s+(this|the|current)?\s*slide|move\s+(this|the|current)?\s*slide|reorder\s+slides?|merge\s+slides?|entire\s+deck|whole\s+deck|all\s+slides)\b/i.test(
       params.instruction
     )
   ) {
@@ -269,17 +290,8 @@ export async function streamSlideAgentUpdate(params: {
   }
 
   const lowerInstr = params.instruction.toLowerCase();
-  const isAddSlides =
-    effectiveScope === 'all' &&
-    /\b(create|make|generate|build|insert|add)\s+(?:(\d{1,2})\s+|a\s+|an\s+)?(?:more\s+|new\s+|extra\s+|additional\s+)*(?:(quiz|dialogue|role\s*-?\s*play|code|diagram|practice|summary|chart|visual|timeline|table|metrics|bullets?)\s+)?slides?\b/i.test(
-      params.instruction
-    ) &&
-    !/\b(delete|remove|split|merge|translate|rewrite\s+all)\b/i.test(params.instruction);
-
-  const countMatch = lowerInstr.match(/\b(?:create|make|generate|build|insert|add)\s+(\d{1,2})\b/);
-  const requestedAddCount = countMatch
-    ? Math.max(1, Math.min(12, parseInt(countMatch[1], 10) || 1))
-    : 1;
+  const isAddSlides = wantsAddSlides;
+  const requestedAddCount = parseRequestedSlideCount(params.instruction);
 
   const mode: 'single' | 'add' | 'range' | 'all' = isAddSlides
     ? 'add'
@@ -335,13 +347,21 @@ export async function streamSlideAgentUpdate(params: {
       image: target.image ? { alt: target.image.alt, position: target.image.position } : undefined,
       overlays: target.overlays?.map((o) => ({ ...o, imageUrl: o.imageUrl ? '[attached]' : undefined })),
     };
+    const hasDeicticRef = /\b(it|that|this|them|those)\b/i.test(params.instruction);
+    const activeDiagram = target.overlays?.find((o) => Boolean(o.mermaid));
+    const followUpHint =
+      hasDeicticRef && (activeDiagram || (target.overlays?.length ?? 0) > 0)
+        ? `Follow-up Reference Context: Active slide is #${idx + 1} ("${target.title}")${activeDiagram ? `, contains Mermaid diagram id="${activeDiagram.id}"` : ''}${target.overlays?.length ? `, ${target.overlays.length} overlay layer(s)` : ''}.`
+        : '';
     userPrompt = [
+      languageDirective,
       `Deck Title: ${cleanDeck.title}`,
-      cleanDeck.language ? `Language: ${cleanDeck.language}` : '',
       `Outline:\n${outline}`,
+      followUpHint,
       `Target Slide (#${idx + 1}):\n${JSON.stringify(compactTarget)}`,
       researchBlock,
       `Request: ${params.instruction}`,
+      languageDirective,
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -349,14 +369,15 @@ export async function streamSlideAgentUpdate(params: {
   } else if (mode === 'add') {
     const active = cleanDeck.slides[idx];
     userPrompt = [
+      languageDirective,
       `Deck Title: ${cleanDeck.title}`,
       cleanDeck.subtitle ? `Subtitle: ${cleanDeck.subtitle}` : '',
-      cleanDeck.language ? `Language: ${cleanDeck.language}` : '',
       `Active Slide (#${idx + 1}): ${summarizeSlideForContext(active, idx)}`,
       `Existing Outline (do NOT duplicate):\n${outline}`,
       researchBlock,
       `User Request: ${params.instruction}`,
-      `Write exactly ${requestedAddCount} new slide(s).`,
+      `Write exactly ${requestedAddCount} BRAND-NEW slide(s) inside "slides": [...] (do NOT return or replace the active slide).`,
+      languageDirective,
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -372,11 +393,13 @@ export async function streamSlideAgentUpdate(params: {
       overlays: undefined,
     }));
     userPrompt = [
+      languageDirective,
       `Deck Title: ${cleanDeck.title}`,
       `Outline:\n${outline}`,
       `Slides ${sNum}–${eNum}:\n${JSON.stringify(slice)}`,
       researchBlock,
       `Request: ${params.instruction}`,
+      languageDirective,
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -431,6 +454,7 @@ export async function streamSlideAgentUpdate(params: {
       researchBlock,
       profile.language ? `Target Language: ${profile.language} (${profile.direction})` : '',
       `User Request: ${params.instruction}`,
+      languageDirective,
       `IMPORTANT: Return ONLY changed/filled slides inside "updates": [{ "slideNumber": 1-based, "slide": { ... } }] so existing unchanged slides are preserved intact.`,
     ]
       .filter(Boolean)
@@ -445,7 +469,7 @@ export async function streamSlideAgentUpdate(params: {
   let emittedSlideCount = 0;
 
   const llmRes = await invokeStreamingSlideLlm({
-    systemPrompt: buildInlineSystemPrompt(mode, requestedAddCount, assets3d),
+    systemPrompt: buildInlineSystemPrompt(mode, requestedAddCount, assets3d, lockedLanguage, mergedPreferences),
     history: params.history,
     userPrompt,
     maxTokens,
@@ -583,6 +607,53 @@ export async function streamSlideAgentUpdate(params: {
     parsed = { ...parsed, slides: [parsed.slide] };
   }
 
+  // Fast 1-shot JSON repair retry when the cloud model returned text that failed to parse
+  // or omitted the expected slide/updates/deck keys — avoids falling back to the local stub.
+  const hasUsablePayload = Boolean(
+    parsed &&
+      ((mode === 'single' && parsed.slide && typeof parsed.slide === 'object') ||
+        (mode === 'add' && Array.isArray(parsed.slides) && parsed.slides.length > 0) ||
+        (mode === 'range' && Array.isArray(parsed.slides) && parsed.slides.length > 0) ||
+        (Array.isArray(parsed.updates) && parsed.updates.length > 0) ||
+        (parsed.deck && typeof parsed.deck === 'object') ||
+        (parsed.slide && typeof parsed.slide === 'object'))
+  );
+  if (!hasUsablePayload && fullText.trim().length > 0 && !signal?.aborted) {
+    emitStep('write', 'Refining slide structure', 'running', 'Converting output into strict slide JSON');
+    emit({ type: 'status', label: 'Refining slide structure…' });
+    emit({ type: 'thinking', text: '→ Repairing response into strict slide JSON…\n' });
+    const repairShape =
+      mode === 'single'
+        ? '{ "summary": "...", "slide": { ... } }'
+        : mode === 'add'
+          ? `{ "summary": "...", "slides": [ /* EXACTLY ${requestedAddCount} brand-new slide objects */ ] }`
+          : '{ "summary": "...", "updates": [{ "slideNumber": 1, "slide": { ... } }] }';
+    const repairRes = await invokeStreamingSlideLlm({
+      systemPrompt: `You are a strict JSON formatter. Convert the assistant's draft below into ONE valid JSON object matching ${repairShape}. Output ONLY raw JSON (no markdown fences, no commentary).${lockedLanguage ? ` Write ALL text strictly in ${lockedLanguage}.` : ''}`,
+      userPrompt: `Original request: ${params.instruction}\n\nDraft to convert:\n${fullText.slice(0, 6000)}`,
+      maxTokens: Math.min(12_000, maxTokens),
+      preferredProvider: params.provider,
+      preferredModel: params.model,
+      jsonMode: true,
+      signal,
+      callbacks: {
+        onProviderAttempt: () => {},
+        onThinking: () => {},
+        onContent: () => {},
+      },
+    });
+    if (signal?.aborted) return null;
+    if (repairRes?.text) {
+      const repaired = extractJsonObject(repairRes.text);
+      if (repaired) {
+        parsed =
+          mode === 'add' && !Array.isArray(repaired.slides) && repaired.slide && typeof repaired.slide === 'object'
+            ? { ...repaired, slides: [repaired.slide] }
+            : repaired;
+      }
+    }
+  }
+
   return applySlideStreamResult({
     parsed,
     mode,
@@ -597,6 +668,7 @@ export async function streamSlideAgentUpdate(params: {
     wantsImage,
     assets3d,
     profile,
+    agentPreferences: mergedPreferences,
     proseLead,
     fullText,
     markerPos,

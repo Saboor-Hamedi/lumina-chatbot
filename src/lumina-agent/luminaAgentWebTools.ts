@@ -92,19 +92,46 @@ export function isCasualGreeting(query: string): boolean {
   return GREETING_RE.test(trimmed);
 }
 
+const CODE_FILE_EXT_RE =
+  /\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|java|cpp|c|h|hpp|cs|rb|php|swift|kt|sql|md|txt|json|ya?ml|toml|xml|html?|css|scss|csv|tsv|pdf|docx?|pptx?|xlsx?|png|jpe?g|gif|webp|svg|mp4|webm|zip|tar|gz|env|lock|log|exe|dll|so|wasm)$/i;
+
 export function extractDirectUrls(query: string): string[] {
-  const matches = query.match(/https?:\/\/[^\s<>()]+/gi) ?? [];
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const m of matches) {
-    const raw = m.replace(/[.,;!?`'")\]]+$/, '');
-    const parsed = isPublicHttpUrl(raw);
+
+  const pushUrl = (candidate: string) => {
+    if (out.length >= 3) return;
+    const cleaned = candidate.replace(/[.,;!?`'")\]]+$/, '');
+    const parsed = isPublicHttpUrl(cleaned);
     if (parsed && !seen.has(parsed.href)) {
       seen.add(parsed.href);
       out.push(parsed.href);
     }
-    if (out.length >= 2) break;
+  };
+
+  // 1. Explicit http(s):// URLs
+  for (const m of query.match(/https?:\/\/[^\s<>()]+/gi) ?? []) {
+    pushUrl(m);
   }
+
+  // 2. Bare www.<domain> URLs
+  for (const m of query.match(/\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s<>()]*)?/gi) ?? []) {
+    pushUrl(`https://${m}`);
+  }
+
+  // 3. Bare domain+path URLs (e.g. github.com/owner/repo, en.wikipedia.org/wiki/AI, arxiv.org/abs/2401.12345)
+  // Carefully avoids code filenames like app.ts, package.json, or foo.bar inside code blocks.
+  const withoutFences = query.replace(/```[\s\S]*?```/g, ' ');
+  for (const m of withoutFences.matchAll(
+    /(?<![/@\w.-])([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|ai|edu|gov|co|app|info|me|uk|de|fr|jp|wiki|arxiv)(?:\/[^\s<>()]*)?)/gi
+  )) {
+    const raw = m[1] || '';
+    if (!raw || CODE_FILE_EXT_RE.test(raw) && !raw.includes('/')) continue;
+    // Skip if already part of an explicit http(s) URL
+    if ([...seen].some((u) => u.includes(raw))) continue;
+    pushUrl(`https://${raw}`);
+  }
+
   return out;
 }
 

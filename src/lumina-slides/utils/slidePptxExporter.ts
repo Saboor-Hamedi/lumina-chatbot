@@ -720,6 +720,28 @@ async function resolveImageAsPng(url: string): Promise<Uint8Array | null> {
   });
 }
 
+async function resolveMermaidAsPng(code: string, tpl: SlideTemplateSpec): Promise<Uint8Array | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  try {
+    const mermaidMod = await import('mermaid');
+    const mermaid = mermaidMod.default;
+    const isDark = Boolean(tpl.isDark);
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: isDark ? 'dark' : 'default',
+      fontFamily: tpl.bodyFont || 'Inter, system-ui, sans-serif',
+      flowchart: { useMaxWidth: true, htmlLabels: false, curve: 'basis' },
+    });
+    const id = `lumina-pptx-mmd-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+    const { svg } = await mermaid.render(id, code.trim());
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    return await resolveImageAsPng(dataUrl);
+  } catch {
+    return null;
+  }
+}
+
 async function resolveVideoPosterAsPng(url: string): Promise<Uint8Array | null> {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
   const resolvedUrl =
@@ -1594,11 +1616,15 @@ export async function buildPptxArchiveBytes(
     // Resolve overlay image/3D/video relationships once so BOTH imported OOXML slides and native slides preserve overlays
     const overlayImageRels = new Map<string, string>();
     for (const ov of slide.overlays ?? []) {
-      if ((ov.kind === '3d-model' || ov.kind === 'image' || ov.kind === 'video') && ov.imageUrl) {
+      if ((ov.kind === '3d-model' || ov.kind === 'image' || ov.kind === 'video') && (ov.imageUrl || ov.mermaid)) {
         const ovBytes =
-          ov.kind === 'video'
+          ov.kind === 'video' && ov.imageUrl
             ? await resolveVideoPosterAsPng(ov.imageUrl)
-            : await resolveImageAsPng(ov.imageUrl);
+            : ov.mermaid && !ov.imageUrl
+              ? await resolveMermaidAsPng(ov.mermaid, tpl)
+              : ov.imageUrl
+                ? await resolveImageAsPng(ov.imageUrl)
+                : null;
         if (ovBytes) {
           const mediaName = `image${mediaCounter++}.png`;
           entries.push({ path: `ppt/media/${mediaName}`, data: ovBytes });

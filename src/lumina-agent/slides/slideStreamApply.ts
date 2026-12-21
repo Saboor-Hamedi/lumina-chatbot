@@ -26,8 +26,15 @@ import {
   normalizeImagePosition,
   polishDeckQuality,
 } from './slideMediaAndQuality.ts';
-import { create3DModelOverlay } from './slideStreamHelpers.ts';
+import {
+  create3DModelOverlay,
+  detectSlideTextOverflow,
+  summarizeSlideDiff,
+} from './slideStreamHelpers.ts';
+import { getSlideTemplate } from '../../lumina-slides/data/slideTemplates.ts';
+import { compileSlideCodeToScene } from '../../lumina-slides/utils/slideCodeCompiler.ts';
 import { applyCanvasDiagramToSlide } from './slideCanvasDiagramBuilder.ts';
+import { autoLayoutSlideOverlays } from './slideLayoutPlanner.ts';
 
 export interface SlideStreamApplyParams {
   parsed: Record<string, unknown> | null;
@@ -43,6 +50,7 @@ export interface SlideStreamApplyParams {
   wantsImage: boolean;
   assets3d: VaultVisualAsset[];
   profile: PromptDeckProfile;
+  agentPreferences?: string[];
   proseLead: string;
   fullText: string;
   markerPos: number;
@@ -71,6 +79,7 @@ export async function applySlideStreamResult(
     wantsImage,
     assets3d,
     profile,
+    agentPreferences,
     proseLead,
     fullText,
     markerPos,
@@ -83,12 +92,53 @@ export async function applySlideStreamResult(
   } = params;
 
   const explicitlyWantsCanvas =
-    /\b(canvas|diagram|flowchart|architecture|pipeline|mind\s*map|workflow|draw\s+(?:a\s+)?diagram)\b/i.test(
+    /\b(canvas|diagram|flowchart|architecture|pipeline|mind\s*map|workflow|concept\s*map|org\s*chart|sequence\s*diagram|block\s*diagram|visual\s*map|draw\s+(?:a\s+)?diagram|replace\s+(?:the\s+)?(?:default\s+|template\s+)?(?:image|photo|picture|visual)\s+with\s+(?:a\s+)?diagram)\b/i.test(
       instruction
     );
 
+  const hasCanvasDiagramOverlay = (slide: SlideItem): boolean =>
+    Boolean(slide.overlays?.some((ov) => ov.kind === 'image' && ov.vaultPath?.endsWith('.lumina.json')));
+
+  const rawClearsImage = (rawSlide: Record<string, unknown>): boolean =>
+    rawSlide.clearDefaultImage === true ||
+    rawSlide.replaceImageWithDiagram === true ||
+    rawSlide.image === null;
+
   const attach3DIfRequested = (slide: SlideItem, rawSlide: Record<string, unknown>): SlideItem => {
-    const nextOverlays = [...(slide.overlays ?? [])];
+    let nextOverlays = [...(slide.overlays ?? [])];
+
+    // Surgical overlay deletion by exact id (preserves all other overlays intact)
+    if (Array.isArray(rawSlide.deleteOverlayIds) && rawSlide.deleteOverlayIds.length > 0) {
+      const dropIds = new Set(
+        rawSlide.deleteOverlayIds
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => x.trim())
+      );
+      if (dropIds.size > 0) {
+        nextOverlays = nextOverlays.filter((ov) => !dropIds.has(ov.id));
+      }
+    }
+
+    // Surgical overlay patching by exact id (move, resize, retext, recolor, fontSize, behindText, etc.)
+    if (Array.isArray(rawSlide.overlayPatches) && rawSlide.overlayPatches.length > 0) {
+      const patchById = new Map<string, Record<string, unknown>>();
+      for (const entry of rawSlide.overlayPatches) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.id === 'string' && rec.id.trim()) {
+          patchById.set(rec.id.trim(), rec);
+        }
+      }
+      if (patchById.size > 0) {
+        nextOverlays = nextOverlays.map((ov) => {
+          const patch = patchById.get(ov.id);
+          if (!patch) return ov;
+          const mergedRaw = { ...ov, ...patch, id: ov.id, kind: ov.kind };
+          const sanitized = sanitizeSlideItem({ ...slide, overlays: [mergedRaw] }, idx).overlays?.[0];
+          return sanitized ?? ov;
+        });
+      }
+    }
 
     if (Array.isArray(rawSlide.overlays3d)) {
       const sanitized3d = sanitizeSlideItem({ ...slide, overlays: rawSlide.overlays3d }, idx).overlays ?? [];
@@ -110,16 +160,40 @@ export async function applySlideStreamResult(
     }
 
     const with3d =
-      nextOverlays.length === (slide.overlays?.length ?? 0)
+      nextOverlays.length === (slide.overlays?.length ?? 0) &&
+      nextOverlays.every((ov, i) => ov === slide.overlays?.[i])
         ? slide
         : { ...slide, overlays: nextOverlays };
 
-    return applyCanvasDiagramToSlide(
-      with3d,
+    // Optional PptxGenJS-style declarative `codeScene` -> compiled into editable OOXML + overlays
+    const rawCodeScene =
+      typeof rawSlide.codeScene === 'string' && rawSlide.codeScene.trim().length > 10
+        ? rawSlide.codeScene.trim()
+        : typeof rawSlide.slideCode === 'string' && rawSlide.slideCode.trim().length > 10
+          ? rawSlide.slideCode.trim()
+          : '';
+    let withCode = with3d;
+    if (rawCodeScene) {
+      const tpl = getSlideTemplate(with3d.templateId ?? cleanDeck.templateId);
+      const compiled = compileSlideCodeToScene(rawCodeScene, tpl);
+      if (compiled) {
+        withCode = {
+          ...with3d,
+          slideCode: rawCodeScene,
+          ooxmlScene: compiled.ooxmlScene,
+          image: undefined,
+          overlays: [...(with3d.overlays ?? []), ...compiled.overlays],
+        };
+      }
+    }
+
+    const withDiagram = applyCanvasDiagramToSlide(
+      withCode,
       rawSlide,
       cleanDeck.templateId,
-      explicitlyWantsCanvas && with3d.layout === 'diagram'
+      explicitlyWantsCanvas && (withCode.layout === 'diagram' || Boolean(withCode.image?.url))
     );
+    return autoLayoutSlideOverlays(withDiagram);
   };
 
   // Single slide mode
@@ -136,11 +210,17 @@ export async function applySlideStreamResult(
     }
     updatedSlide = attach3DIfRequested(updatedSlide, rawSlide);
 
-    if (/\b(remove|delete|clear)\s+(the\s+)?(image|photo|visual|picture)\b/i.test(instruction)) {
+    const replacedWithDiagram = hasCanvasDiagramOverlay(updatedSlide);
+    const shouldClearImage =
+      rawClearsImage(rawSlide) ||
+      replacedWithDiagram ||
+      /\b(remove|delete|clear)\s+(the\s+)?(default\s+|template\s+)?(image|photo|visual|picture)\b/i.test(instruction);
+
+    if (shouldClearImage && !(typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim())) {
       updatedSlide.image = undefined;
     } else if (
       (typeof rawSlide.imagePrompt === 'string' && rawSlide.imagePrompt.trim()) ||
-      (wantsImage && updatedSlide.layout !== 'diagram')
+      (wantsImage && updatedSlide.layout !== 'diagram' && !replacedWithDiagram)
     ) {
       emitStep('media', 'Generating slide visual', 'running');
       emit({ type: 'status', label: 'Creating slide visual…' });
@@ -161,20 +241,29 @@ export async function applySlideStreamResult(
         fit: targetSlide.image?.fit ?? 'cover',
       };
       emitStep('media', 'Visual ready', 'done');
-    } else if (!updatedSlide.image && targetSlide.image) {
+    } else if (!updatedSlide.image && targetSlide.image && !replacedWithDiagram) {
       updatedSlide.image = targetSlide.image;
     }
 
     const nextDeck: SlideDeckDocument = {
       ...cleanDeck,
+      ...(profile.language ? { language: profile.language, direction: profile.direction } : {}),
+      ...(agentPreferences?.length ? { agentPreferences } : {}),
       slides: cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s)),
       updatedAt: now,
     };
     emitStep('write', `Updated Slide ${idx + 1}`, 'done', updatedSlide.title);
-    const summary =
+    const factualDiff = summarizeSlideDiff(targetSlide, updatedSlide);
+    const overflowCheck = detectSlideTextOverflow(updatedSlide);
+    const rawSummary =
       (typeof parsed.summary === 'string' && parsed.summary.trim()) ||
       proseLead ||
       `Updated Slide ${idx + 1}.`;
+    const summaryParts = [factualDiff || rawSummary];
+    if (overflowCheck.overflowing) {
+      summaryParts.push(`(Overflow risk: ${overflowCheck.reason})`);
+    }
+    const summary = summaryParts.join(' ');
     if (!proseLead) emit({ type: 'message_delta', text: summary });
     emit({
       type: 'done',
@@ -209,7 +298,13 @@ export async function applySlideStreamResult(
       ...cleanDeck.slides.slice(insertAt),
     ];
     const mergedDeck = polishDeckQuality(
-      { ...cleanDeck, slides: nextSlides, updatedAt: now },
+      {
+        ...cleanDeck,
+        ...(profile.language ? { language: profile.language, direction: profile.direction } : {}),
+        ...(agentPreferences?.length ? { agentPreferences } : {}),
+        slides: nextSlides,
+        updatedAt: now,
+      },
       cleanDeck.title,
       'general'
     );
@@ -246,7 +341,7 @@ export async function applySlideStreamResult(
         { ...raw, id: orig?.id ?? makeSlideId(`r${offset}`), templateId: orig?.templateId },
         sIdx + offset
       );
-      if (!nextSlide.image && orig?.image) nextSlide.image = orig.image;
+      if (!nextSlide.image && orig?.image && !rawClearsImage(raw)) nextSlide.image = orig.image;
       if (!nextSlide.overlays && orig?.overlays) nextSlide.overlays = orig.overlays;
       return attach3DIfRequested(nextSlide, raw);
     });
@@ -256,7 +351,13 @@ export async function applySlideStreamResult(
       ...cleanDeck.slides.slice(eIdx + 1),
     ];
     const nextDeck = await hydrateDeckSlideImages(
-      { ...cleanDeck, slides: mergedSlides, updatedAt: now },
+      {
+        ...cleanDeck,
+        ...(profile.language ? { language: profile.language, direction: profile.direction } : {}),
+        ...(agentPreferences?.length ? { agentPreferences } : {}),
+        slides: mergedSlides,
+        updatedAt: now,
+      },
       [
         ...Array.from({ length: sIdx }, () => ({})),
         ...rawUpdated,
@@ -283,6 +384,60 @@ export async function applySlideStreamResult(
     return nextDeck;
   }
 
+  // Recover cleanly when the model returns a single `"slide": { ... }` object during `mode === 'all'` or `'range'`
+  if (
+    parsed &&
+    mode !== 'single' &&
+    mode !== 'add' &&
+    !Array.isArray(parsed.updates) &&
+    !Array.isArray(parsed.slides) &&
+    !(parsed.deck && typeof parsed.deck === 'object') &&
+    parsed.slide &&
+    typeof parsed.slide === 'object'
+  ) {
+    const targetSlide = cleanDeck.slides[idx];
+    const rawSlide = parsed.slide as Record<string, unknown>;
+    let updatedSlide = normalizeDialogueFromEdit(
+      sanitizeSlideItem({ ...rawSlide, id: targetSlide.id, templateId: targetSlide.templateId }, idx),
+      instruction
+    );
+    if (!updatedSlide.overlays && targetSlide.overlays) updatedSlide.overlays = targetSlide.overlays;
+    updatedSlide = attach3DIfRequested(updatedSlide, rawSlide);
+    if (!updatedSlide.image && targetSlide.image && !rawClearsImage(rawSlide) && !hasCanvasDiagramOverlay(updatedSlide)) {
+      updatedSlide.image = targetSlide.image;
+    }
+    const nextDeck: SlideDeckDocument = {
+      ...cleanDeck,
+      ...(profile.language ? { language: profile.language, direction: profile.direction } : {}),
+      ...(agentPreferences?.length ? { agentPreferences } : {}),
+      slides: cleanDeck.slides.map((s, i) => (i === idx ? updatedSlide : s)),
+      updatedAt: now,
+    };
+    const factualDiff = summarizeSlideDiff(targetSlide, updatedSlide);
+    const overflowCheck = detectSlideTextOverflow(updatedSlide);
+    const rawSummary =
+      (typeof parsed.summary === 'string' && parsed.summary.trim()) ||
+      proseLead ||
+      `Updated Slide ${idx + 1}.`;
+    const summaryParts = [factualDiff || rawSummary];
+    if (overflowCheck.overflowing) {
+      summaryParts.push(`(Overflow risk: ${overflowCheck.reason})`);
+    }
+    const summary = summaryParts.join(' ');
+    emitStep('write', `Updated Slide ${idx + 1}`, 'done', updatedSlide.title);
+    if (!proseLead) emit({ type: 'message_delta', text: summary });
+    emit({
+      type: 'done',
+      deck: nextDeck,
+      summary,
+      reply: proseLead || summary,
+      modified: true,
+      focusIndex: idx,
+      engine: engine ?? 'ai',
+    });
+    return nextDeck;
+  }
+
   // Targeted patch updates (`"updates": [{ slideNumber, slide }]`)
   if (parsed && Array.isArray(parsed.updates) && parsed.updates.length > 0) {
     const mergedSlides = [...cleanDeck.slides];
@@ -294,7 +449,12 @@ export async function applySlideStreamResult(
       const rec = entry as Record<string, unknown>;
       const rawSlide =
         rec.slide && typeof rec.slide === 'object' ? (rec.slide as Record<string, unknown>) : rec;
-      const slideNum = Math.round(Number(rec.slideNumber ?? 0));
+      const rawNum =
+        rec.slideNumber ??
+        rec.slide_number ??
+        rec.number ??
+        (typeof rec.index === 'number' ? rec.index + 1 : undefined);
+      const slideNum = Math.round(Number(rawNum ?? 0));
       let targetIdx = slideNum >= 1 && slideNum <= mergedSlides.length ? slideNum - 1 : -1;
       if (targetIdx === -1 && typeof rawSlide.id === 'string') {
         targetIdx = mergedSlides.findIndex((s) => s.id === rawSlide.id);
@@ -302,6 +462,9 @@ export async function applySlideStreamResult(
       if (targetIdx === -1 && typeof rawSlide.title === 'string') {
         const tLower = rawSlide.title.trim().toLowerCase();
         targetIdx = mergedSlides.findIndex((s) => s.title.trim().toLowerCase() === tLower);
+      }
+      if (targetIdx === -1 && parsed.updates.length === 1) {
+        targetIdx = idx;
       }
       if (targetIdx === -1) continue;
 
@@ -313,7 +476,7 @@ export async function applySlideStreamResult(
       nextSlide = attach3DIfRequested(
         {
           ...nextSlide,
-          image: nextSlide.image?.url ? nextSlide.image : orig.image,
+          image: rawClearsImage(rawSlide) ? undefined : nextSlide.image?.url ? nextSlide.image : orig.image,
           overlays: nextSlide.overlays ?? orig.overlays,
           hideMeta: nextSlide.hideMeta ?? orig.hideMeta,
           hideFooter: nextSlide.hideFooter ?? orig.hideFooter,
@@ -331,6 +494,8 @@ export async function applySlideStreamResult(
     if (updatedCount > 0) {
       const nextDeck: SlideDeckDocument = {
         ...cleanDeck,
+        ...(profile.language ? { language: profile.language, direction: profile.direction } : {}),
+        ...(agentPreferences?.length ? { agentPreferences } : {}),
         slides: mergedSlides,
         updatedAt: now,
       };
@@ -443,6 +608,7 @@ export async function applySlideStreamResult(
               : cleanDeck.direction,
         language: (candidateDeck.language as string | undefined) ?? profile.language ?? cleanDeck.language,
         audience: (candidateDeck.audience as string | undefined) ?? profile.audience ?? cleanDeck.audience,
+        agentPreferences: agentPreferences?.length ? agentPreferences : cleanDeck.agentPreferences,
         createdAt: cleanDeck.createdAt,
         updatedAt: now,
       },
@@ -466,17 +632,19 @@ export async function applySlideStreamResult(
           code: s.code ?? prev?.code,
           diagram: s.diagram ?? prev?.diagram,
           table: s.table ?? prev?.table,
-          image: s.image?.url ? s.image : prev?.image,
+          image: rawClearsImage(rawSlides[i] ?? {}) ? undefined : s.image?.url ? s.image : prev?.image,
           overlays: s.overlays ?? prev?.overlays,
           templateId: s.templateId ?? prev?.templateId,
           hideMeta: s.hideMeta ?? prev?.hideMeta,
           hideFooter: s.hideFooter ?? prev?.hideFooter,
         };
-        return applyCanvasDiagramToSlide(
-          mergedSlide,
-          rawSlides[i] ?? {},
-          baseDeck.templateId,
-          explicitlyWantsCanvas && mergedSlide.layout === 'diagram'
+        return autoLayoutSlideOverlays(
+          applyCanvasDiagramToSlide(
+            mergedSlide,
+            rawSlides[i] ?? {},
+            baseDeck.templateId,
+            explicitlyWantsCanvas && mergedSlide.layout === 'diagram'
+          )
         );
       }),
     };
@@ -500,7 +668,7 @@ export async function applySlideStreamResult(
 
   // Deterministic fallback when no LLM provider key is configured or JSON failed
   console.warn(
-    `[SlidesStream] Falling back to local assistant (engine=${engine ?? 'none'}, textLen=${fullText.length}, hasMarker=${markerPos !== -1}, mode=${mode}).`
+    `[SlidesStream] Falling back to local assistant (engine=${engine ?? 'none'}, textLen=${fullText.length}, hasMarker=${markerPos !== -1}, mode=${mode}, hasParsed=${Boolean(parsed)}, keys=${parsed ? Object.keys(parsed).join(',') : 'none'}).`
   );
   emitStep('fallback', 'Applying local slide assistant', 'running', 'Applying local fallback update');
   emit({

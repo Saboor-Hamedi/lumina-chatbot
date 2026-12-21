@@ -124,11 +124,13 @@ JSON schema:
         ]
       },
       "canvasDiagram": {
-        "title": "Short Canvas Diagram Title",
-        "mermaid": "flowchart LR\n  A([Start]) --> B[Core Process]\n  B --> C{Decision}\n  C -->|Yes| D[Outcome]\n  C -->|No| E[Refine]",
-        "placement": "main|right|overlay",
+        "title": "Short Diagram Title",
+        "mermaid": "flowchart TD\n  subgraph Input[\"1. Input\"]\n    A([\"<b>Request</b><br/>User goal\"]):::input\n  end\n  subgraph Core[\"2. Engine\"]\n    B[\"<b>Process</b><br/>Transform data\"]:::process\n    C{\"<b>Valid?</b>\"}:::decision\n    D[(\"<b>Store</b><br/>Knowledge base\")]:::data\n  end\n  subgraph Output[\"3. Result\"]\n    E([\"<b>Outcome</b><br/>Clear output\"]):::output\n    F[\"<b>Retry</b><br/>Refine input\"]:::warn\n  end\n  A --> B\n  B <--> D\n  B --> C\n  C -->|Yes| E\n  C -->|No| F\n  F -.-> B",
+        "placement": "main|right",
         "theme": "academic-ieee|blueprint|dark-neon|minimal-mono|warm-sketch"
       },
+      "codeScene": "OPTIONAL PptxGenJS-style layout code (13.333x7.5 in) for bespoke custom slides/bento grids/cards using slide.background, slide.addText, slide.addShape, slide.addCard, slide.addBadge, slide.addLine, slide.addMermaid",
+      "clearDefaultImage": false,
       "citation": "Optional concise source citation when derived from a paper or report",
       "notes": "1-2 sentence speaker/teacher note"
     }
@@ -149,15 +151,26 @@ LAYOUT & VISUAL ALIGNMENT RULES (CRITICAL):
   * Comparison ("comparison"): 3-4 crisp rows where left and right cells have matched, scannable length (<= 10 words per cell).
   * Diagram ("diagram"): 3-5 concise nodes with 2-4 word labels and <= 10 word details.
   * Table ("table"): max 5 columns and 6 rows; keep every cell concise (<= 6 words) so columns never wrap awkwardly.
-- LUMINA CANVAS DIAGRAMS (FULL PERMISSION):
-  * You have FULL permission to create rich, editable Lumina Canvas diagrams on any slide by emitting "canvasDiagram": { "title": "...", "mermaid": "flowchart LR\n ...", "placement": "main|right|overlay" }.
-  * Use "canvasDiagram" whenever a system architecture, data pipeline, workflow, decision tree, concept map, or user diagram request makes a slide dramatically clearer (set "placement": "main" for a dedicated diagram slide, or "overlay" / "right" alongside concise bullets).
-  * Keep Mermaid node labels short (2-5 words, 4-7 nodes max) with clean arrows (\`-->\`, \`-.->\`) and optional edge labels (\`-->|label|\`).
+- NATIVE MERMAID v12 DIAGRAMS (FULL PERMISSION):
+  * You have FULL permission to create rich, editable, template-themed Mermaid v12 diagrams on any slide by emitting "canvasDiagram": { "title": "...", "mermaid": "...", "placement": "main|right" }.
+  * Pick the BEST diagram type for each topic — NEVER default to a boring flat horizontal flowchart:
+    - "mindmap" for topic overviews, vocabulary, categories, brainstorming
+    - "sequenceDiagram" for conversations, API flows, request/response, interactions
+    - "flowchart TD" for architecture, decision trees, multi-phase workflows with subgraph frames
+    - "stateDiagram-v2", "timeline", "erDiagram", "classDiagram", "pie", or "gantt" when fitting
+  * For flowcharts, apply semantic color roles directly to nodes (:::input blue, :::process accent, :::decision amber, :::data teal, :::output emerald, :::warn rose) with bold title + second-line detail ("<b>Title</b><br/>Short detail")!
+- BESPOKE CODE LAYOUTS ("codeScene"):
+  * For high-impact custom slides (hero bento grids, 3-card feature layouts, pricing/architecture comparisons), you may emit "codeScene" using PptxGenJS-style calls on a 13.333x7.5 in canvas: slide.background, slide.addBadge, slide.addText, slide.addCard, slide.addShape, slide.addLine, slide.addMermaid.
+- 16:9 SPATIAL ZONE DISCIPLINE (zero overlap, clean PowerPoint export):
+  * Header/Title zone: y 4-20% (never cover)
+  * Full-stage diagram/visual: x 5-95%, y 22-88%
+  * Text + Visual split: left text x 5-48%, right visual/diagram x 52-95%
+  * Footer safe zone: y 90-99% (keep completely clear)
 - SOURCE DATA GROUNDING (CRITICAL):
   * When VERIFIED RESEARCH & SOURCE CONTEXT or a COMPUTED DATA SCIENCE PROFILE is provided, ground the deck's title, facts, KPIs ("metrics"), charts ("chart"), and tables ("table") 100% in those exact extracted numbers and findings. NEVER fabricate numbers or drift to an unrelated topic!
-- Always include a concise, vivid "imagePrompt" (no text overlays) on Slide 1 ("title") and on every "visual" slide so the presentation is richly illustrated.
+- IMAGES: Only include "imagePrompt" on "visual"/title slides when the user wants illustrations; if the user says "no default/stock images" or "zero images", omit "imagePrompt" completely and set "clearDefaultImage": true.
 - Populate ONLY the structured fields matching each slide's chosen layout.
-- If the requested language is Arabic, Persian, Farsi, Dari, Hebrew, Pashto, or Urdu, set "direction": "rtl" and write all slide content naturally in that language.
+- If the requested language is Arabic, Persian, Farsi, Dari, Hebrew, Pashto, or Urdu, set "direction": "rtl" and write all slide content naturally in that language. Otherwise strictly obey the user's requested language (e.g., English, Bahasa Indonesia, Spanish, etc.) on EVERY slide.
 - Generate the EXACT requested number of slides.`;
 }
 

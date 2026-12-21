@@ -35,6 +35,7 @@ import {
   type SlideTemplateSpec,
 } from '../slideTypes';
 import { Slide3DOverlayRenderer } from './Slide3DOverlayRenderer';
+import { SlideMermaidRenderer } from './SlideMermaidRenderer';
 import { SlideDrawToolbar, SlideOverlayInspector } from './SlideOverlayInspector';
 
 const OVERLAY_ICON_MAP = {
@@ -730,6 +731,7 @@ export function SlideOverlayLayer({
                 ) : ov.kind === 'image' ? (
                   (() => {
                     const isCanvasDiagram =
+                      Boolean(ov.mermaid) ||
                       Boolean(ov.vaultPath?.endsWith('.lumina.json')) ||
                       Boolean(ov.imageUrl?.startsWith('data:image/svg+xml'));
                     return (
@@ -740,13 +742,22 @@ export function SlideOverlayLayer({
                             : 'relative w-full h-full rounded-xl overflow-hidden shadow-md flex items-center justify-center group/img'
                         }
                       >
-                        {ov.imageUrl && (
-                          <img
-                            src={ov.imageUrl}
-                            alt={ov.text || (isCanvasDiagram ? 'Lumina Canvas diagram' : 'Slide image')}
-                            draggable={false}
-                            className={`w-full h-full ${isCanvasDiagram ? 'object-contain' : 'object-cover'} select-none`}
+                        {ov.mermaid ? (
+                          <SlideMermaidRenderer
+                            code={ov.mermaid}
+                            tpl={tpl}
+                            fallbackUrl={ov.imageUrl}
+                            alt={ov.text || 'Mermaid diagram'}
                           />
+                        ) : (
+                          ov.imageUrl && (
+                            <img
+                              src={ov.imageUrl}
+                              alt={ov.text || (isCanvasDiagram ? 'Lumina Canvas diagram' : 'Slide image')}
+                              draggable={false}
+                              className={`w-full h-full ${isCanvasDiagram ? 'object-contain' : 'object-cover'} select-none`}
+                            />
+                          )
                         )}
                         {editable && !drawMode && (
                           <button

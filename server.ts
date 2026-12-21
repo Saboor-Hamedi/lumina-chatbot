@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 
 import { saveNativeFileWithDialog } from './src/services/nativeSaveDialog.ts';
+import { detectCodeRuntimes, executeLocalCode } from './src/services/codeRunnerService.ts';
 import { getMcpClientConfigs, handleMcpJsonRpc } from './src/services/luminaMcpServer.ts';
 import { getMcpActivityLog, subscribeMcpLiveEvents } from './src/services/luminaMcpSlideTools.ts';
 import { spawn } from 'child_process';
@@ -2429,6 +2430,37 @@ async function startServer() {
     } catch (error) {
       logError('Failed to open external browser:', error);
       res.status(500).json({ error: 'Unable to open system browser.' });
+    }
+  });
+
+  app.get('/api/code/runtimes', async (_req, res) => {
+    try {
+      const info = await detectCodeRuntimes();
+      res.json(info);
+    } catch (error) {
+      logError('Runtime detection failed:', error);
+      res.status(500).json({ error: 'Unable to detect local code runtimes.' });
+    }
+  });
+
+  app.post('/api/code/run', async (req, res) => {
+    try {
+      const language = typeof req.body?.language === 'string' ? req.body.language.trim() : '';
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      const timeoutMs = Number(req.body?.timeoutMs) || 25_000;
+      if (!code.trim()) {
+        return res.status(400).json({ error: 'Code snippet cannot be empty.' });
+      }
+      if (code.length > 150_000) {
+        return res.status(400).json({ error: 'Code snippet exceeds maximum size (150 KB).' });
+      }
+      const result = await executeLocalCode({ language, code, timeoutMs });
+      res.json(result);
+    } catch (error) {
+      logError('Local code execution failed:', error);
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to execute code locally.',
+      });
     }
   });
 

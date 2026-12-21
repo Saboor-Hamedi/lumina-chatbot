@@ -274,6 +274,7 @@ export interface ScrapedPageMeta {
   tablesCount: number;
   cleanMarkdown: string;
   duckdbTableSql?: string;
+  scrapeStrategy?: string;
   savedPaperId?: number;
 }
 
